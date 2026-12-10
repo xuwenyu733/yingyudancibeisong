@@ -55,7 +55,7 @@ async function login(destination?: string) {
         <span class="chip">🦊 伙伴陪伴</span>
       </div>
       <div class="hero-art">
-        <img src="/illustrations/login-hero.webp" alt="" />
+        <img src="/illustrations/login-hero.png" alt="" />
       </div>
     </div>
 
@@ -63,7 +63,7 @@ async function login(destination?: string) {
       <button class="parent-link" type="button" :disabled="loading" @click="login('/parent')">进入家长中心</button>
       <div class="card box">
         <div class="box-head">
-          <img src="/illustrations/fox.png" alt="" />
+          <span class="login-mascot" aria-hidden="true">🦊</span>
           <div>
             <h2>准备好出发了吗？</h2>
             <p class="muted">选择你的学段，开启学习之旅</p>
@@ -249,11 +249,16 @@ h1 {
   margin-bottom: 22px;
 }
 
-.box-head img {
-  width: 56px;
+.login-mascot {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
   height: 56px;
-  border-radius: 18px;
-  object-fit: cover;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 28%, #ffe8c2 0%, transparent 42%),
+    linear-gradient(160deg, #fff4df 0%, #dff4ea 55%, #e8f7f0 100%);
+  font-size: 28px;
+  line-height: 1;
 }
 
 .box-head h2 {

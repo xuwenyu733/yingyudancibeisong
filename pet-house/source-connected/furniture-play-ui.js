@@ -1,5 +1,4 @@
 import {ACTIVITY_CHOICES,activityChoice} from './activity-content.mjs';
-import {createFurnitureHints} from './furniture-hints-ui.js';
 const ACTIONS=[
  ['shop-reading-shelf','reading-shelf','阅读书架','走过去，翻开小故事'],['table','table','小桌茶会','到桌旁坐坐、喝杯茶'],['shop-cloud-table','cloud-table','云朵茶会','到桌旁坐坐、喝杯茶'],
  ['sofa','sofa','软软沙发','走过去坐下，再点可起身'],['ottoman-a','ottoman-a','小软凳','坐下来歇一会儿'],['ottoman-b','ottoman-b','另一张软凳','走过去坐坐'],
@@ -9,7 +8,7 @@ const ACTIONS=[
 export function createFurniturePlayPanel({root,api}){
  const doc=root.ownerDocument,win=doc.defaultView,abort=new win.AbortController(),listen={signal:abort.signal};let disposed=false,cardEvents=null;
  const el=(tag,text,parent,cls)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;if(tag==='button')n.type='button';parent?.append(n);return n;};
- const hints=createFurnitureHints({root,api}),variants={read:'forest',tea:'garden'};
+ const variants={read:'forest',tea:'garden'};
  const more=root.querySelector('.room-mobile-more')||root,launch=el('button','家具小玩法',more,'studio-play-launch');
  const panel=el('section',null,root,'studio-panel studio-play-panel');panel.hidden=true;panel.setAttribute('aria-label','家具小玩法');const header=el('header',null,panel);el('h2','小屋里，一起玩',header);const close=el('button','收起',header);
  el('p','点一件家具，伙伴会找到路走过去。只有已经摆在这一层的家具才会出现在这里。',panel,'studio-note');const cards=el('div',null,panel,'furniture-play-grid'),message=el('output','',panel,'studio-status');message.setAttribute('role','status');
@@ -24,5 +23,5 @@ export function createFurniturePlayPanel({root,api}){
  launch.addEventListener('click',()=>{for(const n of root.querySelectorAll('.studio-panel,.studio-guide'))n.hidden=true;more.hidden=true;root.querySelector('[data-room-action="more"]')?.setAttribute('aria-expanded','false');panel.hidden=false;refresh();close.focus();},listen);close.addEventListener('click',()=>{panel.hidden=true;root.querySelector('.room-mobile-dock button:last-child')?.focus();},listen);
  panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close.click();}},listen);
  root.addEventListener('pet-room-interaction',e=>{const {type,detail}=e.detail||{};if(type==='furniture-activity')renderActivity();if(type==='furniture-trial'&&detail.active||type==='decoration-mode'&&detail.active)panel.hidden=true;if(!panel.hidden&&['layout-change','furniture-stored','furniture-placed','ready'].includes(type))refresh();},listen);
- return {dispose(){if(disposed)return;disposed=true;hints.dispose();win.clearInterval(activityTimer);cardEvents?.abort();abort.abort();launch.remove();panel.remove();status.remove();root.removeAttribute('data-furniture-activity');}};
+ return {dispose(){if(disposed)return;disposed=true;win.clearInterval(activityTimer);cardEvents?.abort();abort.abort();launch.remove();panel.remove();status.remove();root.removeAttribute('data-furniture-activity');}};
 }

@@ -1,6 +1,5 @@
 <template>
   <view class="page">
-    <BrandBar :child-text="brandChildText" />
 
     <view class="top">
       <view>
@@ -124,6 +123,7 @@
 
 
     </template>
+    <BrandBar :child-text="brandChildText" />
   </view>
 </template>
 

@@ -1,6 +1,5 @@
 <template>
   <view class="page">
-    <BrandBar />
     <view class="head">
       <view>
         <view class="title">复习小站 ✨</view>
@@ -79,6 +78,7 @@
         </view>
       </view>
     </view>
+    <BrandBar />
   </view>
 </template>
 

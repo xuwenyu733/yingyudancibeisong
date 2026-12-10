@@ -1,6 +1,5 @@
 <template>
   <view class="page">
-    <BrandBar :child-text="childText" />
 
     <view class="hero-row">
       <view class="hero-copy">
@@ -178,6 +177,7 @@
     </view>
 
     <button class="btn btn-line logout" @click="logout">退出登录</button>
+    <BrandBar :child-text="childText" />
   </view>
 </template>
 

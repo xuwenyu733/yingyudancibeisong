@@ -128,42 +128,6 @@ button::after {
   pointer-events: none;
 }
 
-/* 无正式插画时用的狐狸样式占位，避免破图 */
-.mascot-place {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 36rpx;
-  background:
-    radial-gradient(circle at 30% 28%, #ffe8c2 0%, transparent 42%),
-    linear-gradient(160deg, #fff4df 0%, #dff4ea 55%, #e8f7f0 100%);
-  overflow: hidden;
-}
-
-.mascot-place::before {
-  content: "🦊";
-  font-size: 72rpx;
-  line-height: 1;
-  z-index: 1;
-}
-
-.mascot-place.sm::before {
-  font-size: 40rpx;
-}
-
-.mascot-place.md::before {
-  font-size: 56rpx;
-}
-
-.mascot-place.lg::before {
-  font-size: 96rpx;
-}
-
-.mascot-place.round {
-  border-radius: 50%;
-}
-
 .ellipsis {
   overflow: hidden;
   white-space: nowrap;

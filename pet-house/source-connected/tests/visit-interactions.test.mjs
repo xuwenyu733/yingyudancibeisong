@@ -15,3 +15,16 @@ test('a failed local seat start releases its accepted server reservation',async(
 test('lost successful host reply reconciles once on the next canonical heartbeat',()=>{const f=fixture(),snapshot={visitors:[],owner:{action:{id:'seat-2',kind:'seat',targetId:'sofa'}}};f.runtime.apply(snapshot);f.runtime.apply(snapshot);assert.equal(f.calls.filter(x=>x?.[0]==='local').length,1);f.runtime.apply({visitors:[],owner:{action:null}});assert(f.calls.includes('stop'));});
 test('a synchronous visitor rendering failure queues cancellation behind the accepted request',async()=>{const f=fixture('guest'),sent=[],action={id:'seat-failed',kind:'seat',targetId:'sofa'};f.runtime.setTransport(async intent=>{sent.push(intent);if(intent.type==='furniture')f.runtime.actionEvent('failed',action,{publicId:'PET-0000000001'});return {visitors:[]};});assert(await f.runtime.furniture('sofa'));await Promise.resolve();assert.deepEqual(sent,[{type:'furniture',targetId:'sofa'},{type:'cancel',actionId:'seat-failed'}]);});
 test('adopting a seat occupied before the owner connection does not toggle it off',()=>{const f=fixture();f.actor.desiredSeated=true;f.actor.seatId='sofa';f.runtime.apply({visitors:[],owner:{action:{id:'already-seated',kind:'seat',targetId:'sofa'}}});assert.equal(f.actor.desiredSeated,true);assert(!f.calls.some(x=>x?.[0]==='local'));});
+test('the host can use another piece of furniture after toggling the lamp',async()=>{
+ const f=fixture(),sent=[];
+ f.runtime.setTransport(async intent=>{
+  sent.push(intent);
+  const kind=intent.targetId==='lamp'?'lamp':'seat';
+  const action=intent.type==='cancel'?null:{id:kind+'-1',kind,targetId:intent.targetId};
+  return {visitors:[],owner:{action}};
+ });
+ assert(await f.runtime.furniture('lamp'));
+ assert(await f.runtime.furniture('sofa'));
+ assert.deepEqual(sent,[{type:'furniture',targetId:'lamp'},{type:'cancel',actionId:'lamp-1'},{type:'furniture',targetId:'sofa'}]);
+ assert.deepEqual(f.calls.filter(call=>call[0]==='local'),[['local','lamp'],['local','sofa']]);
+});

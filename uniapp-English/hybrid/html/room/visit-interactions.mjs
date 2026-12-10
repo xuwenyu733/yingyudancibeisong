@@ -53,7 +53,14 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
  }
  async function request(intent){
   if(cancelling)await cancelling;
-  if(disposed||!transport||busy)return false;busy=true;const serial=generation,token=++requestSerial;
+  if(disposed||!transport||busy)return false;
+  // The lamp has already toggled locally. Release its visual action when the owner clicks again.
+  const lampAction=snapshot?.owner?.action;
+  if(role==='host'&&intent.type==='furniture'&&lampAction?.kind==='lamp'&&ownerAction===lampAction.id){
+   const serial=generation;
+   if(!await request({type:'cancel',actionId:lampAction.id})||disposed||serial!==generation||busy)return false;
+  }
+  busy=true;const serial=generation,token=++requestSerial;
   try{
    const next=await transport(intent);if(disposed||serial!==generation)return false;if(next?.ok===false){say(next.message||'这次互动没有开始');return false;}
    apply(next);

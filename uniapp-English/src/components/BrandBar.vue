@@ -88,7 +88,7 @@ onShow(() => {
   justify-content: space-between;
   gap: 12rpx;
   padding: 10rpx 16rpx;
-  margin-bottom: 14rpx;
+  margin-top: 20rpx;
   min-height: 0;
   box-shadow: 0 6rpx 16rpx rgba(29, 53, 87, 0.04);
 }

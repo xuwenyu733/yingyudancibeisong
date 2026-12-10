@@ -1,6 +1,5 @@
 <template>
   <view class="page">
-    <BrandBar />
     <view class="head">
       <view class="title">选一本单词书，开启新地图 ☀</view>
       <text class="muted">找到和课堂同步的内容，让每次学习更有方向</text>
@@ -115,6 +114,7 @@
 
       <text class="foot" @click="goParent">去家长中心调整教材 ›</text>
     </template>
+    <BrandBar />
   </view>
 </template>
 

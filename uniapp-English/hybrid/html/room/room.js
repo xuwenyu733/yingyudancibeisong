@@ -18,6 +18,7 @@ import { createDecoration } from './decoration.js';
 import { createDecorationSession } from './decoration-session.mjs';
 import { createTransformGesture } from './gesture-helper.mjs';
 import { resolveQuality,resolveRoomStorage,resolveAssetURL,createDisposer,roomError } from './runtime.mjs';
+import { furnitureHintLabel } from './furniture-hints-ui.js';
 import { SEATS, fitSeat, resolveSeatApproach } from './seats.mjs';
 import { WATER_TARGETS, fitWater, resolveWaterApproach } from './seats.mjs';
 import { placementOrder } from './placement.mjs';
@@ -570,7 +571,7 @@ function captureRoomPhoto({pose='front'}={}){
 function setPresentationPaused(enabled){
   if(typeof enabled!=='boolean'||disposed||lifecycle!=='ready')return false;
   if(enabled===presentationPaused)return true;
-  if(enabled){activities?.cancel('panel');studio.clearInteraction();capturePoster();presentationPaused=true;viewPinch.cancel();releaseKeys();}
+  if(enabled){activities?.cancel('panel');studio.clearInteraction();capturePoster();presentationPaused=true;viewPinch.cancel();releaseKeys();hintTarget=null;renderHint();}
   else{presentationPaused=false;renderSurface?.resume();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
   updateStatus();return true;
 }
@@ -687,6 +688,12 @@ function aim(event) {
   pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);
   raycaster.setFromCamera(pointer,camera);
 }
+function hoveredFurniture() {
+  const targets=[...furniture.values()].filter(root=>root.name!=='room-shell');
+  let root=raycaster.intersectObjects(targets,true)[0]?.object;
+  while(root&&furniture.get(root.name)!==root)root=root.parent;
+  return root&&canInteractWithFurniture(root.name)?root:null;
+}
 function pickedFurniture() {
   const hit=raycaster.intersectObjects(interactive,true)[0];if(!hit)return null;
   let root=hit.object;while(root&&!root.userData.interaction)root=root.parent;return root;
@@ -737,7 +744,7 @@ function followDrag(){
   actor?.walkTo({x,z});
   schedule();
 }
-canvas.addEventListener('pointerdown',e=>{if(e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
+canvas.addEventListener('pointerdown',e=>{if(e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}if(e.pointerType==='touch'){hintTarget=null;renderHint();}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
 canvas.addEventListener('pointerup',e=>{
   if(commerceBusy||decoration?.active||decoration?.pending||!actor||!down||e.pointerId!==down.id)return;
   const moved=Math.max(down.moved,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&moved>8){aim(e);followDrag();}down=null;try{canvas.releasePointerCapture(e.pointerId);}catch{}canvas.style.cursor='default';if(moved>8)return;
@@ -793,13 +800,15 @@ win.addEventListener('blur',releaseKeys,eventOptions);canvas.addEventListener('b
 canvas.addEventListener('pointermove',e=>{
   if(decoration?.active||decoration?.pending){hintTarget=null;renderHint();return;}
   if(down&&e.pointerId!==down.id)return;
-  aim(e);const picked=pickedFurniture();
+  aim(e);const picked=down?pickedFurniture():null;
   if(down){down.moved=Math.max(down.moved||0,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&down.moved>8){if(Date.now()-lastLeash>80){lastLeash=Date.now();followDrag();}canvas.style.cursor='grabbing';hintTarget=null;renderHint();return;}}
   // 遛宠物（清单99）：按住并在地面拖动时，伙伴跟着你的手指散步（有防误触阈值与节流）。
   if(options.visitMode?.role!=='guest'&&down&&picked===null&&down.moved>10&&actor&&!commerceBusy&&Date.now()-lastLeash>260){lastLeash=Date.now();if(raycaster.ray.intersectPlane(plane,pointerTarget))actor.walkTo(pointerTarget);}
   down&&down.moved==null&&(down.moved=0);if(down&&down.moved<1e9)down.moved=Math.max(down.moved||0,Math.hypot(e.clientX-down.x,e.clientY-down.y));
-  canvas.style.cursor=animalUnderPointer()?'grab':picked||play?.hasHit?.(raycaster)?'pointer':'default';
-  hintTarget=picked;hintX=e.clientX;hintY=e.clientY;renderHint();
+  const animal=animalUnderPointer();
+  const hovered=!animal&&!down&&e.pointerType!=='touch'?hoveredFurniture():null;
+  canvas.style.cursor=animal?'grab':hovered||picked||play?.hasHit?.(raycaster)?'pointer':'default';
+  hintTarget=hovered;hintX=e.clientX;hintY=e.clientY;renderHint();
 },eventOptions);
 canvas.addEventListener('pointerleave',()=>{hintTarget=null;renderHint();},eventOptions);
 const hint=doc.createElement('div');hint.className='pet-room-hint';hint.setAttribute('role','tooltip');
@@ -820,14 +829,14 @@ wetDisc.rotation.x=-Math.PI/2;wetDisc.visible=false;waterFx.add(wetDisc);
 scene.add(waterFx);
 // 悬停只提示、不执行；点击物体时才真正触发坐下/起立/开关灯/浇水。
 function renderHint(){
-  if(!hintTarget||commerceBusy||decoration?.active||decoration?.pending){hint.style.display='none';return;}
-  let text='';
-  if(hintTarget.userData.interaction==='lamp')text=lampOn?'关闭灯光':'打开灯光';
-  else if(hintTarget.userData.interaction==='seat'){
-    const id=hintTarget.userData.seatId||'sofa';
-    text=(actor?.desiredSeated&&actor.seatId===id&&['seated','approaching','sitting-down'].includes(actor.state))?'起立':'坐下';
-  }
-  else if(hintTarget.userData.interaction==='water')text=(win.performance?.now?.()||Date.now())-lastWateredAt<6000?'刚刚浇过水':'给花浇水';
+  if(!hintTarget||lifecycle!=='ready'||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||studio.getTrial()){hint.style.display='none';return;}
+  const id=hintTarget.name;
+  if(furniture.get(id)!==hintTarget){hint.style.display='none';return;}
+  const text=furnitureHintLabel({
+    kind:furnitureActivityKind(id),isSeat:!!SEATS[id],isWater:!!WATER_TARGETS[id],isLamp:id==='lamp',
+    seated:actor?.desiredSeated&&actor.seatId===id&&['seated','approaching','sitting-down'].includes(actor.state),
+    lampOn,recentlyWatered:lastWateredAt>0&&(win.performance?.now?.()||Date.now())-lastWateredAt<6000,
+  });
   if(!text){hint.style.display='none';return;}
   hint.textContent=text;hint.style.display='block';
   hint.style.left=Math.max(8,Math.min(hintX+16,win.innerWidth-hint.offsetWidth-8))+'px';hint.style.top=Math.max(8,Math.min(hintY+18,win.innerHeight-hint.offsetHeight-8))+'px';
@@ -838,7 +847,12 @@ win.addEventListener('keydown',e=>{
   if(activeElementFor(canvas)!==canvas||decoration?.active||decoration?.pending||e.target.matches?.('input,button,select,textarea'))return;
   if(controlKeys.includes(e.code)){
     e.preventDefault();keys.add(e.code);
-    if(e.code==='Enter'||e.code==='NumpadEnter'){triggerInteraction(hintTarget);return;}
+    if(e.code==='Enter'||e.code==='NumpadEnter'){
+      if(presentationPaused||studio.getTrial())return;
+      if(hintTarget&&furniture.get(hintTarget.name)===hintTarget)void interactFurniture(hintTarget.name);
+      else triggerInteraction(null);
+      return;
+    }
     if(e.code==='Space'&&actor&&['walking','approaching','watering'].includes(actor.state)){
       actor.desiredSeated=false;actor.ctrl.stop();actor.path=[];
       if(actor.state==='watering'){actor.pendingWater=false;actor.facing.rotation.x=0;actor.root.position.y=.09;actor.pose?.setWatering?.(0);}

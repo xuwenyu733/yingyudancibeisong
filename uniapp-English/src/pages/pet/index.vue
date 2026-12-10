@@ -1,6 +1,5 @@
 <template>
   <view class="page">
-    <BrandBar />
     <view class="hero card">
       <MascotPlace class="fox-img" size="lg" />
       <text class="kicker">杏橘狐 · 我的伙伴</text>
@@ -69,6 +68,7 @@
         </button>
       </view>
     </view>
+    <BrandBar />
   </view>
 </template>
 
