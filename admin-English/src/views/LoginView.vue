@@ -30,12 +30,12 @@ async function submit() {
       <div class="brand" style="margin-bottom: 18px; padding: 0">
         <span class="mark">词</span>
         <div class="brand-copy">
-          <strong style="color: #0f172a">小学单词闯关</strong>
+          <strong style="color: #0f172a">单词闯关</strong>
           <span>管理后台</span>
         </div>
       </div>
       <h1>登录</h1>
-      <p>管理员 / 超级管理员统一入口</p>
+      <p>使用管理账号查看词库、订单和学习数据</p>
       <form @submit.prevent="submit">
         <label>
           用户名
@@ -56,7 +56,7 @@ async function submit() {
             required
           />
         </label>
-        <p v-if="error" class="err">{{ error }}</p>
+        <p v-if="error" class="err" role="alert">{{ error }}</p>
         <button class="btn" type="submit" :disabled="loading" style="width: 100%">
           {{ loading ? '登录中…' : '进入后台' }}
         </button>

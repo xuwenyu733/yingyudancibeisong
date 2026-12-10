@@ -29,7 +29,10 @@ onMounted(async () => {
   }
 })
 
+const editorInput = ref<HTMLInputElement | null>(null)
+
 function edit(row: PlanRow) {
+  editorInput.value?.focus()
   if (!session.isSuper) return
   form.value = {
     planId: row.id,
@@ -41,20 +44,26 @@ function edit(row: PlanRow) {
   }
 }
 
+const savePending = ref(false)
+
 async function save() {
+  if (savePending.value) return
   if (!session.isSuper) return
   message.value = ''
   error.value = ''
+  savePending.value = true
   try {
     await upsertPlan({
       ...form.value,
       price: Number(form.value.price),
       days: Number(form.value.days),
     })
-    message.value = '套餐覆盖已保存'
+    message.value = '套餐已保存'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    savePending.value = false
   }
 }
 </script>
@@ -67,21 +76,21 @@ async function save() {
         <p>
           {{
             session.isSuper
-              ? '可写入 PlanOverride；未覆盖则回落种子价'
+              ? '选择套餐后可调整名称、价格和有效期'
               : '只读查看当前生效价格（改价需超级管理员）'
           }}
         </p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
-      <div class="form-grid">
-        <label>套餐 ID<input v-model="form.planId" /></label>
-        <label>名称<input v-model="form.name" /></label>
-        <label>价格(分)<input v-model.number="form.price" type="number" /></label>
-        <label>天数<input v-model.number="form.days" type="number" /></label>
+      <form class="form-grid" id="editor-form" @submit.prevent="save">
+        <label>套餐 ID<input v-model.trim="form.planId" required /></label>
+        <label>名称<input ref="editorInput" v-model.trim="form.name" required /></label>
+        <label>价格(分)<input v-model.number="form.price" required min="0" step="1" type="number" /></label>
+        <label>天数<input v-model.number="form.days" required min="1" step="1" type="number" /></label>
         <label>
           高亮
           <select v-model="form.highlight">
@@ -90,12 +99,12 @@ async function save() {
           </select>
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
-      </div>
-      <button class="btn" type="button" @click="save">保存覆盖</button>
+      </form>
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending">保存套餐</button>
     </div>
 
     <div class="panel">
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -115,7 +124,7 @@ async function save() {
               <td>{{ row.days }}</td>
               <td>{{ row.overridden ? '是' : '否' }}</td>
               <td v-if="session.isSuper">
-                <button class="btn ghost sm" type="button" @click="edit(row)">改</button>
+                <button class="btn ghost sm" type="button" @click="edit(row)">编辑</button>
               </td>
             </tr>
           </tbody>

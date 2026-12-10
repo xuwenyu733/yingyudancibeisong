@@ -1,7 +1,7 @@
 <template>
   <view class="page">
     <view class="page-head">
-      <view class="page-back" @click="goBack" />
+      <button class="page-back" aria-label="返回" @click="goBack" />
       <text class="page-title">我的背包</text>
     </view>
 
@@ -10,6 +10,7 @@
     </view>
 
     <view v-if="loading" class="card">加载中...</view>
+    <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载背包</button></view>
     <view v-else-if="!player.ownedItems.length" class="card">
       <text class="muted">背包是空的，去商城兑换家具或外观吧。</text>
       <button class="btn" @click="goShop">去商城</button>
@@ -25,12 +26,12 @@
         <button
           v-if="item.category === 'outfit'"
           class="btn"
-          :disabled="item.equipped"
-          @click="wear(item.id)"
+          :disabled="working || item.equipped"
+          @click="updateItem(item.id,true)"
         >
           {{ item.equipped ? "穿戴中" : "穿戴" }}
         </button>
-        <button v-else class="btn btn-line" @click="apply(item.id)">
+        <button v-else class="btn btn-line" :disabled="working || item.equipped" @click="updateItem(item.id,false)">
           {{ item.equipped ? "已标记应用" : "应用到房间" }}
         </button>
       </view>
@@ -50,15 +51,16 @@ import { errorMessage } from "../../utils/format";
 
 const player = usePlayerStore();
 const loading = ref(false);
+const working = ref(false);
+const errorText = ref("");
 
-async function wear(id: string) {
-  const result = await player.equipOutfit(id);
-  uni.showToast({ title: result.message, icon: "none" });
-}
-
-async function apply(id: string) {
-  const result = await player.applyOwnedDecor(id);
-  uni.showToast({ title: result.message, icon: "none" });
+async function updateItem(id: string, outfit: boolean) {
+  if (working.value) return;
+  working.value = true;
+  try {
+    const result = outfit ? await player.equipOutfit(id) : await player.applyOwnedDecor(id);
+    uni.showToast({ title: result.message, icon: "none" });
+  } finally { working.value = false; }
 }
 
 function goBack() {
@@ -78,19 +80,21 @@ function goShop() {
   uni.navigateTo({ url: "/pages/shop/index" });
 }
 
-onShow(() => {
+function load() {
   if (!ensureLogin()) return;
+  errorText.value = "";
   player.hydrate();
   loading.value = true;
   player
     .refreshInventory()
     .catch((error: unknown) => {
-      uni.showToast({ title: errorMessage(error), icon: "none" });
+      errorText.value = errorMessage(error);
     })
     .finally(() => {
       loading.value = false;
     });
-});
+}
+onShow(load);
 </script>
 
 <style scoped>

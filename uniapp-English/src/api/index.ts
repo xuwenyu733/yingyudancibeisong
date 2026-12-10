@@ -25,6 +25,12 @@ export function wechatLogin(code: string) {
   });
 }
 
+export function browserLogin(deviceKey?: string) {
+  return request<{ token: string; user: PublicUser; deviceKey: string }>("/auth/browser", {
+    method: "POST", data: deviceKey ? { deviceKey } : {}, auth: false,
+  });
+}
+
 export function fetchChildren() {
   return request<{ currentChildId: string | null; items: Child[] }>("/children");
 }
@@ -33,6 +39,7 @@ export function createChild(data: {
   nickname: string;
   grade: number;
   textbookId?: string;
+  newWordsPerDay?: number;
 }) {
   return request<Child>("/children", { method: "POST", data });
 }

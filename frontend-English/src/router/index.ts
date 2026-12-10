@@ -31,7 +31,7 @@ const router = createRouter({
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('wq_token')
-  if (!to.meta.public && !token) return '/login'
+  if (!to.meta.public && !token) return to.path === '/parent' ? { path: '/login', query: { from: 'parent' } } : '/login'
   if (to.path === '/login' && token) return '/home'
   return true
 })

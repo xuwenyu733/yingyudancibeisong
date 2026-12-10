@@ -8,7 +8,7 @@
           <text class="brand-sub">小学 · 初中</text>
         </view>
       </view>
-      <text class="parent-link" @click="goParent">家长入口</text>
+      <button class="parent-link" :disabled="loading" @click="login(true)">家长入口</button>
     </view>
 
     <view class="headline">让每一个单词成为一次小冒险</view>
@@ -59,15 +59,11 @@
         </view>
       </view>
 
-      <button class="btn" :disabled="loading" @click="login">
-        {{ loading ? "登录中..." : "微信登录，开启学习" }}
+      <button class="btn" :disabled="loading" @click="login(false)">
+        {{ loading ? "登录中..." : loginLabel }}
       </button>
       <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
-      <view class="foot">
-        <text>使用帮助</text>
-        <text class="sep">|</text>
-        <text>隐私保护</text>
-      </view>
+
     </view>
   </view>
 </template>
@@ -75,7 +71,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import MascotPlace from "../../components/MascotPlace.vue";
-import { fetchChildren, wechatLogin } from "../../api";
+import { browserLogin, fetchChildren, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
 import { errorMessage } from "../../utils/format";
 
@@ -90,15 +86,15 @@ function chooseStage(next: "primary" | "junior") {
   uni.setStorageSync("wq_stage", next);
 }
 
-function goParent() {
-  uni.showToast({ title: "登录后可进入家长中心", icon: "none" });
-}
+let loginLabel = "进入学习";
+// #ifdef MP-WEIXIN
+loginLabel = "微信登录，开启学习";
+// #endif
 
-async function loginWithCode(code: string) {
+async function enter(parent: boolean) {
   uni.setStorageSync("wq_stage", stage.value);
-  const result = await wechatLogin(code);
-  session.setToken(result.token);
   const children = await fetchChildren();
+  if (parent) { uni.switchTab({ url: "/pages/parent/index" }); return; }
   if (children.items.length === 0) {
     uni.redirectTo({ url: "/pages/child/create" });
     return;
@@ -106,23 +102,30 @@ async function loginWithCode(code: string) {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-async function login() {
+async function login(parent = false) {
+  if (loading.value) return;
   loading.value = true;
   try {
-    // #ifdef MP-WEIXIN
-    const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
-      uni.login({
-        provider: "weixin",
-        success: resolve,
-        fail: reject,
+    if (!uni.getStorageSync("wq_token")) {
+      // #ifdef MP-WEIXIN
+      const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
+        uni.login({
+          provider: "weixin",
+          success: resolve,
+          fail: reject,
+        });
       });
-    });
-    if (!loginResult.code) throw new Error("获取微信登录码失败");
-    await loginWithCode(loginResult.code);
-    // #endif
-    // #ifndef MP-WEIXIN
-    await loginWithCode("demo-parent");
-    // #endif
+      if (!loginResult.code) throw new Error("获取微信登录码失败");
+      session.setToken((await wechatLogin(loginResult.code)).token);
+      // #endif
+      // #ifndef MP-WEIXIN
+      const deviceKey = uni.getStorageSync("wq_browser_device_key");
+      const result = await browserLogin(typeof deviceKey === "string" ? deviceKey : undefined);
+      if (result.deviceKey) uni.setStorageSync("wq_browser_device_key", result.deviceKey);
+      session.setToken(result.token);
+      // #endif
+    }
+    await enter(parent);
   } catch (error) {
     uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
@@ -171,6 +174,7 @@ async function login() {
 }
 
 .parent-link {
+  background:#f3f8ef; min-height:44px; padding:8px 16px; border-radius:16px; border:1px solid #d6e4d6; display:flex; align-items:center;
   color: #249672;
   font-weight: 700;
   font-size: 26rpx;
@@ -198,7 +202,7 @@ async function login() {
 .hero {
   position: relative;
   margin: 28rpx 0;
-  height: 360rpx;
+  height: clamp(100px,18vh,180px);
   border-radius: 36rpx;
   background: #fff9f0;
   display: flex;

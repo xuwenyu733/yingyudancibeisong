@@ -7,15 +7,17 @@ import { AVATAR_OPTIONS, avatarDataUrl } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
 
 const goals = [10, 15, 20]
-const nickname = ref(localStorage.getItem('wq_nickname') || '小宇')
+const nickname = ref('')
 const stage = ref<'primary' | 'junior'>(
   (localStorage.getItem('wq_stage') as 'primary' | 'junior') || 'primary',
 )
 const grade = ref(stage.value === 'junior' ? 7 : 3)
 const textbookId = ref('')
 const avatarId = ref(localStorage.getItem('wq_avatar_id') || AVATAR_OPTIONS[0].id)
-const dailyGoal = ref(Number(localStorage.getItem('wq_daily_goal') || 10))
+const dailyGoal = ref(10)
 const books = ref<Textbook[]>([])
+const loadingBooks = ref(true)
+const bookError = ref('')
 const loading = ref(false)
 const errorText = ref('')
 const router = useRouter()
@@ -35,7 +37,6 @@ const volumeText = computed(() => {
 
 watch(stage, (value) => {
   grade.value = value === 'junior' ? 7 : 3
-  localStorage.setItem('wq_stage', value)
 })
 
 watch(grade, () => {
@@ -43,6 +44,7 @@ watch(grade, () => {
 })
 
 async function submit() {
+  if (loading.value) return
   const name = nickname.value.trim()
   if (!name) {
     errorText.value = '请填写孩子昵称'
@@ -54,17 +56,15 @@ async function submit() {
   }
   loading.value = true
   errorText.value = ''
-  localStorage.setItem('wq_nickname', name)
-  localStorage.setItem('wq_avatar_id', avatarId.value)
-  localStorage.setItem('wq_avatar', avatarDataUrl(selectedAvatar.value, name))
-  localStorage.setItem('wq_daily_goal', String(dailyGoal.value))
-  localStorage.setItem('wq_stage', stage.value)
   try {
-    await createChild({
+    const child = await createChild({
       nickname: name,
       grade: grade.value,
       textbookId: textbookId.value || undefined,
+      newWordsPerDay: dailyGoal.value,
     })
+    localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
+    localStorage.setItem('wq_stage', stage.value)
     await router.push('/home')
   } catch (error) {
     errorText.value = errorMessage(error)
@@ -73,18 +73,21 @@ async function submit() {
   }
 }
 
+async function loadBooks() {
+  loadingBooks.value = true
+  bookError.value = ''
+  try {
+    books.value = (await fetchTextbooks()).items
+    if (!gradeOptions.value.includes(grade.value)) grade.value = gradeOptions.value[0]
+    textbookId.value = gradeBooks.value[0]?.id || ''
+  } catch (error) {
+    bookError.value = errorMessage(error)
+  } finally {
+    loadingBooks.value = false
+  }
+}
 onMounted(() => {
-  fetchTextbooks()
-    .then((result) => {
-      books.value = result.items
-      if (!gradeOptions.value.includes(grade.value)) {
-        grade.value = gradeOptions.value[0]
-      }
-      textbookId.value = gradeBooks.value[0]?.id || ''
-    })
-    .catch((error: unknown) => {
-      errorText.value = errorMessage(error)
-    })
+  void loadBooks()
 })
 </script>
 
@@ -110,7 +113,7 @@ onMounted(() => {
             type="button"
             class="avatar"
             :class="{ active: avatarId === item.id }"
-            :title="item.label"
+            :title="item.label" :aria-label="item.label" :aria-pressed="avatarId === item.id"
             :style="{ background: item.bg, borderColor: item.color }"
             @click="avatarId = item.id"
           >
@@ -122,8 +125,8 @@ onMounted(() => {
         </div>
         <p class="hint">用颜色区分形象，昵称首字会显示在头像上</p>
 
-        <label class="label">你的昵称</label>
-        <input v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
+        <label class="label" for="child-nickname">你的昵称</label>
+        <input id="child-nickname" v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
         <p class="hint">伙伴会这样称呼你</p>
 
         <label class="label">正在读哪个学段？</label>
@@ -143,20 +146,22 @@ onMounted(() => {
             :key="item"
             type="button"
             class="pill"
-            :class="{ active: grade === item }"
+            :aria-pressed="grade === item" :class="{ active: grade === item }"
             @click="grade = item"
           >
             {{ gradeLabel(item) }}
           </button>
         </div>
 
-        <label class="label">学习教材</label>
-        <select v-model="textbookId" class="field">
-          <option v-if="!gradeBooks.length" value="">当前年级暂无教材，可先建档</option>
+        <label class="label" for="child-book">学习教材</label>
+        <select id="child-book" v-model="textbookId" class="field" :disabled="loadingBooks || !!bookError">
+          <option v-if="loadingBooks || bookError" value="">{{ loadingBooks ? '正在读取教材…' : '教材暂时无法读取' }}</option>
+          <option v-else-if="!gradeBooks.length" value="">当前年级暂无教材，可先建档</option>
           <option v-for="book in gradeBooks" :key="book.id" :value="book.id">
             {{ book.publisher }} · {{ book.name }} · {{ book.volume }}
           </option>
         </select>
+        <p v-if="bookError" role="alert">{{ bookError }} <button class="pill" @click="loadBooks">重试</button></p>
 
         <label class="label">每天的新词目标</label>
         <div class="pills">
@@ -165,22 +170,22 @@ onMounted(() => {
             :key="goal"
             type="button"
             class="pill"
-            :class="{ active: dailyGoal === goal }"
+            :aria-pressed="dailyGoal === goal" :class="{ active: dailyGoal === goal }"
             @click="dailyGoal = goal"
           >
             {{ goal }}词
           </button>
         </div>
-        <p class="hint">先从轻松的小目标开始，随时可调整</p>
+        <p class="hint">实际每日新词数也受当前学习计划上限影响。</p>
 
-        <button class="btn block" :disabled="loading" @click="submit">
+        <button class="btn block" :disabled="loading || loadingBooks || !!bookError" @click="submit">
           {{ loading ? '保存中...' : '创建档案，开始冒险 >' }}
         </button>
         <p v-if="errorText" class="error">{{ errorText }}</p>
       </div>
 
       <aside class="card pass">
-        <img class="mascot" src="/illustrations/fox.png" alt="" />
+        <img class="mascot" src="/illustrations/study-card.webp" alt="" />
         <div class="pass-card">
           <div class="pass-title">🏔 我的冒险通行证</div>
           <div class="pass-user">
@@ -203,7 +208,7 @@ onMounted(() => {
 
 <style scoped>
 .create {
-  max-width: 1100px;
+  max-width: 1400px;
 }
 
 .intro h1 {
@@ -383,4 +388,5 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 }
+
 </style>

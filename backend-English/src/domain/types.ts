@@ -110,6 +110,7 @@ export interface ReminderSettingRecord {
 
 export interface PublicChild {
   id: string;
+  newWordsPerDay: number;
   nickname: string;
   grade: number;
   textbookId: string | null;
@@ -118,6 +119,7 @@ export interface PublicChild {
 export function toPublicChild(child: ChildProfile): PublicChild {
   return {
     id: child.id,
+    newWordsPerDay: child.newWordsPerDay,
     nickname: child.nickname,
     grade: child.grade,
     textbookId: child.textbookId,
@@ -126,6 +128,7 @@ export function toPublicChild(child: ChildProfile): PublicChild {
 
 export interface PublicStudyWord {
   id: string;
+  unitId: string;
   spelling: string;
   phonetic: string;
   meaning: string;

@@ -40,14 +40,14 @@ export function request<T>(path: string, options: RequestOptions = {}) {
       data: options.data,
       header: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
       },
       success: (res) => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           resolve(res.data as T);
           return;
         }
-        if (res.statusCode === 401) {
+        if (auth && res.statusCode === 401 && uni.getStorageSync("wq_token") === token) {
           uni.removeStorageSync("wq_token");
           uni.reLaunch({ url: "/pages/auth/login" });
         }
@@ -57,7 +57,7 @@ export function request<T>(path: string, options: RequestOptions = {}) {
           : body?.message || "请求失败";
         reject(new Error(message));
       },
-      fail: () => reject(new Error("网络异常，请确认后端已启动")),
+      fail: () => reject(new Error("网络连接失败，请检查网络后重试")),
     });
   });
 }

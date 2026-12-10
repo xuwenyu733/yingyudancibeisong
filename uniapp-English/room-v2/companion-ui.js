@@ -214,7 +214,7 @@ export function createCompanionPanel({root,api}={}){
   const welcomePreview=create('button','','看看欢迎语',soundCard);welcomePreview.addEventListener('click',()=>void perform('speakPetGreeting',[],'欢迎语已换成文字气泡啦～'),listen);
   const friendLimit=selectField(soundCard,'好朋友进家上限',[['1','1 位'],['2','2 位'],['3','3 位']]);
   friendLimit.addEventListener('change',()=>void perform('updateCompanion',[{homeFriendLimit:Number(friendLimit.value)}],'好朋友进家上限记好啦～'),listen);
-  create('p','companion-help','名单里登记的好朋友才能进小屋玩；家里最多同时进来几位好朋友（绒绒伙伴算 1 位）。没登记的小朋友会在门口等一等，明天再来～',soundCard);
+  create('p','companion-help','名单里登记的好朋友才能进小屋玩；你可以选择一次邀请几位朋友。没登记的小朋友会在门口等一等，明天再来～',soundCard);
   // v2.24 · 好友白名单：只有登记的好朋友能进，陌生人被拦在门口。
   const friendRow=create('div','companion-friend-row',null,soundCard);
   const friendInput=labelField(friendRow,'好朋友名字','text',8);friendInput.placeholder='写个名字，比如：小桃子';

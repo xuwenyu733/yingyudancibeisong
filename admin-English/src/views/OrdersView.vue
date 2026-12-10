@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { statusLabel } from '../order-status'
 import { onMounted, ref } from 'vue'
 import { fetchOrders } from '../api'
 import type { OrderRow } from '../types'
@@ -52,7 +53,7 @@ onMounted(load)
         <p>搜索家长 / 套餐 / 单号，按状态筛选</p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
     <div class="panel">
       <div class="toolbar">
         <input v-model="q" placeholder="搜索家长 / 套餐 / 单号" @keyup.enter="search" />
@@ -67,13 +68,13 @@ onMounted(load)
         <button class="btn ghost sm" type="button" @click="search">搜索</button>
         <span class="hint">共 {{ total }}{{ loading ? ' · 加载中' : '' }}</span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>
               <th>家长</th>
               <th>套餐</th>
-              <th>金额(分)</th>
+              <th>金额（元）</th>
               <th>状态</th>
               <th>渠道</th>
               <th>支付时间</th>
@@ -84,7 +85,7 @@ onMounted(load)
             <tr v-for="o in rows" :key="o.id">
               <td>{{ o.parentNickname }}</td>
               <td>{{ o.planId }}</td>
-              <td>{{ o.amount }}</td>
+              <td>¥{{ (o.amount / 100).toFixed(2) }}</td>
               <td>
                 <span
                   class="badge"
@@ -92,7 +93,7 @@ onMounted(load)
                     o.status === 'paid' ? 'on' : o.status === 'pending' || o.status === 'created' ? 'warn' : 'off'
                   "
                 >
-                  {{ o.status }}
+                  {{ statusLabel(o.status) }}
                 </span>
               </td>
               <td>{{ o.channel }}</td>

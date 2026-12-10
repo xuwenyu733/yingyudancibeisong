@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { fetchReview, fetchToday, fetchUnitWords, submitSession } from '../api'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { fetchReviewQueue, fetchTextbooks, fetchToday, fetchUnitWords, submitSession } from '../api'
 import type { Word } from '../types/api'
-import { playWordAudio } from '../utils/audio'
+import { playWordAudio, stopWordAudio } from '../utils/audio'
 import { errorMessage } from '../utils/format'
 
 type QuizMode = 'read' | 'listen' | 'spell' | 'write'
@@ -23,6 +23,11 @@ const loading = ref(true)
 const errorText = ref('')
 const unitLabel = ref('今日闯关')
 let timer = 0
+let soundTimer = 0
+let active = true
+let completed = false
+const saving = ref(false)
+const saveFailed = ref(false)
 
 const current = computed(() => words.value[index.value])
 const answerValue = computed(() => {
@@ -51,8 +56,17 @@ onMounted(() => {
   void load(unitId, review)
 })
 
+onBeforeRouteLeave(() => {
+  if (saving.value && !completed) return false
+  if (answers.value.length && !completed && !saveFailed.value) return window.confirm('离开后，本组尚未提交的答案将丢失。确定离开练习吗？')
+  return true
+})
+
 onUnmounted(() => {
+  active = false
+  stopWordAudio()
   window.clearTimeout(timer)
+  window.clearTimeout(soundTimer)
   window.removeEventListener('keydown', onKey)
 })
 
@@ -60,20 +74,21 @@ async function load(unitId: string, review = false) {
   loading.value = true
   try {
     if (review) {
-      const result = await fetchReview()
-      words.value = result.words
-      unitLabel.value = '错词复习'
+      const [queue, catalog] = await Promise.all([fetchReviewQueue(), fetchTextbooks()])
+      words.value = unitId ? queue.filter(word => (word.unitId || 'unassigned') === unitId) : queue
+      unitLabel.value = catalog.items.flatMap(book => book.units).find(unit => unit.id === unitId)?.title || '错词复习'
     } else {
       const today = await fetchToday()
       unitLabel.value = today.unit?.title || '今日闯关'
       if (unitId) {
-        const result = await fetchUnitWords(unitId)
+        const [result, catalog] = await Promise.all([fetchUnitWords(unitId), fetchTextbooks()])
+        unitLabel.value = catalog.items.flatMap(book => book.units).find(unit => unit.id === unitId)?.title || '单元练习'
         words.value = result.words.slice(0, today.remaining)
       } else {
         words.value = today.words
       }
     }
-    prepare()
+    if (active) prepare()
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
@@ -82,6 +97,7 @@ async function load(unitId: string, review = false) {
 }
 
 function prepare() {
+  stopWordAudio()
   const word = current.value
   if (!word) return
   const modes: QuizMode[] = ['read', 'listen', 'spell', 'write']
@@ -96,13 +112,13 @@ function prepare() {
         : buildMeaningOptions(word)
   picked.value = ''
   if (mode.value === 'listen' || mode.value === 'spell' || mode.value === 'write') {
-    window.setTimeout(() => playWordAudio(word), 200)
+    soundTimer = window.setTimeout(() => playWordAudio(word), 200)
   }
 }
 
 function buildMeaningOptions(word: Word) {
   const pool = words.value.map((item) => item.meaning).filter((item) => item !== word.meaning)
-  const extras = [...new Set([...pool, '苹果', '学校', '小猫', '铅笔'])].slice(0, 3)
+  const extras = [...new Set([...pool, '苹果', '学校', '小猫', '铅笔'])].filter(item => item !== word.meaning).slice(0, 3)
   return shuffle([word.meaning, ...extras])
 }
 
@@ -175,7 +191,9 @@ function clearAdvanceTimer() {
 }
 
 function goNext() {
+  if (saving.value || saveFailed.value || !picked.value) return
   clearAdvanceTimer()
+  window.clearTimeout(soundTimer)
   if (index.value + 1 >= words.value.length) {
     void finish()
     return
@@ -192,8 +210,12 @@ function advanceSoon(correct: boolean) {
 }
 
 async function finish() {
+  if (saving.value) return
+  saving.value = true
   try {
     const result = await submitSession(answers.value, sessionMode.value)
+    if (!active) return
+    completed = true
     await router.replace({
       path: '/result',
       query: {
@@ -203,8 +225,9 @@ async function finish() {
       },
     })
   } catch (error) {
+    saveFailed.value = true
     errorText.value = errorMessage(error)
-  }
+  } finally { saving.value = false }
 }
 
 function choiceClass(option: string) {
@@ -223,7 +246,7 @@ function goBack() {
 }
 
 function onKey(event: KeyboardEvent) {
-  if (mode.value === 'write' || picked.value || !options.value.length) return
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || mode.value === 'write' || picked.value || !options.value.length) return
   const map: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3 }
   const idx = map[event.key]
   if (idx === undefined || !options.value[idx]) return
@@ -245,10 +268,10 @@ function shuffle(list: string[]) {
 <template>
   <div class="study">
     <header class="bar">
-      <button class="exit" type="button" @click="goBack">← 退出练习</button>
+      <button class="exit" :disabled="saving" type="button" @click="goBack">← 退出练习</button>
       <div class="track">
         <div class="progress"><span :style="{ width: progress + '%' }" /></div>
-        <span>第 {{ Math.min(index + 1, words.length || 1) }} / {{ words.length || 0 }} 题</span>
+        <span v-if="words.length">第 {{ index + 1 }} / {{ words.length }} 题</span>
       </div>
       <span class="tag">{{ unitLabel }}</span>
       <div class="brand">
@@ -277,7 +300,7 @@ function shuffle(list: string[]) {
         <h1 class="prompt">{{ promptText }} <span>✨</span></h1>
 
         <div class="card quiz">
-          <span class="tag green">认识新单词</span>
+          <span class="tag green">{{ sessionMode === 'review' ? '复习单词' : '单词练习' }}</span>
           <div class="quiz-body">
             <div>
               <template v-if="mode === 'read' && !picked">
@@ -304,10 +327,12 @@ function shuffle(list: string[]) {
               <p v-if="picked" class="muted example">{{ current.example }}</p>
             </div>
           </div>
+          <img class="study-art" src="/illustrations/study-card.webp" alt="" />
         </div>
 
         <form v-if="mode === 'write' && !picked" class="write-box" @submit.prevent="submitWrite">
           <input
+            aria-label="英文拼写"
             v-model="typed"
             class="write-input"
             type="text"
@@ -335,13 +360,15 @@ function shuffle(list: string[]) {
         </div>
 
         <footer class="foot">
-          <span v-if="!picked" class="muted">也可以按 1—4 选择</span>
+          <span v-if="!picked" class="muted">{{ mode === 'write' ? '按回车提交拼写' : '也可以按 1—4 选择' }}</span>
           <template v-else>
             <span :class="lastCorrect ? 'ok' : 'bad'">
               {{ lastCorrect ? '答对了' : `正确答案：${answerValue}` }}
             </span>
-            <button v-if="!lastCorrect" class="btn next" type="button" @click="goNext">
-              看清楚了，下一题
+            <span v-if="saving" role="status">正在保存练习…</span>
+            <button v-else-if="saveFailed" class="btn line" @click="goBack">返回查看学习记录</button>
+            <button v-else-if="!lastCorrect" class="btn next" type="button" @click="goNext">
+              {{ index + 1 === words.length ? '完成练习' : '下一题' }}
             </button>
           </template>
         </footer>
@@ -577,4 +604,10 @@ function shuffle(list: string[]) {
     grid-template-columns: 1fr;
   }
 }
+
+.quiz { display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,26%); align-items:center; column-gap:20px; }
+.quiz .tag { justify-self:start; }.quiz-body {grid-column:1; }.study-art {grid-column:2; grid-row:1 / 3; width:100%; max-height:165px; object-fit:contain;}
+.spell,.meaning { overflow-wrap:anywhere; }
+@media(max-width:600px){.quiz{display:block;}.study-art{display:none;}.spell{font-size:clamp(36px,12vw,62px);}}
+
 </style>

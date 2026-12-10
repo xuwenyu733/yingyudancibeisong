@@ -10,7 +10,13 @@ test('real MySQL child identities and unlimited online statistics survive legacy
  async function start(){app=await createAppServer(config,{roomClock:()=>now,learningFetcher});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;}
  async function call(path,{token,data,origin}={}){const res=await fetch(base+path,{method:data===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{}),...(origin?{Origin:origin}:{})},body:data===undefined?undefined:JSON.stringify(data)});return {status:res.status,body:await res.json()};}
  const ok=value=>{assert.equal(value.status,200,JSON.stringify(value.body));assert.equal(value.body.ok,true);return value.body;};
- async function enter(id){selected=id;const issued=ok(await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{}}));const entered=ok(await call('/api/v1/room-access/redeem',{data:{ticket:issued.ticket}}));keys.add(entered.identity.accountKey);return entered;}
+ async function enter(id){
+  selected=id;
+  const issued=ok(await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{}}));
+  assert.equal(issued.childId,id);
+  const entered=ok(await call('/api/v1/room-access/redeem',{data:{ticket:issued.ticket}}));
+  keys.add(entered.identity.accountKey);return entered;
+ }
  const beat=(actor,sessionId,sequence,active=true)=>call('/api/v1/room-access/heartbeat',{token:actor.accessToken,data:{sessionId,sequence,active}});
  try{
   await start();assert.equal((await call('/api/v1/social/enter',{data:{}})).status,401);assert.equal((await call('/api/v1/room-access/ticket',{token:'x'.repeat(40),data:{}})).status,401);

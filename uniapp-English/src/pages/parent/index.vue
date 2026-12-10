@@ -14,7 +14,10 @@
       <view class="home-pill" @click="goHome">‹ 返回孩子的学习页</view>
     </view>
 
+    <view v-if="loadError" class="card">{{ loadError }}<button class="btn btn-line" @click="load">重新加载</button></view>
     <view class="card child-card">
+      <view class="profile-name">{{ current ? current.nickname : "孩子档案" }}</view>
+      <text class="muted">{{ current ? gradeLabel(current.grade) + " · 当前学习档案" : "添加孩子后就能查看学习记录" }}</text>
       <view class="child-grid">
         <view class="book-picker">
           <picker
@@ -33,11 +36,11 @@
         </view>
 
         <view class="switch-picker">
-          <view class="action-chip" @click="openChildSheet">⇄ 切换孩子</view>
+          <button class="action-chip" :disabled="switching" @click="openChildSheet">切换孩子</button>
         </view>
 
         <text class="muted hint">学习教材随时可调整</text>
-        <view class="action-chip add-chip" @click="goCreate">+ 添加孩子</view>
+        <button class="action-chip add-chip" @click="goCreate">添加孩子</button>
       </view>
     </view>
 
@@ -45,9 +48,10 @@
       <view class="child-sheet" @click.stop>
         <view class="sheet-head">
           <text class="sheet-title">选择孩子</text>
-          <text class="sheet-close" @click="closeChildSheet">关闭</text>
+          <button class="sheet-close" @click="closeChildSheet">关闭</button>
         </view>
-        <view
+        <button
+          :disabled="switching"
           v-for="child in children"
           :key="child.id"
           class="child-option"
@@ -59,8 +63,9 @@
           </view>
           <text v-if="child.id === currentId" class="child-current">当前</text>
           <text v-else class="child-pick">选择</text>
-        </view>
+        </button>
         <view v-if="!children.length" class="sheet-empty muted">还没有孩子档案</view>
+        <button class="btn btn-line" @click="goCreate">添加孩子</button>
       </view>
     </view>
 
@@ -106,7 +111,7 @@
           <view v-for="(item, index) in dailyRows" :key="item.date" class="chart-col">
             <text class="bar-num">{{ item.count }}</text>
             <view class="chart-bar" :style="{ height: barHeight(item.count) }" />
-            <text class="day">周{{ weekdays[index] || "" }}</text>
+            <text class="day">{{ item.date.startsWith("empty-") ? "—" : item.date.slice(5) }}</text>
           </view>
         </view>
         <view class="total-box">
@@ -122,8 +127,9 @@
         <text class="switch-label">每日提醒</text>
         <switch color="#2eb086" :checked="reminder?.enabled" @change="onToggle" />
       </view>
+      <!-- 本机记录的时间用于家长自己查看 -->
       <view class="time-row">
-        <text class="switch-label">提醒时间</text>
+        <text class="switch-label">本机记录的提醒时间</text>
         <picker mode="selector" :range="timeOptions" :value="timeIndex" @change="onTime">
           <view class="select-field time-select">
             <text class="select-text">{{ reminderTime }}</text>
@@ -133,17 +139,19 @@
       </view>
       <text class="muted tip-line">提醒发给家长，一起陪伴孩子学习</text>
       <view class="auth-row">
+        <!-- #ifdef MP-WEIXIN -->
         <view class="auth-left" @click="subscribe">
           <text class="wx">💬</text>
           <text class="muted">微信通知{{ reminder?.accepted ? "已授权" : "待授权" }}</text>
           <text class="info">ⓘ</text>
         </view>
+        <!-- #endif -->
         <view
           class="setup-chip"
           :class="{ disabled: testing }"
           @click="testSend"
         >
-          {{ testing ? "发送中..." : "设置提醒" }}
+          {{ testing ? "发送中..." : "测试提醒" }}
         </view>
       </view>
     </view>
@@ -175,7 +183,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { onShow, onHide } from "@dcloudio/uni-app";
 import {
   acceptReminder,
   fetchChildren,
@@ -201,6 +209,9 @@ import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
 
 const children = ref<Child[]>([]);
+const switching = ref(false);
+const loadError = ref("");
+let loadVersion = 0;
 const currentId = ref<string | null>(null);
 const report = ref<WeeklyReport | null>(null);
 const status = ref<MembershipStatus | null>(null);
@@ -248,60 +259,59 @@ const maxCount = computed(() =>
 );
 
 function barHeight(count: number) {
-  if (!count) return "8rpx";
+  if (!count) return "0px";
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
 async function load() {
+  const version = ++loadVersion;
+  loadError.value = "";
   try {
-    const [childResult, weekly, membership, reminderStatus, textbookResult] =
-      await Promise.all([
-        fetchChildren(),
-        fetchWeekly(),
-        fetchMembership(),
-        fetchReminder(),
-        fetchTextbooks(),
-      ]);
-    children.value = childResult.items;
-    currentId.value = childResult.currentChildId;
+    const list = await fetchChildren();
+    if (version !== loadVersion) return;
+    children.value = list.items;
+    currentId.value = list.currentChildId;
+    const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
+      fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
+    ]);
+    if (version !== loadVersion) return;
     report.value = weekly;
     status.value = membership;
     reminder.value = reminderStatus;
     books.value = textbookResult.items;
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (version === loadVersion) loadError.value = errorMessage(error);
   }
 }
 
 function openChildSheet() {
-  if (children.value.length === 0) {
-    uni.showToast({ title: "还没有孩子档案", icon: "none" });
-    return;
-  }
-  if (children.value.length === 1) {
-    uni.showToast({ title: "目前只有一个孩子", icon: "none" });
-    return;
-  }
   childSheetOpen.value = true;
+  uni.hideTabBar({ animation:false });
 }
-
 function closeChildSheet() {
+  if (!childSheetOpen.value) return;
   childSheetOpen.value = false;
+  uni.showTabBar({ animation:false });
 }
+onHide(closeChildSheet);
 
 async function pickChild(id: string) {
-  if (id === currentId.value) {
-    closeChildSheet();
-    return;
-  }
+  if (switching.value) return;
+  if (id === currentId.value) { closeChildSheet(); return; }
+  switching.value = true;
   try {
-    await selectChild(id);
-    await load();
+    const result = await selectChild(id);
+    currentId.value = result.currentChildId;
+    report.value = null;
+    uni.setStorageSync("wq_nickname",result.child.nickname);
+    uni.setStorageSync("wq_avatar_id",uni.getStorageSync("wq_avatar_"+id) || "mint");
+    uni.setStorageSync("wq_stage",result.child.grade >= 7 ? "junior":"primary");
     closeChildSheet();
-    uni.showToast({ title: "已切换孩子", icon: "none" });
+    await load();
+    if (!loadError.value) uni.showToast({ title: "已切换孩子", icon: "none" });
   } catch (error) {
     uni.showToast({ title: errorMessage(error), icon: "none" });
-  }
+  } finally { switching.value = false; }
 }
 
 async function onTextbook(event: { detail: { value: string | number } }) {
@@ -317,9 +327,11 @@ async function onTextbook(event: { detail: { value: string | number } }) {
   }
 }
 
-async function onToggle(event: { detail: { value: boolean } }) {
+async function onToggle(event: Event | {detail:{value:boolean}}) {
+  const detail = (event as {detail?:{value?:boolean}}).detail;
+  if (typeof detail?.value !== "boolean") return;
   try {
-    reminder.value = await setReminderEnabled(event.detail.value);
+    reminder.value = await setReminderEnabled(detail.value);
   } catch (error) {
     uni.showToast({ title: errorMessage(error), icon: "none" });
     await load();
@@ -384,7 +396,8 @@ async function testSend() {
 }
 
 function goCreate() {
-  uni.navigateTo({ url: "/pages/child/create" });
+  closeChildSheet();
+  uni.navigateTo({ url: "/pages/child/create?from=parent" });
 }
 function goReport() {
   uni.navigateTo({ url: "/pages/report/index" });
@@ -406,6 +419,12 @@ onShow(() => {
 </script>
 
 <style scoped>
+.profile-name {font-size:22px; font-weight:750; margin-bottom:2px; overflow-wrap:anywhere;}
+.child-card .child-grid {margin-top:14px;}
+.child-card .select-field,.child-card .action-chip,.child-sheet .sheet-close,.child-sheet .child-option {min-height:44px;}
+.child-sheet .child-option {width:100%;text-align:left;background:white;border-radius:0;}
+.child-sheet .sheet-close {padding:0 14px;border-radius:12px;background:#f1f6ef;}
+
 .hero-row {
   display: flex;
   align-items: flex-start;

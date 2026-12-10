@@ -15,7 +15,7 @@ const title = computed(() =>
 const maxCount = computed(() => Math.max(1, ...(report.value?.daily.map((item) => item.count) || [1])))
 
 function barHeight(count: number) {
-  return `${Math.max(8, Math.round((count / maxCount.value) * 120))}px`
+  return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
 function makePoster() {
@@ -55,8 +55,10 @@ onMounted(() => {
 
 <template>
   <section class="page">
-    <p v-if="errorText" class="card">{{ errorText }}</p>
-    <div class="card">
+    <router-link class="pill" to="/parent">‹ 返回家长中心</router-link>
+    <p v-if="errorText" class="card" role="alert">{{ errorText }}</p>
+    <p v-if="!report && !errorText" role="status" class="card">正在读取周报…</p>
+    <div v-if="report" class="card">
       <div class="kicker">近 7 天</div>
       <h1>{{ title }}</h1>
       <div class="stats">
@@ -64,8 +66,9 @@ onMounted(() => {
         <div><div class="num">{{ report?.accuracy || 0 }}%</div><div class="muted">正确率</div></div>
         <div><div class="num">{{ report?.streak || 0 }}</div><div class="muted">连续天数</div></div>
       </div>
-      <div class="bars">
+      <div class="bars" aria-label="每天的练习词次">
         <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
+          <strong>{{ item.count }}</strong>
           <div class="bar" :style="{ height: barHeight(item.count) }" />
           <span>{{ item.date.slice(5) }}</span>
         </div>
@@ -74,7 +77,7 @@ onMounted(() => {
         {{ making ? '生成中...' : '生成分享海报' }}
       </button>
     </div>
-    <div class="card">
+    <div v-if="report" class="card">
       <h2>薄弱词</h2>
       <p v-if="!report?.wrongTop.length" class="muted">最近没有反复出错的词。</p>
       <div v-for="word in report?.wrongTop || []" :key="word.spelling" class="row weak">

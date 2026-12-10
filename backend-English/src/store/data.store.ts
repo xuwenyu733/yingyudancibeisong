@@ -161,6 +161,21 @@ export class DataStore implements OnModuleInit {
   }
 
   private async seedAdminUsers() {
+    if (process.env.NODE_ENV === 'production') {
+      if (await this.prisma.adminUser.count()) return;
+      const username = process.env.BOOTSTRAP_ADMIN_USERNAME?.trim();
+      const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+      if (!username && !password) return;
+      if (!username || username.length < 3 || !password || password.length < 12) {
+        throw new Error('初始管理员需要至少 3 个字符的用户名和至少 12 个字符的密码');
+      }
+      await this.prisma.adminUser.upsert({
+        where: { username },
+        update: {},
+        create: { id: randomUUID(), username, passwordHash: hashPassword(password), role: 'SUPER_ADMIN', enabled: true },
+      });
+      return;
+    }
     const seeds: Array<{
       username: string;
       password: string;
@@ -177,13 +192,7 @@ export class DataStore implements OnModuleInit {
       const existing = await this.prisma.adminUser.findUnique({
         where: { username: item.username },
       });
-      if (existing) {
-        await this.prisma.adminUser.update({
-          where: { username: item.username },
-          data: { role: item.role, enabled: true },
-        });
-        continue;
-      }
+      if (existing) continue;
       try {
         await this.prisma.adminUser.create({
           data: {
@@ -200,9 +209,13 @@ export class DataStore implements OnModuleInit {
     }
   }
 
-  async findParentByOpenid(openid: string): Promise<ParentUser | undefined> {
-    const parent = await this.prisma.parent.findUnique({ where: { openid } });
-    return parent ? this.toParent(parent) : undefined;
+  async getOrCreateParent(openid: string): Promise<ParentUser> {
+    const parent = await this.prisma.parent.upsert({
+      where: { openid },
+      update: { openid },
+      create: { id: randomUUID(), openid, nickname: '家长' },
+    });
+    return this.toParent(parent);
   }
 
   async findParent(id: string): Promise<ParentUser | undefined> {

@@ -27,7 +27,7 @@ export class ChildrenService {
       nickname: dto.nickname.trim(),
       grade: dto.grade,
       textbookId,
-      newWordsPerDay: 10,
+      newWordsPerDay: dto.newWordsPerDay ?? 10,
       reviewLimitPerDay: 40,
     };
     await this.store.saveChild(child);

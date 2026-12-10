@@ -565,6 +565,58 @@
   .pet-room-view .room-shop__product-name{font-size:12px;}
 }
 
+/* Use the room palette for high-contrast controls across all three themes. */
+.pet-room-view[data-ui-theme] .room-shop .room-shop__tab[aria-selected="true"] {
+  background: var(--ui-button, #54745a);
+  color: var(--ui-on-button, #fffef8);
+  box-shadow: none;
+}
+.pet-room-view .room-shop :is(.room-shop__close, .room-shop__wish) {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--room-line, #dcded0);
+  border-radius: 12px;
+  background: var(--ui-soft, #eef1e5);
+  color: var(--room-text, #3e4a40);
+}
+.pet-room-view .room-shop .room-shop__wish[aria-pressed="true"] {
+  background: var(--ui-warm, #f4ebd6);
+  color: var(--ui-gold, #9a7134);
+}
+.pet-room-view .room-shop :is(button, input, select):focus-visible {
+  outline: 3px solid var(--room-accent, #54745a);
+  outline-offset: -3px;
+}
+.pet-room-view[data-ui-theme] .room-shop .room-shop__buy:disabled {
+  color: var(--room-text-soft, #687463);
+  background: var(--ui-soft, #eef1e5);
+  opacity: 1;
+}
+
+@container pet-room (min-width: 960px) {
+  .pet-room-view .room-shop__sheet {
+    width: min(580px, 47%);
+  }
+  .pet-room-view .room-shop__tabs {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    overflow: visible;
+    gap: 2px;
+  }
+  .pet-room-view .room-shop__tab {
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 2px;
+    white-space: normal;
+  }
+  .pet-room-view .room-shop__collection-goal {
+    min-height: 0;
+    padding: 8px 12px;
+  }
+  .pet-room-view .room-shop__goal-art { flex-basis: 64px; height: 64px; }
+  .pet-room-view .room-shop__goal-hint { min-height: 0; margin: 2px 0; }
+}
+
 /* profile-upgrade.css */
 .pet-room-view .room-profile-avatar { width:88px;height:88px;box-shadow:0 4px 16px #8a6b3315; }
 .pet-room-view .room-profile-avatar-photo { width:100%;height:100%;object-fit:cover;display:block; }
@@ -1438,3 +1490,50 @@ html[data-room-page-layout="desktop"] .room-life-panel{width:min(calc(1100px * v
 
 body:has(.room-shop[data-open="true"]) > .pet-room-nameplate{visibility:hidden}
 .pet-room-view:has(.room-shop[data-open="true"]) .room-camera-tools{visibility:hidden}
+
+/* Keep the furniture and its actions legible without taking away vertical scrolling. */
+.pet-room-view[data-room-adaptive] .room-shop__trial {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0;
+  min-height: 42px;
+  border-radius: 12px;
+  border: 1px solid var(--room-accent);
+  background: var(--ui-button);
+  color: var(--ui-on-button);
+  font-weight: 650;
+}
+.pet-room-view[data-room-adaptive] .room-shop__card-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  gap: 5px;
+  align-items: center;
+}
+.pet-room-view[data-room-adaptive] .room-shop__card-bottom .room-shop__price { grid-column: 1 / -1; }
+.pet-room-view[data-room-adaptive] .room-shop__card-bottom .room-shop__buy { min-height: 40px; }
+.pet-room-view[data-room-adaptive] .room-shop__card-bottom:not(:has(.room-shop__wish:not([hidden]))) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pet-room-view[data-room-layout="phone"] .room-shop__product-name {
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.pet-room-view[data-room-layout="phone"] .room-shop__collection-goal {
+  max-height: none;
+  min-height: 68px;
+}
+.pet-room-view[data-room-adaptive] :is(.room-shop__view-search, .room-shop__view-sort, .room-shop__view-unowned) {
+  min-height: 36px;
+  font-size: 12px;
+}
+@container pet-room (min-width: 580px) and (max-height: 540px) {
+  .pet-room-view[data-room-adaptive] .room-shop__grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  }
+  .pet-room-view[data-room-adaptive] .room-shop__product-art {
+    height: clamp(72px, 24cqh, 108px);
+    margin-bottom: 5px;
+  }
+  .pet-room-view[data-room-adaptive] .room-shop__product-name { font-size: 14px; }
+}

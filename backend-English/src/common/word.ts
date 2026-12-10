@@ -7,6 +7,7 @@ export function wordAudioUrl(spelling: string): string {
 export function toPublicWord(word: Word) {
   return {
     id: word.id,
+    unitId: word.unitId,
     spelling: word.spelling,
     phonetic: word.phonetic,
     meaning: word.meaning,

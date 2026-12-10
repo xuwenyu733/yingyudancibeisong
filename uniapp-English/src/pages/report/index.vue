@@ -1,8 +1,8 @@
 <template>
   <view class="page">
     <view class="page-head">
-      <view class="page-back" @click="goBack" />
-      <text class="page-title">本周掌握</text>
+      <button class="page-back" aria-label="返回" @click="goBack" />
+      <text class="page-title">学习周报</text>
     </view>
 
     <view class="card">
@@ -45,8 +45,10 @@
     <view v-if="posterPath" class="card preview">
       <view class="heading">海报预览</view>
       <image class="poster" :src="posterPath" mode="widthFix" @click="preview" />
-      <button class="btn action" @click="savePoster">保存到相册</button>
+      <button class="btn action" @click="savePoster">保存海报</button>
+      <!-- #ifdef MP-WEIXIN -->
       <button class="btn btn-line" open-type="share">分享给好友</button>
+      <!-- #endif -->
     </view>
 
     <canvas
@@ -77,7 +79,7 @@ const maxCount = computed(() =>
 );
 
 function barHeight(count: number) {
-  return `${Math.max(8, Math.round((count / maxCount.value) * 160))}rpx`;
+  return `${Math.round((count / maxCount.value) * 160)}rpx`;
 }
 
 function goBack() {
@@ -124,6 +126,15 @@ function preview() {
 
 function savePoster() {
   if (!posterPath.value) return;
+  // #ifdef H5
+  const link = document.createElement("a");
+  link.download = "学习周报.png";
+  link.href = posterPath.value;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // #endif
+  // #ifndef H5
   uni.saveImageToPhotosAlbum({
     filePath: posterPath.value,
     success: () => uni.showToast({ title: "已保存", icon: "success" }),
@@ -135,6 +146,7 @@ function savePoster() {
       });
     },
   });
+  // #endif
 }
 
 onShareAppMessage(() => ({

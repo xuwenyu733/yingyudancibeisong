@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
 const session = useSessionStore()
 const router = useRouter()
+const route = useRoute()
+const menuOpen = ref(false)
+watch(() => route.path, () => { menuOpen.value = false })
 
 const roleLabel = computed(() =>
   session.isSuper ? '超级管理员' : '运营',
@@ -41,19 +44,21 @@ function logout() {
       <div class="brand">
         <span class="mark">词</span>
         <div class="brand-copy">
-          <strong>小学单词闯关</strong>
+          <strong>单词闯关</strong>
           <span>管理后台</span>
         </div>
       </div>
-      <nav class="nav">
-        <router-link v-for="item in menus" :key="item.to" :to="item.to">
-          <span class="nav-ico">{{ item.ico }}</span>
+      <button class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="admin-navigation" @click="menuOpen = !menuOpen">
+        {{ menuOpen ? '收起菜单' : '页面菜单' }}
+      </button>
+      <nav id="admin-navigation" class="nav" :class="{ 'is-open': menuOpen }" aria-label="后台导航">
+        <router-link v-for="item in menus" :key="item.to" :to="item.to" @click="menuOpen = false">
+          <span class="nav-ico" aria-hidden="true">{{ item.ico }}</span>
           <span>{{ item.label }}</span>
         </router-link>
       </nav>
       <div class="side-foot">
-        ADMIN / SUPER_ADMIN 统一入口<br />
-        按角色显示菜单与写权限
+        当前角色 · {{ roleLabel }}
       </div>
     </aside>
 

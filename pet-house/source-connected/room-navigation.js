@@ -44,8 +44,19 @@ export function createRoomNavigation({root,api}){
   more.hidden=!more.hidden;moreButton.setAttribute('aria-expanded',String(!more.hidden));
  });
  moreButton.setAttribute('aria-expanded','false');
+ dock.addEventListener('keydown',dismissMore,listen);
+ more.addEventListener('keydown',dismissMore,listen);
+ function dismissMore(event){
+   if(event.key!=='Escape'||more.hidden)return;
+   event.preventDefault();closeMore();moreButton.focus({preventScroll:true});
+ }
  dock.style.setProperty('--room-action-count',String(all.length));
- for(const [text,selector,global]of [['我的宠物','.room-shop__trigger:not(.room-shop__storage-trigger)'],['城堡楼层','.estate-trigger'],['涂鸦墙','.creative-dock button'],['个人主页','.room-profile-level'],['朋友','.social-trigger',true],['伙伴手册','.companion-handbook-trigger']]){const button=node('button',text);button.type='button';button.addEventListener('click',()=>activate(selector,global),listen);more.append(button);}
+ const petButton=node('button','我的宠物');petButton.type='button';
+ petButton.addEventListener('click',()=>{
+   activate('.room-shop__trigger:not(.room-shop__storage-trigger)');
+   root.querySelector('[data-shop-tab="pets"]')?.click();
+ },listen);more.append(petButton);
+ for(const [text,selector,global]of [['城堡楼层','.estate-trigger'],['涂鸦墙','.creative-dock button'],['个人主页','.room-profile-level'],['朋友','.social-trigger',true],['伙伴手册','.companion-handbook-trigger']]){const button=node('button',text);button.type='button';button.addEventListener('click',()=>activate(selector,global),listen);more.append(button);}
  if(typeof api.returnToLearning==='function'){const back=node('button','返回学习');back.type='button';back.addEventListener('click',()=>api.returnToLearning(),listen);more.append(back);}
  if(typeof api.openSyncBackups==='function'){const backup=node('button','存档备份');backup.type='button';backup.addEventListener('click',()=>{closeMore();api.openSyncBackups();},listen);more.append(backup);}
  if(typeof api.enterRoomLandscape==='function'){const fullscreen=node('button');fullscreen.type='button';fullscreen.dataset.roomOrientation='true';fullscreen.append(node('span','全屏横屏'),node('span','退出横屏模式'));fullscreen.addEventListener('click',()=>{closeMore();void api.enterRoomLandscape();},listen);more.append(fullscreen);}

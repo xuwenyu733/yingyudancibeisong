@@ -309,15 +309,7 @@ export class StudyService {
 
   private async buildWrongItems(childId: string) {
     const wrongs = await this.store.listWrong(childId);
-    const items: {
-      id: string;
-      spelling: string;
-      phonetic: string;
-      meaning: string;
-      example: string;
-      wrongCount: number;
-      audioUrl: string;
-    }[] = [];
+    const items: (ReturnType<typeof toPublicWord> & { wrongCount: number })[] = [];
     for (const record of wrongs) {
       const word = await this.store.findWord(record.wordId);
       if (!word) continue;

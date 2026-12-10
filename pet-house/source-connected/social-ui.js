@@ -7,7 +7,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const trigger=el('button','朋友',doc.body);trigger.className='social-trigger';trigger.setAttribute('aria-label','打开朋友');
  const panel=el('section',undefined,doc.body);panel.className='social-panel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','朋友和聊天');
  const header=el('header',undefined,panel);el('strong','我的朋友',header);const closeButton=el('button','关闭',header);
- const identity=el('div',undefined,panel);identity.className='social-id';el('span','我的ID：'+client.identity.publicId,identity);const copy=el('button','复制ID',identity);
+ const identity=el('div',undefined,panel);identity.className='social-id';const idLabel=el('span','我的ID：',identity),idValue=el('strong',client.identity.publicId,idLabel);const copy=el('button','复制ID',identity);
  const tabs=el('nav',undefined,panel),friendTab=el('button','好友',tabs),chatTab=el('button','聊天',tabs),inviteTab=el('button','参观邀请',tabs);
  const status=el('p','按完整ID添加朋友，对方同意后即可聊天。',panel);status.className='social-status';status.setAttribute('role','status');
  const friendView=el('div',undefined,panel),chatView=el('div',undefined,panel),inviteView=el('div',undefined,panel);friendView.className='social-scroll';chatView.className='social-chat';inviteView.className='social-scroll';chatView.hidden=inviteView.hidden=true;
@@ -16,7 +16,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  requests.setAttribute('aria-label','好友申请列表');friends.setAttribute('aria-label','我的好友列表');inviteView.setAttribute('aria-label','参观邀请列表');
  const chatTitle=el('strong','先在好友列表选择“聊天”',chatView),history=el('div',undefined,chatView);history.className='social-messages';history.setAttribute('role','log');history.setAttribute('aria-label','聊天记录');
  const form=el('form',undefined,chatView),text=el('textarea',undefined,form),send=el('button','发送',form);text.maxLength=1000;text.rows=3;text.placeholder='和朋友说点什么（最多1000字）';text.setAttribute('aria-label','聊天消息');send.type='submit';send.disabled=text.disabled=true;
- let opened=false,disposed=false,busy=false,peerId=null,latest='0',messageRows=[],signature='',sending=false,view='friends',visit=null,chatGeneration=0,visitGeneration=0,openingVisit=false,visitAbort=null;
+ let returnFocus=null,opened=false,disposed=false,busy=false,peerId=null,latest='0',messageRows=[],signature='',sending=false,view='friends',visit=null,chatGeneration=0,visitGeneration=0,openingVisit=false,visitAbort=null;
  const drafts=new Map(),pendingSends=new Map();
  const notice=message=>{if(!disposed)status.textContent=message;};
  const notifiedInvites=new Set();let lastBackgroundPoll=-Infinity;const inviteToast=el('section',undefined,doc.body);inviteToast.className='social-invite-toast';inviteToast.hidden=true;inviteToast.setAttribute('role','status');const inviteToastText=el('p','',inviteToast),inviteToastOpen=el('button','查看参观邀请',inviteToast),inviteToastHide=el('button','稍后',inviteToast);inviteToastOpen.onclick=()=>open('invites');inviteToastHide.onclick=()=>inviteToast.hidden=true;
@@ -47,9 +47,16 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  }catch(error){if(opened)notice(error.message);}finally{busy=false;}}
  searchForm.onsubmit=event=>{event.preventDefault();void action(async()=>{searchButton.disabled=true;try{const result=await client.search(search.value);searchResult.replaceChildren();const user=result.user,item=row(searchResult,user.name+' · '+user.publicId);if(user.self)el('p','这是你自己的账号',item);else if(user.relation==='accepted')button(item,'聊天',()=>chat(user));else button(item,'添加朋友',async()=>{await client.post('request',{peerId:user.publicId});notice('申请已发送，等待对方同意。');signature='';});}finally{searchButton.disabled=false;}});};
  form.onsubmit=event=>{event.preventDefault();if(sending||!peerId||!text.value.trim())return;sending=true;send.disabled=true;const selected=peerId,content=text.value;let pendingSend=pendingSends.get(selected);if(!pendingSend||pendingSend.text!==content){pendingSend={text:content,id:createRequestId(win.crypto)};pendingSends.set(selected,pendingSend);}const clientId=pendingSend.id;void action(async()=>{const result=await client.send(selected,content,clientId);if(pendingSends.get(selected)?.id===clientId)pendingSends.delete(selected);if(drafts.get(selected)===content)drafts.delete(selected);if(!disposed&&peerId===selected){if(text.value===content)text.value='';if(!messageRows.some(message=>message.id===result.message.id))messageRows.push(result.message);paintMessages();notice('消息已发送');}}).finally(()=>{sending=false;if(!disposed)send.disabled=!peerId;});};
- copy.onclick=()=>void action(async()=>{if(!win.navigator.clipboard?.writeText)throw new Error('请选中上面的ID后复制');await win.navigator.clipboard.writeText(client.identity.publicId);notice('ID已复制，可以分享给朋友');});
- function open(next){if(disposed||beforeOpen()===false)return;lastBackgroundPoll=-Infinity;opened=true;panel.hidden=false;inviteToast.hidden=true;if(next)tab(['friends','chat','invites'].includes(next)?next:'friends');void refresh();}
- function close(){opened=false;panel.hidden=true;}
+ copy.onclick=()=>void action(async()=>{try {
+    if(win.navigator.clipboard?.writeText){
+      await win.navigator.clipboard.writeText(client.identity.publicId);notice('ID已复制，可以分享给朋友');return;
+    }
+  } catch { /* Some webviews disallow clipboard access. Keep the ID selectable. */ }
+  const selection=win.getSelection?.();
+  if(selection){const range=doc.createRange();range.selectNodeContents(idValue);selection.removeAllRanges();selection.addRange(range);}
+  notice('长按或右键上面的 ID，选择“复制”。');});
+ function open(next){if(disposed||beforeOpen()===false)return;lastBackgroundPoll=-Infinity;if(!opened)returnFocus=doc.activeElement;opened=true;panel.hidden=false;inviteToast.hidden=true;closeButton.focus({preventScroll:true});if(next)tab(['friends','chat','invites'].includes(next)?next:'friends');void refresh();}
+ function close(){opened=false;panel.hidden=true;const back=returnFocus?.isConnected&&returnFocus.getClientRects().length?returnFocus:(doc.querySelector('[data-room-action="friends"]')||trigger);returnFocus=null;back.focus?.({preventScroll:true});}
  trigger.onclick=()=>opened?close():open();closeButton.onclick=close;friendTab.onclick=()=>tab('friends');chatTab.onclick=()=>tab('chat');inviteTab.onclick=()=>tab('invites');
  const escape=event=>{if(event.key==='Escape'&&opened)close();};doc.addEventListener('keydown',escape);tab('friends');
  const ticker=createVisibleTicker({doc,interval:2500,onTick:()=>void refresh(),onVisible:()=>{lastBackgroundPoll=-Infinity;void refresh();}});void refresh();

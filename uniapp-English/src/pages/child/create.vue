@@ -1,5 +1,6 @@
 <template>
   <view class="page">
+    <button v-if="fromParent" class="return-parent" @click="backParent">‹ 返回家长中心</button>
     <view class="intro">
       <view class="heading">先认识一下，未来的单词探险家</view>
       <text class="muted">家长可协助填写，学习计划以后也能调整</text>
@@ -65,7 +66,7 @@
           {{ goal }}词
         </view>
       </view>
-      <text class="hint">先从轻松的小目标开始，随时可调整</text>
+      <text class="hint">今日可练的新词数以词书内容和每日额度为准</text>
 
       <button class="btn submit" :disabled="loading" @click="submit">
         {{ loading ? "保存中..." : "创建档案，开始冒险 >" }}
@@ -101,13 +102,16 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { onShow, onLoad } from "@dcloudio/uni-app";
 import { createChild, fetchTextbooks } from "../../api";
 import type { Textbook } from "../../types/api";
 import { AVATAR_OPTIONS, avatarLetter } from "../../utils/avatar";
 import { errorMessage, gradeLabel } from "../../utils/format";
 
 const goals = [10, 15, 20];
+function backParent() { uni.switchTab({ url: "/pages/parent/index" }); }
+const fromParent = ref(false);
+onLoad(query => { fromParent.value = query?.from === "parent"; });
 const stage = ref<"primary" | "junior">(
   (uni.getStorageSync("wq_stage") as "primary" | "junior") || "primary",
 );
@@ -116,7 +120,7 @@ const juniorGrades = ["七年级", "八年级", "九年级"];
 const gradeLabels = computed(() => (stage.value === "junior" ? juniorGrades : primaryGrades));
 const gradeIndex = ref(stage.value === "junior" ? 0 : 2);
 const volumeIndex = ref(0);
-const nickname = ref(uni.getStorageSync("wq_nickname") || "小宇");
+const nickname = ref("");
 const avatarId = ref(uni.getStorageSync("wq_avatar_id") || AVATAR_OPTIONS[0].id);
 const dailyGoal = ref(Number(uni.getStorageSync("wq_daily_goal") || 10));
 const loading = ref(false);
@@ -156,6 +160,7 @@ function onVolume(event: { detail: { value: string | number } }) {
 }
 
 async function submit() {
+  if (loading.value) return;
   const name = nickname.value.trim();
   if (!name) {
     uni.showToast({ title: "请填写孩子昵称", icon: "none" });
@@ -168,16 +173,18 @@ async function submit() {
   }
   loading.value = true;
   try {
-    uni.setStorageSync("wq_nickname", name);
-    uni.setStorageSync("wq_avatar_id", avatarId.value);
-    uni.setStorageSync("wq_daily_goal", dailyGoal.value);
-    uni.setStorageSync("wq_stage", stage.value);
-    await createChild({
+    const child = await createChild({
       nickname: name,
       grade: gradeValue.value,
       textbookId: book?.id,
+      newWordsPerDay: dailyGoal.value,
     });
-    uni.switchTab({ url: "/pages/home/index" });
+    uni.setStorageSync("wq_nickname", name);
+    uni.setStorageSync("wq_avatar_id", avatarId.value);
+    uni.setStorageSync("wq_avatar_"+child.id, avatarId.value);
+    uni.setStorageSync("wq_goal_"+child.id, dailyGoal.value);
+    uni.setStorageSync("wq_stage", stage.value);
+    uni.switchTab({ url: fromParent.value ? "/pages/parent/index" : "/pages/home/index" });
   } catch (error) {
     uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
@@ -198,6 +205,7 @@ onShow(() => {
 </script>
 
 <style scoped>
+.return-parent {margin:0 0 12px; width:fit-content; padding:9px 16px; min-height:44px; background:#eff6ec;color:#255c49;border-radius:15px;font-size:15px;}
 .intro {
   margin-bottom: 16rpx;
 }

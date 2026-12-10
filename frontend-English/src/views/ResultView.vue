@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
 const router = useRouter()
-const correct = computed(() => Number(route.query.correct || 0))
-const total = computed(() => Number(route.query.total || 0))
+const correct = computed(() => Number(route.query.correct))
+const total = computed(() => Number(route.query.total))
+const valid = computed(() => Number.isInteger(correct.value) && Number.isInteger(total.value) && total.value > 0 && correct.value >= 0 && correct.value <= total.value)
 const isReview = computed(() => route.query.mode === 'review')
 const accuracy = computed(() =>
   total.value === 0 ? 0 : Math.round((correct.value / total.value) * 100),
@@ -24,7 +25,11 @@ const message = computed(() => {
 
 <template>
   <section class="result-page">
-    <div class="card result">
+    <div v-if="!valid" class="card result">
+      <h1>还没有练习结果</h1><p class="muted">完成一组练习后，就可以在这里查看表现。</p>
+      <router-link to="/home" class="btn">回到今日冒险</router-link>
+    </div>
+    <div v-else class="card result">
       <div class="kicker">{{ isReview ? '复习完成' : '本关完成' }}</div>
       <div class="score">{{ accuracy }}%</div>
       <h1>答对 {{ correct }} / {{ total }}</h1>
@@ -32,12 +37,12 @@ const message = computed(() => {
       <div class="actions">
         <button
           class="btn"
-          @click="router.push(isReview ? { path: '/study', query: { mode: 'review' } } : '/study')"
+          @click="router.push(isReview ? '/wrong' : '/study')"
         >
-          {{ isReview ? '再复习一次' : '再闯一关' }}
+          {{ isReview ? '选择下一组单词' : '再闯一关' }}
         </button>
-        <button class="btn line" @click="router.push(isReview ? '/wrong' : '/home')">
-          {{ isReview ? '回错词本' : '回到首页' }}
+        <button class="btn line" @click="router.push('/home')">
+          回到首页
         </button>
       </div>
     </div>

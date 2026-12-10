@@ -82,8 +82,13 @@ function dismissTip() {
   tipFading.value = false;
 }
 
-function handleCreditsApplied(applied = 0) {
-  player.clearPending();
+function handleCreditsApplied(applied = 0, failed = 0) {
+  if (!roomSrc.value) return;
+  const query = roomSrc.value.split("?")[1]?.split("#")[0] || "";
+  const sent: {eventId:string}[] = JSON.parse(new URLSearchParams(query).get("pending") || "[]");
+  if (!sent.length) return;
+  if (failed || applied !== sent.length) { showTip("部分奖励还在同步，下次进入小屋会继续。"); return; }
+  player.clearPending(new Set(sent.map(event => event.eventId)));
   showTip(`已同步学习奖励（${applied} 条），可在房内商店兑换。`);
 }
 
@@ -173,21 +178,21 @@ function back() {
 
 function onMessage(event: { detail?: { data?: unknown[] } }) {
   const payload = event.detail?.data?.[0] as
-    | { event?: string; detail?: { applied?: number } }
+    | { event?: string; detail?: { applied?: number; failed?: number } }
     | undefined;
   if ((payload?.event === "room-access-exit" || payload?.event === "host-exit")) { back(); return; }
   if (payload?.event === "host-credits-applied") {
-    handleCreditsApplied(payload.detail?.applied || 0);
+    handleCreditsApplied(payload.detail?.applied || 0,payload.detail?.failed || 0);
   }
 }
 
 function onWindowMessage(event: MessageEvent) {
   const frame = document.querySelector(".room-page iframe") as HTMLIFrameElement | null;
   if (!frame || event.source !== frame.contentWindow || !roomSrc.value || event.origin !== new URL(roomSrc.value).origin) return;
-  const data = event.data as { event?: string; detail?: { applied?: number } };
+  const data = event.data as { event?: string; detail?: { applied?: number; failed?: number } };
   if ((data?.event === "room-access-exit" || data?.event === "host-exit")) { back(); return; }
   if (data?.event === "host-credits-applied") {
-    handleCreditsApplied(data.detail?.applied || 0);
+    handleCreditsApplied(data.detail?.applied || 0,data.detail?.failed || 0);
   }
 }
 
@@ -213,10 +218,17 @@ onUnmounted(() => {
 });
 
 onShow(() => {
+  // #ifdef H5
+  setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
+  // #endif
+  roomOrientation.enter();
   pageActive = true;
   void refresh();
 });
 onHide(() => {
+  // #ifdef H5
+  setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
+  // #endif
   pageActive = false;
   clearLayoutTimer();
   ++roomGeneration;

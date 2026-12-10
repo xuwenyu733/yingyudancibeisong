@@ -49,7 +49,16 @@ export const usePlayerStore = defineStore("player", () => {
   const lastEarned = ref(0);
   const inventory = ref<ShopGoods[]>([]);
   const shopItems = ref<ShopGoods[]>([]);
-  const pendingCount = computed(() => readPending().length);
+  const activeChild = ref("");
+  const queueRevision = ref(0);
+  const pendingCount = computed(() => {
+    void queueRevision.value;
+    return pendingFor(activeChild.value).length;
+  });
+  function pendingFor(childId: string) {
+    if (!childId) return [];
+    return readPending().filter(event => typeof event?.eventId === "string" && event.eventId.startsWith("study:"+childId+":"));
+  }
   const ownedItems = computed(() => inventory.value);
   const equippedOutfitId = computed(
     () =>
@@ -106,13 +115,15 @@ export const usePlayerStore = defineStore("player", () => {
         estimatedPoints: earned,
         createdAt: Date.now(),
       });
-      writePending(events.slice(-50));
+      writePending(events);
+      queueRevision.value++;
     }
     return earned;
   }
 
   async function refreshWallet() {
     const wallet = await fetchWallet();
+    activeChild.value = wallet.childId;
     setBalance(wallet.balance);
     return wallet;
   }
@@ -175,8 +186,9 @@ export const usePlayerStore = defineStore("player", () => {
     }
   }
 
-  function clearPending() {
-    writePending([]);
+  function clearPending(acknowledged: Set<string>) {
+    writePending(readPending().filter(event => !acknowledged.has(event.eventId)));
+    queueRevision.value++;
   }
 
   return {
@@ -197,7 +209,7 @@ export const usePlayerStore = defineStore("player", () => {
     redeem,
     equipOutfit,
     applyOwnedDecor,
-    readPending,
+    pendingFor,
     clearPending,
   };
 });

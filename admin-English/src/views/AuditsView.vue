@@ -54,7 +54,7 @@ onMounted(load)
         <p>记录后台写操作（密码字段已脱敏）</p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
     <div class="panel">
       <div class="toolbar">
         <input
@@ -65,7 +65,7 @@ onMounted(load)
         <button class="btn ghost sm" type="button" @click="search">搜索</button>
         <span class="hint">共 {{ total }}{{ loading ? ' · 加载中' : '' }}</span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>

@@ -8,11 +8,12 @@
       </view>
       <view class="counters">
         <text class="chip counter-item">📗 待复习 {{ items.length }} 词</text>
-        <text class="chip star counter-item">⭐ 已掌握 {{ mastered }} 词</text>
+        <text class="chip star counter-item">⭐ 本周练习 {{ weeklyCount }} 词次</text>
       </view>
     </view>
 
-    <view v-if="errorText" class="card">{{ errorText }}</view>
+    <view v-if="loading" class="card">正在整理复习清单…</view>
+    <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载</button></view>
 
     <view v-else-if="items.length === 0" class="card empty">
       <image
@@ -31,24 +32,26 @@
     </view>
 
     <template v-else>
-      <view class="card review-hero">
-        <image
-          class="review-art-lg"
-          src="/static/illustrations/wrong-review.png?v=20261110w3"
-          mode="aspectFit"
-        />
-        <view class="review-copy">
-          <view class="heading">错词本 · {{ items.length }} 词</view>
-          <text class="muted">专项复习不占用今日额度，答对后会移出错词本。</text>
-          <button class="btn action" @click="startReview">开始复习</button>
-        </view>
-      </view>
-      <view v-for="word in items" :key="word.id" class="card word">
-        <view>
-          <view class="spell">{{ word.spelling }}</view>
-          <text class="muted">{{ word.phonetic }} · {{ word.meaning }}</text>
-        </view>
-        <text class="count">错 {{ word.wrongCount }}</text>
+      <view class="card review-picker">
+        <view class="heading">{{ unit ? unit.title : book ? book.name : '选择复习词书' }}</view>
+        <text class="muted">{{ unit ? '查看本次要练的单词' : book ? '选一个单元，集中练习' : '按词书和单元整理了需要复习的单词' }}</text>
+        <button v-if="book" class="btn btn-line switch-level" @click="backLevel">{{ unit ? '返回单元' : '返回词书' }}</button>
+        <template v-if="!book">
+          <button v-for="entry in groups" :key="entry.id" class="review-row" @click="bookId=entry.id">
+            <text>{{ entry.name }}</text><text class="count">{{ entry.units.length }} 单元 ›</text>
+          </button>
+        </template>
+        <template v-else-if="!unit">
+          <button v-for="entry in book.units" :key="entry.id" class="review-row" @click="unitId=entry.id">
+            <text>{{ entry.title }}</text><text class="count">{{ entry.words.length }} 词 ›</text>
+          </button>
+        </template>
+        <template v-else>
+          <view v-for="word in unit.words" :key="word.id" class="word review-row">
+            <view><view class="spell">{{ word.spelling }}</view><text class="muted">{{ word.meaning }}</text></view>
+          </view>
+          <button class="btn action" @click="startReview">开始复习本单元（{{ unit.words.length }} 词）</button>
+        </template>
       </view>
     </template>
 
@@ -80,43 +83,81 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
-import { fetchWeekly, fetchWrongWords } from "../../api";
-import type { WrongWord } from "../../types/api";
+import { fetchReview, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
+import type { Textbook, Word } from "../../types/api";
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage } from "../../utils/format";
 
-const items = ref<WrongWord[]>([]);
-const mastered = ref(0);
+const items = ref<Word[]>([]);
+const catalog = ref<Textbook[]>([]);
+const weeklyCount = ref(0);
+const loading = ref(true);
 const errorText = ref("");
+const bookId = ref("");
+const unitId = ref("");
+let requestId = 0;
 
-function startReview() {
-  uni.navigateTo({ url: "/pages/study/play?mode=review" });
-}
-function goHome() {
-  uni.switchTab({ url: "/pages/home/index" });
-}
-function goLibrary() {
-  uni.switchTab({ url: "/pages/library/index" });
-}
-
-onShow(() => {
-  if (!ensureLogin()) return;
-  errorText.value = "";
-  Promise.all([fetchWrongWords(), fetchWeekly()])
-    .then(([wrong, weekly]) => {
-      items.value = wrong.items;
-      mastered.value = weekly.studiedCount || 0;
-    })
-    .catch((error: unknown) => {
-      errorText.value = errorMessage(error);
-    });
+const groups = computed(() => {
+  const words = new Map<string, Word[]>();
+  for (const word of items.value) {
+    const key = word.unitId || "unassigned";
+    const list = words.get(key) || [];
+    list.push(word);
+    words.set(key, list);
+  }
+  const result = catalog.value.map(book => ({
+    id: book.id, name: book.name,
+    units: book.units.filter(unit => words.has(unit.id)).map(unit => {
+      const list = words.get(unit.id)!;
+      words.delete(unit.id);
+      return { id: unit.id, title: unit.title, words: list };
+    }),
+  })).filter(book => book.units.length);
+  if (words.size) result.push({id:"other", name:"其他词书", units:Array.from(words, ([id, list]) => ({id, title:"未归类单元", words:list}))});
+  return result;
 });
+const book = computed(() => groups.value.find(entry => entry.id === bookId.value));
+const unit = computed(() => book.value?.units.find(entry => entry.id === unitId.value));
+
+function backLevel() {
+  if (unit.value) unitId.value = "";
+  else { bookId.value = ""; unitId.value = ""; }
+}
+function startReview() {
+  if (unit.value) uni.navigateTo({ url: "/pages/study/play?mode=review&unitId="+encodeURIComponent(unit.value.id) });
+}
+function goHome() { uni.switchTab({ url: "/pages/home/index" }); }
+function goLibrary() { uni.switchTab({ url: "/pages/library/index" }); }
+async function load() {
+  const id = ++requestId;
+  loading.value = true;
+  errorText.value = "";
+  try {
+    const [wrong, due, weekly, books] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks()]);
+    if (id !== requestId) return;
+    catalog.value = books.items;
+    items.value = [...new Map([...wrong.items, ...due.words].map(word => [word.id, word])).values()];
+    weeklyCount.value = weekly.studiedCount;
+    if (!book.value) bookId.value = "";
+    if (!unit.value) unitId.value = "";
+  } catch (error) {
+    if (id === requestId) errorText.value = errorMessage(error);
+  } finally {
+    if (id === requestId) loading.value = false;
+  }
+}
+onShow(() => { if (ensureLogin()) void load(); });
 </script>
 
 <style scoped>
+.review-row { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:14px 4px; box-sizing:border-box; border-radius:0; background:transparent; border-bottom:1px solid #dce6df; color:#264a3d; font-size:16px; }
+.review-row .count { flex-shrink:0; }
+.switch-level { width:fit-content; padding-inline:14px; }
+.review-picker .action { margin-top:16px; }
+
 .head {
   margin-bottom: 16rpx;
 }

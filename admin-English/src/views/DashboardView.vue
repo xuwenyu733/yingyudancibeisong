@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { statusLabel } from '../order-status'
 import { computed, onMounted, ref } from 'vue'
 import { fetchDashboard, fetchOrders } from '../api'
 import { useSessionStore } from '../stores/session'
@@ -24,17 +25,6 @@ function statusClass(status: string) {
   if (status === 'pending' || status === 'created') return 'warn'
   if (status === 'failed' || status === 'closed') return 'off'
   return 'info'
-}
-
-function statusLabel(status: string) {
-  const map: Record<string, string> = {
-    paid: '已支付',
-    pending: '待支付',
-    created: '已创建',
-    failed: '失败',
-    closed: '已关闭',
-  }
-  return map[status] || status
 }
 
 function shortTime(iso: string) {
@@ -68,7 +58,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
 
     <template v-else-if="stats">
       <div class="stats">
@@ -80,12 +70,12 @@ onMounted(async () => {
         <div class="stat">
           <span>孩子档案</span>
           <b>{{ stats.children }}</b>
-          <em>学习主体</em>
+          <em>已建立的学习档案</em>
         </div>
         <div class="stat">
           <span>词库单词</span>
           <b>{{ stats.words.toLocaleString() }}</b>
-          <em>可运营 CRUD</em>
+          <em>已收录的单词</em>
         </div>
         <div class="stat">
           <span>会员订单</span>
@@ -139,7 +129,7 @@ onMounted(async () => {
       <div class="charts" style="margin-top: 14px">
         <div class="panel">
           <h2 class="panel-title">近期订单动态</h2>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0">
             <table>
               <thead>
                 <tr>
@@ -181,7 +171,7 @@ onMounted(async () => {
               查看全部
             </router-link>
           </h2>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0">
             <table>
               <thead>
                 <tr>

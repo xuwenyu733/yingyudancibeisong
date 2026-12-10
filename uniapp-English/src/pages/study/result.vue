@@ -23,7 +23,7 @@
       <button class="btn" @click="retestWrong">重测这些错词</button>
     </view>
 
-    <button class="btn action" @click="goPet">去学习小屋兑换</button>
+    <button class="btn action" @click="goPet">查看我的伙伴</button>
     <button class="btn btn-line" @click="again">
       {{ isReview ? "再复习一次" : "再闯一关" }}
     </button>
@@ -47,6 +47,7 @@ const player = usePlayerStore();
 const correct = ref(0);
 const total = ref(0);
 const isReview = ref(false);
+const unitId = ref("");
 const earned = ref(0);
 const balance = ref(0);
 const wrongs = ref<WrongDetail[]>([]);
@@ -70,6 +71,7 @@ const message = computed(() => {
 });
 
 onLoad((query) => {
+  unitId.value = String(query?.unitId || "");
   correct.value = Number(query?.correct || 0);
   total.value = Number(query?.total || 0);
   isReview.value = query?.mode === "review";
@@ -80,28 +82,8 @@ onLoad((query) => {
   const serverBalance = query?.balance === "" || query?.balance == null
     ? NaN
     : Number(query.balance);
-  const eventId =
-    typeof query?.eventId === "string" ? decodeURIComponent(query.eventId) : "";
-  const learned = Number(query?.learned || 0);
-  const reviewed = Number(query?.reviewed || 0);
-
-  if (!Number.isNaN(serverBalance)) {
-    earned.value = player.applySessionReward({
-      earnedPoints: serverEarned,
-      balance: serverBalance,
-      eventId,
-      learned,
-      reviewed,
-    });
-    balance.value = player.points;
-  } else {
-    // 兼容旧结果页参数
-    earned.value = player.applySessionReward({
-      earnedPoints: 0,
-      balance: player.points,
-    });
-    balance.value = player.points;
-  }
+  earned.value = Number.isFinite(serverEarned) ? Math.max(0, serverEarned) : 0;
+  balance.value = Number.isFinite(serverBalance) ? serverBalance : player.points;
 });
 
 function modeName(mode: string) {
@@ -119,13 +101,12 @@ function modeName(mode: string) {
 function again() {
   clearWrongDetails();
   uni.redirectTo({
-    url: isReview.value ? "/pages/study/play?mode=review" : "/pages/study/play",
+    url: isReview.value ? "/pages/study/play?mode=review&unitId="+encodeURIComponent(unitId.value) : "/pages/study/play",
   });
 }
 
 function retestWrong() {
-  clearWrongDetails();
-  uni.redirectTo({ url: "/pages/study/play?mode=review" });
+  uni.redirectTo({ url: "/pages/study/play?mode=review&retest=1" });
 }
 
 function home() {

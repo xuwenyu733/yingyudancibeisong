@@ -616,7 +616,7 @@ function pickedFurniture() {
 }
 let down=null;
 function animalUnderPointer(){return play?.pickAnimal?.(raycaster)||(actor?.group&&raycaster.intersectObject(actor.group,true).length?'primary':null);}
-function followDrag(){if(!down||!raycaster.ray.intersectPlane(plane,pointerTarget))return;const x=Math.max(bounds.minX,Math.min(bounds.maxX,pointerTarget.x)),z=Math.max(bounds.minZ,Math.min(bounds.maxZ,pointerTarget.z));if(down.animal==='buddy')play?.leadBuddy?.({x,z});else actor?.walkTo({x,z});schedule();}
+function followDrag(){if(!down||!raycaster.ray.intersectPlane(plane,pointerTarget))return;const x=Math.max(bounds.minX,Math.min(bounds.maxX,pointerTarget.x)),z=Math.max(bounds.minZ,Math.min(bounds.maxZ,pointerTarget.z));actor?.walkTo({x,z});schedule();}
 canvas.addEventListener('pointerdown',e=>{if(e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
 canvas.addEventListener('pointerup',e=>{
   if(commerceBusy||decoration?.active||decoration?.pending||!actor||!down||e.pointerId!==down.id)return;
@@ -1454,7 +1454,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     if(doc.hidden)lastHiddenAt=Date.now();
     else if(lastHiddenAt&&Date.now()-lastHiddenAt>30*60000&&lifecycle==='ready'){lastHiddenAt=0;pendingVoiceGreeting=true;returnVisit=companionStore.visit();if(returnVisit.gift)companionStore.remember(returnVisit.gift.id,profile.getState().name||'小主人','gift');syncCompanion();if(!nightActive){fx?.say(returnVisit.gift?'{owner}，回来啦！我找到一颗星星，送你的～':'{owner}，你回来啦！刚刚想起你呢～');if(returnVisit.gift)feel?.fetchGift(returnVisit.gift);else feel?.react('nuzzle');
         // 小客人留言（清单69）：非礼物归来时，约三分之一概率留一张温柔纸条，用于编故事。
-        // v2.23：好友进入家限制——绒绒伙伴已占 1 位，加上今日进家留言不得超过“好友进家上限”。
+        // v2.23：好友进入家限制——今日进家留言不得超过“好友进家上限”。
         if(!returnVisit.gift){
           const state=companionStore.getState(),friendLimit=state.homeFriendLimit||2;
           const friendNames=Array.isArray(state.friendNames)?state.friendNames:[];
@@ -1462,7 +1462,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
           const strangerPool=['阿乐','小满','琪琪','糖糖'];
           const stranger=friendNames.length&&((Date.now()>>>2)%5===0);
           const visitor=stranger?strangerPool[(Date.now()>>>3)%strangerPool.length]:friendNames[(Date.now()>>>5)%Math.max(1,friendNames.length)];
-          const entrance=friendEntrance(friendLimit,{notesToday:readFriendsNotesToday(win.localStorage),visitor:visitor||'',friendNames});
+          const entrance=friendEntrance(friendLimit,{notesToday:readFriendsNotesToday(win.localStorage),buddyInside:false,visitor:visitor||'',friendNames});
           if(entrance.allowed&&!entrance.stranger&&(Date.now()>>>4)%3===0){markFriendNote(win.localStorage);setTimeout(()=>{if(!disposed)fx?.say(guestNote((Date.now()>>>3)%977,visitor),4200);},2600);}
           else if(!entrance.allowed)setTimeout(()=>{if(!disposed)fx?.say(entrance.message,3800);},2600);
         }

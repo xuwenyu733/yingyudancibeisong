@@ -6,7 +6,7 @@ import { errorMessage, yuan } from '../utils/format'
 
 const plans = ref<Plan[]>([])
 const status = ref<MembershipStatus | null>(null)
-const buying = ref(false)
+const buying = ref('')
 const message = ref('')
 const errorText = ref('')
 
@@ -29,7 +29,8 @@ onMounted(() => {
 })
 
 async function buy(planId: string) {
-  buying.value = true
+  if (buying.value) return
+  buying.value = planId
   errorText.value = ''
   message.value = ''
   try {
@@ -48,18 +49,19 @@ async function buy(planId: string) {
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
-    buying.value = false
+    buying.value = ''
   }
 }
 </script>
 
 <template>
-  <section class="page">
+  <section class="page plans">
+    <router-link to="/parent" class="pill back">‹ 返回家长中心</router-link>
     <div class="card">
-      <div class="kicker">家长付费 · 开发可直充</div>
+      <div class="kicker">家长中心 · 学习计划</div>
       <h1>{{ statusText }}</h1>
       <p class="muted">
-        开发阶段点下方开通，会立刻走模拟支付成功，不产生真实扣款，方便测试会员内容。
+        选择适合孩子的学习计划。本机演示支持模拟开通。
       </p>
       <p v-if="message" class="ok">{{ message }}</p>
       <p v-if="errorText" class="error">{{ errorText }}</p>
@@ -72,13 +74,13 @@ async function buy(planId: string) {
         </div>
         <div class="price">{{ yuan(plan.price) }}</div>
       </div>
-      <button class="btn" :disabled="buying" @click="buy(plan.id)">
+      <button class="btn" :disabled="!!buying" @click="buy(plan.id)">
         {{
-          buying
+          buying === plan.id
             ? '开通中...'
             : plan.highlight
-              ? '一键开通学期会员（模拟支付）'
-              : '一键开通月会员（模拟支付）'
+              ? '模拟开通学期计划'
+              : '模拟开通月度计划'
         }}
       </button>
     </article>
@@ -104,4 +106,9 @@ async function buy(planId: string) {
 .error {
   color: #b91c1c;
 }
+
+.plans { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:16px; }
+.plans > .back, .plans > div { grid-column:1/-1; }.back {justify-self:start;}
+.plans .card { margin:0; }
+
 </style>

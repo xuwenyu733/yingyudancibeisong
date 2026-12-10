@@ -6,12 +6,14 @@ export interface PublicUser {
 
 export interface Child {
   id: string
+  newWordsPerDay?: number
   nickname: string
   grade: number
   textbookId: string | null
 }
 
 export interface Word {
+  unitId?: string
   id: string
   spelling: string
   phonetic: string
@@ -47,6 +49,7 @@ export interface TodayTask {
   studiedToday: number
   dailyLimit: number
   remaining: number
+  newRemaining?: number
   streak: number
   member: boolean
 }

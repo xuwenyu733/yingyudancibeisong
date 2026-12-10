@@ -1,7 +1,7 @@
 <template>
   <view class="page">
     <view class="page-head">
-      <view class="page-back" @click="goBack" />
+      <button class="page-back" aria-label="返回" @click="goBack" />
       <text class="page-title">学习会员</text>
     </view>
 
@@ -71,9 +71,9 @@ const statusText = computed(() => {
 
 const payHint = computed(() => {
   if (wechatReady.value) {
-    return "已配置微信支付：微信内将调起真实支付；开发账号仍可模拟。";
+    return "请家长在微信小程序内确认支付金额。";
   }
-  return "尚未配置商户号：点开通会走开发模拟支付，不会真实扣款。";
+  return "当前为体验环境，模拟开通不会扣款。";
 });
 
 function goBack() {
@@ -97,6 +97,7 @@ async function load() {
 }
 
 async function buy(planId: string) {
+  if (buying.value) return;
   buying.value = true;
   try {
     const order = await createOrder(planId);
@@ -109,7 +110,7 @@ async function buy(planId: string) {
       } else {
         uni.showToast({ title: "支付结果确认中，稍后刷新", icon: "none" });
       }
-    } else if (order.allowMock || order.devPay !== false) {
+    } else if (order.allowMock === true || order.devPay === true) {
       status.value = await mockPay(order.orderId);
       uni.showToast({ title: "模拟开通成功", icon: "success" });
     } else {

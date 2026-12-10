@@ -8,7 +8,7 @@
 
     <view class="search">
       <text>🔍</text>
-      <input v-model="keyword" placeholder="搜索教材或单词" />
+      <input v-model="keyword" placeholder="搜索教材、出版社或单元" />
     </view>
 
     <view class="filters">
@@ -43,7 +43,7 @@
         </view>
       </picker>
 
-      <text class="all-link" @click="showAllBooks">查看全部教材</text>
+      <text class="all-link" @click="showAllBooks">本学段全部</text>
     </view>
 
     <view v-if="errorText" class="card">{{ errorText }}</view>
@@ -60,12 +60,10 @@
           </view>
         </view>
         <view class="row-between muted">
-          <text>已学习 {{ learned }} / {{ totalWords || currentBook.units.length * 8 }} 词</text>
-          <text>{{ progress }}%</text>
+          <text>{{ currentBook.units.length }} 个单元</text>
+          <text>共 {{ totalWords }} 词</text>
         </view>
-        <view class="progress">
-          <view class="progress-fill" :style="{ width: progress + '%' }" />
-        </view>
+
 
         <view
           v-for="(unit, index) in currentBook.units"
@@ -74,7 +72,7 @@
           @click="openUnit(unit)"
         >
           <view>
-            <view class="unit-title">Unit {{ index + 1 }} · {{ unit.title }}</view>
+            <view class="unit-title">{{ unit.title }}</view>
             <text class="muted">{{ unit.wordCount }} 词</text>
           </view>
           <text :class="unit.locked ? 'lock' : 'go'">
@@ -88,7 +86,7 @@
         <view
           v-for="(unit, index) in currentBook.units.slice(0, 4)"
           :key="unit.id"
-          class="node"
+          class="node" @click="openUnit(unit)"
           :class="{ active: !unit.locked && index === 0, locked: unit.locked }"
         >
           <text class="node-icon">{{ unit.locked ? "🔒" : index === 0 ? "🦊" : "📍" }}</text>
@@ -102,20 +100,20 @@
       <view class="next">
         <view class="heading sm">🛤 下一段旅程</view>
         <view class="next-grid">
-          <view v-for="book in nextBooks" :key="book.id" class="card next-card" @click="jumpGrade(book.grade)">
+          <view v-for="book in nextBooks" :key="book.id" class="card next-card" @click="selectBook(book.id)">
             <view class="cover small">📗</view>
             <text class="unit-title">{{ book.name }}</text>
             <text class="muted">{{ book.publisher }} · {{ book.volume }}</text>
             <text class="go">查看 ></text>
           </view>
           <view v-if="!nextBooks.length" class="card next-card">
-            <text class="unit-title">更多教材即将到来</text>
+            <text class="unit-title">已显示当前筛选的全部教材</text>
             <text class="muted">先把当前地图走完吧</text>
           </view>
         </view>
       </view>
 
-      <text class="foot" @click="goParent">学习权益请家长协助查看 ></text>
+      <text class="foot" @click="goParent">去家长中心调整教材 ›</text>
     </template>
   </view>
 </template>
@@ -138,6 +136,7 @@ const stage = ref<"primary" | "junior">(
 const grade = ref(3);
 const volume = ref("全部");
 const keyword = ref("");
+const selectedBookId = ref("");
 
 const gradeOptions = computed(() =>
   stage.value === "junior" ? [7, 8, 9] : [1, 2, 3, 4, 5, 6],
@@ -182,19 +181,16 @@ const filtered = computed(() => {
   });
 });
 const currentBook = computed(() => {
-  const id = task.value?.textbook?.id;
+  const id = selectedBookId.value || task.value?.textbook?.id;
   return filtered.value.find((item) => item.id === id) || filtered.value[0] || null;
 });
-const learned = computed(() => task.value?.studiedToday || 0);
+
 const totalWords = computed(
   () => currentBook.value?.units.reduce((sum, unit) => sum + unit.wordCount, 0) || 0,
 );
-const progress = computed(() => {
-  if (!totalWords.value) return 0;
-  return Math.min(100, Math.round((learned.value / totalWords.value) * 100));
-});
+
 const nextBooks = computed(() =>
-  filtered.value.filter((item) => item.id !== currentBook.value?.id).slice(0, 3),
+  filtered.value.filter((item) => item.id !== currentBook.value?.id),
 );
 
 function switchStage(next: "primary" | "junior") {
@@ -215,11 +211,11 @@ function showAllBooks() {
   grade.value = 0;
   volume.value = "全部";
   keyword.value = "";
-  uni.showToast({ title: "已显示全部教材", icon: "none" });
+  selectedBookId.value = "";
 }
-function jumpGrade(next: number) {
-  grade.value = next;
-  stage.value = next >= 7 ? "junior" : "primary";
+function selectBook(id: string) {
+  selectedBookId.value = id;
+  uni.pageScrollTo({scrollTop:0,duration:180});
 }
 function openUnit(unit: UnitView) {
   if (unit.locked) {
@@ -242,6 +238,7 @@ onShow(() => {
       const current =
         children.items.find((item) => item.id === children.currentChildId) || children.items[0];
       if (current) {
+        selectedBookId.value = current.textbookId || "";
         grade.value = current.grade;
         stage.value = current.grade >= 7 ? "junior" : "primary";
       }
@@ -282,7 +279,7 @@ onShow(() => {
 
 .filters {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8rpx;
   width: 100%;

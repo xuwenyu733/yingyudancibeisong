@@ -17,6 +17,8 @@ const pageSize = 20
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
+const creditInput = ref<HTMLInputElement | null>(null)
+const crediting = ref(false)
 const creditForm = ref({ childId: '', amount: 10, reason: '后台手动加积分' })
 
 async function loadParents() {
@@ -72,20 +74,50 @@ async function searchChildren() {
 }
 
 async function changeParentPage(delta: number) {
-  parentPage.value = Math.max(1, parentPage.value + delta)
-  await loadParents()
+  if (loading.value) return
+  const previous = parentPage.value
+  parentPage.value = Math.max(1, previous + delta)
+  loading.value = true
+  error.value = ''
+  try {
+    await loadParents()
+  } catch (e) {
+    parentPage.value = previous
+    error.value = e instanceof Error ? e.message : '翻页失败，请重试'
+  } finally {
+    loading.value = false
+  }
 }
 
 async function changeChildPage(delta: number) {
-  childPage.value = Math.max(1, childPage.value + delta)
-  await loadChildren()
+  if (loading.value) return
+  const previous = childPage.value
+  childPage.value = Math.max(1, previous + delta)
+  loading.value = true
+  error.value = ''
+  try {
+    await loadChildren()
+  } catch (e) {
+    childPage.value = previous
+    error.value = e instanceof Error ? e.message : '翻页失败，请重试'
+  } finally {
+    loading.value = false
+  }
 }
 
 function pickChild(c: ChildRow) {
   creditForm.value.childId = c.id
+  creditInput.value?.focus()
 }
 
 async function doCredit() {
+  if (crediting.value) return
+  const { childId, amount, reason } = creditForm.value
+  if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !reason.trim()) {
+    error.value = '请填写孩子 ID、正整数积分和发放原因'
+    return
+  }
+  crediting.value = true
   message.value = ''
   error.value = ''
   try {
@@ -97,6 +129,8 @@ async function doCredit() {
     await loadChildren()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '发放失败'
+  } finally {
+    crediting.value = false
   }
 }
 </script>
@@ -109,8 +143,8 @@ async function doCredit() {
         <p>支持搜索分页{{ session.isSuper ? '；超管可调积分' : '' }}</p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
     <p v-if="loading" class="hint">加载中…</p>
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
@@ -125,10 +159,10 @@ async function doCredit() {
             </option>
           </datalist>
         </label>
-        <label>数量<input v-model.number="creditForm.amount" type="number" min="1" /></label>
+        <label>数量<input ref="creditInput" v-model.number="creditForm.amount" type="number" min="1" /></label>
         <label class="full">原因<input v-model="creditForm.reason" /></label>
       </div>
-      <button class="btn" type="button" @click="doCredit">发放</button>
+      <button class="btn" type="button" @click="doCredit" :disabled="crediting || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '发放中…' : '发放积分' }}</button>
     </div>
 
     <div class="panel" style="margin-bottom: 14px">
@@ -142,7 +176,7 @@ async function doCredit() {
         <button class="btn ghost sm" type="button" @click="searchParents">搜索</button>
         <span class="hint">共 {{ parentTotal }}</span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -194,7 +228,7 @@ async function doCredit() {
         <button class="btn ghost sm" type="button" @click="searchChildren">搜索</button>
         <span class="hint">共 {{ childTotal }}</span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>

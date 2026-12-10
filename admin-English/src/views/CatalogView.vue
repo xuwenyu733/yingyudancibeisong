@@ -15,6 +15,8 @@ import type { Textbook, Unit, Word } from '../types'
 
 const textbooks = ref<Textbook[]>([])
 const units = ref<Unit[]>([])
+let unitRequest = 0
+let wordRequest = 0
 const words = ref<Word[]>([])
 const wordTotal = ref(0)
 const wordPage = ref(1)
@@ -26,6 +28,7 @@ const loading = ref(false)
 const error = ref('')
 const message = ref('')
 
+const tbFormInput = ref<HTMLInputElement | null>(null)
 const tbForm = ref({
   id: '',
   name: '',
@@ -33,6 +36,7 @@ const tbForm = ref({
   grade: 3,
   volume: '上册',
 })
+const unitFormInput = ref<HTMLInputElement | null>(null)
 const unitForm = ref({
   id: '',
   textbookId: '',
@@ -40,6 +44,7 @@ const unitForm = ref({
   order: 1,
   free: true,
 })
+const wordFormInput = ref<HTMLInputElement | null>(null)
 const wordForm = ref({
   id: '',
   unitId: '',
@@ -57,17 +62,22 @@ async function loadTextbooks() {
 }
 
 async function loadUnits() {
+  const request = ++unitRequest
   if (!textbookId.value) {
     units.value = []
+    unitId.value = ''
     return
   }
-  units.value = await fetchUnits(textbookId.value)
+  const next = await fetchUnits(textbookId.value)
+  if (request !== unitRequest) return
+  units.value = next
   if (!units.value.find((u) => u.id === unitId.value)) {
     unitId.value = units.value[0]?.id || ''
   }
 }
 
 async function loadWords() {
+  const request = ++wordRequest
   if (!unitId.value) {
     words.value = []
     wordTotal.value = 0
@@ -79,6 +89,7 @@ async function loadWords() {
     page: wordPage.value,
     pageSize: wordPageSize,
   })
+  if (request !== wordRequest) return
   words.value = res.items
   wordTotal.value = res.total
 }
@@ -98,7 +109,7 @@ async function refresh() {
 }
 
 watch(textbookId, async () => {
-  unitForm.value.textbookId = textbookId.value
+  unitForm.value = { id: '', textbookId: textbookId.value, title: '', order: 1, free: true }
   wordPage.value = 1
   try {
     await loadUnits()
@@ -109,7 +120,7 @@ watch(textbookId, async () => {
 })
 
 watch(unitId, async () => {
-  wordForm.value.unitId = unitId.value
+  resetWordForm()
   wordPage.value = 1
   try {
     await loadWords()
@@ -122,6 +133,7 @@ onMounted(refresh)
 
 function editTextbook(t: Textbook) {
   textbookId.value = t.id
+  tbFormInput.value?.focus()
   tbForm.value = {
     id: t.id,
     name: t.name,
@@ -133,6 +145,7 @@ function editTextbook(t: Textbook) {
 
 function editUnit(u: Unit) {
   unitId.value = u.id
+  unitFormInput.value?.focus()
   unitForm.value = {
     id: u.id,
     textbookId: u.textbookId,
@@ -144,6 +157,7 @@ function editUnit(u: Unit) {
 
 function editWord(w: Word) {
   wordForm.value = { ...w }
+  wordFormInput.value?.focus()
 }
 
 function resetWordForm() {
@@ -157,15 +171,21 @@ function resetWordForm() {
   }
 }
 
+const saveTextbookPending = ref(false)
+
 async function saveTextbook() {
+  if (saveTextbookPending.value) return
   message.value = ''
   error.value = ''
+  saveTextbookPending.value = true
   try {
     await upsertTextbook({ ...tbForm.value, grade: Number(tbForm.value.grade) })
     message.value = '教材已保存'
     await refresh()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    saveTextbookPending.value = false
   }
 }
 
@@ -192,9 +212,13 @@ async function removeTextbook(id: string) {
   }
 }
 
+const saveUnitPending = ref(false)
+
 async function saveUnit() {
+  if (saveUnitPending.value) return
   message.value = ''
   error.value = ''
+  saveUnitPending.value = true
   try {
     const payload = {
       ...unitForm.value,
@@ -206,6 +230,8 @@ async function saveUnit() {
     await loadUnits()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    saveUnitPending.value = false
   }
 }
 
@@ -233,9 +259,13 @@ async function removeUnit(id: string) {
   }
 }
 
+const saveWordPending = ref(false)
+
 async function saveWord() {
+  if (saveWordPending.value) return
   message.value = ''
   error.value = ''
+  saveWordPending.value = true
   try {
     await upsertWord({
       ...wordForm.value,
@@ -247,6 +277,8 @@ async function saveWord() {
     await loadWords()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    saveWordPending.value = false
   }
 }
 
@@ -287,32 +319,32 @@ async function changeWordPage(delta: number) {
     <div class="page-head">
       <div>
         <h1>词库管理</h1>
-        <p>点表格行可填入表单编辑；删除受关联数据保护</p>
+        <p>选择教材和单元可查看单词，点击「编辑」修改内容。</p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
     <p v-if="loading" class="hint">加载中…</p>
 
     <div class="panel" style="margin-bottom: 14px">
       <div class="toolbar">
         <strong>教材</strong>
-        <select v-model="textbookId">
+        <select v-model="textbookId" aria-label="选择教材">
           <option disabled value="">选择教材</option>
           <option v-for="t in textbooks" :key="t.id" :value="t.id">
             {{ t.name }}（{{ t._count?.units ?? 0 }} 单元）
           </option>
         </select>
       </div>
-      <div class="form-grid">
-        <label>ID<input v-model="tbForm.id" /></label>
-        <label>名称<input v-model="tbForm.name" /></label>
+      <form class="form-grid" id="editor-tbForm" @submit.prevent="saveTextbook">
+        <label>ID<input v-model.trim="tbForm.id" required /></label>
+        <label>名称<input ref="tbFormInput" v-model.trim="tbForm.name" required /></label>
         <label>出版社<input v-model="tbForm.publisher" /></label>
-        <label>年级<input v-model.number="tbForm.grade" type="number" /></label>
+        <label>年级<input v-model.number="tbForm.grade" required min="1" step="1" type="number" /></label>
         <label>册别<input v-model="tbForm.volume" /></label>
-      </div>
-      <button class="btn" type="button" @click="saveTextbook">保存教材</button>
-      <div class="table-wrap" style="margin-top: 12px">
+      </form>
+      <button class="btn" type="submit" form="editor-tbForm" :disabled="saveTextbookPending">保存教材</button>
+      <div class="table-wrap" tabindex="0" style="margin-top: 12px">
         <table>
           <thead>
             <tr>
@@ -333,12 +365,15 @@ async function changeWordPage(delta: number) {
               <td>{{ t.name }}</td>
               <td>{{ t.grade }}{{ t.volume }}</td>
               <td>
+                <button class="btn ghost sm" type="button" @click.stop="editTextbook(t)">编辑</button>
                 <button
                   class="btn danger sm"
                   type="button"
+                  :disabled="(t._count?.units ?? 0) > 0"
+                  :title="(t._count?.units ?? 0) > 0 ? '请先移除下属单元' : '删除'"
                   @click.stop="removeTextbook(t.id)"
                 >
-                  删
+                  删除
                 </button>
               </td>
             </tr>
@@ -353,17 +388,17 @@ async function changeWordPage(delta: number) {
     <div class="panel" style="margin-bottom: 14px">
       <div class="toolbar">
         <strong>单元</strong>
-        <select v-model="unitId">
+        <select v-model="unitId" aria-label="选择单元">
           <option disabled value="">选择单元</option>
           <option v-for="u in units" :key="u.id" :value="u.id">
             {{ u.title }}（{{ u._count?.words ?? 0 }} 词）
           </option>
         </select>
       </div>
-      <div class="form-grid">
-        <label>ID<input v-model="unitForm.id" /></label>
-        <label>标题<input v-model="unitForm.title" /></label>
-        <label>顺序<input v-model.number="unitForm.order" type="number" /></label>
+      <form class="form-grid" id="editor-unitForm" @submit.prevent="saveUnit">
+        <label>ID<input v-model.trim="unitForm.id" required /></label>
+        <label>标题<input ref="unitFormInput" v-model.trim="unitForm.title" required /></label>
+        <label>顺序<input v-model.number="unitForm.order" required min="1" step="1" type="number" /></label>
         <label>
           免费
           <select v-model="unitForm.free">
@@ -371,9 +406,9 @@ async function changeWordPage(delta: number) {
             <option :value="false">否</option>
           </select>
         </label>
-      </div>
-      <button class="btn" type="button" @click="saveUnit">保存单元</button>
-      <div class="table-wrap" style="margin-top: 12px">
+      </form>
+      <button class="btn" type="submit" form="editor-unitForm" :disabled="saveUnitPending">保存单元</button>
+      <div class="table-wrap" tabindex="0" style="margin-top: 12px">
         <table>
           <thead>
             <tr>
@@ -396,12 +431,15 @@ async function changeWordPage(delta: number) {
               <td>{{ u.order }}</td>
               <td>{{ u.free ? '是' : '否' }}</td>
               <td>
+                <button class="btn ghost sm" type="button" @click.stop="editUnit(u)">编辑</button>
                 <button
                   class="btn danger sm"
                   type="button"
+                  :disabled="(u._count?.words ?? 0) > 0"
+                  :title="(u._count?.words ?? 0) > 0 ? '请先移除下属单词' : '删除'"
                   @click.stop="removeUnit(u.id)"
                 >
-                  删
+                  删除
                 </button>
               </td>
             </tr>
@@ -424,18 +462,18 @@ async function changeWordPage(delta: number) {
         <button class="btn ghost sm" type="button" @click="searchWords">搜索</button>
         <span class="hint">共 {{ wordTotal }}</span>
       </div>
-      <div class="form-grid">
+      <form class="form-grid" id="editor-wordForm" @submit.prevent="saveWord">
         <label>ID（可空）<input v-model="wordForm.id" placeholder="留空自动生成" /></label>
-        <label>拼写<input v-model="wordForm.spelling" /></label>
+        <label>拼写<input ref="wordFormInput" v-model.trim="wordForm.spelling" required /></label>
         <label>音标<input v-model="wordForm.phonetic" /></label>
-        <label>释义<input v-model="wordForm.meaning" /></label>
+        <label>释义<input v-model.trim="wordForm.meaning" required /></label>
         <label class="full">例句<input v-model="wordForm.example" /></label>
-      </div>
+      </form>
       <div class="toolbar">
-        <button class="btn" type="button" @click="saveWord">保存单词</button>
+        <button class="btn" type="submit" form="editor-wordForm" :disabled="saveWordPending">保存单词</button>
         <button class="btn ghost" type="button" @click="resetWordForm">清空表单</button>
       </div>
-      <div class="table-wrap" style="margin-top: 12px">
+      <div class="table-wrap" tabindex="0" style="margin-top: 12px">
         <table>
           <thead>
             <tr>
@@ -459,14 +497,14 @@ async function changeWordPage(delta: number) {
               <td>{{ w.example }}</td>
               <td style="white-space: nowrap">
                 <button class="btn ghost sm" type="button" @click.stop="editWord(w)">
-                  改
+                  编辑
                 </button>
                 <button
                   class="btn danger sm"
                   type="button"
                   @click.stop="removeWord(w.id)"
                 >
-                  删
+                  删除
                 </button>
               </td>
             </tr>

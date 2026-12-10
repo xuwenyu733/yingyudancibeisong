@@ -1,15 +1,28 @@
 import type { Word } from '../types/api'
 
+let activeAudio: HTMLAudioElement | null = null
+let speaking = false
+
+export function stopWordAudio() {
+  activeAudio?.pause()
+  activeAudio = null
+  if (speaking && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+  speaking = false
+}
+
 export function playWordAudio(word: Word) {
+  stopWordAudio()
   const url =
     word.audioUrl ||
     `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(word.spelling)}&type=2`
   const audio = new Audio(url)
+  activeAudio = audio
   void audio.play().catch(() => {
-    if ('speechSynthesis' in window) {
+    if (activeAudio === audio && 'speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(word.spelling)
       utter.lang = 'en-US'
-      window.speechSynthesis.cancel()
+      speaking = true
+      utter.onend = () => { if (activeAudio === audio) speaking = false }
       window.speechSynthesis.speak(utter)
     }
   })

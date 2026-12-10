@@ -16,7 +16,7 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
     if(alias&&window.HamsterRoom===alias)delete window.HamsterRoom;
     alias=null;
   }
-  async function mount(storageKey){
+  async function mount(storageKey,retryEntry=true){
     const serial=++generation;
     disposeRoom();const previous=transport;transport=null;
     if(previous){try{await previous.flush();}finally{previous.dispose();}}
@@ -56,9 +56,15 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
     }catch(error){
       if(serial!==generation)return;
       disposeRoom();next?.dispose();transport=null;app.replaceChildren();
+      // A visit can race another window between the initial load and the first server command.
+      // Reopen through normal reconciliation once; pending local edits retain their recovery path.
+      if(error.code==='ENTRY_VISIT_STALE'&&retryEntry)return mount(storageKey,false);
       if(error.code==='SYNC_CONFLICT'&&error.recovery){showDatabaseConflict({app,error,onRecovered:()=>mount(storageKey)});return;}
-      const message=document.createElement('p');message.textContent=error.message;app.append(message);
-      const retry=document.createElement('button');retry.type='button';retry.textContent='重新打开';retry.onclick=()=>void mount(storageKey);app.append(retry);
+      const box=document.createElement('section');box.className='room-entry-message';box.setAttribute('role','alert');
+      const title=document.createElement('h1');title.textContent='小屋暂时没能打开';
+      const message=document.createElement('p');message.textContent=error.message||'请检查连接后，再打开一次小屋。';
+      const retry=document.createElement('button');retry.type='button';retry.textContent='重新打开';retry.onclick=()=>void mount(storageKey);
+      box.append(title,message,retry);app.append(box);retry.focus({preventScroll:true});
     }
   }
   window.addEventListener('pagehide',event=>{

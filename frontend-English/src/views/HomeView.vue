@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from '../api'
 import type { Textbook, TodayTask, WeeklyReport } from '../types/api'
-import { errorMessage, gradeLabel } from '../utils/format'
+import { errorMessage } from '../utils/format'
 
 const task = ref<TodayTask | null>(null)
 const books = ref<Textbook[]>([])
@@ -13,10 +13,15 @@ const errorText = ref('')
 const router = useRouter()
 
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7)
+const newToday = computed(() => {
+  if (!task.value) return 0
+  return task.value.newRemaining === undefined
+    ? task.value.studiedToday
+    : Math.max(0, task.value.dailyLimit - task.value.newRemaining)
+})
 const progress = computed(() => {
   const limit = task.value?.dailyLimit || 1
-  const done = task.value?.studiedToday || 0
-  return Math.min(100, Math.round((done / limit) * 100))
+  return Math.min(100, Math.round((newToday.value / limit) * 100))
 })
 const canStart = computed(() => (task.value?.words.length || 0) > 0)
 const currentBook = computed(() => {
@@ -24,8 +29,8 @@ const currentBook = computed(() => {
   return books.value.find((item) => item.id === id) || books.value[0] || null
 })
 const routeUnits = computed(() => currentBook.value?.units || [])
-const dailyGoal = computed(() => Number(localStorage.getItem('wq_daily_goal') || task.value?.dailyLimit || 10))
-const points = computed(() => weekly.value?.studiedCount || task.value?.studiedToday || 0)
+const dailyGoal = computed(() => task.value?.dailyLimit ?? 0)
+const weeklyCount = computed(() => weekly.value?.studiedCount ?? 0)
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || '小朋友'
   return isJunior.value
@@ -37,7 +42,7 @@ const heroTitle = computed(() =>
 )
 const ctaLabel = computed(() => {
   if (!task.value) return '加载中...'
-  if (!canStart.value) return '今日额度已用完'
+  if (!canStart.value) return task.value.remaining === 0 ? '今日学习已完成' : '暂无可练单词'
   return isJunior.value ? '继续今日学习 >' : '继续闯关 >'
 })
 const recentDays = computed(() => {
@@ -64,8 +69,7 @@ onMounted(() => {
 })
 
 function start() {
-  const unitId = task.value?.unit?.id
-  void router.push(unitId ? { path: '/study', query: { unitId } } : '/study')
+  if (canStart.value) void router.push('/study')
 }
 </script>
 
@@ -78,7 +82,7 @@ function start() {
       </div>
       <div class="top-meta">
         <span class="chip">📅 连续学习 {{ task?.streak || 0 }} 天</span>
-        <span class="chip">⭐ {{ points }} 积分</span>
+        <span class="chip">📖 本周练习 {{ weeklyCount }} 词次</span>
         <router-link class="parent" to="/parent">家长入口</router-link>
       </div>
     </header>
@@ -90,6 +94,7 @@ function start() {
       <button class="btn" @click="router.push('/child')">创建档案</button>
     </div>
 
+    <p v-else-if="!task" class="card" role="status">正在读取今日任务…</p>
     <div v-else class="board">
       <div class="top-row">
         <div class="card hero">
@@ -103,7 +108,8 @@ function start() {
               }}
             </h2>
             <p class="muted">
-              今日目标 {{ dailyGoal }} 个单词，已经完成 {{ task?.studiedToday || 0 }} 个
+              今日可学 {{ dailyGoal }} 个新词，已学 {{ newToday }} 个
+              <span v-if="(task?.child?.newWordsPerDay || 0) > dailyGoal">（个人目标 {{ task?.child?.newWordsPerDay }} 个）</span>
             </p>
             <div class="progress"><span :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
@@ -113,11 +119,12 @@ function start() {
             <button
               v-if="task && !task.member"
               class="btn line member"
-              @click="router.push('/member')"
+              @click="router.push('/parent')"
             >
-              开通学期会员
+              查看学习计划
             </button>
           </div>
+          <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
         </div>
 
         <aside class="card route">
@@ -148,15 +155,15 @@ function start() {
       </div>
 
       <div class="modules">
-        <button class="card module" type="button" @click="start">
+        <button class="card module" type="button" :disabled="!canStart" @click="start">
           <div class="icon">📖</div>
           <strong>新词学习</strong>
-          <span>{{ task?.studiedToday || 0 }}/{{ task?.dailyLimit || dailyGoal }} 词</span>
+          <span>{{ newToday }} / {{ dailyGoal }} 个新词</span>
         </button>
         <button class="card module" type="button" @click="router.push('/wrong')">
           <div class="icon">🔁</div>
           <strong>{{ isJunior ? '到期复习' : '温故知新' }}</strong>
-          <span>{{ wrongCount }}/{{ Math.max(wrongCount, 8) }} 词</span>
+          <span>{{ wrongCount }} 个错词</span>
         </button>
         <button
           v-if="isJunior"
@@ -165,8 +172,8 @@ function start() {
           @click="router.push('/report')"
         >
           <div class="icon">📊</div>
-          <strong>本周掌握</strong>
-          <span>{{ points }} 词</span>
+          <strong>本周练习</strong>
+          <span>{{ weeklyCount }} 词次</span>
         </button>
         <button
           v-else
@@ -205,7 +212,7 @@ function start() {
             <h3>每一点努力都算数</h3>
             <p class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</p>
           </div>
-          <router-link class="link" to="/member">学习权益 ></router-link>
+          <router-link class="link" to="/parent">查看学习计划 ›</router-link>
         </div>
         <div class="days">
           <div
@@ -471,4 +478,9 @@ li small {
     flex-direction: column;
   }
 }
+
+.hero { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(110px,.7fr); align-items:center; gap:clamp(8px,2vw,26px); }
+.hero-illustration { width: 100%; max-height: 250px; object-fit: contain; mix-blend-mode: multiply; }
+@media(max-width:700px){ .hero { grid-template-columns:1fr; } .hero-illustration { display:none; } }
+
 </style>

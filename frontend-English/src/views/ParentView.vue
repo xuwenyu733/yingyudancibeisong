@@ -32,7 +32,9 @@ const books = ref<Textbook[]>([])
 const textbookId = ref('')
 const errorText = ref('')
 const testing = ref(false)
-const reminderTime = ref(localStorage.getItem('wq_reminder_time') || '20:00')
+const busy = ref(false)
+const loading = ref(true)
+const notice = ref('')
 const router = useRouter()
 const session = useSessionStore()
 const avatar = ref(resolveAvatar())
@@ -51,10 +53,10 @@ const memberHint = computed(() =>
     : '开通后解锁全部单元，每日 30 词',
 )
 const maxCount = computed(() => Math.max(1, ...(report.value?.daily.map((item) => item.count) || [1])))
-const weekday = ['一', '二', '三', '四', '五', '六', '日']
+const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', timeZone: 'Asia/Shanghai' })
 
 function barHeight(count: number) {
-  return `${Math.max(8, Math.round((count / maxCount.value) * 120))}px`
+  return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
 async function load() {
@@ -67,7 +69,7 @@ async function load() {
       fetchTextbooks(),
     ])
   children.value = childResult.items
-  currentId.value = childResult.currentChildId || ''
+  currentId.value = childResult.currentChildId || childResult.items[0]?.id || ''
   report.value = weekly
   status.value = membership
   reminder.value = reminderStatus
@@ -75,51 +77,76 @@ async function load() {
   const currentChild =
     childResult.items.find((item) => item.id === currentId.value) || childResult.items[0]
   textbookId.value = currentChild?.textbookId || ''
-  avatar.value = resolveAvatar(currentChild?.nickname)
+  avatar.value = resolveAvatar(currentChild?.nickname, currentChild?.id)
 }
 
 onMounted(() => {
   load().catch((error: unknown) => {
     errorText.value = errorMessage(error)
-  })
+  }).finally(() => { loading.value = false })
 })
 
-async function onSwitch() {
-  if (!currentId.value) return
-  await selectChild(currentId.value)
-  await load()
-}
-
-async function onTextbookChange() {
-  if (!currentId.value || !textbookId.value) return
+async function onSwitch(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const requested = select.value
+  select.value = currentId.value
+  if (busy.value || !requested || requested === currentId.value) return
+  busy.value = true
+  errorText.value = ''
+  notice.value = ''
   try {
-    await updateChildTextbook(currentId.value, textbookId.value)
+    const result = await selectChild(requested)
+    currentId.value = result.currentChildId
+    report.value = null
+    reminder.value = null
+    session.profileChanged()
     await load()
+    notice.value = '已切换到' + result.child.nickname + '的学习档案'
   } catch (error) {
     errorText.value = errorMessage(error)
+  } finally {
+    busy.value = false
   }
+}
+
+async function onTextbookChange(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const id = select.value
+  if (!currentId.value || !id || busy.value) return
+  busy.value = true
+  errorText.value = ''
+  notice.value = ''
+  try {
+    await updateChildTextbook(currentId.value, id)
+    textbookId.value = id
+    notice.value = '学习教材已保存'
+  } catch (error) {
+    select.value = textbookId.value
+    errorText.value = errorMessage(error)
+  } finally { busy.value = false }
 }
 
 async function onToggle(event: Event) {
   const target = event.target as HTMLInputElement
+  if (busy.value || !reminder.value) return
+  busy.value = true
+  errorText.value = ''
   try {
     reminder.value = await setReminderEnabled(target.checked)
+    notice.value = reminder.value.enabled ? '已开启每日提醒' : '已关闭每日提醒'
   } catch (error) {
+    target.checked = !!reminder.value?.enabled
     errorText.value = errorMessage(error)
-    await load()
-  }
+  } finally { busy.value = false }
 }
 
-function saveTime() {
-  localStorage.setItem('wq_reminder_time', reminderTime.value)
-}
 
 async function testSend() {
   testing.value = true
   errorText.value = ''
   try {
     const result = await mockSendReminder()
-    errorText.value = `${result.status}: ${result.reason}`
+    notice.value = result.reason || '已完成提醒测试'
     reminder.value = await fetchReminder()
   } catch (error) {
     errorText.value = errorMessage(error)
@@ -144,19 +171,22 @@ function logout() {
       <button class="btn line" type="button" @click="router.push('/home')">返回孩子的学习页</button>
     </header>
 
-    <p v-if="errorText" class="card">{{ errorText }}</p>
+    <p v-if="notice && !errorText" role="status" class="profile-notice">{{ notice }}</p>
+    <p v-if="errorText" role="alert" class="card">{{ errorText }}</p>
 
+    <div v-if="loading" class="card" role="status">正在读取孩子的档案…</div>
+    <template v-else>
     <div class="card child">
       <div class="child-main">
         <img :src="avatar" alt="" />
         <div>
           <div class="name-row">
             <h2>{{ childText }}</h2>
-            <span class="tag green">当前孩子</span>
+            <span v-if="current" class="tag green">当前孩子</span>
           </div>
           <select
             v-if="gradeBooks.length"
-            v-model="textbookId"
+            :value="textbookId" :disabled="busy" aria-label="当前教材"
             class="field compact"
             @change="onTextbookChange"
           >
@@ -168,14 +198,15 @@ function logout() {
         </div>
       </div>
       <div class="child-actions">
+        <strong v-if="children.length">切换孩子</strong>
         <select
-          v-if="children.length > 1"
-          v-model="currentId"
+          v-if="children.length"
+          :value="currentId" :disabled="busy || children.length < 2" aria-label="切换孩子"
           class="field compact"
           @change="onSwitch"
         >
           <option v-for="child in children" :key="child.id" :value="child.id">
-            切换：{{ child.nickname }}
+            {{ child.nickname }} · {{ gradeLabel(child.grade) }}
           </option>
         </select>
         <button class="btn line" type="button" @click="router.push('/child')">添加孩子</button>
@@ -210,10 +241,10 @@ function logout() {
           </button>
         </div>
         <div class="bars">
-          <div v-for="(item, index) in report?.daily || []" :key="item.date" class="bar-col">
+          <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
             <strong>{{ item.count }}</strong>
             <div class="bar" :style="{ height: barHeight(item.count) }" />
-            <span>周{{ weekday[index] || item.date.slice(5) }}</span>
+            <span>{{ weekday.format(new Date(item.date + 'T12:00:00+08:00')) }}</span>
           </div>
         </div>
         <div class="total">合计 {{ report?.studiedCount || 0 }}</div>
@@ -223,28 +254,21 @@ function logout() {
         <h3>学习提醒</h3>
         <label class="toggle">
           <span>每日提醒</span>
-          <input type="checkbox" :checked="reminder?.enabled" @change="onToggle" />
+          <input type="checkbox" :checked="reminder?.enabled" :disabled="busy || !reminder" @change="onToggle" />
         </label>
-        <label class="label">提醒时间</label>
-        <select v-model="reminderTime" class="field" @change="saveTime">
-          <option>19:00</option>
-          <option>19:30</option>
-          <option>20:00</option>
-          <option>20:30</option>
-          <option>21:00</option>
-        </select>
-        <p class="muted">提醒发给家长，一起陪伴孩子学习</p>
+
+        <p class="muted">微信提醒需要在小程序中授权。</p>
         <div class="row auth">
           <span class="muted">微信通知{{ reminder?.accepted ? '已授权' : '待授权' }}</span>
-          <button class="btn line small" :disabled="testing" @click="testSend">
-            {{ testing ? '发送中...' : '设置提醒' }}
+          <button class="btn line small" v-if="reminder?.mode === 'mock'" :disabled="testing || busy || !reminder.enabled" @click="testSend">
+            {{ testing ? '发送中…' : '测试提醒' }}
           </button>
         </div>
       </div>
     </div>
 
     <div class="card tip">
-      <img src="/illustrations/fox.png" alt="" />
+      <img src="/illustrations/parent-tip.webp" alt="" />
       <div>
         <strong>陪伴小建议</strong>
         <p class="muted">先肯定坚持，再一起复习还没记牢的单词。</p>
@@ -261,6 +285,7 @@ function logout() {
     </div>
 
     <button class="btn line" @click="logout">退出登录</button>
+    </template>
   </section>
 </template>
 
@@ -282,6 +307,7 @@ function logout() {
   display: flex;
   justify-content: space-between;
   gap: 18px;
+  flex-wrap: wrap;
   align-items: center;
 }
 
@@ -314,6 +340,8 @@ function logout() {
   height: 42px;
 }
 
+.profile-notice { color: var(--brand-dark); }
+.child-actions select { flex: 1 1 130px; }
 .child-actions {
   display: flex;
   gap: 10px;
@@ -440,4 +468,10 @@ function logout() {
     grid-template-columns: 1fr;
   }
 }
+
+.child-actions { flex: 1 1 210px; justify-content: flex-end; }
+.child-actions select { width: auto; flex: 0 1 230px; margin: 0; }
+.child-main > div { min-width:0; }
+@media(max-width:600px){.child-main {align-items:flex-start;}.child-main img {width:42px;height:42px;}.child-actions {justify-content:flex-start;}.name-row {flex-wrap:wrap;}}
+
 </style>

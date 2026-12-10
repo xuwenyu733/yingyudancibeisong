@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { fetchChildren, wechatLogin } from '../api'
+import { useRoute, useRouter } from 'vue-router'
+import { browserLogin, fetchChildren } from '../api'
 import { useSessionStore } from '../stores/session'
 import { errorMessage } from '../utils/format'
 
 const router = useRouter()
+const route = useRoute()
 const session = useSessionStore()
 const loading = ref(false)
 const errorText = ref('')
@@ -18,15 +19,16 @@ function chooseStage(next: 'primary' | 'junior') {
   localStorage.setItem('wq_stage', next)
 }
 
-async function login() {
+async function login(destination?: string) {
+  if (loading.value) return
   loading.value = true
   errorText.value = ''
   localStorage.setItem('wq_stage', stage.value)
   try {
-    const result = await wechatLogin('demo-parent')
+    const result = await browserLogin()
     session.setToken(result.token)
     const children = await fetchChildren()
-    await router.push(children.items.length === 0 ? '/child' : '/home')
+    await router.replace(destination === '/parent' || route.query.from === 'parent' ? '/parent' : children.items.length === 0 ? '/child' : '/home')
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
@@ -53,15 +55,12 @@ async function login() {
         <span class="chip">🦊 伙伴陪伴</span>
       </div>
       <div class="hero-art">
-        <img src="/illustrations/fox.png" alt="" />
-        <div class="float a">Aa</div>
-        <div class="float b">Bb</div>
-        <div class="float c">Cc</div>
+        <img src="/illustrations/login-hero.webp" alt="" />
       </div>
     </div>
 
     <div class="panel right">
-      <router-link class="parent-link" to="/parent">家长入口</router-link>
+      <button class="parent-link" type="button" :disabled="loading" @click="login('/parent')">进入家长中心</button>
       <div class="card box">
         <div class="box-head">
           <img src="/illustrations/fox.png" alt="" />
@@ -76,6 +75,7 @@ async function login() {
             type="button"
             class="stage"
             :class="{ active: stage === 'primary' }"
+            :aria-pressed="stage === 'primary'"
             @click="chooseStage('primary')"
           >
             <span class="check" v-if="stage === 'primary'">✓</span>
@@ -87,6 +87,7 @@ async function login() {
             type="button"
             class="stage"
             :class="{ active: stage === 'junior' }"
+            :aria-pressed="stage === 'junior'"
             @click="chooseStage('junior')"
           >
             <span class="check" v-if="stage === 'junior'">✓</span>
@@ -96,13 +97,12 @@ async function login() {
           </button>
         </div>
 
-        <button class="btn block wechat" :disabled="loading" @click="login">
-          {{ loading ? '登录中...' : '微信登录，开启学习' }}
+        <button class="btn block wechat" :disabled="loading" @click="login()">
+          {{ loading ? '登录中...' : '进入学习' }}
         </button>
         <p v-if="errorText" class="error">{{ errorText }}</p>
         <p class="muted tip">首次使用，可以请家长陪你一起完成</p>
-        <p class="muted foot">使用帮助 · 隐私保护</p>
-        <p class="muted foot">开发环境：当前为演示登录账号</p>
+        <p class="muted foot">学习档案跟随这台设备上的当前浏览器</p>
       </div>
     </div>
   </div>
@@ -228,6 +228,7 @@ h1 {
 }
 
 .parent-link {
+  border: 1px solid #bad8c8; min-height: 44px; background: #fff;
   position: absolute;
   top: 8px;
   right: 18px;
@@ -342,9 +343,15 @@ h1 {
   }
 
   .parent-link {
+  border: 1px solid #bad8c8; min-height: 44px; background: #fff;
     position: static;
     justify-self: end;
     margin-bottom: 8px;
   }
 }
+
+.hero-art { width: min(600px,100%); aspect-ratio: 1.78; margin-top: clamp(16px,4vh,48px); background: transparent; }
+.hero-art > img { width: 100%; mix-blend-mode: multiply; border-radius: 0; }
+@media (max-width:600px) { .hero-art { max-height: 150px; } }
+
 </style>

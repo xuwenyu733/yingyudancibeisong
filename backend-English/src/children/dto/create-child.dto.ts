@@ -26,6 +26,12 @@ export class CreateChildDto {
   grade!: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  newWordsPerDay?: number;
+
+  @IsOptional()
   @IsString()
   textbookId?: string;
 }

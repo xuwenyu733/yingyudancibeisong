@@ -7,7 +7,8 @@
       </view>
     </view>
     <view class="brand-right">
-      <image
+      <view v-if="avatar" class="avatar-photo avatar-custom" :style="{background:avatar.bg,color:avatar.color}">{{ avatarLetter(label) }}</view>
+      <image v-else
         class="avatar-photo"
         src="/static/illustrations/xiaoyu-avatar.png?v=20261110w2"
         mode="aspectFill"
@@ -24,6 +25,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import { fetchChildren } from "../api";
+import { AVATAR_OPTIONS, avatarLetter } from "../utils/avatar";
 import { gradeLabel } from "../utils/format";
 
 const props = defineProps<{
@@ -31,6 +33,11 @@ const props = defineProps<{
 }>();
 
 const loaded = ref("");
+const avatar = ref<typeof AVATAR_OPTIONS[number] | null>(null);
+function syncAvatar() {
+  const id = uni.getStorageSync("wq_avatar_id");
+  avatar.value = AVATAR_OPTIONS.find(item => item.id === id) || null;
+}
 
 const label = computed(
   () =>
@@ -41,6 +48,7 @@ const label = computed(
 );
 
 async function refresh() {
+  syncAvatar();
   if (props.childText) return;
   try {
     const result = await fetchChildren();
@@ -59,6 +67,7 @@ async function refresh() {
 watch(
   () => props.childText,
   () => {
+    syncAvatar();
     if (!props.childText) void refresh();
   },
 );
@@ -108,6 +117,7 @@ onShow(() => {
   line-height: 1.2;
 }
 
+.avatar-custom {display:flex; align-items:center; justify-content:center; font-weight:750; font-size:14px;}
 .avatar-photo {
   width: 52rpx;
   height: 52rpx;

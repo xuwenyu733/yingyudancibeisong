@@ -96,7 +96,7 @@ writeFileSync(
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f3eddd">
   <title>杏橘狐 · 学习小屋</title>
   <link rel="stylesheet" href="./room.css">
@@ -110,6 +110,7 @@ writeFileSync(
   <link rel="stylesheet" href="./moving-ceremony.css">
   <link rel="stylesheet" href="./creative-ui.css">
   <link rel="stylesheet" href="./social.css">
+  <link rel="stylesheet" href="./visitor.css">
   <link rel="stylesheet" href="./design-ui.css">
   <link rel="stylesheet" href="./room-access.css">
   <link rel="stylesheet" href="./room-navigation.css">

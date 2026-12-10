@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchChildren } from './api'
 import { useSessionStore } from './stores/session'
@@ -21,36 +21,37 @@ const links = [
   { to: '/parent', label: '家长中心', icon: 'parent' },
 ] as const
 
+let generation = 0
 async function loadChild() {
+  const generationAtStart = ++generation
   if (!session.token) return
   try {
     const result = await fetchChildren()
+    if (generationAtStart !== generation) return
     const current = result.items.find((item) => item.id === result.currentChildId) || result.items[0]
     if (current) {
       childName.value = current.nickname
       childGrade.value = gradeLabel(current.grade)
-      avatar.value = resolveAvatar(current.nickname)
+      avatar.value = resolveAvatar(current.nickname, current.id)
     } else {
       childName.value = '未建档'
       childGrade.value = '先创建学习档案'
       avatar.value = resolveAvatar()
     }
   } catch {
-    childName.value = '未建档'
+    if (generationAtStart !== generation) return
+    childName.value = '档案暂不可用'
     childGrade.value = ''
     avatar.value = resolveAvatar()
   }
 }
 
-onMounted(() => {
-  void loadChild()
-})
-
 watch(
-  () => [route.fullPath, session.token],
+  () => [route.fullPath, session.token, session.profileVersion],
   () => {
     void loadChild()
   },
+  { immediate: true },
 )
 </script>
 
@@ -65,7 +66,7 @@ watch(
           <span class="brand-sub">小学 · 初中</span>
         </div>
       </div>
-      <nav class="nav">
+      <nav class="nav" aria-label="学习导航">
         <router-link v-for="link in links" :key="link.to" :to="link.to">
           <span class="nav-icon" :data-icon="link.icon" aria-hidden="true" />
           <span>{{ link.label }}</span>

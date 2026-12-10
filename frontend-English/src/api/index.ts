@@ -15,12 +15,18 @@ import type {
 } from '../types/api'
 import { request } from './http'
 
-export function wechatLogin(code: string) {
-  return request<{ token: string; user: PublicUser }>('/auth/wechat', {
-    method: 'POST',
-    data: { code },
-    auth: false,
-  })
+export function browserLogin() {
+  const enter = async () => {
+    const deviceKey = localStorage.getItem('wq_browser_device_key')
+    const session = await request<{ token: string; user: PublicUser; deviceKey: string }>('/auth/browser', {
+      method: 'POST',
+      data: deviceKey ? { deviceKey } : {},
+      auth: false,
+    })
+    localStorage.setItem('wq_browser_device_key', session.deviceKey)
+    return session
+  }
+  return navigator.locks ? navigator.locks.request('wq-browser-session', enter) : enter()
 }
 
 export function fetchChildren() {
@@ -31,6 +37,7 @@ export function createChild(data: {
   nickname: string
   grade: number
   textbookId?: string
+  newWordsPerDay?: number
 }) {
   return request<Child>('/children', { method: 'POST', data })
 }
@@ -120,4 +127,12 @@ export function setReminderEnabled(enabled: boolean) {
 
 export function mockSendReminder() {
   return request<ReminderSendResult>('/reminders/mock-send', { method: 'POST' })
+}
+
+/** Due words can include terms already removed from the list of mistakes. */
+export async function fetchReviewQueue() {
+  const [due, wrong] = await Promise.all([fetchReview(), fetchWrongWords()])
+  const unique = new Map<string, Word>()
+  for (const word of [...due.words, ...wrong.items]) unique.set(word.id, word)
+  return [...unique.values()]
 }

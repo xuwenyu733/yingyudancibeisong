@@ -20,9 +20,9 @@ export function resolveRoomBase(): string {
 
 export const ROOM_URL = resolveRoomBase();
 
-export function buildRoomUrl() {
+export function buildRoomUrl(childId = "") {
   const player = usePlayerStore();
-  const pending = player.readPending().map((event) => ({
+  const pending = player.pendingFor(childId).slice(0, 20).map((event) => ({
     eventId: event.eventId,
     learned: event.learned,
     reviewed: event.reviewed,
@@ -57,21 +57,21 @@ export async function buildAuthenticatedRoomUrl(): Promise<string> {
   const detected = /^https?:\/\/[^/]+/.exec(resolveRoomBase())?.[0];
   const roomApi = (configured || detected || "http://127.0.0.1:8899").replace(/\/$/, "");
   if (!/^https?:\/\/[^?#@]+$/.test(roomApi)) throw new Error("仓鼠屋服务器地址未正确配置");
-  const ticket = await new Promise<string>((resolve, reject) => {
+  const entry = await new Promise<{ ticket:string; childId:string }>((resolve, reject) => {
     uni.request({
       url: roomApi + "/api/v1/room-access/ticket",
       method: "POST", timeout: 10000, data: {},
       header: {"Content-Type":"application/json", Authorization:`Bearer ${token}`},
       success(response) {
-        const body = response.data as {ticket?:string;message?:string};
-        if (response.statusCode === 200 && /^[a-f0-9]{64}$/.test(body.ticket || "")) resolve(body.ticket!);
+        const body = response.data as {ticket?:string;childId?:string;message?:string};
+        if (response.statusCode === 200 && /^[a-f0-9]{64}$/.test(body.ticket || "")) resolve({ticket:body.ticket!, childId:typeof body.childId === "string" ? body.childId : ""});
         else reject(new Error(body.message || "暂时无法核验小屋身份，请稍后再试"));
       },
       fail() { reject(new Error("无法连接仓鼠屋服务器，请检查网络后重试")); },
     });
   });
-  const [url] = buildRoomUrl().split("#");
-  return url + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + ticket;
+  const [url] = buildRoomUrl(entry.childId).split("#");
+  return url + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + entry.ticket;
 }
 
 /** Only the room page owns this lock; unlock restores the app's packaged default. */
@@ -83,17 +83,22 @@ export function createNativeRoomOrientation(getScreen = () => (globalThis as unk
     const screen = getScreen();
     if (!screen) return false;
     try {
-      screen.lockOrientation(orientation);
+      screen.lockOrientation(orientation + "-primary");
       locked = true;
       return true;
     } catch { return false; }
   }
   return {
     set,
+    enter() {
+      const screen = getScreen();
+      if (!screen) return;
+      try { screen.unlockOrientation(); locked = true; } catch { /* Screen API unavailable. */ }
+    },
     leave() {
       if (!locked) return;
       locked = false;
-      try { getScreen()?.unlockOrientation(); } catch { /* The room can still close. */ }
+      try { getScreen()?.lockOrientation("portrait-primary"); } catch { /* The room can still close. */ }
     },
   };
 }

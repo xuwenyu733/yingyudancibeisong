@@ -20,7 +20,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       method: options.method ?? 'GET',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: options.data === undefined ? undefined : JSON.stringify(options.data),
     })
@@ -30,7 +30,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.ok) return response.json() as Promise<T>
 
-  if (response.status === 401) {
+  if (auth && response.status === 401 && localStorage.getItem('wq_token') === token) {
     localStorage.removeItem('wq_token')
     if (!window.location.pathname.startsWith('/login')) {
       window.location.assign('/login')

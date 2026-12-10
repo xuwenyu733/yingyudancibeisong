@@ -4,14 +4,20 @@ import { useSessionStore } from "./stores/session";
 import { usePlayerStore } from "./stores/player";
 import { hydrateSafeArea } from "./utils/safe-area";
 
+// #ifdef H5
+import { installLearningOrientation } from "./utils/learning-orientation";
+// #endif
+
 onLaunch(() => {
   const top = hydrateSafeArea();
   // H5 / App WebView 页都写入变量，避免刘海/挖孔挡住内容
   // #ifdef H5
+  installLearningOrientation();
   document.documentElement.style.setProperty("--app-status-bar", `${top}px`);
   // #endif
   // #ifdef APP-PLUS
   try {
+    plus.screen.lockOrientation("portrait-primary");
     const doc = plus.webview.currentWebview?.() as unknown as {
       evalJS?: (code: string) => void;
     };
@@ -283,4 +289,17 @@ button::after {
   border-radius: inherit;
   background: linear-gradient(90deg, #49c295, #2eb086);
 }
+
+/* #ifdef H5 */
+.learning-portrait-guard:not([hidden]) { position:fixed; inset:0; z-index:2147483647; background:#fcf8ef; color:#25493c; display:grid; place-content:center; gap:12px; text-align:center; padding:24px; font:16px/1.5 system-ui,sans-serif; }
+.learning-portrait-guard strong {font-size:26px;}
+.learning-portrait-paused, .learning-portrait-paused body {overflow:hidden;}
+/* #endif */
+.page .page-back, .room-page .page-back {width:44px; height:44px; border-radius:16px; justify-content:center; padding:0; background:#eff5ed; border:1px solid #d5e2d7; }
+.page .page-back::before, .room-page .page-back::before {width:9px; height:9px; border-width:0 0 2px 2px; border-color:#376747; transform:rotate(45deg); }
+.page .btn, .study .btn {min-height:44px; height:auto; line-height:1.3; padding:10px 15px; box-sizing:border-box; display:flex; justify-content:center; align-items:center; background:#237659; color:#fff; border-radius:16px; box-shadow:0 3px 0 #1b624a; }
+.page .btn-line, .study .btn-line {background:#f6faf4; color:#255c49; border:1px solid #cbdccf; box-shadow:none;}
+.page .btn[disabled], .study .btn[disabled] {color:#455c50; background:#e3eae3; box-shadow:none;}
+button:focus-visible, [role=button]:focus-visible {outline:3px solid #995b11; outline-offset:2px;}
+.page .muted {color:#566b74;}
 </style>

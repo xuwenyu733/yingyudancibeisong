@@ -3,7 +3,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { authSecret } from '../common/env';
@@ -28,17 +28,21 @@ export class AuthService {
 
   async loginByWechatCode(code: string) {
     const { openid, mode } = await this.resolveOpenid(code);
-    let parent = await this.store.findParentByOpenid(openid);
-    if (!parent) {
-      parent = {
-        id: randomUUID(),
-        openid,
-        nickname: '家长',
-        currentChildId: null,
-      };
-      await this.store.saveParent(parent);
-    }
+    return this.session(openid, mode);
+  }
 
+  async loginFromBrowser(previousKey?: string) {
+    if (process.env.NODE_ENV === 'production' ||
+        (process.env.WECHAT_APPID && process.env.WECHAT_SECRET && process.env.WECHAT_DEV_LOGIN !== '1')) {
+      throw new ServiceUnavailableException('本机体验未开启，请从微信小程序登录');
+    }
+    const deviceKey = previousKey ?? randomBytes(32).toString('hex');
+    const openid = 'browser_' + createHash('sha256').update(deviceKey).digest('hex');
+    return { ...await this.session(openid, 'dev'), deviceKey };
+  }
+
+  private async session(openid: string, mode: string) {
+    const parent = await this.store.getOrCreateParent(openid);
     return {
       token: this.sign(parent.id),
       mode,
@@ -60,14 +64,14 @@ export class AuthService {
   ): Promise<{ openid: string; mode: 'wechat' | 'dev' }> {
     const appId = process.env.WECHAT_APPID?.trim();
     const secret = process.env.WECHAT_SECRET?.trim();
-    const forceDev =
-      process.env.WECHAT_DEV_LOGIN === '1' ||
-      !appId ||
-      !secret ||
-      code.startsWith('demo');
+    const forceDev = process.env.NODE_ENV !== 'production' &&
+      (process.env.WECHAT_DEV_LOGIN === '1' || !appId || !secret);
 
     if (forceDev) {
       return { openid: `dev_${code}`, mode: 'dev' };
+    }
+    if (!appId || !secret) {
+      throw new ServiceUnavailableException('微信登录尚未配置');
     }
 
     const url =

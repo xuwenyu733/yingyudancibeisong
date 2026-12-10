@@ -1,28 +1,52 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchWeekly, fetchWrongWords } from '../api'
-import type { WrongWord } from '../types/api'
+import { fetchReviewQueue, fetchTextbooks } from '../api'
+import type { Word, Textbook } from '../types/api'
 import { errorMessage } from '../utils/format'
 
-const items = ref<WrongWord[]>([])
-const mastered = ref(0)
-const errorText = ref('')
 const router = useRouter()
-const empty = computed(() => items.value.length === 0)
-
-onMounted(() => {
-  Promise.all([fetchWrongWords(), fetchWeekly()])
-    .then(([wrong, weekly]) => {
-      items.value = wrong.items
-      mastered.value = weekly.studiedCount || 0
+const words = ref<Word[]>([])
+const books = ref<Textbook[]>([])
+const loading = ref(true)
+const errorText = ref('')
+const selectedBookId = ref('')
+const selectedUnitId = ref('')
+const groups = computed(() => {
+  const byUnit = new Map<string, Word[]>()
+  for (const word of words.value) {
+    const id = word.unitId || ''
+    const rows = byUnit.get(id) || []
+    rows.push(word)
+    byUnit.set(id, rows)
+  }
+  const available = books.value.map(book => ({
+    id: book.id, title: book.name,
+    units: book.units.filter(unit => byUnit.has(unit.id)).map(unit => {
+      const items = byUnit.get(unit.id)!
+      byUnit.delete(unit.id)
+      return { id: unit.id, title: unit.title, items }
     })
-    .catch((error: unknown) => {
-      errorText.value = errorMessage(error)
-    })
+  })).filter(book => book.units.length)
+  for (const [id, items] of byUnit) {
+    available.push({ id: 'unlisted-' + id, title: '其他词书', units: [{ id: id || 'unassigned', title: '待复习单词', items }] })
+  }
+  return available
 })
+const book = computed(() => groups.value.find(item => item.id === selectedBookId.value) || groups.value[0])
+const unit = computed(() => book.value?.units.find(item => item.id === selectedUnitId.value) || book.value?.units[0])
+async function load() {
+  loading.value = true
+  errorText.value = ''
+  try {
+    const [queue, catalog] = await Promise.all([fetchReviewQueue(), fetchTextbooks()])
+    words.value = queue
+    books.value = catalog.items
+  } catch (error) { errorText.value = errorMessage(error) }
+  finally { loading.value = false }
+}
+onMounted(load)
 </script>
-
 <template>
   <section class="page page-wide">
     <header class="head">
@@ -31,15 +55,16 @@ onMounted(() => {
         <p class="muted">把还不熟悉的单词，慢慢变成老朋友</p>
       </div>
       <div class="meta">
-        <span class="chip">📗 待复习 {{ items.length }} 词</span>
-        <span class="chip star">⭐ 已掌握 {{ mastered }} 词</span>
+        <span class="chip">📗 待复习 {{ words.length }} 词</span>
+
       </div>
     </header>
 
-    <div v-if="errorText" class="card">{{ errorText }}</div>
+    <p v-if="loading" class="card" role="status">正在整理待复习的单词…</p>
+    <div v-else-if="errorText" class="card" role="alert">{{ errorText }} <button class="pill" @click="load">重试</button></div>
 
-    <div v-else-if="empty" class="card empty">
-      <img src="/illustrations/fox.png" alt="" />
+    <div v-else-if="!words.length" class="card empty">
+      <img src="/illustrations/wrong-review.webp" alt="" />
       <h2>暂时没有待复习的单词</h2>
       <p class="muted">
         闯关时还没记牢的单词，会自动收进这里。多见几次面，就会越来越熟悉。
@@ -50,22 +75,30 @@ onMounted(() => {
       </div>
     </div>
 
-    <template v-else>
-      <div class="card">
-        <h2>错词本 · {{ items.length }} 词</h2>
-        <p class="muted">专项复习不占用今日额度，答对后会移出错词本。</p>
-        <button class="btn" @click="router.push({ path: '/study', query: { mode: 'review' } })">
-          开始复习
-        </button>
+    <section v-else-if="book && unit" class="card">
+      <h2>选一组单词复习</h2>
+      <div class="review-picker">
+        <label>词书
+          <select aria-label="词书" class="field" :value="book.id" @change="selectedBookId = ($event.target as HTMLSelectElement).value; selectedUnitId = ''">
+            <option v-for="item in groups" :key="item.id" :value="item.id">{{ item.title }}</option>
+          </select>
+        </label>
+        <label>单元
+          <select aria-label="单元" class="field" :value="unit.id" @change="selectedUnitId = ($event.target as HTMLSelectElement).value">
+            <option v-for="item in book.units" :key="item.id" :value="item.id">{{ item.title }} · {{ item.items.length }} 词</option>
+          </select>
+        </label>
       </div>
-      <article v-for="word in items" :key="word.id" class="card row word">
-        <div>
-          <strong>{{ word.spelling }}</strong>
-          <div class="muted">{{ word.phonetic }} · {{ word.meaning }}</div>
-        </div>
-        <span class="lock">错 {{ word.wrongCount }}</span>
-      </article>
-    </template>
+      <ul class="word-list">
+        <li v-for="word in unit.items" :key="word.id">
+          <strong lang="en">{{ word.spelling }}</strong>
+          <span class="muted">{{ word.meaning }}</span>
+        </li>
+      </ul>
+      <button class="btn" @click="router.push({ path: '/study', query: { mode: 'review', unitId: unit.id } })">
+        开始复习这 {{ unit.items.length }} 个词
+      </button>
+    </section>
 
     <div class="card tips">
       <h3>让单词住进记忆里</h3>
@@ -91,6 +124,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.review-picker { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr)); gap: 16px; margin: 18px 0; }
+.review-picker label { font-weight: 700; }
+.review-picker .field { display: block; margin-top: 6px; }
+.word-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 10px; }
+.word-list li { display: grid; gap: 4px; background: #f4faf6; padding: 12px 16px; border-radius: 14px; overflow-wrap: anywhere; }
+
 .head {
   display: flex;
   justify-content: space-between;
@@ -171,4 +210,5 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 }
+
 </style>

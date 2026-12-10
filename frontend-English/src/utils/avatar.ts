@@ -13,7 +13,8 @@ export const AVATAR_OPTIONS: AvatarOption[] = [
 ]
 
 export function avatarDataUrl(option: AvatarOption, name = '词') {
-  const letter = (name.trim()[0] || '词').toUpperCase()
+  const letter = (Array.from(name.trim())[0] || '词').toUpperCase()
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const svg = `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
   <circle cx="40" cy="40" r="40" fill="${option.bg}"/>
@@ -23,10 +24,8 @@ export function avatarDataUrl(option: AvatarOption, name = '词') {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
-export function resolveAvatar(name?: string) {
-  const id = localStorage.getItem('wq_avatar_id') || AVATAR_OPTIONS[0].id
+export function resolveAvatar(name?: string, childId?: string) {
+  const id = childId ? localStorage.getItem('wq_avatar_id:' + childId) : null
   const option = AVATAR_OPTIONS.find((item) => item.id === id) || AVATAR_OPTIONS[0]
-  const stored = localStorage.getItem('wq_avatar')
-  if (stored?.startsWith('data:image/svg+xml')) return stored
-  return avatarDataUrl(option, name || localStorage.getItem('wq_nickname') || '词')
+  return avatarDataUrl(option, name || '词')
 }

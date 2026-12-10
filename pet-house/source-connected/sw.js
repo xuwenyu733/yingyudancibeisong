@@ -3,7 +3,7 @@
  * 本地模式可离线使用；联网账号、好友和MySQL同步需要服务器。
  * 只缓存静态文件，登录、私聊、存档和数据库接口不进入缓存。
  */
-const CACHE = 'pet-room-v2420-mobile-feedback';
+const CACHE = 'pet-room-v2420-ui-2';
 
 const SHELL = [
   './index.html',

@@ -7,6 +7,7 @@ import { errorMessage, gradeLabel } from '../utils/format'
 
 const books = ref<Textbook[]>([])
 const task = ref<TodayTask | null>(null)
+const loading = ref(true)
 const errorText = ref('')
 const router = useRouter()
 const stage = ref<'primary' | 'junior'>(
@@ -50,21 +51,18 @@ function showAllBooks() {
   grade.value = 0
   volume.value = '全部'
   keyword.value = ''
+  selectedBookId.value = ''
 }
+const selectedBookId = ref('')
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id
-  return filtered.value.find((item) => item.id === id) || filtered.value[0] || null
+  return filtered.value.find(item => item.id === selectedBookId.value) || filtered.value.find(item => item.id === id) || filtered.value[0] || null
 })
-const learned = computed(() => task.value?.studiedToday || 0)
 const totalWords = computed(() =>
   currentBook.value?.units.reduce((sum, unit) => sum + unit.wordCount, 0) || 0,
 )
-const progress = computed(() => {
-  if (!totalWords.value) return 0
-  return Math.min(100, Math.round((learned.value / totalWords.value) * 100))
-})
 const nextBooks = computed(() =>
-  filtered.value.filter((item) => item.id !== currentBook.value?.id).slice(0, 3),
+  filtered.value.filter((item) => item.id !== currentBook.value?.id),
 )
 
 onMounted(() => {
@@ -83,19 +81,18 @@ onMounted(() => {
     })
     .catch((error: unknown) => {
       errorText.value = errorMessage(error)
-    })
+    }).finally(() => { loading.value = false })
 })
 
 function switchStage(next: 'primary' | 'junior') {
   stage.value = next
-  localStorage.setItem('wq_stage', next)
   grade.value = next === 'junior' ? 7 : 3
   volume.value = '全部'
 }
 
 function openUnit(unit: UnitView) {
   if (unit.locked) {
-    void router.push('/member')
+    void router.push('/parent')
     return
   }
   void router.push({ path: '/study', query: { unitId: unit.id } })
@@ -111,7 +108,7 @@ function openUnit(unit: UnitView) {
       </div>
       <label class="search">
         <span>🔍</span>
-        <input v-model="keyword" placeholder="搜索教材或单词" />
+        <input aria-label="搜索教材或单元" v-model="keyword" placeholder="搜索教材或单词" />
       </label>
     </header>
 
@@ -135,14 +132,14 @@ function openUnit(unit: UnitView) {
         </button>
       </div>
       <label class="select-pill">
-        <select v-model.number="grade">
+        <select aria-label="年级" v-model.number="grade">
           <option :value="0">全部年级</option>
           <option v-for="item in gradeOptions" :key="item" :value="item">{{ gradeLabel(item) }}</option>
         </select>
         <span class="chevron">▾</span>
       </label>
       <label class="select-pill">
-        <select v-model="volume">
+        <select aria-label="册别" v-model="volume">
           <option v-for="item in volumes" :key="item" :value="item === '全部册别' ? '全部' : item">
             {{ item }}
           </option>
@@ -153,6 +150,7 @@ function openUnit(unit: UnitView) {
     </div>
 
     <div v-if="errorText" class="card">{{ errorText }}</div>
+    <div v-else-if="loading" class="card" role="status">正在读取词书…</div>
     <div v-else-if="!currentBook" class="card">当前筛选下暂无教材。</div>
     <div v-else class="board">
       <div class="card current">
@@ -164,10 +162,9 @@ function openUnit(unit: UnitView) {
           </div>
         </div>
         <div class="row muted">
-          <span>已学习 {{ learned }} / {{ totalWords || currentBook.units.length * 8 }} 词</span>
-          <span>{{ progress }}%</span>
+          <span>{{ currentBook.units.length }} 个单元 · 共 {{ totalWords }} 个单词</span>
         </div>
-        <div class="progress"><span :style="{ width: progress + '%' }" /></div>
+
 
         <button
           v-for="(unit, index) in currentBook.units"
@@ -209,7 +206,7 @@ function openUnit(unit: UnitView) {
           <div class="cover small">📗</div>
           <strong>{{ book.name }}</strong>
           <span class="muted">{{ book.publisher }} · {{ book.volume }}</span>
-          <button class="btn line" type="button" @click="grade = book.grade">查看 ></button>
+          <button class="btn line" type="button" @click="selectedBookId = book.id" :aria-label="'查看' + book.name">查看单元 ›</button>
         </article>
         <article v-if="!nextBooks.length" class="card next-card">
           <strong>更多教材即将到来</strong>
@@ -217,7 +214,7 @@ function openUnit(unit: UnitView) {
         </article>
       </div>
       <p class="muted foot">
-        <router-link to="/parent">学习权益请家长协助查看 ></router-link>
+        <router-link to="/parent">请家长调整学习教材 ›</router-link>
       </p>
     </div>
   </section>
@@ -486,4 +483,11 @@ function openUnit(unit: UnitView) {
     display: grid;
   }
 }
+
+.filters { flex-wrap:wrap; overflow:visible; }
+.stage-item { min-height:40px; height:auto; }
+.stage-item.active { background:var(--brand); }
+.select-pill { min-width:100px; height:44px; }
+.stage-item:focus-visible,.select-pill:focus-within,.search:focus-within { outline: 3px solid #226d9a; outline-offset: 2px; }
+
 </style>

@@ -23,7 +23,7 @@
         <view class="task-main">
           <view class="task-title">每日签到</view>
           <text class="muted"
-            >连续 {{ missions?.checkIn.streak || 1 }} 天 · 今日
+            >连续 {{ missions?.checkIn.streak || 0 }} 天 · 今日
             +{{ missions?.checkIn.rewardPreview || 10 }}</text
           >
         </view>
@@ -106,6 +106,7 @@ async function loadMissions() {
 }
 
 async function doCheckIn() {
+  if (checking.value || missions.value?.checkIn.done) return;
   checking.value = true;
   try {
     const result = await postCheckIn();
@@ -125,6 +126,7 @@ async function doCheckIn() {
 }
 
 async function claim(taskId: string) {
+  if (claiming.value) return;
   claiming.value = true;
   try {
     const result = await claimDailyTask(taskId);

@@ -8,13 +8,14 @@
       </view>
     </view>
 
-    <view class="track-row">
+    <view v-if="!loading && current" class="track-row">
       <view class="progress"><view class="progress-fill" :style="{ width: progressPct }" /></view>
       <text class="muted">第 {{ Math.min(index + 1, words.length || 1) }} / {{ words.length || 0 }} 题</text>
       <text class="tag">{{ queueLabel }} · {{ modeLabel }}</text>
     </view>
 
     <view v-if="loading" class="card">正在出题...</view>
+    <view v-else-if="loadError" class="card">{{ loadError }}<button class="btn btn-line" @click="load(reviewUnit, sessionMode === 'review')">重新加载题目</button></view>
     <view v-else-if="!current" class="card empty">
       <image
         class="empty-art"
@@ -95,11 +96,10 @@
         <input
           class="write-input"
           type="text"
-          :value="typed"
+          v-model="typed"
           :focus="true"
           :placeholder="mode === 'en2zh' ? '输入中文释义' : '输入英文单词'"
           confirm-type="done"
-          @input="onType"
           @confirm="submitTyped"
         />
         <button class="btn submit" :disabled="!typed.trim()" @click="submitTyped">提交</button>
@@ -120,6 +120,7 @@
         </button>
       </view>
 
+      <view v-if="saveError" class="card">{{ saveError }}<button class="btn btn-line" @click="backHome">回学习页查看记录</button></view>
       <view v-if="awaitingRating" class="rate-card card">
         <text class="rate-title">{{ lastCorrect ? "这个词你感觉怎么样？" : "看清正确答案后再继续" }}</text>
         <view class="rate-row">
@@ -139,11 +140,13 @@ import { computed, ref } from "vue";
 import { onLoad, onUnload } from "@dcloudio/uni-app";
 import {
   fetchReview,
+  fetchWrongWords,
   fetchToday,
   fetchUnitWords,
   submitSession,
 } from "../../api";
 import type { MasteryRating, Word } from "../../types/api";
+import { usePlayerStore } from "../../stores/player";
 import { playWordAudio, stopWordAudio } from "../../utils/audio";
 import { errorMessage } from "../../utils/format";
 import {
@@ -152,10 +155,11 @@ import {
   judgeZhToEn,
   sameMeaningPeers,
 } from "../../utils/quizJudge";
-import { saveWrongDetails, type WrongDetail } from "../../utils/sessionReport";
+import { loadWrongDetails, saveWrongDetails, type WrongDetail } from "../../utils/sessionReport";
 
 type QuizMode = "read" | "listen" | "en2zh" | "zh2en";
 
+const player = usePlayerStore();
 const words = ref<Word[]>([]);
 const index = ref(0);
 const options = ref<string[]>([]);
@@ -174,6 +178,12 @@ const wrongDetails = ref<WrongDetail[]>([]);
 const loading = ref(true);
 const letters = ["A", "B", "C", "D"];
 let timer = 0;
+let audioTimer: ReturnType<typeof setTimeout> | undefined;
+let reviewUnit = "";
+let retest = false;
+const loadError = ref("");
+const saveError = ref("");
+const saving = ref(false);
 
 const current = computed(() => words.value[index.value]);
 const progressPct = computed(() => {
@@ -213,20 +223,31 @@ onLoad((query) => {
   const unitId = typeof query?.unitId === "string" ? query.unitId : "";
   const review = query?.mode === "review";
   sessionMode.value = review ? "review" : "normal";
+  reviewUnit = unitId;
+  retest = query?.retest === "1";
   void load(unitId, review);
 });
 
 onUnload(() => {
   if (timer) clearTimeout(timer);
+  clearTimeout(audioTimer);
   stopWordAudio();
 });
 
 async function load(unitId: string, review = false) {
   loading.value = true;
+  loadError.value = "";
   try {
     if (review) {
       const result = await fetchReview();
-      words.value = result.words;
+      if (unitId || retest) {
+        const wrong = await fetchWrongWords();
+        const candidates = new Map([...wrong.items, ...result.words].map(word => [word.id, word]));
+        const ids = new Set(loadWrongDetails().map(item => item.wordId));
+        words.value = [...candidates.values()].filter(word =>
+          (!unitId || (word.unitId || "unassigned") === unitId) && (!retest || ids.has(word.id)),
+        );
+      } else words.value = result.words;
     } else {
       const today = await fetchToday();
       if (unitId) {
@@ -243,6 +264,7 @@ async function load(unitId: string, review = false) {
     prepare();
   } catch (error) {
     uni.showToast({ title: errorMessage(error), icon: "none" });
+    loadError.value = errorMessage(error);
     words.value = [];
   } finally {
     loading.value = false;
@@ -268,7 +290,8 @@ function prepare() {
       ? buildMeaningOptions(word)
       : [];
   if (mode.value === "listen" || mode.value === "zh2en" || mode.value === "en2zh") {
-    setTimeout(() => playWordAudio(word), 200);
+    clearTimeout(audioTimer);
+    audioTimer = setTimeout(() => playWordAudio(word), 200);
   }
 }
 
@@ -276,16 +299,13 @@ function buildMeaningOptions(word: Word) {
   const pool = words.value
     .map((item) => item.meaning)
     .filter((item) => item !== word.meaning);
-  const extras = [...new Set([...pool, "苹果", "学校", "小猫", "铅笔"])].slice(
+  const extras = [...new Set([...pool, "苹果", "学校", "小猫", "铅笔"])].filter(value => value !== word.meaning).slice(
     0,
     3,
   );
   return shuffle([word.meaning, ...extras]);
 }
 
-function onType(event: { detail?: { value?: string } }) {
-  typed.value = event.detail?.value ?? "";
-}
 
 function openRating(word: Word, correct: boolean, userAnswer: string) {
   lastCorrect.value = correct;
@@ -361,10 +381,15 @@ function submitTyped() {
 }
 
 async function finish() {
+  if (saving.value) return;
+  saving.value = true;
+  saveError.value = "";
   try {
     saveWrongDetails(wrongDetails.value);
     const result = await submitSession(answers.value, sessionMode.value);
+    player.applySessionReward({ earnedPoints: result.earnedPoints || 0, balance: result.balance ?? player.points, eventId: result.eventId, learned:result.learned, reviewed:result.reviewed });
     const qs = [
+      `unitId=${encodeURIComponent(reviewUnit)}`,
       `correct=${result.correct}`,
       `total=${result.total}`,
       `mode=${sessionMode.value}`,
@@ -376,8 +401,8 @@ async function finish() {
     ].join("&");
     uni.redirectTo({ url: `/pages/study/result?${qs}` });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-  }
+    saveError.value = errorMessage(error);
+  } finally { saving.value = false; }
 }
 
 function choiceClass(option: string) {

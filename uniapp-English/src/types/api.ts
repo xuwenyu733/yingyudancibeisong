@@ -9,9 +9,11 @@ export interface Child {
   nickname: string;
   grade: number;
   textbookId: string | null;
+  newWordsPerDay?: number;
 }
 
 export interface Word {
+  unitId?: string;
   id: string;
   spelling: string;
   phonetic: string;

@@ -14,7 +14,7 @@
       </view>
     </view>
 
-    <view v-if="errorText" class="card">{{ errorText }}</view>
+    <view v-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载</button></view>
 
     <view v-else-if="task?.needChild" class="card">
       <view class="heading">先给孩子建档</view>
@@ -28,7 +28,7 @@
         <view class="hero-copy">
           <view class="heading">{{ unitTitle }}</view>
           <text class="muted goal-line">
-            今日目标 {{ dailyGoal }} 词 · 已完成 {{ task?.studiedToday || 0 }}
+            每日新词目标 {{ dailyGoal }} 个 · 本次可练 {{ task?.words.length || 0 }} 词
           </text>
           <view class="progress">
             <view class="progress-fill" :style="{ width: progress }" />
@@ -51,10 +51,9 @@
           :class="{
             current: task?.unit?.id === unit.id,
             locked: unit.locked,
-            done: index === 0 && (task?.studiedToday || 0) > 0,
           }"
         >
-          <text class="dot">{{ unit.locked ? "🔒" : index === 0 ? "✓" : index + 1 }}</text>
+          <text class="dot">{{ unit.locked ? "🔒" : index + 1 }}</text>
           <view>
             <text class="unit-name">
               {{ isJunior ? `主题 ${index + 1} · ${unit.title}` : unit.title }}
@@ -62,23 +61,23 @@
             <text class="muted">{{ unit.locked ? "待解锁" : unit.wordCount + " 词" }}</text>
           </view>
         </view>
-        <text v-if="!routeUnits.length" class="muted">加载路线中...</text>
+        <text v-if="!routeUnits.length" class="muted">{{ task ? "这本词书暂时没有单元" : "加载路线中…" }}</text>
       </view>
 
       <view class="modules">
         <view class="card module" @click="start">
           <text class="icon">📖</text>
           <text class="mod-title">新词学习</text>
-          <text class="muted">{{ task?.studiedToday || 0 }}/{{ task?.dailyLimit || dailyGoal }} 词</text>
+          <text class="muted">今日可学新词 {{ task?.newRemaining ?? 0 }} 个</text>
         </view>
         <view class="card module" @click="goWrong">
           <text class="icon">🔁</text>
           <text class="mod-title">{{ isJunior ? "到期复习" : "温故知新" }}</text>
-          <text class="muted">{{ wrongCount }}/{{ Math.max(wrongCount, 8) }} 词</text>
+          <text class="muted">错词本 {{ wrongCount }} 词</text>
         </view>
         <view v-if="isJunior" class="card module" @click="goReport">
           <text class="icon">📊</text>
-          <text class="mod-title">本周掌握</text>
+          <text class="mod-title">本周练习</text>
           <text class="muted">{{ weekly?.studiedCount || 0 }} 词</text>
         </view>
         <view v-else class="card module" @click="goPet">
@@ -108,7 +107,7 @@
             <view class="heading sm">每一点努力都算数</view>
             <text class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</text>
           </view>
-          <text class="parent" @click="goMember">学习权益 ></text>
+          <text class="parent" @click="goReport">查看学习周报 ›</text>
         </view>
         <view class="days">
           <view
@@ -123,7 +122,7 @@
         </view>
       </view>
 
-      <button v-if="task && !task.member" class="btn btn-line" @click="goMember">开通学期会员</button>
+
     </template>
   </view>
 </template>
@@ -153,11 +152,11 @@ const brandChildText = computed(() => {
 });
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7);
 const dailyGoal = computed(() =>
-  Number(uni.getStorageSync("wq_daily_goal") || task.value?.dailyLimit || 10),
+  Number(task.value?.child?.newWordsPerDay || (task.value?.child && uni.getStorageSync("wq_goal_"+task.value.child.id)) || task.value?.dailyLimit || 10),
 );
 const progress = computed(() => {
-  const limit = task.value?.dailyLimit || 1;
-  const done = task.value?.studiedToday || 0;
+  const limit = task.value?.newLimit || task.value?.dailyLimit || 1;
+  const done = Math.max(0, limit - (task.value?.newRemaining ?? limit));
   return `${Math.min(100, Math.round((done / limit) * 100))}%`;
 });
 const canStart = computed(() => (task.value?.words.length || 0) > 0);
@@ -175,7 +174,7 @@ const unitTitle = computed(() =>
 );
 const startLabel = computed(() => {
   if (!task.value) return "加载中...";
-  if (!canStart.value) return "今日额度已用完";
+  if (!canStart.value) return "今天的练习已完成";
   return isJunior.value ? "继续今日学习 >" : "继续闯关 >";
 });
 const currentBook = computed(() => {
@@ -186,7 +185,7 @@ const routeUnits = computed(() => currentBook.value?.units || []);
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || [];
   return days.map((item, index) => ({
-    label: `第${index + 1}天`,
+    label: item.date.slice(5),
     done: item.count > 0,
     today: index === days.length - 1,
   }));
@@ -211,18 +210,14 @@ async function load() {
 }
 
 function start() {
-  const unitId = task.value?.unit?.id;
-  uni.navigateTo({
-    url: unitId ? `/pages/study/play?unitId=${unitId}` : "/pages/study/play",
-  });
+  if (!canStart.value) { uni.showToast({ title: startLabel.value, icon: "none" }); return; }
+  uni.navigateTo({ url: "/pages/study/play" });
 }
 
 function goCreate() {
   uni.navigateTo({ url: "/pages/child/create" });
 }
-function goMember() {
-  uni.navigateTo({ url: "/pages/member/index" });
-}
+
 function goWrong() {
   uni.switchTab({ url: "/pages/wrong/index" });
 }

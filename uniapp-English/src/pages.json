@@ -51,6 +51,7 @@
     {
       "path": "pages/room/index",
       "style": {
+        "pageOrientation": "auto",
         "navigationStyle": "custom"
       }
     },
@@ -93,6 +94,7 @@
     }
   ],
   "globalStyle": {
+    "pageOrientation": "portrait",
     "navigationStyle": "custom",
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "",

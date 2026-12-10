@@ -30,26 +30,41 @@ onMounted(async () => {
   }
 })
 
+const editorInput = ref<HTMLInputElement | null>(null)
+
 function edit(row: ShopItem) {
+  editorInput.value?.focus()
   form.value = { ...row }
 }
 
+const savePending = ref(false)
+
 async function save() {
+  if (savePending.value) return
   if (!session.isSuper) return
   message.value = ''
+  savePending.value = true
   try {
     await upsertShop({ ...form.value, price: Number(form.value.price) })
     message.value = '商品已保存'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    savePending.value = false
   }
 }
 
 async function remove(id: string) {
   if (!session.isSuper || !confirm('确认删除？')) return
-  await deleteShop(id)
-  await load()
+  error.value = ''
+  try {
+    await deleteShop(id)
+    message.value = '已删除'
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '删除失败，请重试'
+  }
 }
 </script>
 
@@ -58,18 +73,18 @@ async function remove(id: string) {
     <div class="page-head">
       <div>
         <h1>商城</h1>
-        <p>{{ session.isSuper ? '完整 CRUD' : '只读（超管可编辑）' }}</p>
+        <p>{{ session.isSuper ? '可添加、编辑和删除' : '只读（超管可编辑）' }}</p>
       </div>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
-    <p v-if="message" class="ok">{{ message }}</p>
+    <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p v-if="message" class="ok" role="status">{{ message }}</p>
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
-      <div class="form-grid">
-        <label>ID<input v-model="form.id" /></label>
-        <label>名称<input v-model="form.name" /></label>
-        <label>分类<input v-model="form.category" /></label>
-        <label>价格<input v-model.number="form.price" type="number" /></label>
+      <form class="form-grid" id="editor-form" @submit.prevent="save">
+        <label>ID<input v-model.trim="form.id" required /></label>
+        <label>名称<input ref="editorInput" v-model.trim="form.name" required /></label>
+        <label>分类<input v-model.trim="form.category" required /></label>
+        <label>价格<input v-model.number="form.price" required min="0" step="1" type="number" /></label>
         <label>房间动作<input v-model="form.roomAction" /></label>
         <label>
           上架
@@ -79,12 +94,12 @@ async function remove(id: string) {
           </select>
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
-      </div>
-      <button class="btn" type="button" @click="save">保存</button>
+      </form>
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending">保存</button>
     </div>
 
     <div class="panel">
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -108,7 +123,7 @@ async function remove(id: string) {
                 </span>
               </td>
               <td v-if="session.isSuper" style="white-space: nowrap">
-                <button class="btn ghost sm" type="button" @click="edit(row)">改</button>
+                <button class="btn ghost sm" type="button" @click="edit(row)">编辑</button>
                 <button class="btn danger sm" type="button" @click="remove(row.id)">
                   删
                 </button>
