@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readPractice } from '../utils/practice-storage'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from '../api'
@@ -23,7 +24,8 @@ const progress = computed(() => {
   const limit = task.value?.dailyLimit || 1
   return Math.min(100, Math.round((newToday.value / limit) * 100))
 })
-const canStart = computed(() => (task.value?.words.length || 0) > 0)
+const localDraft = ref(readPractice('normal||today|'))
+const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0)
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id
   return books.value.find((item) => item.id === id) || books.value[0] || null
@@ -41,9 +43,11 @@ const heroTitle = computed(() =>
   isJunior.value ? '按自己的节奏，完成今天的学习' : '今天，去单词森林探险',
 )
 const ctaLabel = computed(() => {
+  if (localDraft.value) return '继续上次练习'
   if (!task.value) return '加载中...'
   if (!canStart.value) return task.value.remaining === 0 ? '今日学习已完成' : '暂无可练单词'
-  return isJunior.value ? '继续今日学习 >' : '继续闯关 >'
+  if (task.value.reviewDue) return '先复习 ' + Math.min(3, task.value.reviewDue) + ' 个词'
+  return task.value.unit ? '继续 · ' + task.value.unit.title : '开始今日练习'
 })
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || []
@@ -69,7 +73,7 @@ onMounted(() => {
 })
 
 function start() {
-  if (canStart.value) void router.push('/study')
+  if (canStart.value) void router.push({ path: '/study', query: { focus: 'today' } })
 }
 </script>
 
@@ -87,7 +91,7 @@ function start() {
       </div>
     </header>
 
-    <div v-if="errorText" class="card">{{ errorText }}</div>
+    <div v-if="errorText" class="card">{{ errorText }} <button v-if="localDraft" class="btn" @click="start">继续上次练习</button></div>
     <div v-else-if="task?.needChild" class="card">
       <h2>先给孩子建档</h2>
       <p class="muted">建档后才能开始今日任务。</p>
@@ -114,7 +118,7 @@ function start() {
             <div class="progress"><span :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
               <button class="btn" :disabled="!canStart" @click="start">{{ ctaLabel }}</button>
-              <p class="muted motto">按自己的节奏，慢慢来就好</p>
+              <p class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
             </div>
             <button
               v-if="task && !task.member"

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  bindFamily,
   fetchChildren,
   fetchMembership,
   fetchReminder,
@@ -38,6 +39,20 @@ const notice = ref('')
 const router = useRouter()
 const session = useSessionStore()
 const avatar = ref(resolveAvatar())
+const loginName = ref('')
+const loginPassword = ref('')
+const binding = ref(false)
+const bindingMessage = ref('')
+async function connectFamily() {
+  if (binding.value) return
+  binding.value = true
+  try {
+    await bindFamily(loginName.value.trim(), loginPassword.value)
+    loginPassword.value = ''
+    bindingMessage.value = '绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。'
+  } catch (error) { bindingMessage.value = errorMessage(error) }
+  finally { binding.value = false }
+}
 
 const current = computed(() => children.value.find((item) => item.id === currentId.value))
 const childText = computed(() =>
@@ -230,7 +245,22 @@ function logout() {
         <div class="num">{{ report?.activeDays || 0 }}天</div>
       </div>
     </div>
-    <p class="muted sample">本周学习概览</p>
+    <p class="muted sample">过去七天 {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
+    <section class="card family-practice">
+      <h2>今晚怎么陪练</h2>
+      <p>{{ report?.practiceSuggestion || "等加载完成后显示陪练建议。" }}</p>
+      <p class="muted">间隔至少七天的无提示回忆：{{ report?.delayedRecall?.total ? report.delayedRecall.correct + "/" + report.delayedRecall.total + " 题答对" : "样本还在积累" }}</p>
+    </section>
+    <details class="card family-practice">
+      <summary>换设备时如何找回档案</summary>
+      <form class="family-practice-form" @submit.prevent="connectFamily">
+        <p class="muted">给当前家庭绑定可在电脑和手机登录的账号。孩子档案和小屋随家庭保留。</p>
+        <label>家庭账号 <input v-model.trim="loginName" class="field" required maxlength="32" autocomplete="username" /></label>
+        <label>设置密码 <input v-model="loginPassword" class="field" required minlength="10" maxlength="128" type="password" autocomplete="new-password" /></label>
+        <button class="btn line" :disabled="binding">绑定当前家庭</button>
+        <p v-if="bindingMessage" role="status">{{ bindingMessage }}</p>
+      </form>
+    </details>
 
     <div class="split">
       <div class="card chart">
@@ -474,4 +504,7 @@ function logout() {
 .child-main > div { min-width:0; }
 @media(max-width:600px){.child-main {align-items:flex-start;}.child-main img {width:42px;height:42px;}.child-actions {justify-content:flex-start;}.name-row {flex-wrap:wrap;}}
 
+.family-practice { margin-bottom: 16px; }
+.family-practice-form { display: grid; gap: 10px; margin-top: 12px; }
+.family-practice-form .field { display: block; max-width: 360px; width: 100%; }
 </style>

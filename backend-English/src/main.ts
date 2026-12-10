@@ -3,6 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { validateEnv } from './common/env';
+import { WechatPayService } from './pay/wechat-pay.service';
 
 /** 本地开发默认放行的前端来源：H5/App、电脑端网页、运营后台三个 Vite 端口 */
 const DEFAULT_CORS_ORIGINS = [
@@ -43,6 +44,7 @@ function resolveCorsOrigin():
 async function bootstrap() {
   // 安全底线：密钥缺失或仍是公开弱值时直接拒绝启动
   validateEnv();
+  new WechatPayService().assertProductionConfiguration();
 
   // rawBody：微信支付回调验签需要原始报文
   const app = await NestFactory.create(AppModule, { rawBody: true });

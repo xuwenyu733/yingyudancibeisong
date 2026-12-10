@@ -543,8 +543,8 @@
     },
     {
       "file": "design-ui.js",
-      "bytes": 7429,
-      "sha256": "e8330f1ad94f0c831b6daf3a7df9120cd74a59570580be8619e52b66234f5862"
+      "bytes": 7615,
+      "sha256": "63a78548b403314c20e7fd6f6c98be922f441bdd260a0d2cd586db52bbd332cc"
     },
     {
       "file": "designer-config.mjs",
@@ -713,8 +713,8 @@
     },
     {
       "file": "furniture-play-ui.js",
-      "bytes": 5443,
-      "sha256": "e600a926cc96abffce9478559acb4ccba696756aca00c6b14a8ee02aa0e80abd"
+      "bytes": 5886,
+      "sha256": "7c4c8edff2a52edd16fd2d9946d65e18fddcfb0bef09cab8e7677adbf0828954"
     },
     {
       "file": "garden-scenery.js",
@@ -753,8 +753,8 @@
     },
     {
       "file": "index.html",
-      "bytes": 1565,
-      "sha256": "7f2ac47a6b7da902347c3411a32a3ebe49e88b00353713fa9b214303e832f5fb"
+      "bytes": 1647,
+      "sha256": "5086eeb685b50d21e9af477515ca425ad480b034fd94fface9b705ee110525b4"
     },
     {
       "file": "integration.d.mts",
@@ -818,8 +818,8 @@
     },
     {
       "file": "life-stage.js",
-      "bytes": 22409,
-      "sha256": "dcd8a5839eed9b12e5559b348d5a334137c93d6eb92afe86505926489430a9c9"
+      "bytes": 23350,
+      "sha256": "9189672199a91831ad6dd7af85c17a8898aedce763769e9444f60560961de627"
     },
     {
       "file": "life-ui.css",
@@ -828,8 +828,8 @@
     },
     {
       "file": "life-ui.js",
-      "bytes": 26788,
-      "sha256": "c716b7d817b315ae521e7fa3965676bcdd594e27b456de95fb5a657b57e29608"
+      "bytes": 28367,
+      "sha256": "6d228e1b1221164ba93f2bb77787834fbff6aa7876a29d6692de41c4fd4246bb"
     },
     {
       "file": "migrations.mjs",
@@ -1013,8 +1013,8 @@
     },
     {
       "file": "room-navigation.js",
-      "bytes": 5540,
-      "sha256": "8ec0f1caa6e8c208e978d5eeff6bf77af172c2cd349fc5d771c78a6181b1f72c"
+      "bytes": 6303,
+      "sha256": "32b6cf5f43712eaac06d7d3c44c83a008d7e36248760f8c3ab4f7cb010c512e7"
     },
     {
       "file": "room-world.mjs",
@@ -1033,8 +1033,8 @@
     },
     {
       "file": "room.js",
-      "bytes": 154233,
-      "sha256": "cd3ab4faad7d322ceda1a5720709903dd75a4007fe52d61af53903dce1f1b7a8"
+      "bytes": 154347,
+      "sha256": "bed2b0b4c0c39f4d6b78067e0594884bffb4f1e49526639998d6b9627d30bca9"
     },
     {
       "file": "runtime.mjs",
@@ -1143,8 +1143,8 @@
     },
     {
       "file": "social-ui.js",
-      "bytes": 13335,
-      "sha256": "b7e635f753b8cff12cd11e58f0821cf5b87cc84fc57d59f99cd6ca69283185fd"
+      "bytes": 14474,
+      "sha256": "44806e9974b9c58d2e11512f0d4932d7d7600bc8acdd93cbfecf20de8b06a7e8"
     },
     {
       "file": "social-visit.js",
@@ -1168,8 +1168,8 @@
     },
     {
       "file": "studio-art.mjs",
-      "bytes": 1651,
-      "sha256": "6dcdf130d67ee1b4572d4ca8541e16541e6eb56553514dee0f6d2b151851a776"
+      "bytes": 1976,
+      "sha256": "f6b5da5621e8af20e7dca611c160069f1019da753fe39c8fbd6ae8194c71d461"
     },
     {
       "file": "studio-scene.js",
@@ -1178,18 +1178,18 @@
     },
     {
       "file": "studio-ui.js",
-      "bytes": 8613,
-      "sha256": "87eb3ea53c77ce6c18c0b0af7459ed7e527e23cbc4ed186e85a9a76624e55297"
+      "bytes": 10252,
+      "sha256": "98c3a00fd1afe1906af92dd4ed9f61e7a8c26b0b5625e24daaad5fea8b99f2eb"
     },
     {
       "file": "studio.css",
-      "bytes": 21092,
-      "sha256": "c19d2f8f669a02b4ddc13a036e1d21c4531f9e0f5a03a1aa3686acfa42eff47b"
+      "bytes": 22082,
+      "sha256": "bc8877840a7d940479008f7e64d1b8cd217009c54a23b1fe63cf3ab7b7a31d50"
     },
     {
       "file": "styles.css",
-      "bytes": 199015,
-      "sha256": "7bd561730cf1851aa5e6725ad50965b0e38207bbe85cc3d64ed33575f486294a"
+      "bytes": 200005,
+      "sha256": "bc4d0cfc26c2bef2b93a1690ff61d845ac44aa3c36f91b52d074af1c32705c27"
     },
     {
       "file": "surface-catalog.mjs",
@@ -1203,8 +1203,8 @@
     },
     {
       "file": "sw.js",
-      "bytes": 3993,
-      "sha256": "142b19a8e10f8e1e32a947a7805ecda82bcc0b2397a14612bafadbcef0d0ebe5"
+      "bytes": 3997,
+      "sha256": "5cc7be169dfb8af1c7de65c6470b0869dba0ce687792d37f8f7ec75571809511"
     },
     {
       "file": "t-decor.txt",
@@ -2237,5 +2237,5 @@
       "sha256": "512ea10aac3d43d01b3d24f38a2dac661763e9da447e8f2c8fbc80f177e580c5"
     }
   ],
-  "totalBytes": 10335603
+  "totalBytes": 10344798
 }

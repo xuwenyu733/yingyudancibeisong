@@ -28,6 +28,7 @@ import {
   WalletCreditDto,
 } from './dto/admin.dto';
 import { AdminUserRecord } from './admin.types';
+import { WordImportDto } from './dto/word-import.dto';
 
 @Controller('admin')
 @UseGuards(AdminGuard)
@@ -112,6 +113,12 @@ export class AdminController {
       pageSize: pageSize ? Number(pageSize) : 50,
     });
   }
+
+  @Post('words/import/preview')
+  previewImport(@Body() dto: WordImportDto) { return this.admin.importPreview(dto); }
+
+  @Post('words/import/publish')
+  publishImport(@Body() dto: WordImportDto) { return this.admin.publishImport(dto); }
 
   @Post('words')
   upsertWord(@Body() dto: UpsertWordDto) {

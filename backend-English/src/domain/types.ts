@@ -71,6 +71,8 @@ export interface OrderRecord {
 }
 
 export interface AttemptRecord {
+  delayedRecall?: boolean;
+  review?: boolean;
   id: string;
   childId: string;
   wordId: string;

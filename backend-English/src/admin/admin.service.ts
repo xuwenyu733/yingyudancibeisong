@@ -21,6 +21,9 @@ import {
   WalletCreditDto,
 } from './dto/admin.dto';
 import { hashPassword } from './password';
+import { createHash } from 'crypto';
+import type { Prisma as Db } from '@prisma/client';
+import { WordImportDto } from './dto/word-import.dto';
 
 @Injectable()
 export class AdminService {
@@ -243,6 +246,46 @@ export class AdminService {
       }),
     ]);
     return { items, total, page, pageSize };
+  }
+
+  async importPreview(dto: WordImportDto, db: Db.TransactionClient = this.prisma) {
+    const unit = await db.unit.findUnique({ where: { id: dto.unitId } });
+    if (!unit) throw new NotFoundException('选择的单元不存在');
+    const lines = dto.rows.replace(/^\uFEFF/, '').split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter((row) => row.line.trim());
+    if (lines[0]?.line.split('\t')[0].trim().toLowerCase().match(/^(单词|拼写|spelling)$/)) lines.shift();
+    if (!lines.length || lines.length > 100) throw new BadRequestException('每次请粘贴 1 至 100 行单词');
+    const existing = await db.word.findMany({ where: { unitId: unit.id }, orderBy: { id: 'asc' } });
+    const seen = new Set<string>();
+    const rows = [];
+    for (const row of lines) {
+      const cells = row.line.split('\t').map((cell) => cell.trim());
+      const [spelling = '', meaning = '', phonetic, example] = cells;
+      if (cells.length < 2 || cells.length > 4 || !/[A-Za-z]/.test(spelling) || !meaning || spelling.length > 80 || meaning.length > 200 || (phonetic?.length ?? 0) > 80 || (example?.length ?? 0) > 300) {
+        throw new BadRequestException('第 ' + row.number + ' 行格式有误，应为单词、中文释义、可选音标和例句');
+      }
+      const key = spelling.toLowerCase();
+      if (seen.has(key)) throw new BadRequestException('第 ' + row.number + ' 行单词重复：' + spelling);
+      seen.add(key);
+      const matches = existing.filter((word) => word.spelling.toLowerCase() === key);
+      if (matches.length > 1) throw new BadRequestException('单元已有多个同名词，请逐条更正：' + spelling);
+      const before = matches[0];
+      const after = { spelling, meaning, phonetic: phonetic || before?.phonetic || '', example: example || before?.example || '' };
+      rows.push({ before: before || null, after });
+    }
+    const previewId = createHash('sha256').update(JSON.stringify({ unitId: unit.id, rows })).digest('hex');
+    return { unitId: unit.id, title: unit.title, previewId, rows };
+  }
+
+  async publishImport(dto: WordImportDto) {
+    return this.prisma.$transaction(async (db) => {
+      const preview = await this.importPreview(dto, db);
+      if (preview.previewId !== dto.previewId) throw new BadRequestException('内容已变化，请重新预览后再发布');
+      for (const row of preview.rows) {
+        if (row.before) await db.word.update({ where: { id: row.before.id }, data: row.after });
+        else await db.word.create({ data: { id: dto.unitId + '-w' + randomUUID(), unitId: dto.unitId, ...row.after } });
+      }
+      return { count: preview.rows.length };
+    });
   }
 
   async upsertWord(dto: UpsertWordDto) {

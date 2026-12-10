@@ -6,6 +6,8 @@ import type {
   Plan,
   PublicUser,
   SessionResult,
+  PracticePacket,
+  PracticeAnswer,
   ShopGoods,
   Textbook,
   TodayTask,
@@ -16,6 +18,7 @@ import type {
   WrongWord,
 } from "../types/api";
 import { request } from "./http";
+import { rememberPracticeChild } from '../utils/practice-storage';
 
 export function wechatLogin(code: string) {
   return request<{ token: string; user: PublicUser }>("/auth/wechat", {
@@ -31,8 +34,24 @@ export function browserLogin(deviceKey?: string) {
   });
 }
 
+export function fetchLoginOptions() {
+  return request<{ browserEnabled: boolean }>('/auth/options', { auth: false });
+}
+
+export function familyLogin(username: string, password: string, create = false) {
+  return request<{ token: string; user: PublicUser }>(create ? '/auth/family/register' : '/auth/family/login', {
+    method: 'POST', data: { username, password }, auth: false,
+  });
+}
+
+export function bindFamily(username: string, password: string) {
+  return request<{ token: string; user: PublicUser }>('/auth/family/bind', {
+    method: 'POST', data: { username, password },
+  });
+}
+
 export function fetchChildren() {
-  return request<{ currentChildId: string | null; items: Child[] }>("/children");
+  return request<{ currentChildId: string | null; items: Child[] }>("/children").then((result) => { rememberPracticeChild(result.currentChildId); return result; });
 }
 
 export function createChild(data: {
@@ -41,7 +60,7 @@ export function createChild(data: {
   textbookId?: string;
   newWordsPerDay?: number;
 }) {
-  return request<Child>("/children", { method: "POST", data });
+  return request<Child>("/children", { method: "POST", data }).then((child) => { rememberPracticeChild(child.id); return child; });
 }
 
 export function updateChildTextbook(childId: string, textbookId: string) {
@@ -55,7 +74,7 @@ export function selectChild(id: string) {
   return request<{ currentChildId: string; child: Child }>(
     `/children/${id}/current`,
     { method: "POST" },
-  );
+  ).then((result) => { rememberPracticeChild(result.currentChildId); return result; });
 }
 
 export function fetchTextbooks() {
@@ -67,17 +86,15 @@ export function fetchUnitWords(unitId: string) {
 }
 
 export function fetchToday() {
-  return request<TodayTask>("/study/today");
+  return request<TodayTask>("/study/today").then((task) => { rememberPracticeChild(task.child?.id); return task; });
 }
 
-export function submitSession(
-  answers: { wordId: string; correct?: boolean; rating?: 1 | 2 | 3 }[],
-  mode: "normal" | "review" = "normal",
-) {
-  return request<SessionResult>("/study/sessions", {
-    method: "POST",
-    data: { answers, mode },
-  });
+export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today'; wordIds?: string[] }) {
+  return request<PracticePacket>('/study/practice', { method: 'POST', data });
+}
+
+export function submitSession(sessionId: string, answers: PracticeAnswer[]) {
+  return request<SessionResult>('/study/sessions', { method: 'POST', data: { sessionId, answers } });
 }
 
 export function fetchReview() {

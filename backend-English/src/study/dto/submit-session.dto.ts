@@ -1,11 +1,14 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
+  IsUUID,
+  MaxLength,
   IsString,
   Max,
   Min,
@@ -15,6 +18,11 @@ import {
 export class AnswerDto {
   @IsString()
   wordId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  answer?: string;
 
   /** 兼容旧客户端：无 rating 时用 correct 推导 */
   @IsOptional()
@@ -31,6 +39,9 @@ export class AnswerDto {
 }
 
 export class SubmitSessionDto {
+  @IsUUID()
+  sessionId!: string;
+
   @IsOptional()
   @IsString()
   unitId?: string;
@@ -41,6 +52,7 @@ export class SubmitSessionDto {
 
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(80)
   @ValidateNested({ each: true })
   @Type(() => AnswerDto)
   answers!: AnswerDto[];

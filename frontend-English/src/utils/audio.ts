@@ -10,7 +10,7 @@ export function stopWordAudio() {
   speaking = false
 }
 
-export function playWordAudio(word: Word) {
+export function playWordAudio(word: Word, unavailable?: () => void) {
   stopWordAudio()
   const url =
     word.audioUrl ||
@@ -18,12 +18,14 @@ export function playWordAudio(word: Word) {
   const audio = new Audio(url)
   activeAudio = audio
   void audio.play().catch(() => {
-    if (activeAudio === audio && 'speechSynthesis' in window) {
+    if (activeAudio !== audio) return
+    if ('speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(word.spelling)
       utter.lang = 'en-US'
       speaking = true
       utter.onend = () => { if (activeAudio === audio) speaking = false }
+      utter.onerror = () => { if (activeAudio === audio) unavailable?.() }
       window.speechSynthesis.speak(utter)
-    }
+    } else unavailable?.()
   })
 }

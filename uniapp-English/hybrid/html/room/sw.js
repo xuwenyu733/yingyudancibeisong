@@ -3,7 +3,7 @@
  * 本地模式可离线使用；联网账号、好友和MySQL同步需要服务器。
  * 只缓存静态文件，登录、私聊、存档和数据库接口不进入缓存。
  */
-const CACHE = 'pet-room-v2420-ui-3';
+const CACHE = 'pet-room-v2420-ui-4';
 
 const SHELL = [
   './index.html',
@@ -39,7 +39,7 @@ const SHELL = [
   './life-ui.css?v=2.30.8',
   './life-ui.js',
   './garden-scenery.js',
-  './studio.css?v=2.42.0',
+  './studio.css?v=2.42.0-ui4',
   './studio-art.mjs',
   './studio-scene.js',
   './furniture-activity.mjs',

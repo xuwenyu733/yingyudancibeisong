@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -31,54 +32,24 @@ export class WalletService {
     eventId: string;
     amount: number;
     reason: string;
-  }): Promise<{ balance: number; applied: boolean; delta: number }> {
+  }, db?: Prisma.TransactionClient): Promise<{ balance: number; applied: boolean; delta: number }> {
+    if (!db) return this.prisma.$transaction((tx) => this.credit(params, tx));
+
     const amount = Math.floor(params.amount);
-    if (amount <= 0) {
-      const balance = await this.getBalance(params.childId);
-      return { balance, applied: false, delta: 0 };
-    }
+    const { childId, eventId, reason } = params;
+    const existing = await db.walletLedger.findUnique({ where: { eventId } });
+    if (existing) return { balance: existing.balanceAfter, applied: false, delta: existing.delta };
 
-    const existing = await this.prisma.walletLedger.findUnique({
-      where: { eventId: params.eventId },
+    const wallet = await db.wallet.upsert({
+      where: { childId },
+      create: { childId, balance: Math.max(0, amount) },
+      update: amount > 0 ? { balance: { increment: amount } } : {},
     });
-    if (existing) {
-      return {
-        balance: existing.balanceAfter,
-        applied: false,
-        delta: existing.delta,
-      };
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const dup = await tx.walletLedger.findUnique({
-        where: { eventId: params.eventId },
-      });
-      if (dup) {
-        return { balance: dup.balanceAfter, applied: false, delta: dup.delta };
-      }
-
-      const wallet = await tx.wallet.upsert({
-        where: { childId: params.childId },
-        create: { childId: params.childId, balance: 0 },
-        update: {},
-      });
-      const balance = wallet.balance + amount;
-      await tx.wallet.update({
-        where: { childId: params.childId },
-        data: { balance },
-      });
-      await tx.walletLedger.create({
-        data: {
-          id: randomUUID(),
-          childId: params.childId,
-          eventId: params.eventId,
-          delta: amount,
-          balanceAfter: balance,
-          reason: params.reason,
-        },
-      });
-      return { balance, applied: true, delta: amount };
+    if (amount <= 0) return { balance: wallet.balance, applied: false, delta: 0 };
+    await db.walletLedger.create({
+      data: { id: randomUUID(), childId, eventId, reason, balanceAfter: wallet.balance, delta: amount },
     });
+    return { balance: wallet.balance, applied: true, delta: amount };
   }
 
   /**

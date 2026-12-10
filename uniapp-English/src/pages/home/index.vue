@@ -13,7 +13,7 @@
       </view>
     </view>
 
-    <view v-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载</button></view>
+    <view v-if="errorText" class="card">{{ errorText }}<button v-if="localDraft" class="btn" @click="start">继续上次练习</button><button class="btn btn-line" @click="load">重新加载</button></view>
 
     <view v-else-if="task?.needChild" class="card">
       <view class="heading">先给孩子建档</view>
@@ -27,7 +27,7 @@
         <view class="hero-copy">
           <view class="heading">{{ unitTitle }}</view>
           <text class="muted goal-line">
-            每日新词目标 {{ dailyGoal }} 个 · 本次可练 {{ task?.words.length || 0 }} 词
+            {{ task?.reviewDue ? "预计 1–2 分钟" : "预计 3–5 分钟" }} · 每日新词目标 {{ dailyGoal }} 个
           </text>
           <view class="progress">
             <view class="progress-fill" :style="{ width: progress }" />
@@ -128,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+import { readPractice } from '../../utils/practice-storage';
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import { fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from "../../api";
@@ -159,7 +160,8 @@ const progress = computed(() => {
   const done = Math.max(0, limit - (task.value?.newRemaining ?? limit));
   return `${Math.min(100, Math.round((done / limit) * 100))}%`;
 });
-const canStart = computed(() => (task.value?.words.length || 0) > 0);
+const localDraft = ref(readPractice('normal||today|'));
+const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0);
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || "小朋友";
   return isJunior.value ? "今天，也进步一点点" : `你好，${name}！`;
@@ -173,9 +175,11 @@ const unitTitle = computed(() =>
     : task.value?.unit?.title || "打个招呼，认识新朋友",
 );
 const startLabel = computed(() => {
+  if (localDraft.value) return "继续上次练习";
   if (!task.value) return "加载中...";
   if (!canStart.value) return "今天的练习已完成";
-  return isJunior.value ? "继续今日学习 >" : "继续闯关 >";
+  if (task.value.reviewDue) return "先复习 " + Math.min(3, task.value.reviewDue) + " 个词";
+  return task.value.unit ? "继续 · " + task.value.unit.title : "开始今日练习";
 });
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id;
@@ -211,7 +215,7 @@ async function load() {
 
 function start() {
   if (!canStart.value) { uni.showToast({ title: startLabel.value, icon: "none" }); return; }
-  uni.navigateTo({ url: "/pages/study/play" });
+  uni.navigateTo({ url: "/pages/study/play?focus=today" });
 }
 
 function goCreate() {
@@ -233,6 +237,7 @@ function goReport() {
 
 onShow(() => {
   if (!ensureLogin()) return;
+  localDraft.value = readPractice('normal||today|');
   player.hydrate();
   void player.refreshWallet().catch(() => undefined);
   void load();

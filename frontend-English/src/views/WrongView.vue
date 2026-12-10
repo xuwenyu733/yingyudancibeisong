@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchReviewQueue, fetchTextbooks } from '../api'
+import { fetchReviewQueue, fetchTextbooks, fetchToday } from '../api'
 import type { Word, Textbook } from '../types/api'
 import { errorMessage } from '../utils/format'
 
@@ -9,6 +9,7 @@ const router = useRouter()
 const words = ref<Word[]>([])
 const books = ref<Textbook[]>([])
 const loading = ref(true)
+const due = ref(0)
 const errorText = ref('')
 const selectedBookId = ref('')
 const selectedUnitId = ref('')
@@ -39,7 +40,8 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const [queue, catalog] = await Promise.all([fetchReviewQueue(), fetchTextbooks()])
+    const [queue, catalog, today] = await Promise.all([fetchReviewQueue(), fetchTextbooks(), fetchToday()])
+    due.value = today.reviewDue ?? 0
     words.value = queue
     books.value = catalog.items
   } catch (error) { errorText.value = errorMessage(error) }
@@ -77,6 +79,7 @@ onMounted(load)
 
     <section v-else-if="book && unit" class="card">
       <h2>选一组单词复习</h2>
+      <button v-if="due" class="btn line" @click="router.push({ path: '/study', query: { mode: 'review' } })">复习今天到期的 {{ due }} 词</button>
       <div class="review-picker">
         <label>词书
           <select aria-label="词书" class="field" :value="book.id" @change="selectedBookId = ($event.target as HTMLSelectElement).value; selectedUnitId = ''">

@@ -4,6 +4,7 @@ const ICON_PATHS = {
   decorate: 'm5 17 10-10 3 3-10 10H5v-3Zm8-8 3 3M4 4v6m-3-3h6M19 3v4m-2-2h4',
   life: 'M12 21v-8M12 16C6 16 4 13 4 7c5 0 8 3 8 9Zm0-3c0-6 3-9 8-9 0 6-3 9-8 9Z',
   friends: 'M15 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m17-11v6m-3-3h6M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z',
+  play: 'M12 3v5m0 8v5M3 12h5m8 0h5m-5-5 1-1m-10 10 1-1m0-8-1-1m9 9 1 1M12 8l4 4-4 4-4-4 4-4Z',
   more: 'M6 12h.01M12 12h.01M18 12h.01',
 };
 
@@ -37,6 +38,7 @@ export function createRoomNavigation({root,api}){
   ['storage','仓库','.room-shop__storage-trigger'],
   ['decorate','装修','[data-room-control="decorate"]'],
  ])action(key,label,label,()=>activate(selector));
+ if(typeof api.interactFurniture==='function')action('play','找家具互动','找互动',()=>activate('.studio-play-launch'));
  if(typeof api.openLife==='function')action('life','小屋生活','生活',()=>{closeMore();api.openLife();});
  if(typeof api.inviteFriends==='function')action('friends','邀请朋友参观','邀好友',()=>{closeMore();api.inviteFriends();});
  function closeMore(){more.hidden=true;moreButton.setAttribute('aria-expanded','false');}

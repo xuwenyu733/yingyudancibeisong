@@ -18,6 +18,14 @@ model Parent {
   orders         Order[]
   reminder       ReminderSetting?
   reminderLogs   ReminderLog[]
+  familyLogin    FamilyCredential?
+}
+
+model FamilyCredential {
+  username String @id
+  secret   String
+  parentId String @unique
+  parent   Parent @relation(fields: [parentId], references: [id], onDelete: Cascade)
 }
 
 model Child {
@@ -31,6 +39,7 @@ model Child {
   createdAt          DateTime        @default(now())
   parent             Parent          @relation(fields: [parentId], references: [id], onDelete: Cascade)
   attempts           StudyAttempt[]
+  practiceSessions   PracticeSession[]
   wrongWords         WrongWord[]
   reviewStates       ReviewState[]
   wallet             Wallet?
@@ -180,12 +189,27 @@ model Order {
   @@index([parentId, createdAt])
 }
 
+model PracticeSession {
+  id        String   @id
+  childId   String
+  mode      String
+  questions String
+  result    String?
+  answerHash String?
+  createdAt DateTime @default(now())
+  child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@index([childId, createdAt])
+}
+
 model StudyAttempt {
   id        String   @id
   childId   String
   wordId    String
   correct   Boolean
   rating    Int      @default(0)
+  delayedRecall Boolean @default(false)
+  review Boolean @default(false)
   day       String
   createdAt DateTime @default(now())
   child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)

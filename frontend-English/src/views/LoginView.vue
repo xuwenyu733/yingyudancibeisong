@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { browserLogin, fetchChildren } from '../api'
+import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions } from '../api'
 import { useSessionStore } from '../stores/session'
 import { errorMessage } from '../utils/format'
 
@@ -10,6 +10,13 @@ const route = useRoute()
 const session = useSessionStore()
 const loading = ref(false)
 const errorText = ref('')
+const username = ref('')
+const password = ref('')
+const creating = ref(false)
+const browserEnabled = ref(false)
+onMounted(async () => {
+  try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled } catch { /* family form still allows retry */ }
+})
 const stage = ref<'primary' | 'junior'>(
   (localStorage.getItem('wq_stage') as 'primary' | 'junior') || 'primary',
 )
@@ -19,13 +26,14 @@ function chooseStage(next: 'primary' | 'junior') {
   localStorage.setItem('wq_stage', next)
 }
 
-async function login(destination?: string) {
+async function login(destination?: string, preview = false) {
   if (loading.value) return
   loading.value = true
   errorText.value = ''
   localStorage.setItem('wq_stage', stage.value)
   try {
-    const result = await browserLogin()
+    const result = preview ? await browserLogin() : await familyLogin(username.value.trim(), password.value, creating.value)
+    password.value = ""
     session.setToken(result.token)
     const children = await fetchChildren()
     await router.replace(destination === '/parent' || route.query.from === 'parent' ? '/parent' : children.items.length === 0 ? '/child' : '/home')
@@ -60,7 +68,7 @@ async function login(destination?: string) {
     </div>
 
     <div class="panel right">
-      <button class="parent-link" type="button" :disabled="loading" @click="login('/parent')">进入家长中心</button>
+
       <div class="card box">
         <div class="box-head">
           <span class="login-mascot" aria-hidden="true">🦊</span>
@@ -97,12 +105,19 @@ async function login(destination?: string) {
           </button>
         </div>
 
-        <button class="btn block wechat" :disabled="loading" @click="login()">
-          {{ loading ? '登录中...' : '进入学习' }}
-        </button>
+        <form class="family-form" @submit.prevent="login()">
+          <label>家庭账号<input v-model.trim="username" class="field" required autocomplete="username" maxlength="32" placeholder="字母、数字或 . _ -" /></label>
+          <label>密码<input v-model="password" class="field" required type="password" :autocomplete="creating ? 'new-password' : 'current-password'" minlength="10" maxlength="128" /></label>
+          <button class="btn block" :disabled="loading">{{ loading ? "登录中…" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+          <button v-if="!creating" class="btn line block" type="button" :disabled="loading || !username || password.length < 10" @click="login('/parent')">进入家长中心</button>
+        </form>
+        <div class="family-form">
+          <button class="btn line block" type="button" :disabled="loading" @click="creating = !creating; errorText = ''">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
+          <button v-if="browserEnabled" class="btn line block" type="button" :disabled="loading" @click="login(undefined, true)">本机体验</button>
+        </div>
         <p v-if="errorText" class="error">{{ errorText }}</p>
         <p class="muted tip">首次使用，可以请家长陪你一起完成</p>
-        <p class="muted foot">学习档案跟随这台设备上的当前浏览器</p>
+        <p class="muted foot">用同一家庭账号，可以在电脑和手机继续学习</p>
       </div>
     </div>
   </div>
@@ -359,4 +374,7 @@ h1 {
 .hero-art > img { width: 100%; mix-blend-mode: multiply; border-radius: 0; }
 @media (max-width:600px) { .hero-art { max-height: 150px; } }
 
+.family-form { display: grid; gap: 8px; margin-top: 12px; }
+.family-form label { display: grid; gap: 4px; }
+.family-form .field { width: 100%; }
 </style>

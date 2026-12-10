@@ -12,6 +12,9 @@ const FORBIDDEN_SECRETS = new Set([
 ]);
 
 export function validateEnv(): void {
+  if (process.env.NODE_ENV === 'production' && process.env.WECHAT_PAY_SKIP_NOTIFY_VERIFY === '1') {
+    throw new Error('正式环境必须校验微信支付回调签名');
+  }
   const authSecret = process.env.AUTH_SECRET?.trim();
 
   if (!authSecret) {

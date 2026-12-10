@@ -3,7 +3,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { createDecipheriv, createSign, randomBytes, verify } from 'crypto';
+import { createDecipheriv, createPrivateKey, createPublicKey, createSign, randomBytes, verify } from 'crypto';
 import { readFileSync } from 'fs';
 
 export interface JsapiPayParams {
@@ -26,8 +26,18 @@ export class WechatPayService {
         this.serialNo &&
         this.apiV3Key &&
         this.privateKeyPem &&
-        this.notifyUrl,
+        this.notifyUrl &&
+        (process.env.NODE_ENV !== 'production' || this.platformPublicKey),
     );
+  }
+
+  assertProductionConfiguration() {
+    if (process.env.NODE_ENV !== 'production' || !this.mchId) return;
+    if (!this.isConfigured() || Buffer.byteLength(this.apiV3Key) !== 32 || !this.notifyUrl.startsWith('https://')) {
+      throw new Error('正式微信支付需要完整的商户配置、HTTPS 回调和平台公钥');
+    }
+    createPrivateKey(this.privateKeyPem);
+    createPublicKey(this.platformPublicKey);
   }
 
   get appId() {
@@ -85,7 +95,7 @@ export class WechatPayService {
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException('微信支付未配置完整');
     }
-    if (!input.openid || input.openid.startsWith('dev-')) {
+    if (!input.openid || /^(dev-|browser_|family_)/.test(input.openid)) {
       throw new ServiceUnavailableException(
         '当前账号没有真实微信 openid，无法 JSAPI 支付（开发登录请用 mock）',
       );
@@ -159,13 +169,16 @@ export class WechatPayService {
     const message = `${timestamp}\n${nonce}\n${rawBody}\n`;
     const pub = this.platformPublicKey;
     if (!pub) {
-      if (process.env.WECHAT_PAY_SKIP_NOTIFY_VERIFY === '1') {
+      if (process.env.NODE_ENV !== 'production' && process.env.WECHAT_PAY_SKIP_NOTIFY_VERIFY === '1') {
         this.logger.warn('已跳过微信回调验签（仅开发）');
         return true;
       }
       this.logger.error('缺少 WECHAT_PLATFORM_PUBLIC_KEY，拒绝回调');
       return false;
     }
+    if (!/^\d{10}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+    const keyId = process.env.WECHAT_PLATFORM_KEY_ID?.trim();
+    if (keyId && header(headers, 'wechatpay-serial') !== keyId) return false;
     return verify(
       'RSA-SHA256',
       Buffer.from(message),
@@ -199,6 +212,8 @@ export class WechatPayService {
     return JSON.parse(decoded.toString('utf8')) as {
       out_trade_no: string;
       transaction_id: string;
+      appid?: string;
+      mchid?: string;
       trade_state: string;
       amount?: { total?: number };
     };
@@ -212,22 +227,27 @@ export class WechatPayService {
     const url = `https://api.mch.weixin.qq.com${path}`;
     const bodyText = body ? JSON.stringify(body) : '';
     const authorization = this.buildAuthorization(method, path, bodyText);
-    const response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: authorization,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'word-quest-english/1.0',
-      },
-      body: method === 'POST' ? bodyText : undefined,
-    });
-    const text = await response.text();
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(url, {
+        method,
+        headers: {
+          Authorization: authorization,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'word-quest-english/1.0',
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: method === 'POST' ? bodyText : undefined,
+      });
+      text = await response.text();
+    } catch {
+      throw new ServiceUnavailableException('暂时无法连接微信支付，请稍后从原订单查单');
+    }
     if (!response.ok) {
-      this.logger.error(`微信接口失败 ${method} ${path}: ${text}`);
-      throw new ServiceUnavailableException(
-        `微信支付接口错误 ${response.status}`,
-      );
+      this.logger.warn('微信支付 ' + method + ' 请求失败，状态 ' + response.status);
+      throw new ServiceUnavailableException('微信支付暂时无法处理此请求');
     }
     return text ? (JSON.parse(text) as T) : ({} as T);
   }

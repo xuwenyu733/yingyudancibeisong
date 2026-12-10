@@ -1,9 +1,15 @@
 import {
   Injectable,
+  ConflictException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { hashPassword, verifyPassword } from '../admin/password';
+import { PrismaService } from '../prisma/prisma.service';
+import { FamilyLoginDto } from './dto/family-login.dto';
+import { FamilyLoginLimit } from './family-login-limit';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { authSecret } from '../common/env';
@@ -24,7 +30,49 @@ export class AuthService {
   /** 密钥由启动校验 validateEnv 保证存在，不再有硬编码兜底 */
   private readonly secret = authSecret();
 
-  constructor(private readonly store: DataStore) {}
+  private readonly familyLimit = new FamilyLoginLimit();
+  private readonly unknownPassword = hashPassword(randomBytes(48).toString("hex"));
+
+  constructor(private readonly store: DataStore, private readonly prisma: PrismaService) {}
+
+  get browserEnabled() {
+    return process.env.NODE_ENV !== 'production' &&
+      (!process.env.WECHAT_APPID || !process.env.WECHAT_SECRET || process.env.WECHAT_DEV_LOGIN === '1');
+  }
+
+  async familyLogin(dto: FamilyLoginDto, address: string) {
+    const username = dto.username.toLowerCase();
+    this.familyLimit.take('ip:' + address, 45);
+    this.familyLimit.take('name:' + username, 12);
+    const credential = await this.prisma.familyCredential.findUnique({ where: { username }, include: { parent: true } });
+    const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
+    if (!credential || !valid) throw new UnauthorizedException('家庭账号或密码不正确');
+    return this.familySession(credential.parent);
+  }
+
+  async createFamily(dto: FamilyLoginDto, address: string, parent?: ParentUser) {
+    this.familyLimit.take('create:' + address, 12);
+    const username = dto.username.toLowerCase();
+    const secret = hashPassword(dto.password);
+    try {
+      const credential = await this.prisma.familyCredential.create({
+        data: { username, secret, parent: parent
+          ? { connect: { id: parent.id } }
+          : { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
+        include: { parent: true },
+      });
+      return this.familySession(credential.parent);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('此家庭已绑定账号，或所选账号已被使用');
+      }
+      throw error;
+    }
+  }
+
+  private familySession(parent: { id: string; nickname: string; currentChildId: string | null }) {
+    return { token: this.sign(parent.id), mode: 'family', user: this.toPublicUser(parent) };
+  }
 
   async loginByWechatCode(code: string) {
     const { openid, mode } = await this.resolveOpenid(code);
@@ -32,8 +80,7 @@ export class AuthService {
   }
 
   async loginFromBrowser(previousKey?: string) {
-    if (process.env.NODE_ENV === 'production' ||
-        (process.env.WECHAT_APPID && process.env.WECHAT_SECRET && process.env.WECHAT_DEV_LOGIN !== '1')) {
+    if (!this.browserEnabled) {
       throw new ServiceUnavailableException('本机体验未开启，请从微信小程序登录');
     }
     const deviceKey = previousKey ?? randomBytes(32).toString('hex');
@@ -134,7 +181,7 @@ export class AuthService {
     return payload.sub;
   }
 
-  private toPublicUser(parent: ParentUser) {
+  private toPublicUser(parent: Pick<ParentUser, "id" | "nickname"> & { currentChildId?: string | null }) {
     return {
       id: parent.id,
       nickname: parent.nickname,

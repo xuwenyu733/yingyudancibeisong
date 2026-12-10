@@ -7,6 +7,8 @@ import {
   fetchTextbooks,
   fetchUnits,
   fetchWords,
+  previewWordImport,
+  publishWordImport,
   upsertTextbook,
   upsertUnit,
   upsertWord,
@@ -24,6 +26,33 @@ const wordPageSize = 30
 const wordQ = ref('')
 const textbookId = ref('')
 const unitId = ref('')
+const importText = ref('')
+const importBusy = ref(false)
+const importStatus = ref('')
+const wordPreview = ref<Awaited<ReturnType<typeof previewWordImport>> | null>(null)
+watch([unitId, importText], () => { wordPreview.value = null; importStatus.value = '' })
+async function previewImport() {
+  if (!unitId.value || !importText.value.trim() || importBusy.value) return
+  const unit = unitId.value, content = importText.value
+  importBusy.value = true
+  try {
+    const result = await previewWordImport(unit, content)
+    if (unitId.value === unit && importText.value === content) { wordPreview.value = result; importStatus.value = '请核对下方新增与更正内容。' }
+  } catch (e) { importStatus.value = e instanceof Error ? e.message : '预览失败' }
+  finally { importBusy.value = false }
+}
+async function publishImport() {
+  const preview = wordPreview.value
+  if (!preview || importBusy.value || preview.unitId !== unitId.value) return
+  importBusy.value = true
+  try {
+    const result = await publishWordImport(preview.unitId, importText.value, preview.previewId)
+    wordPreview.value = null
+    await loadWords()
+    importStatus.value = '已发布 ' + result.count + ' 条单词。'
+  } catch (e) { importStatus.value = e instanceof Error ? e.message : '发布失败' }
+  finally { importBusy.value = false }
+}
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
@@ -462,6 +491,25 @@ async function changeWordPage(delta: number) {
         <button class="btn ghost sm" type="button" @click="searchWords">搜索</button>
         <span class="hint">共 {{ wordTotal }}</span>
       </div>
+      <details v-if="unitId" class="word-import">
+        <summary>批量导入与发布预览</summary>
+        <p>从表格粘贴最多 100 行，列顺序为单词、中文释义、音标、例句。相同拼写会预览为更正。</p>
+        <textarea v-model="importText" :disabled="importBusy" rows="5" aria-label="批量词表" placeholder="从表格复制单元格后粘贴到这里"></textarea>
+        <button class="btn line" type="button" :disabled="importBusy || !importText.trim()" @click="previewImport">预览</button>
+        <p role="status">{{ importStatus }}</p>
+        <div v-if="wordPreview">
+          <strong>{{ wordPreview.title }} · {{ wordPreview.rows.length }} 条</strong>
+          <ol>
+            <li v-for="row in wordPreview.rows" :key="row.after.spelling">
+              <strong>{{ row.before ? "更正" : "新增" }} · {{ row.after.spelling }}</strong>
+              <div v-if="row.before">原释义：{{ row.before.meaning }} · {{ row.before.phonetic }} · {{ row.before.example }}</div>
+              <div>发布后：{{ row.after.meaning }} · {{ row.after.phonetic }} · {{ row.after.example }}</div>
+            </li>
+          </ol>
+          <button class="btn" type="button" :disabled="importBusy" @click="publishImport">确认发布到当前单元</button>
+        </div>
+      </details>
+
       <form class="form-grid" id="editor-wordForm" @submit.prevent="saveWord">
         <label>ID（可空）<input v-model="wordForm.id" placeholder="留空自动生成" /></label>
         <label>拼写<input ref="wordFormInput" v-model.trim="wordForm.spelling" required /></label>

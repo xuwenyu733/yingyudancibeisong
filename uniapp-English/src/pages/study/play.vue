@@ -1,439 +1,72 @@
 <template>
   <view class="study">
     <view class="bar">
-      <view class="exit" @click="backHome">← 退出练习</view>
-      <view class="brand">
-        <text class="brand-title">单词闯关</text>
-        <text class="brand-sub">小学 · 初中</text>
-      </view>
+      <button class="exit" :disabled="saving" @click="back">← 返回</button>
+      <text v-if="draft" class="muted">第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</text>
+      <text class="tag">{{ title }}</text>
     </view>
-
-    <view v-if="!loading && current" class="track-row">
-      <view class="progress"><view class="progress-fill" :style="{ width: progressPct }" /></view>
-      <text class="muted">第 {{ Math.min(index + 1, words.length || 1) }} / {{ words.length || 0 }} 题</text>
-      <text class="tag">{{ queueLabel }} · {{ modeLabel }}</text>
-    </view>
-
-    <view v-if="loading" class="card">正在出题...</view>
-    <view v-else-if="loadError" class="card">{{ loadError }}<button class="btn btn-line" @click="load(reviewUnit, sessionMode === 'review')">重新加载题目</button></view>
-    <view v-else-if="!current" class="card empty">
-      <image
-        class="empty-art"
-        src="/static/illustrations/study-play.png?v=20261110w"
-        mode="aspectFit"
-      />
-      <view class="heading">这一关暂时没有单词</view>
-      <text class="muted">{{
-        sessionMode === "review"
-          ? "今天没有到期复习，也没有弱词哦～"
-          : "可能是今日额度用完，或这一单元还未解锁。"
-      }}</text>
-      <button class="btn action" @click="backHome">返回</button>
-    </view>
+    <view v-if="loading" class="card">正在加载本组练习…</view>
+    <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
-      <view class="prompt">{{ promptText }} ✨</view>
-
-      <view class="box-row">
-        <text class="box-label">掌握度</text>
-        <view class="dots">
-          <view v-for="n in 5" :key="n" class="dot" :class="{ on: n <= displayBox }" />
-        </view>
-      </view>
-
+      <view class="prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
       <view class="card quiz">
         <view class="quiz-copy">
-          <text class="tag green">认识新单词</text>
-
-          <!-- 看词选义：只露英文，中文在选项里选 -->
-          <template v-if="mode === 'read' && !picked">
-            <view class="spell">{{ current.spelling }}</view>
-            <text class="phonetic">{{ current.phonetic }}</text>
-            <button class="play small" @click="replay">🔊 听发音</button>
-          </template>
-
-          <!-- 听音选义：不露拼写与中文 -->
-          <template v-else-if="mode === 'listen' && !picked">
-            <view class="spell ghost">？？？</view>
-            <button class="play" @click="replay">🔊 再听一遍</button>
-            <text class="phonetic">听发音，选出正确中文</text>
-          </template>
-
-          <!-- 英译汉默写：只露英文 -->
-          <template v-else-if="mode === 'en2zh' && !picked">
-            <view class="spell">{{ current.spelling }}</view>
-            <text class="phonetic">{{ current.phonetic }}</text>
-            <button class="play small" @click="replay">🔊 听发音</button>
-            <text class="hint">写出中文意思（义项接近即可）</text>
-          </template>
-
-          <!-- 汉译英默写：只露中文 -->
-          <template v-else-if="mode === 'zh2en' && !picked">
-            <view class="meaning">{{ current.meaning }}</view>
-            <text class="blank">{{ clozeHint }}</text>
-            <button class="play small" @click="replay">🔊 听发音</button>
-            <text class="hint">根据释义与例句，写出英文单词</text>
-          </template>
-
-          <!-- 作答后揭晓 -->
-          <template v-else>
-            <view class="spell">{{ current.spelling }}</view>
-            <text class="phonetic">{{ current.phonetic }}</text>
-            <text class="meaning-line">{{ current.meaning }}</text>
-            <text v-if="isTypedMode && !lastCorrect" class="your-answer">
-              你的答案：{{ picked }}
-            </text>
-            <text class="example">{{ current.example }}</text>
-          </template>
+          <view v-if="draft.picked || exercise === 'read'" class="spell">{{ word.spelling }}</view>
+          <view v-else-if="exercise === 'listen'" class="spell ghost">🔊</view>
+          <view v-else class="meaning">{{ word.meaning }}</view>
+          <text v-if="draft.picked" class="meaning-line">{{ word.meaning }}</text>
+          <text v-if="draft.picked" class="example">{{ word.example }}</text>
+          <text v-else-if="cloze || spellingHint" class="blank">{{ cloze || '以 ' + spellingHint + ' 开头' }}</text>
+          <button v-if="draft.picked || exercise === 'listen' || exercise === 'read'" class="play" @click="replay">听发音</button>
+          <text v-if="expression" class="example">{{ expression }}</text>
+          <button v-if="exercise === 'listen' && !draft.picked" class="play" @click="useReading">音频播不了？看词作答</button>
         </view>
-        <image
-          class="quiz-art"
-          src="/static/illustrations/study-card.png?v=20261111b"
-          mode="aspectFill"
-        />
+        <image class="quiz-art" src="/static/illustrations/study-card.png" mode="aspectFill" />
       </view>
-
-      <view v-if="isTypedMode && !picked" class="write-box">
-        <input
-          class="write-input"
-          type="text"
-          v-model="typed"
-          :focus="true"
-          :placeholder="mode === 'en2zh' ? '输入中文释义' : '输入英文单词'"
-          confirm-type="done"
-          @confirm="submitTyped"
-        />
-        <button class="btn submit" :disabled="!typed.trim()" @click="submitTyped">提交</button>
+      <view v-if="exercise === 'write' && !draft.picked" class="write-box">
+        <input v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" placeholder="输入英文单词" @confirm="choose(typed)" />
+        <button class="btn submit" :disabled="!typed.trim()" @click="choose(typed)">提交</button>
       </view>
-
-      <!-- 作答后仍保留选项，方便对照哪题对/错 -->
-      <view v-else-if="!isTypedMode && options.length" class="choices">
-        <button
-          v-for="(option, optionIndex) in options"
-          :key="option"
-          class="choice"
-          :class="choiceClass(option)"
-          :disabled="!!picked"
-          @click="choose(option)"
-        >
-          <text class="letter">{{ letters[optionIndex] }}</text>
-          <text>{{ option }}</text>
+      <view v-else-if="options.length" class="choices">
+        <button v-for="(option, i) in options" :key="option" class="choice" :class="draft.picked ? (option === expected ? 'right' : option === draft.picked ? 'wrong' : '') : ''" :disabled="!!draft.picked" @click="choose(option)">
+          <text class="letter">{{ letters[i] }}</text><text>{{ picture(option) ? picture(option) + ' ' : '' }}{{ option }}</text>
         </button>
       </view>
-
-      <view v-if="saveError" class="card">{{ saveError }}<button class="btn btn-line" @click="backHome">回学习页查看记录</button></view>
-      <view v-if="awaitingRating" class="rate-card card">
-        <text class="rate-title">{{ lastCorrect ? "这个词你感觉怎么样？" : "看清正确答案后再继续" }}</text>
-        <view class="rate-row">
-          <button class="rate again" @click="rate(1)">😵 不认识</button>
-          <button class="rate hard" :disabled="!lastCorrect" @click="rate(2)">🤔 模糊</button>
-          <button class="rate good" :disabled="!lastCorrect" @click="rate(3)">😊 认识</button>
-        </view>
-        <text v-if="!lastCorrect" class="muted tip">答错会回到第 1 格；点「不认识」进入下一题</text>
+      <view v-if="draft.picked" class="rate-card card" aria-live="polite">
+        <text class="rate-title">{{ draft.correct ? '答对了' : wrongHint }}</text>
+        <button class="btn" :disabled="saving" @click="next">{{ saving ? '保存中…' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? '完成练习' : '下一题' }}</button>
       </view>
-
+      <view v-if="error" class="card" role="status">{{ error }} · {{ storageFailed ? '请留在本页重试' : '本组答案保存在这台设备' }}</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { onLoad, onUnload } from "@dcloudio/uni-app";
-import {
-  fetchReview,
-  fetchWrongWords,
-  fetchToday,
-  fetchUnitWords,
-  submitSession,
-} from "../../api";
-import type { MasteryRating, Word } from "../../types/api";
-import { usePlayerStore } from "../../stores/player";
-import { playWordAudio, stopWordAudio } from "../../utils/audio";
-import { errorMessage } from "../../utils/format";
-import {
-  blankExampleSentence,
-  judgeEnToZh,
-  judgeZhToEn,
-  sameMeaningPeers,
-} from "../../utils/quizJudge";
-import { loadWrongDetails, saveWrongDetails, type WrongDetail } from "../../utils/sessionReport";
+import { onLoad, onUnload } from '@dcloudio/uni-app';
+import { usePlayerStore } from '../../stores/player';
+import { usePractice } from '../../utils/use-practice';
+import { loadWrongDetails, saveWrongDetails } from '../../utils/sessionReport';
 
-type QuizMode = "read" | "listen" | "en2zh" | "zh2en";
-
+let mode: 'normal' | 'review' = 'normal';
+let unitId = '';
 const player = usePlayerStore();
-const words = ref<Word[]>([]);
-const index = ref(0);
-const options = ref<string[]>([]);
-const picked = ref("");
-const typed = ref("");
-const lastCorrect = ref(false);
-const awaitingRating = ref(false);
-const liveBox = ref(0);
-const clozeHint = ref("");
-const mode = ref<QuizMode>("read");
-const sessionMode = ref<"normal" | "review">("normal");
-const answers = ref<{ wordId: string; correct: boolean; rating: MasteryRating }[]>(
-  [],
-);
-const wrongDetails = ref<WrongDetail[]>([]);
-const loading = ref(true);
-const letters = ["A", "B", "C", "D"];
-let timer = 0;
-let audioTimer: ReturnType<typeof setTimeout> | undefined;
-let reviewUnit = "";
-let retest = false;
-const loadError = ref("");
-const saveError = ref("");
-const saving = ref(false);
-
-const current = computed(() => words.value[index.value]);
-const progressPct = computed(() => {
-  if (!words.value.length) return "0%";
-  return `${Math.round(((index.value + (picked.value ? 1 : 0)) / words.value.length) * 100)}%`;
+const letters = ['A', 'B', 'C', 'D'];
+const practice = usePractice((result, wrong) => {
+  saveWrongDetails(wrong.map(({ word, userAnswer }) => ({ wordId: word.id, spelling: word.spelling, meaning: word.meaning, mode: word.exercise === 'write' ? 'zh2en' : word.exercise, userAnswer })));
+  player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed });
+  const fields = { unitId, mode, correct: result.correct, total: result.total, earned: result.earnedPoints ?? 0, balance: result.balance ?? player.points, learned: result.learned ?? 0, reviewed: result.reviewed ?? 0, retryWords: result.retryWords };
+  const query = Object.entries(fields).map(([key, value]) => key + '=' + encodeURIComponent(String(value))).join('&');
+  uni.redirectTo({ url: '/pages/study/result?' + query });
 });
-const isTypedMode = computed(
-  () => mode.value === "en2zh" || mode.value === "zh2en",
-);
-const displayBox = computed(() => {
-  if (liveBox.value > 0) return liveBox.value;
-  return current.value?.box || 0;
-});
-const queueLabel = computed(() => {
-  const kind = current.value?.queueKind;
-  if (kind === "review") return "到期复习";
-  if (kind === "new") return "新词";
-  return sessionMode.value === "review" ? "复习" : "闯关";
-});
-const modeLabel = computed(() => {
-  const labels: Record<QuizMode, string> = {
-    read: "看词选义",
-    listen: "听音选义",
-    en2zh: "英译汉",
-    zh2en: "汉译英",
-  };
-  return labels[mode.value];
-});
-const promptText = computed(() => {
-  if (mode.value === "listen") return "听发音，选择正确的中文意思";
-  if (mode.value === "en2zh") return "看英文，写出中文意思";
-  if (mode.value === "zh2en") return "看中文，写出英文单词";
-  return "看英文，选择正确的中文意思";
-});
-
+const { draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, wrongHint, choose, next, replay, useReading, picture, persist } = practice;
 onLoad((query) => {
-  const unitId = typeof query?.unitId === "string" ? query.unitId : "";
-  const review = query?.mode === "review";
-  sessionMode.value = review ? "review" : "normal";
-  reviewUnit = unitId;
-  retest = query?.retest === "1";
-  void load(unitId, review);
+  mode = query?.mode === 'review' ? 'review' : 'normal';
+  unitId = String(query?.unitId || '');
+  const wordIds = query?.retest === '1' ? loadWrongDetails().map((item) => item.wordId) : undefined;
+  void practice.load({ mode, unitId: unitId || undefined, focus: query?.focus === 'today' ? 'today' : undefined, wordIds });
 });
-
-onUnload(() => {
-  if (timer) clearTimeout(timer);
-  clearTimeout(audioTimer);
-  stopWordAudio();
-});
-
-async function load(unitId: string, review = false) {
-  loading.value = true;
-  loadError.value = "";
-  try {
-    if (review) {
-      const result = await fetchReview();
-      if (unitId || retest) {
-        const wrong = await fetchWrongWords();
-        const candidates = new Map([...wrong.items, ...result.words].map(word => [word.id, word]));
-        const ids = new Set(loadWrongDetails().map(item => item.wordId));
-        words.value = [...candidates.values()].filter(word =>
-          (!unitId || (word.unitId || "unassigned") === unitId) && (!retest || ids.has(word.id)),
-        );
-      } else words.value = result.words;
-    } else {
-      const today = await fetchToday();
-      if (unitId) {
-        const result = await fetchUnitWords(unitId);
-        words.value = result.words.slice(0, today.remaining).map((w) => ({
-          ...w,
-          queueKind: w.queueKind || "new",
-          box: w.box || 0,
-        }));
-      } else {
-        words.value = today.words;
-      }
-    }
-    prepare();
-  } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-    loadError.value = errorMessage(error);
-    words.value = [];
-  } finally {
-    loading.value = false;
-  }
-}
-
-function prepare() {
-  const word = current.value;
-  if (!word) return;
-  const modes: QuizMode[] = ["read", "listen", "en2zh", "zh2en"];
-  mode.value = modes[index.value % 4];
-  typed.value = "";
-  lastCorrect.value = false;
-  awaitingRating.value = false;
-  liveBox.value = word.box || 0;
-  picked.value = "";
-  clozeHint.value =
-    mode.value === "zh2en"
-      ? blankExampleSentence(word.example, word.spelling)
-      : "";
-  options.value =
-    mode.value === "read" || mode.value === "listen"
-      ? buildMeaningOptions(word)
-      : [];
-  if (mode.value === "listen" || mode.value === "zh2en" || mode.value === "en2zh") {
-    clearTimeout(audioTimer);
-    audioTimer = setTimeout(() => playWordAudio(word), 200);
-  }
-}
-
-function buildMeaningOptions(word: Word) {
-  const pool = words.value
-    .map((item) => item.meaning)
-    .filter((item) => item !== word.meaning);
-  const extras = [...new Set([...pool, "苹果", "学校", "小猫", "铅笔"])].filter(value => value !== word.meaning).slice(
-    0,
-    3,
-  );
-  return shuffle([word.meaning, ...extras]);
-}
-
-
-function openRating(word: Word, correct: boolean, userAnswer: string) {
-  lastCorrect.value = correct;
-  picked.value = userAnswer;
-  awaitingRating.value = true;
-  if (!correct) {
-    wrongDetails.value.push({
-      wordId: word.id,
-      spelling: word.spelling,
-      meaning: word.meaning,
-      mode: mode.value,
-      userAnswer,
-    });
-  }
-}
-
-function rate(rating: MasteryRating) {
-  const word = current.value;
-  if (!word || !awaitingRating.value) return;
-  if (timer) {
-    clearTimeout(timer);
-    timer = 0;
-  }
-  awaitingRating.value = false;
-
-  // 本地预估格子变化，给即时反馈
-  const prev = word.box || 0;
-  if (rating === 1) liveBox.value = 1;
-  else if (rating === 2) liveBox.value = Math.max(1, prev - 1);
-  else liveBox.value = Math.min(5, Math.max(1, prev) + 1);
-
-  answers.value.push({
-    wordId: word.id,
-    correct: rating >= 2,
-    rating,
-  });
-
-  timer = setTimeout(() => {
-    if (index.value + 1 >= words.value.length) {
-      void finish();
-      return;
-    }
-    index.value += 1;
-    prepare();
-  }, 450) as unknown as number;
-}
-
-function choose(option: string) {
-  const word = current.value;
-  if (!word || picked.value) return;
-  openRating(word, option === word.meaning, option);
-}
-
-function submitTyped() {
-  const word = current.value;
-  if (!word || picked.value) return;
-  const input = typed.value.trim();
-  if (!input) {
-    uni.showToast({ title: "请先输入答案", icon: "none" });
-    return;
-  }
-  let correct = false;
-  if (mode.value === "en2zh") {
-    correct = judgeEnToZh(input, word.meaning);
-  } else {
-    const peers = sameMeaningPeers(
-      { id: word.id, spelling: word.spelling, meaning: word.meaning },
-      words.value,
-    );
-    correct = judgeZhToEn(input, word.spelling, peers);
-  }
-  openRating(word, correct, input);
-}
-
-async function finish() {
-  if (saving.value) return;
-  saving.value = true;
-  saveError.value = "";
-  try {
-    saveWrongDetails(wrongDetails.value);
-    const result = await submitSession(answers.value, sessionMode.value);
-    player.applySessionReward({ earnedPoints: result.earnedPoints || 0, balance: result.balance ?? player.points, eventId: result.eventId, learned:result.learned, reviewed:result.reviewed });
-    const qs = [
-      `unitId=${encodeURIComponent(reviewUnit)}`,
-      `correct=${result.correct}`,
-      `total=${result.total}`,
-      `mode=${sessionMode.value}`,
-      `earned=${result.earnedPoints || 0}`,
-      `balance=${result.balance ?? ""}`,
-      `eventId=${encodeURIComponent(result.eventId || "")}`,
-      `learned=${result.learned || 0}`,
-      `reviewed=${result.reviewed || 0}`,
-    ].join("&");
-    uni.redirectTo({ url: `/pages/study/result?${qs}` });
-  } catch (error) {
-    saveError.value = errorMessage(error);
-  } finally { saving.value = false; }
-}
-
-function choiceClass(option: string) {
-  if (!picked.value || !current.value) return "";
-  if (option === current.value.meaning) return "right";
-  if (option === picked.value) return "wrong";
-  return "";
-}
-
-function replay() {
-  if (current.value) playWordAudio(current.value);
-}
-
-function backHome() {
-  if (sessionMode.value === "review") {
-    uni.switchTab({ url: "/pages/wrong/index" });
-    return;
-  }
-  uni.switchTab({ url: "/pages/home/index" });
-}
-
-function shuffle(list: string[]) {
-  const next = [...list];
-  for (let i = next.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const left = next[i];
-    next[i] = next[j];
-    next[j] = left;
-  }
-  return next;
-}
+onUnload(practice.dispose);
+function back() { uni.switchTab({ url: mode === 'review' ? '/pages/wrong/index' : '/pages/home/index' }); }
 </script>
 
 <style scoped>

@@ -20,9 +20,9 @@ export function createDesignPanel({doc=document,api}){
  async function lookup(){if(busy)return;resetPreview();const value=input.value;if(!/^\d{4}$/.test(value)){status.textContent='请输入完整的4位数字，例如 0007';return;}const serial=generation;setBusy(true);status.textContent='正在查询装修并核对物品…';try{const result=await api.findDesign(value);if(serial!==generation||disposed)return;if(!result.ok)throw result;const quote=await api.previewDesign(result);if(!quote.ok)throw quote;
    selected={...result,quote};requestId='design-'+(doc.defaultView.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
    preview.append(node('h3',`${result.authorName} · ${result.name}`),node('p',`装修码 ${result.code} · 版本 ${result.revision}`));
-   if(quote.missing.length||quote.upgrades.length){preview.append(node('p','需要补齐：'));const list=node('ul');for(const item of [...quote.missing,...quote.upgrades])list.append(node('li',`${item.name}：${item.price} 积分`));preview.append(list);}else preview.append(node('p','所需物品均已拥有，无需购买。'));
+   if(quote.missing.length||quote.upgrades.length){preview.append(node('p','缺少 '+quote.missing.length+' 件家具 · 需要 '+quote.upgrades.length+' 项扩建'));const list=node('ul');for(const item of [...quote.missing,...quote.upgrades])list.append(node('li',`${item.name}：${item.price} 积分`));preview.append(list);}else preview.append(node('p','所需物品均已拥有，无需购买。'));
    for(const item of quote.unavailable)preview.append(node('p',`${item.name}：${item.reason}`));
-   preview.append(node('p',`合计 ${quote.total} 积分 · 当前余额 ${quote.balance} 积分`),node('p','复制摆设不包含个人成就专属纹样。复制前会自动备份当前楼层装修。每层最多保留5个备份，空间满时需要先整理。取消不会扣积分。'));
+   preview.append(node('p',`合计 ${quote.total} 积分 · 当前余额 ${quote.balance} 积分${quote.canApply?' · 完成后剩 '+(quote.balance-quote.total)+' 积分':''}`),node('p','复制摆设不包含个人成就专属纹样。复制前会自动备份当前楼层装修。每层最多保留5个备份，空间满时需要先整理。取消不会扣积分。'));
    apply.textContent=quote.needsPurchase?`一键购买缺失物品并复制（${quote.total} 积分）`:'备份并复制摆设';apply.hidden=false;
    status.textContent=quote.unavailable.length?'存在尚未解锁的限定物品或成就，暂时无法复制。':!quote.canApply?'积分不足，完成学习获得积分后再来。':'请核对后确认复制。';
   }catch(error){if(serial===generation)message(error);}finally{if(serial===generation)setBusy(false);}}

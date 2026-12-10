@@ -18,6 +18,7 @@ import { createDecoration } from './decoration.js';
 import { createDecorationSession } from './decoration-session.mjs';
 import { createTransformGesture } from './gesture-helper.mjs';
 import { resolveQuality,resolveRoomStorage,resolveAssetURL,createDisposer,roomError } from './runtime.mjs';
+import { artById } from './studio-art.mjs';
 import { furnitureHintLabel } from './furniture-hints-ui.js';
 import { SEATS, fitSeat, resolveSeatApproach } from './seats.mjs';
 import { WATER_TARGETS, fitWater, resolveWaterApproach } from './seats.mjs';
@@ -582,9 +583,9 @@ function setTheme(mode){
 }
 // 计算当前主题/白天黑夜的目标光照并写入 themeTargets；首次调用直接应用（无渐变）。
 function setLightTargets(){
-  const calm=themeMode==='eye-care';
-  const targets={background:new THREE.Color(nightActive?0x939bae:themeMode==='candy'?0xf8e5ed:calm?0xcbd4bf:0xf3eddd),exposure:nightActive?.65:calm?.83:1,
-    sun:new THREE.Color(calm?0xffe7c0:0xffefd0),sunI:calm?1.12:1.3,sky:new THREE.Color(calm?0xf3e8cf:0xfff7df),skyI:calm?.92:1,
+  const calm=themeMode==='eye-care',art=artById(companionStore.getState().roomArt);
+  const targets={background:new THREE.Color(nightActive?0x939bae:themeMode==='candy'?0xf8e5ed:calm?0xcbd4bf:art.background),exposure:nightActive?.65:calm?.83:1,
+    sun:new THREE.Color(calm?0xffe7c0:art.sun),sunI:calm?1.12:1.3,sky:new THREE.Color(calm?0xf3e8cf:art.sky),skyI:calm?.92:1,
     lamp:lampOn?(nightActive?.7:3):0,glow:lampOn?.22:0};
   if(!themeTargets){
     themeTargets=targets;applyLightTargetsImmediate();
@@ -652,7 +653,7 @@ function syncGiftInventory(){
   if(changed)decoration?.refresh();
 }
 function syncCompanion(){
-  studio.sync();if(disposed)return;syncGiftInventory();const state=companionStore.getState(),appearance=getCompanion().companion;feel?.sync(remoteOwnerPet?{...appearance,...remoteOwnerPet}:appearance,profile.getState());play?.sync(state);creative?.sync(state);if(namePlate)namePlate.textContent=`${state.roomName||'暖暖小屋'} · ${remoteOwnerPet?.petName||state.petName||'团团'}`;if(presentationPaused)capturePoster();}
+  studio.sync();if(disposed)return;setLightTargets();syncGiftInventory();const state=companionStore.getState(),appearance=getCompanion().companion;feel?.sync(remoteOwnerPet?{...appearance,...remoteOwnerPet}:appearance,profile.getState());play?.sync(state);creative?.sync(state);if(namePlate)namePlate.textContent=`${state.roomName||'暖暖小屋'} · ${remoteOwnerPet?.petName||state.petName||'团团'}`;if(presentationPaused)capturePoster();}
 function updateCompanion(patch){
   if(disposed||lifecycle!=='ready')return {ok:false,message:'伙伴还在整理房间，请稍等一下～'};
   const result=companionStore.update(patch);if(!result.ok)return result;

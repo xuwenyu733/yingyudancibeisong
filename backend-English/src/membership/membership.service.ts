@@ -7,6 +7,7 @@ import {
 import { randomBytes, randomUUID } from 'crypto';
 import { OrderRecord, ParentUser } from '../domain/types';
 import { WechatPayService } from '../pay/wechat-pay.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { DataStore } from '../store/data.store';
 import { CreateOrderDto } from './dto/create-order.dto';
 
@@ -15,6 +16,7 @@ export class MembershipService {
   constructor(
     private readonly store: DataStore,
     private readonly wechatPay: WechatPayService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async plans() {
@@ -68,6 +70,7 @@ export class MembershipService {
 
     const outTradeNo = `WQ${Date.now()}${randomBytes(3).toString('hex')}`;
     const useWechat = this.wechatPay.isConfigured();
+    if (!useWechat && process.env.NODE_ENV === "production") throw new ForbiddenException("正式支付暂不可用");
 
     const order: OrderRecord = {
       id: randomUUID(),
@@ -114,21 +117,19 @@ export class MembershipService {
       channel: order.channel,
       payMode: order.channel === 'wechat' && payParams ? 'wechat' : 'mock',
       allowMock:
-        order.channel === 'mock' || process.env.NODE_ENV !== 'production',
+        order.channel === 'mock' && process.env.NODE_ENV !== 'production',
       payParams,
       wechatPayReady: this.wechatPay.isConfigured(),
     };
   }
 
   async mockPay(parent: ParentUser, orderId: string) {
-    if (
-      process.env.NODE_ENV === 'production' &&
-      this.wechatPay.isConfigured()
-    ) {
+    if (process.env.NODE_ENV === 'production') {
       throw new ForbiddenException('正式环境请走微信支付');
     }
 
     const order = await this.requireOwnOrder(parent, orderId);
+    if (order.channel !== 'mock') throw new ForbiddenException('请通过原支付渠道完成订单');
     if (order.status === 'paid') return this.status(parent);
 
     await this.markPaid(order, {
@@ -174,7 +175,6 @@ export class MembershipService {
   }) {
     const order = await this.store.findOrderByOutTradeNo(input.outTradeNo);
     if (!order) throw new NotFoundException('订单不存在');
-    if (order.status === 'paid') return;
     await this.markPaid(order, {
       transactionId: input.transactionId,
       channel: 'wechat',
@@ -190,35 +190,34 @@ export class MembershipService {
       amountFen?: number;
     },
   ) {
-    if (
-      typeof opts.amountFen === 'number' &&
-      opts.amountFen > 0 &&
-      opts.amountFen !== order.amount
-    ) {
-      throw new BadRequestException('支付金额与订单不一致');
+    if (order.channel !== opts.channel) throw new BadRequestException('支付渠道与订单不一致');
+    if (opts.channel === 'wechat' && (!opts.transactionId || opts.amountFen !== order.amount)) {
+      throw new BadRequestException('支付金额或交易编号与订单不一致');
+    }
+    if (order.status === 'paid') {
+      if (order.transactionId !== opts.transactionId) throw new BadRequestException('支付交易编号与已结算订单不一致');
+      return;
     }
 
     const plan = this.store.plans.find((item) => item.id === order.planId);
     if (!plan) throw new NotFoundException('套餐不存在');
-
     const now = new Date();
-    const current = await this.store.getMembership(order.parentId);
-    const base =
-      current && new Date(current.endAt).getTime() > now.getTime()
-        ? new Date(current.endAt)
-        : now;
-    const end = new Date(base.getTime() + plan.days * 24 * 60 * 60 * 1000);
-
-    order.status = 'paid';
-    order.channel = opts.channel;
-    order.transactionId = opts.transactionId;
-    order.paidAt = now.toISOString();
-    await this.store.saveOrder(order);
-    await this.store.setMembership({
-      parentId: order.parentId,
-      planId: plan.id,
-      startAt: now.toISOString(),
-      endAt: end.toISOString(),
+    await this.prisma.$transaction(async (db) => {
+      const reserved = await db.order.updateMany({
+        where: { id: order.id, status: 'pending', channel: opts.channel },
+        data: { status: 'paid', transactionId: opts.transactionId, paidAt: now },
+      });
+      if (!reserved.count) {
+        const saved = await db.order.findUnique({ where: { id: order.id } });
+        if (saved?.status !== 'paid' || saved.transactionId !== opts.transactionId) {
+          throw new BadRequestException('订单状态或交易编号已变化');
+        }
+        return;
+      }
+      const current = await db.membership.findUnique({ where: { parentId: order.parentId } });
+      const endAt = new Date(Math.max(now.getTime(), current?.endAt.getTime() ?? 0) + plan.days * 86_400_000);
+      const membership = { planId: plan.id, startAt: current && current.endAt > now ? current.startAt : now, endAt };
+      await db.membership.upsert({ where: { parentId: order.parentId }, create: { parentId: order.parentId, ...membership }, update: membership });
     });
   }
 

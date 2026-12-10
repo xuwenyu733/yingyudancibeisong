@@ -24,6 +24,7 @@ import {
   WrongRecord,
 } from '../domain/types';
 import { addDays, shanghaiDate } from '../common/day';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   applyRating,
@@ -395,15 +396,17 @@ export class DataStore implements OnModuleInit {
     return word ?? undefined;
   }
 
-  async addAttempts(records: AttemptRecord[]): Promise<void> {
+  async addAttempts(records: AttemptRecord[], db: Prisma.TransactionClient = this.prisma): Promise<void> {
     if (records.length === 0) return;
-    await this.prisma.studyAttempt.createMany({
+    await db.studyAttempt.createMany({
       data: records.map((record) => ({
         id: record.id,
         childId: record.childId,
         wordId: record.wordId,
         correct: record.correct,
         rating: record.rating ?? 0,
+        delayedRecall: record.delayedRecall ?? false,
+        review: record.review ?? false,
         day: record.day,
         createdAt: new Date(record.createdAt),
       })),
@@ -453,8 +456,9 @@ export class DataStore implements OnModuleInit {
   async getReviewState(
     childId: string,
     wordId: string,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<ReviewStateRecord | undefined> {
-    const row = await this.prisma.reviewState.findUnique({
+    const row = await db.reviewState.findUnique({
       where: { childId_wordId: { childId, wordId } },
     });
     return row ? this.toReview(row) : undefined;
@@ -465,8 +469,9 @@ export class DataStore implements OnModuleInit {
     childId: string,
     wordId: string,
     rating: Rating,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<ReviewStateRecord> {
-    const prev = await this.getReviewState(childId, wordId);
+    const prev = await this.getReviewState(childId, wordId, db);
     const next = applyRating(
       prev
         ? {
@@ -481,7 +486,7 @@ export class DataStore implements OnModuleInit {
       rating,
     );
     const now = new Date();
-    const row = await this.prisma.reviewState.upsert({
+    const row = await db.reviewState.upsert({
       where: { childId_wordId: { childId, wordId } },
       create: {
         childId,
@@ -506,11 +511,11 @@ export class DataStore implements OnModuleInit {
     });
 
     if (next.box <= 2 || rating === 1) {
-      const current = await this.prisma.wrongWord.findUnique({
+      const current = await db.wrongWord.findUnique({
         where: { childId_wordId: { childId, wordId } },
       });
       if (current) {
-        await this.prisma.wrongWord.update({
+        await db.wrongWord.update({
           where: { childId_wordId: { childId, wordId } },
           data: {
             wrongCount:
@@ -518,12 +523,12 @@ export class DataStore implements OnModuleInit {
           },
         });
       } else {
-        await this.prisma.wrongWord.create({
+        await db.wrongWord.create({
           data: { childId, wordId, wrongCount: 1 },
         });
       }
     } else {
-      await this.prisma.wrongWord.deleteMany({ where: { childId, wordId } });
+      await db.wrongWord.deleteMany({ where: { childId, wordId } });
     }
 
     return this.toReview(row);

@@ -1373,6 +1373,17 @@ html[data-room-landscape-layout="compact"] .pet-room-view .room-mobile-icon{widt
 }
 @media(max-height:540px) and (orientation:landscape){.furniture-variant{padding:1px 3px}.furniture-variant select{min-height:32px}.furniture-activity-status{max-width:calc(100% - 112px)}.furniture-activity-status output{max-width:360px}}
 
+.studio-guide-nudge { position:absolute; z-index:24; left:12px; bottom:calc(var(--room-mobile-bottom, 68px) + 12px); padding:8px 12px; border:1px solid #b8d0ab; border-radius:14px; background:#f4f9eb; color:#3f5939; font-weight:700; }
+.pet-room-view[data-room-decorating] .studio-guide-nudge { display:none; }
+.studio-collection { display:grid; gap:8px; margin:0 14px 10px; }
+.studio-collection-items { display:grid; grid-template-columns:repeat(auto-fit, minmax(88px, 1fr)); gap:6px; }
+.studio-collection-items button { display:grid; place-items:center; gap:3px; min-height:84px; border:1px solid #d9ddce; border-radius:13px; background:#fffdf6; color:#4b5b41; padding:5px; }
+.studio-collection-items img { width:50px; height:40px; object-fit:contain; }
+.studio-collection-items small { color:#6c624a; }
+
+.life-stage[data-art] .life-stage-heading { background: var(--life-paper); color: var(--life-accent); }
+.life-stage[data-art] .life-stage-heading small { color: var(--life-accent); }
+
 /* adventure.css */
 /* Room-only activity hub: tactile cards, short routes, continuous scrolling. */
 .room-life-panel .life-tabs{grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;padding:3px 12px 9px}

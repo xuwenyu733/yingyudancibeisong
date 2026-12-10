@@ -8,7 +8,9 @@
           <text class="brand-sub">小学 · 初中</text>
         </view>
       </view>
+      <!-- #ifdef MP-WEIXIN -->
       <button class="parent-link" :disabled="loading" @click="login(true)">家长入口</button>
+      <!-- #endif -->
     </view>
 
     <view class="headline">让每一个单词成为一次小冒险</view>
@@ -59,9 +61,21 @@
         </view>
       </view>
 
-      <button class="btn" :disabled="loading" @click="login(false)">
-        {{ loading ? "登录中..." : loginLabel }}
-      </button>
+      <!-- #ifdef MP-WEIXIN -->
+      <button class="btn" :disabled="loading" @click="login(false)">微信登录，开启学习</button>
+      <!-- #endif -->
+      <!-- #ifndef MP-WEIXIN -->
+      <view class="family-form">
+        <label for="family-username">家庭账号</label>
+        <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" maxlength="32" placeholder="字母、数字或 . _ -" />
+        <label for="family-password">密码</label>
+        <input id="family-password" v-model="password" class="field" aria-label="密码" :password="true" maxlength="128" placeholder="至少 10 个字符" />
+        <button class="btn" :disabled="loading || !username || password.length < 10" @click="login(false)">{{ creating ? "创建家庭并开始" : "进入学习" }}</button>
+        <button v-if="!creating" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
+        <button class="btn btn-line" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
+        <button v-if="browserEnabled" class="btn btn-line" :disabled="loading" @click="login(false, true)">本机体验</button>
+      </view>
+      <!-- #endif -->
       <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
 
     </view>
@@ -69,9 +83,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import MascotPlace from "../../components/MascotPlace.vue";
-import { browserLogin, fetchChildren, wechatLogin } from "../../api";
+import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
 import { errorMessage } from "../../utils/format";
 
@@ -86,9 +100,14 @@ function chooseStage(next: "primary" | "junior") {
   uni.setStorageSync("wq_stage", next);
 }
 
-let loginLabel = "进入学习";
-// #ifdef MP-WEIXIN
-loginLabel = "微信登录，开启学习";
+const username = ref("");
+const password = ref("");
+const creating = ref(false);
+const browserEnabled = ref(false);
+// #ifndef MP-WEIXIN
+onMounted(async () => {
+  try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled; } catch { /* family form still allows retry */ }
+});
 // #endif
 
 async function enter(parent: boolean) {
@@ -102,11 +121,11 @@ async function enter(parent: boolean) {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-async function login(parent = false) {
+async function login(parent = false, preview = false) {
   if (loading.value) return;
   loading.value = true;
   try {
-    if (!uni.getStorageSync("wq_token")) {
+    {
       // #ifdef MP-WEIXIN
       const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
         uni.login({
@@ -119,10 +138,16 @@ async function login(parent = false) {
       session.setToken((await wechatLogin(loginResult.code)).token);
       // #endif
       // #ifndef MP-WEIXIN
-      const deviceKey = uni.getStorageSync("wq_browser_device_key");
-      const result = await browserLogin(typeof deviceKey === "string" ? deviceKey : undefined);
-      if (result.deviceKey) uni.setStorageSync("wq_browser_device_key", result.deviceKey);
-      session.setToken(result.token);
+      if (preview) {
+        const key = uni.getStorageSync("wq_browser_device_key");
+        const result = await browserLogin(typeof key === "string" ? key : undefined);
+        if (result.deviceKey) uni.setStorageSync("wq_browser_device_key", result.deviceKey);
+        session.setToken(result.token);
+      } else {
+        const result = await familyLogin(username.value.trim(), password.value, creating.value);
+        session.setToken(result.token);
+        password.value = "";
+      }
       // #endif
     }
     await enter(parent);
@@ -301,4 +326,5 @@ async function login(parent = false) {
 .sep {
   color: #c9e8da;
 }
+.family-form { display: flex; flex-direction: column; gap: 12rpx; margin-top: 22rpx; }
 </style>

@@ -33,6 +33,7 @@
     <template v-else>
       <view class="card review-picker">
         <view class="heading">{{ unit ? unit.title : book ? book.name : '选择复习词书' }}</view>
+        <button v-if="dueCount && !book" class="btn action" @click="startDue">复习今天到期的 {{ dueCount }} 词</button>
         <text class="muted">{{ unit ? '查看本次要练的单词' : book ? '选一个单元，集中练习' : '按词书和单元整理了需要复习的单词' }}</text>
         <button v-if="book" class="btn btn-line switch-level" @click="backLevel">{{ unit ? '返回单元' : '返回词书' }}</button>
         <template v-if="!book">
@@ -85,13 +86,14 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
-import { fetchReview, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
+import { fetchReview, fetchToday, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
 import type { Textbook, Word } from "../../types/api";
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage } from "../../utils/format";
 
 const items = ref<Word[]>([]);
+const dueCount = ref(0);
 const catalog = ref<Textbook[]>([]);
 const weeklyCount = ref(0);
 const loading = ref(true);
@@ -126,6 +128,8 @@ function backLevel() {
   if (unit.value) unitId.value = "";
   else { bookId.value = ""; unitId.value = ""; }
 }
+function startDue() { uni.navigateTo({ url: '/pages/study/play?mode=review' }); }
+
 function startReview() {
   if (unit.value) uni.navigateTo({ url: "/pages/study/play?mode=review&unitId="+encodeURIComponent(unit.value.id) });
 }
@@ -136,7 +140,8 @@ async function load() {
   loading.value = true;
   errorText.value = "";
   try {
-    const [wrong, due, weekly, books] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks()]);
+    const [wrong, due, weekly, books, today] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks(), fetchToday()]);
+    dueCount.value = today.reviewDue || 0;
     if (id !== requestId) return;
     catalog.value = books.items;
     items.value = [...new Map([...wrong.items, ...due.words].map(word => [word.id, word])).values()];

@@ -69,7 +69,7 @@
     </view>
 
     <view class="section-head">
-      <text class="section-title">本周学习概览</text>
+      <text class="section-title">过去七天 {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
     </view>
 
     <view class="card overview">
@@ -177,6 +177,21 @@
     </view>
 
     <button class="btn btn-line logout" @click="logout">退出登录</button>
+    <view class="card family-practice">
+      <text class="section-title">今晚怎么陪练</text>
+      <text>{{ report?.practiceSuggestion || "等加载完成后显示陪练建议。" }}</text>
+      <text class="muted">间隔至少七天的无提示回忆：{{ report?.delayedRecall?.total ? report.delayedRecall.correct + "/" + report.delayedRecall.total + " 题答对" : "样本还在积累" }}</text>
+    </view>
+    <view class="card family-practice">
+      <button class="btn btn-line" @click="showBind = !showBind">换设备时如何找回档案</button>
+      <view v-if="showBind" class="family-practice">
+        <text class="muted">给当前家庭绑定账号，之后可以在电脑和手机继续学习。</text>
+        <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" placeholder="设置家庭账号" />
+        <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" placeholder="设置至少 10 个字符的密码" />
+        <button class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
+        <text v-if="bindingMessage" role="status">{{ bindingMessage }}</text>
+      </view>
+    </view>
     <BrandBar :child-text="childText" />
   </view>
 </template>
@@ -186,6 +201,7 @@ import { computed, ref } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import {
   acceptReminder,
+  bindFamily,
   fetchChildren,
   fetchMembership,
   fetchReminder,
@@ -220,6 +236,21 @@ const books = ref<Textbook[]>([]);
 const testing = ref(false);
 const childSheetOpen = ref(false);
 const session = useSessionStore();
+const showBind = ref(false);
+const loginName = ref("");
+const loginPassword = ref("");
+const binding = ref(false);
+const bindingMessage = ref("");
+async function connectFamily() {
+  if (binding.value) return;
+  binding.value = true;
+  try {
+    await bindFamily(loginName.value.trim(), loginPassword.value);
+    loginPassword.value = "";
+    bindingMessage.value = "绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。";
+  } catch (error) { bindingMessage.value = errorMessage(error); }
+  finally { binding.value = false; }
+}
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const timeOptions = ["19:00", "19:30", "20:00", "20:30", "21:00"];
 const reminderTime = ref((uni.getStorageSync("wq_reminder_time") as string) || "20:00");
@@ -951,4 +982,5 @@ onShow(() => {
   margin-top: 8rpx;
   margin-bottom: 24rpx;
 }
+.family-practice { display: flex; flex-direction: column; gap: 12rpx; }
 </style>

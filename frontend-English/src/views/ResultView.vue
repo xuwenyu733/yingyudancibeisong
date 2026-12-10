@@ -14,7 +14,7 @@ const accuracy = computed(() =>
 const message = computed(() => {
   if (isReview.value) {
     return accuracy.value >= 80
-      ? '错词清得不错，答对的词已移出错词本。'
+      ? '这组复习完成啦，系统会给需要巩固的词安排下次练习。'
       : '还有没记住的，过一会儿再复习一次。'
   }
   return accuracy.value >= 80
@@ -34,6 +34,10 @@ const message = computed(() => {
       <div class="score">{{ accuracy }}%</div>
       <h1>答对 {{ correct }} / {{ total }}</h1>
       <p class="muted">{{ message }}</p>
+      <p>新学 {{ Number(route.query.learned || 0) }} 词 · 复习 {{ Number(route.query.reviewed || 0) }} 词</p>
+      <p>待巩固 {{ Number(route.query.retryWords || 0) }} 词 · +{{ Number(route.query.earned || 0) }} 积分</p>
+      <p class="muted">当前 {{ Number(route.query.balance || 0) }} 积分，可去小屋试摆和兑换家具。</p>
+      <router-link class="btn" to="/partner">去伙伴小屋</router-link>
       <div class="actions">
         <button
           class="btn"

@@ -1,4 +1,8 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, Ip, Post, UseGuards } from '@nestjs/common';
+import { AuthGuard } from './auth.guard';
+import { CurrentUser } from '../common/current-user.decorator';
+import { ParentUser } from '../domain/types';
+import { FamilyLoginDto } from './dto/family-login.dto';
 import { AuthService } from './auth.service';
 import { BrowserLoginDto } from './dto/browser-login.dto';
 import { WechatLoginDto } from './dto/wechat-login.dto';
@@ -6,6 +10,25 @@ import { WechatLoginDto } from './dto/wechat-login.dto';
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Get('options')
+  options() { return { browserEnabled: this.authService.browserEnabled }; }
+
+  @Post('family/login')
+  familyLogin(@Body() dto: FamilyLoginDto, @Ip() address: string) {
+    return this.authService.familyLogin(dto, address);
+  }
+
+  @Post('family/register')
+  registerFamily(@Body() dto: FamilyLoginDto, @Ip() address: string) {
+    return this.authService.createFamily(dto, address);
+  }
+
+  @Post('family/bind')
+  @UseGuards(AuthGuard)
+  bindFamily(@Body() dto: FamilyLoginDto, @Ip() address: string, @CurrentUser() parent: ParentUser) {
+    return this.authService.createFamily(dto, address, parent);
+  }
 
   @Post('browser')
   browser(@Body() dto: BrowserLoginDto) {

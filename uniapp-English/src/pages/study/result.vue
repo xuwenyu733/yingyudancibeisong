@@ -6,6 +6,8 @@
       <view class="heading">答对 {{ correct }} / {{ total }}</view>
       <view v-if="earned > 0" class="earn">⭐ +{{ earned }} 积分</view>
       <text class="muted">{{ message }}</text>
+      <text class="muted balance">新学 {{ learned }} 词 · 复习 {{ reviewed }} 词 · 待巩固 {{ retryWords }} 词</text>
+      <text class="muted balance">积分可在伙伴小屋试摆和兑换家具。</text>
       <text v-if="balance >= 0" class="muted balance">当前积分 {{ balance }}</text>
     </view>
 
@@ -50,6 +52,9 @@ const isReview = ref(false);
 const unitId = ref("");
 const earned = ref(0);
 const balance = ref(0);
+const learned = ref(0);
+const reviewed = ref(0);
+const retryWords = ref(0);
 const wrongs = ref<WrongDetail[]>([]);
 const accuracy = computed(() =>
   total.value === 0 ? 0 : Math.round((correct.value / total.value) * 100),
@@ -74,6 +79,9 @@ onLoad((query) => {
   unitId.value = String(query?.unitId || "");
   correct.value = Number(query?.correct || 0);
   total.value = Number(query?.total || 0);
+  learned.value = Number(query?.learned || 0);
+  reviewed.value = Number(query?.reviewed || 0);
+  retryWords.value = Number(query?.retryWords || 0);
   isReview.value = query?.mode === "review";
   wrongs.value = loadWrongDetails();
   player.hydrate();

@@ -1,378 +1,77 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { fetchReviewQueue, fetchTextbooks, fetchToday, fetchUnitWords, submitSession } from '../api'
-import type { Word } from '../types/api'
-import { playWordAudio, stopWordAudio } from '../utils/audio'
-import { errorMessage } from '../utils/format'
-
-type QuizMode = 'read' | 'listen' | 'spell' | 'write'
+import { usePractice } from '../utils/use-practice'
 
 const route = useRoute()
 const router = useRouter()
-const words = ref<Word[]>([])
-const index = ref(0)
-const options = ref<string[]>([])
-const picked = ref('')
-const typed = ref('')
-const lastCorrect = ref(false)
-const mode = ref<QuizMode>('read')
-const sessionMode = ref<'normal' | 'review'>('normal')
-const answers = ref<{ wordId: string; correct: boolean }[]>([])
-const loading = ref(true)
-const errorText = ref('')
-const unitLabel = ref('今日闯关')
-let timer = 0
-let soundTimer = 0
-let active = true
-let completed = false
-const saving = ref(false)
-const saveFailed = ref(false)
-
-const current = computed(() => words.value[index.value])
-const answerValue = computed(() => {
-  if (mode.value === 'spell' || mode.value === 'write') {
-    return current.value?.spelling ?? ''
-  }
-  return current.value?.meaning ?? ''
+const review = route.query.mode === 'review'
+let complete = false
+const practice = usePractice((result) => {
+  complete = true
+  const { correct, total, earnedPoints, balance, learned, reviewed, retryWords } = result
+  void router.replace({ path: '/result', query: { correct, total, earned: earnedPoints, balance, learned, reviewed, retryWords, mode: review ? 'review' : 'normal' } })
 })
-const progress = computed(() => {
-  if (!words.value.length) return 0
-  return Math.round(((index.value + (picked.value ? 1 : 0)) / words.value.length) * 100)
-})
+const { draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, wrongHint, choose, next, replay, useReading, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
-const promptText = computed(() => {
-  if (mode.value === 'listen') return '听发音，选择正确的中文意思'
-  if (mode.value === 'spell') return '看中文，选择正确拼写'
-  if (mode.value === 'write') return '听写拼写'
-  return '选择正确的中文意思'
-})
-
-onMounted(() => {
-  const unitId = typeof route.query.unitId === 'string' ? route.query.unitId : ''
-  const review = route.query.mode === 'review'
-  sessionMode.value = review ? 'review' : 'normal'
-  window.addEventListener('keydown', onKey)
-  void load(unitId, review)
-})
-
-onBeforeRouteLeave(() => {
-  if (saving.value && !completed) return false
-  if (answers.value.length && !completed && !saveFailed.value) return window.confirm('离开后，本组尚未提交的答案将丢失。确定离开练习吗？')
-  return true
-})
-
-onUnmounted(() => {
-  active = false
-  stopWordAudio()
-  window.clearTimeout(timer)
-  window.clearTimeout(soundTimer)
-  window.removeEventListener('keydown', onKey)
-})
-
-async function load(unitId: string, review = false) {
-  loading.value = true
-  try {
-    if (review) {
-      const [queue, catalog] = await Promise.all([fetchReviewQueue(), fetchTextbooks()])
-      words.value = unitId ? queue.filter(word => (word.unitId || 'unassigned') === unitId) : queue
-      unitLabel.value = catalog.items.flatMap(book => book.units).find(unit => unit.id === unitId)?.title || '错词复习'
-    } else {
-      const today = await fetchToday()
-      unitLabel.value = today.unit?.title || '今日闯关'
-      if (unitId) {
-        const [result, catalog] = await Promise.all([fetchUnitWords(unitId), fetchTextbooks()])
-        unitLabel.value = catalog.items.flatMap(book => book.units).find(unit => unit.id === unitId)?.title || '单元练习'
-        words.value = result.words.slice(0, today.remaining)
-      } else {
-        words.value = today.words
-      }
-    }
-    if (active) prepare()
-  } catch (error) {
-    errorText.value = errorMessage(error)
-  } finally {
-    loading.value = false
-  }
-}
-
-function prepare() {
-  stopWordAudio()
-  const word = current.value
-  if (!word) return
-  const modes: QuizMode[] = ['read', 'listen', 'spell', 'write']
-  mode.value = modes[index.value % 4]
-  typed.value = ''
-  lastCorrect.value = false
-  options.value =
-    mode.value === 'spell'
-      ? buildSpellOptions(word)
-      : mode.value === 'write'
-        ? []
-        : buildMeaningOptions(word)
-  picked.value = ''
-  if (mode.value === 'listen' || mode.value === 'spell' || mode.value === 'write') {
-    soundTimer = window.setTimeout(() => playWordAudio(word), 200)
-  }
-}
-
-function buildMeaningOptions(word: Word) {
-  const pool = words.value.map((item) => item.meaning).filter((item) => item !== word.meaning)
-  const extras = [...new Set([...pool, '苹果', '学校', '小猫', '铅笔'])].filter(item => item !== word.meaning).slice(0, 3)
-  return shuffle([word.meaning, ...extras])
-}
-
-function buildSpellOptions(word: Word) {
-  const pool = words.value
-    .map((item) => item.spelling)
-    .filter((item) => item.toLowerCase() !== word.spelling.toLowerCase())
-  const distractors = [
-    ...pool,
-    ...mutateSpelling(word.spelling),
-    'apple',
-    'school',
-    'book',
-    'happy',
-  ]
-  const extras = [...new Set(distractors)]
-    .filter((item) => item.toLowerCase() !== word.spelling.toLowerCase())
-    .slice(0, 3)
-  return shuffle([word.spelling, ...extras])
-}
-
-function mutateSpelling(spelling: string) {
-  const lower = spelling.toLowerCase()
-  const variants = new Set<string>()
-  if (lower.length > 2) {
-    variants.add(lower.slice(0, -1) + lower[lower.length - 2])
-    variants.add(lower[0] + lower.slice(2))
-    variants.add(lower + 's')
-    if (lower.endsWith('e')) variants.add(lower.slice(0, -1))
-    else variants.add(lower + 'e')
-  }
-  return [...variants]
-}
-
-function normalizeSpelling(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, '')
-}
-
-function choose(option: string) {
-  const word = current.value
-  if (!word || picked.value) return
-  const correct = option === answerValue.value
-  lastCorrect.value = correct
-  picked.value = option
-  answers.value.push({ wordId: word.id, correct })
-  advanceSoon(correct)
-}
-
-function submitWrite() {
-  const word = current.value
-  if (!word || picked.value) return
-  const input = typed.value.trim()
-  if (!input) {
-    errorText.value = '请先输入拼写'
-    return
-  }
-  errorText.value = ''
-  const correct = normalizeSpelling(input) === normalizeSpelling(word.spelling)
-  lastCorrect.value = correct
-  picked.value = input
-  answers.value.push({ wordId: word.id, correct })
-  advanceSoon(correct)
-}
-
-function clearAdvanceTimer() {
-  if (timer) {
-    window.clearTimeout(timer)
-    timer = 0
-  }
-}
-
-function goNext() {
-  if (saving.value || saveFailed.value || !picked.value) return
-  clearAdvanceTimer()
-  window.clearTimeout(soundTimer)
-  if (index.value + 1 >= words.value.length) {
-    void finish()
-    return
-  }
-  index.value += 1
-  prepare()
-}
-
-function advanceSoon(correct: boolean) {
-  clearAdvanceTimer()
-  // 答对可稍停后自动下一题；答错必须手动继续，方便对照答案
-  if (!correct) return
-  timer = window.setTimeout(() => goNext(), 900)
-}
-
-async function finish() {
-  if (saving.value) return
-  saving.value = true
-  try {
-    const result = await submitSession(answers.value, sessionMode.value)
-    if (!active) return
-    completed = true
-    await router.replace({
-      path: '/result',
-      query: {
-        correct: String(result.correct),
-        total: String(result.total),
-        mode: sessionMode.value,
-      },
-    })
-  } catch (error) {
-    saveFailed.value = true
-    errorText.value = errorMessage(error)
-  } finally { saving.value = false }
-}
-
-function choiceClass(option: string) {
-  if (!picked.value || !current.value) return ''
-  if (option === answerValue.value) return 'right'
-  if (option === picked.value) return 'wrong'
-  return ''
-}
-
-function replay() {
-  if (current.value) playWordAudio(current.value)
-}
-
-function goBack() {
-  void router.push(sessionMode.value === 'review' ? '/wrong' : '/home')
-}
 
 function onKey(event: KeyboardEvent) {
-  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || mode.value === 'write' || picked.value || !options.value.length) return
-  const map: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3 }
-  const idx = map[event.key]
-  if (idx === undefined || !options.value[idx]) return
-  choose(options.value[idx])
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || exercise.value === 'write' || draft.value?.picked || (event.target as HTMLElement)?.matches('input, button, textarea')) return
+  const option = options.value[Number(event.key) - 1]
+  if (option) choose(option)
 }
-
-function shuffle(list: string[]) {
-  const next = [...list]
-  for (let i = next.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1))
-    const left = next[i]
-    next[i] = next[j]
-    next[j] = left
-  }
-  return next
-}
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: route.query.focus === 'today' ? 'today' : undefined })
+})
+onBeforeRouteLeave(() => complete || (!saving.value && (!storageFailed.value || window.confirm('本浏览器无法保存本组进度。确定离开？'))))
+onUnmounted(() => { window.removeEventListener('keydown', onKey); practice.dispose() })
+function back() { void router.push(review ? '/wrong' : '/home') }
 </script>
 
 <template>
   <div class="study">
     <header class="bar">
-      <button class="exit" :disabled="saving" type="button" @click="goBack">← 退出练习</button>
-      <div class="track">
-        <div class="progress"><span :style="{ width: progress + '%' }" /></div>
-        <span v-if="words.length">第 {{ index + 1 }} / {{ words.length }} 题</span>
+      <button class="exit" :disabled="saving" type="button" @click="back">← 返回</button>
+      <div v-if="draft" class="track">
+        <div class="progress"><span :style="{ width: Math.round(draft.cursor / draft.steps.length * 100) + '%' }" /></div>
+        <span>第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</span>
       </div>
-      <span class="tag">{{ unitLabel }}</span>
-      <div class="brand">
-        <div>
-          <strong>单词闯关</strong>
-          <span>小学 · 初中</span>
-        </div>
-      </div>
+      <span class="tag">{{ title }}</span>
     </header>
-
     <section class="content">
-      <div v-if="loading" class="card">正在出题...</div>
-      <div v-else-if="errorText && !current" class="card">{{ errorText }}</div>
-      <div v-else-if="!current" class="card empty">
-        <h1>这一关暂时没有单词</h1>
-        <p class="muted">
-          {{
-            sessionMode === 'review'
-              ? '错词本是空的，先去闯关积累错词吧。'
-              : '可能是今日额度用完，或这一单元还未解锁。'
-          }}
-        </p>
-        <button class="btn" @click="goBack">返回</button>
-      </div>
+      <div v-if="loading" class="card" role="status">正在加载本组练习…</div>
+      <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
-        <h1 class="prompt">{{ promptText }} <span>✨</span></h1>
-
+        <h1 class="prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
         <div class="card quiz">
-          <span class="tag green">{{ sessionMode === 'review' ? '复习单词' : '单词练习' }}</span>
-          <div class="quiz-body">
-            <div>
-              <template v-if="mode === 'read' && !picked">
-                <div class="spell">{{ current.spelling }}</div>
-                <div class="muted">{{ current.phonetic }}</div>
-              </template>
-              <template v-else-if="mode === 'listen' && !picked">
-                <div class="spell ghost">？？？</div>
-                <div class="muted tip">听发音，选出正确中文</div>
-              </template>
-              <template v-else-if="(mode === 'spell' || mode === 'write') && !picked">
-                <div class="meaning">{{ current.meaning }}</div>
-                <div class="muted">{{ current.phonetic }}</div>
-              </template>
-              <template v-else>
-                <div class="spell">{{ current.spelling }}</div>
-                <div class="muted">{{ current.phonetic }}</div>
-                <div class="meaning-line">{{ current.meaning }}</div>
-                <div v-if="mode === 'write' && !lastCorrect" class="your-answer">
-                  你写的：{{ picked }}
-                </div>
-              </template>
-              <button class="play" type="button" @click="replay">🔊 听发音</button>
-              <p v-if="picked" class="muted example">{{ current.example }}</p>
-            </div>
-          </div>
+          <div class="quiz-body"><div>
+            <div v-if="draft.picked || exercise === 'read'" class="spell">{{ word.spelling }}</div>
+            <div v-else-if="exercise === 'listen'" class="spell ghost">🔊</div>
+            <div v-else class="meaning">{{ word.meaning }}</div>
+            <p v-if="draft.picked" class="meaning-line">{{ word.meaning }}</p>
+            <p v-if="draft.picked" class="muted example">{{ word.example }}</p>
+            <p v-else-if="cloze || spellingHint" class="muted">{{ cloze || '以 ' + spellingHint + ' 开头' }}</p>
+            <button v-if="draft.picked || exercise === 'listen' || exercise === 'read'" class="play" type="button" @click="replay">听发音</button>
+            <p v-if="expression" class="muted">{{ expression }}</p>
+            <button v-if="exercise === 'listen' && !draft.picked" class="play" type="button" @click="useReading">音频播不了？看词作答</button>
+          </div></div>
           <img class="study-art" src="/illustrations/study-card.webp" alt="" />
         </div>
-
-        <form v-if="mode === 'write' && !picked" class="write-box" @submit.prevent="submitWrite">
-          <input
-            aria-label="英文拼写"
-            v-model="typed"
-            class="write-input"
-            type="text"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="输入英文单词"
-            :disabled="!!picked"
-          />
+        <form v-if="exercise === 'write' && !draft.picked" class="write-box" @submit.prevent="choose(typed)">
+          <input v-model="typed" @input="persist" type="text" class="write-input" aria-label="英文拼写" maxlength="200" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="输入英文单词" />
           <button class="btn" type="submit" :disabled="!typed.trim()">提交</button>
         </form>
-
-        <div v-else class="choices">
-          <button
-            v-for="(option, optionIndex) in options"
-            :key="option"
-            class="choice"
-            :class="choiceClass(option)"
-            :disabled="!!picked"
-            @click="choose(option)"
-          >
-            <span class="letter">{{ letters[optionIndex] }}</span>
-            <span>{{ option }}</span>
+        <div v-else-if="options.length" class="choices">
+          <button v-for="(option, i) in options" :key="option" class="choice" :class="draft.picked ? (option === expected ? 'right' : option === draft.picked ? 'wrong' : '') : ''" :disabled="!!draft.picked" @click="choose(option)">
+            <span class="letter">{{ letters[i] }}</span><span><span v-if="picture(option)" aria-hidden="true">{{ picture(option) }} </span>{{ option }}</span>
           </button>
         </div>
-
-        <footer class="foot">
-          <span v-if="!picked" class="muted">{{ mode === 'write' ? '按回车提交拼写' : '也可以按 1—4 选择' }}</span>
-          <template v-else>
-            <span :class="lastCorrect ? 'ok' : 'bad'">
-              {{ lastCorrect ? '答对了' : `正确答案：${answerValue}` }}
-            </span>
-            <span v-if="saving" role="status">正在保存练习…</span>
-            <button v-else-if="saveFailed" class="btn line" @click="goBack">返回查看学习记录</button>
-            <button v-else-if="!lastCorrect" class="btn next" type="button" @click="goNext">
-              {{ index + 1 === words.length ? '完成练习' : '下一题' }}
-            </button>
-          </template>
+        <footer v-if="draft.picked" class="foot" aria-live="polite">
+          <div :class="draft.correct ? 'ok' : 'bad'">{{ draft.correct ? '答对了' : wrongHint }}</div>
+          <button class="btn next" type="button" :disabled="saving" @click="next">{{ saving ? '保存中…' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? '完成练习' : '下一题' }}</button>
         </footer>
-        <p v-if="errorText && current" class="error">{{ errorText }}</p>
+        <p v-if="error" class="error" role="status">{{ error }} · {{ storageFailed ? '请留在本页重试' : '本组答案保存在这台设备' }}</p>
       </template>
     </section>
   </div>

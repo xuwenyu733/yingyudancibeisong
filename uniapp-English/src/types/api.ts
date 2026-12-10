@@ -12,6 +12,11 @@ export interface Child {
   newWordsPerDay?: number;
 }
 
+export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write';
+export interface PracticeWord extends Word { exercise: PracticeExercise }
+export interface PracticePacket { sessionId: string; childId: string; grade: number; title: string; words: PracticeWord[] }
+export interface PracticeAnswer { wordId: string; answer: string }
+
 export interface Word {
   unitId?: string;
   id: string;
@@ -64,6 +69,7 @@ export interface TodayTask {
 }
 
 export interface SessionResult {
+  retryWords: number;
   correct: number;
   total: number;
   accuracy: number;
@@ -95,6 +101,9 @@ export interface WrongWord extends Word {
 }
 
 export interface WeeklyReport {
+  period: { start: string; end: string };
+  delayedRecall: { correct: number; total: number; accuracy: number | null };
+  practiceSuggestion: string;
   child: Child | null;
   studiedCount: number;
   accuracy: number;

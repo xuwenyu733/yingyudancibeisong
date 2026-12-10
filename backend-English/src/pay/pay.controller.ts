@@ -48,6 +48,9 @@ export class PayController {
 
     const decrypted = this.wechatPay.decryptNotifyResource(payload.resource);
     if (decrypted.trade_state === 'SUCCESS') {
+      if (decrypted.appid !== this.wechatPay.appId || decrypted.mchid !== this.wechatPay.mchId) {
+        throw new BadRequestException({ code: 'FAIL', message: '商户或应用与本服务不一致' });
+      }
       await this.membership.fulfillWechatPayment({
         outTradeNo: decrypted.out_trade_no,
         transactionId: decrypted.transaction_id,
