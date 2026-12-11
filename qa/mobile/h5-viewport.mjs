@@ -275,7 +275,7 @@ async function checkViewports() {
   }, {width:320,height:640});
 
   if (process.env.QA_H5_POCKET_RECOVERY === '1') {
-    await registerPocketRecovery(check,{child,older,wallet});
+    await registerPocketRecovery(check,{child,older,wallet,normalToday:api['/study/today']});
   }
 }
 

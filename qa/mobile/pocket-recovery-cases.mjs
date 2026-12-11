@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function registerPocketRecovery(check, { child, older, wallet }) {
+export async function registerPocketRecovery(check, { child, older, wallet, normalToday }) {
   const chooseSibling = async (page, go) => {
     await go('parent/index');
     await page.getByText('切换孩子',{exact:true}).tap();
@@ -64,6 +64,7 @@ export async function registerPocketRecovery(check, { child, older, wallet }) {
   });
 
   const sent = [];
+  let savedChild;
   await check('new-pocket-create-profile-reuses-receipt-after-lost-response', async (page,go) => {
     await go('child/create');
     await page.getByRole('button',{name:'初中',exact:true}).tap();
@@ -73,7 +74,10 @@ export async function registerPocketRecovery(check, { child, older, wallet }) {
     await create.tap();
     await page.getByRole('alert').getByText('网络连接失败，请检查网络后重试',{exact:true}).waitFor();
     await create.tap();
-    await page.getByText('我的冒险路线',{exact:true}).waitFor();
+    await page.waitForURL(/\/pages\/home\/index|#\/$/);
+    await page.getByText('学习路线',{exact:true}).waitFor();
+    await page.locator('.hero').getByText('校园科学英语 · 第一单元',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('wq-practice-child:fixture-family')),savedChild.id);
     assert.equal(sent.length,2);
     assert.match(sent[0].requestId,/^[0-9a-f-]{36}$/);
     assert.equal(sent[1].requestId,sent[0].requestId);
@@ -82,9 +86,18 @@ export async function registerPocketRecovery(check, { child, older, wallet }) {
       {nickname:'测试新档案',grade:7,textbookId:older.textbookId},
     ]);
   }, { intercept(key,_current,request) {
-    if (key !== '/children' || request.method() !== 'POST') return;
-    sent.push(request.postDataJSON());
+    if (key === '/study/today' && savedChild) {
+      return {json:{...normalToday,child:savedChild,unit:{...normalToday.unit,title:'校园科学英语 · 第一单元'}}};
+    }
+    if (key !== '/children') return;
+    if (request.method() === 'GET') {
+      return {json:{currentChildId:savedChild?.id ?? null,items:savedChild ? [savedChild] : []}};
+    }
+    if (request.method() !== 'POST') return;
+    const input = request.postDataJSON();
+    sent.push(input);
+    savedChild ||= {...older,...input,id:'fixture-pocket-new'};
     if (sent.length === 1) return {abort:'connectionreset'};
-    return { status:201, json:{...older,nickname:'测试新档案'} };
+    return {status:201,json:savedChild};
   } });
 }
