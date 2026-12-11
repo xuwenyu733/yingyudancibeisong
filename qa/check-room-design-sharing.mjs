@@ -9,6 +9,26 @@ function matches(request, method, path) {
   return request.method() === method && new URL(request.url()).pathname === path;
 }
 
+async function waitForRoom(page, room, label) {
+  await page.bringToFront();
+  try {
+    await room.waitForFunction(() => {
+      const app = document.getElementById('app');
+      return window.HamsterRoom?.getState().ready && app && !app.inert;
+    }, undefined, { polling: 100, timeout: 40_000 });
+  } catch (error) {
+    const state = await room.evaluate(() => ({
+      visibility: document.visibilityState,
+      appInert: document.getElementById('app')?.inert,
+      roomLifecycle: document.querySelector('canvas[data-room-control="room"]')?.dataset.lifecycle,
+      portraitGate: document.documentElement.dataset.roomPortrait,
+      sync: document.getElementById('database-sync-status')?.dataset.state,
+      message: document.querySelector('.room-entry-message, .room-graphics-recovery')?.textContent?.slice(0, 200),
+    })).catch(() => null);
+    throw new Error(label + ' room did not become interactive: ' + JSON.stringify(state), { cause: error });
+  }
+}
+
 export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice }) {
   const contexts = [];
   const suffix = randomBytes(3).toString('hex');
@@ -38,7 +58,7 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     await page.frameLocator('iframe').last().locator('[data-room-action="friends"]').waitFor({ timeout: 40_000 });
     const room = page.frames().find(frame => frame.parentFrame() && new URL(frame.url()).searchParams.has('host'));
     assert(room, 'Protected room frame was not mounted');
-    await room.waitForFunction(() => window.HamsterRoom?.getState().ready && !document.querySelector('#app').inert);
+    await waitForRoom(page, room, mobile ? 'H5' : 'PC');
     return { page, room, publishes };
   }
 
@@ -71,6 +91,7 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     const pc = await open(pcUrl, false, '装修电脑');
     const h5 = await open(mobileUrl, true, '装修手机');
     for (const [label, author, reader] of [['PC', pc, h5], ['H5', h5, pc]]) {
+      await waitForRoom(author.page, author.room, label);
       const baseline = author.publishes.length;
       const layout = await save(author);
       assert.equal(author.publishes.length, baseline, 'Normal save published a design');
@@ -90,6 +111,7 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       const after = await save(author);
       assert.notDeepEqual(after, layout);
       assert.equal(author.publishes.length, baseline + 1, 'Saving again changed the published design');
+      await waitForRoom(reader.page, reader.room, label === 'PC' ? 'H5' : 'PC');
       const lookup = await openDesign(reader);
       await lookup.getByRole('button', exact('输入装修码')).click();
       await lookup.getByRole('textbox', exact('4位装修码')).fill(published.code);
