@@ -45,6 +45,15 @@ const makeDraft = (profile) => ({
 });
 const storageKey = (account, childId) => 'wq-practice-v1:' + account + ':' + childId + ':normal||today|';
 
+async function waitForReceipt(page, account, draft, draftStorageKey, balance) {
+  const receiptStorageKey = `wq-practice-recap-v1:${account}:${draft.childId}`;
+  await page.waitForFunction(({ receiptStorageKey, draftStorageKey, sessionId, balance }) => {
+    const history = JSON.parse(localStorage.getItem(receiptStorageKey) || '[]');
+    return !localStorage.getItem(draftStorageKey) && history.some(entry =>
+      entry.sessionId === sessionId && entry.result?.balance === balance);
+  }, { receiptStorageKey, draftStorageKey, sessionId: draft.sessionId, balance });
+}
+
 export async function registerFamilySessions(check, {child,older,normalToday}) {
   const dependencies = {child,older,normalToday};
   const draftA = makeDraft(child);
@@ -65,16 +74,16 @@ export async function registerFamilySessions(check, {child,older,normalToday}) {
       try {
         await logout(page);
         await login(page,'fixture-b');
-        await page.waitForFunction(key => JSON.parse(localStorage.getItem(key) || '{}').syncedResult?.balance === 22,keyB);
+        await waitForReceipt(page, accountB, draftB, keyB, 22);
         await logout(page);
         await login(page,'fixture-a');
-        await page.waitForFunction(key => JSON.parse(localStorage.getItem(key) || '{}').syncedResult?.balance === 33,keyA);
+        await waitForReceipt(page, accountA, draftA, keyA, 33);
         const lost = page.waitForEvent('requestfailed',{predicate:request=>request === original});
         release.resolve();
         await lost;
         assert.deepEqual(attempted,[[firstA,draftA.sessionId],[tokenB,draftB.sessionId],[nextA,draftA.sessionId]]);
-        const balances = await page.evaluate(keys=>keys.map(key=>JSON.parse(localStorage.getItem(key) || '{}').syncedResult?.balance),[keyA,keyB]);
-        assert.deepEqual(balances,[33,22]);
+        await waitForReceipt(page, accountA, draftA, keyA, 33);
+        await waitForReceipt(page, accountB, draftB, keyB, 22);
       } finally {
         release.resolve();
       }

@@ -17,8 +17,8 @@ jobs:
     env:
       DATABASE_URL: file:./ci.db
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -52,8 +52,8 @@ jobs:
       run:
         working-directory: ${{ matrix.path }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -63,8 +63,7 @@ jobs:
         run: npm audit
       - if: matrix.build == 'build:h5'
         name: Audit mobile dependencies
-        continue-on-error: true
-        run: npm audit
+        run: npm audit --audit-level=high
       - run: npm run ${{ matrix.build }}
       - if: matrix.build == 'build:mp-weixin'
         run: node ../qa/check-mini-package.mjs dist/build/mp-weixin
@@ -78,8 +77,8 @@ jobs:
   room:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
       - run: npm ci --prefix pet-house/backend
@@ -95,7 +94,7 @@ jobs:
       - run: cmp frontend-English/src/utils/family-child-selection.ts uniapp-English/src/utils/family-child-selection.ts
 
   journeys:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       mysql:
         image: mysql:8.0
@@ -118,8 +117,8 @@ jobs:
       VITE_ROOM_API_BASE: http://127.0.0.1:8957
       QA_FIRST_PROFILE_TEST: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -159,7 +158,7 @@ jobs:
         env:
           QA_H5_POCKET_RECOVERY: '1'
           QA_H5_VIEWPORT_CASE: new-pocket
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: mobile-h5-viewport
