@@ -2,7 +2,7 @@ import { Body, Controller, Get, Ip, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from './auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
-import { FamilyLoginDto } from './dto/family-login.dto';
+import { FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
 import { AuthService } from './auth.service';
 import { BrowserLoginDto } from './dto/browser-login.dto';
 import { WechatLoginDto } from './dto/wechat-login.dto';
@@ -28,6 +28,23 @@ export class AuthController {
   @UseGuards(AuthGuard)
   bindFamily(@Body() dto: FamilyLoginDto, @Ip() address: string, @CurrentUser() parent: ParentUser) {
     return this.authService.createFamily(dto, address, parent);
+  }
+
+  @Post('family/confirm')
+  @UseGuards(AuthGuard)
+  confirmFamily(@Body() dto: FamilyLoginDto, @Ip() address: string, @CurrentUser() parent: ParentUser) {
+    return this.authService.confirmFamilyPassword(parent, dto, address);
+  }
+
+  @Post('family/recovery-code')
+  @UseGuards(AuthGuard)
+  recoveryCode(@Body() dto: FamilyLoginDto, @Ip() address: string, @CurrentUser() parent: ParentUser) {
+    return this.authService.issueRecoveryCode(parent, dto, address);
+  }
+
+  @Post('family/reset')
+  resetFamily(@Body() dto: FamilyResetDto, @Ip() address: string) {
+    return this.authService.resetFamily(dto, address);
   }
 
   @Post('browser')

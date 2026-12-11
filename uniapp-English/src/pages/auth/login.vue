@@ -65,15 +65,18 @@
       <button class="btn" :disabled="loading" @click="login(false)">微信登录，开启学习</button>
       <!-- #endif -->
       <!-- #ifndef MP-WEIXIN -->
-      <view class="family-form">
-        <label for="family-username">家庭账号</label>
-        <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" maxlength="32" placeholder="字母、数字或 . _ -" />
-        <label for="family-password">密码</label>
-        <input id="family-password" v-model="password" class="field" aria-label="密码" :password="true" maxlength="128" placeholder="至少 10 个字符" />
-        <button class="btn" :disabled="loading || !username || password.length < 10" @click="login(false)">{{ creating ? "创建家庭并开始" : "进入学习" }}</button>
-        <button v-if="!creating" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
-        <button class="btn btn-line" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
-        <button v-if="browserEnabled" class="btn btn-line" :disabled="loading" @click="login(false, true)">本机体验</button>
+      <view ref="familyForm" class="family-form">
+        <label for="family-username" data-native-input-label="family-username">家庭账号</label>
+        <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" aria-description="字母、数字或 . _ -" maxlength="32" placeholder="字母、数字或 . _ -" />
+        <label v-if="recovering" for="family-recovery" data-native-input-label="family-recovery">一次性恢复码</label>
+        <input v-if="recovering" id="family-recovery" class="field" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
+        <label for="family-password" data-native-input-label="family-password">{{ recovering ? '新密码' : '密码' }}</label>
+        <input id="family-password" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" />
+        <button class="btn" :disabled="loading || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+        <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
+        <button v-if="!recovering" class="btn btn-line" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
+        <button v-if="!creating" class="btn btn-line" :disabled="loading" @click="recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
+        <button v-if="browserEnabled && !recovering" class="btn btn-line" :disabled="loading" @click="login(false, true)">本机体验</button>
       </view>
       <!-- #endif -->
       <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
@@ -85,9 +88,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import MascotPlace from "../../components/MascotPlace.vue";
-import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, wechatLogin } from "../../api";
+import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
 import { errorMessage } from "../../utils/format";
+// #ifdef H5
+import { useH5InputLabels } from "../../utils/h5-input-labels";
+const familyForm = ref<unknown>(null);
+useH5InputLabels(familyForm,['family-username','family-password','family-recovery']);
+// #endif
 
 const loading = ref(false);
 const session = useSessionStore();
@@ -103,6 +111,8 @@ function chooseStage(next: "primary" | "junior") {
 const username = ref("");
 const password = ref("");
 const creating = ref(false);
+const recovering = ref(false);
+const recoveryCode = ref("");
 const browserEnabled = ref(false);
 // #ifndef MP-WEIXIN
 onMounted(async () => {
@@ -144,7 +154,10 @@ async function login(parent = false, preview = false) {
         if (result.deviceKey) uni.setStorageSync("wq_browser_device_key", result.deviceKey);
         session.setToken(result.token);
       } else {
-        const result = await familyLogin(username.value.trim(), password.value, creating.value);
+        const result = recovering.value
+          ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value)
+          : await familyLogin(username.value.trim(), password.value, creating.value);
+        recoveryCode.value = "";
         session.setToken(result.token);
         password.value = "";
       }

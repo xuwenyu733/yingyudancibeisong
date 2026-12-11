@@ -1,7 +1,7 @@
 <template>
   <view class="room-page">
     <view class="bar" :style="barStyle">
-      <view class="page-back" role="button" aria-label="返回" @click="back" />
+      <button class="page-back" :aria-label="fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
       <text class="title">学习小屋</text>
       <view class="bar-actions">
         <!-- #ifdef APP-PLUS -->
@@ -15,6 +15,7 @@
       <!-- #ifdef H5 -->
       <iframe
         v-if="roomSrc"
+        :key="handoff?.hostId"
         class="frame"
         :src="roomSrc"
         title="杏橘狐学习小屋"
@@ -23,8 +24,8 @@
       />
       <!-- #endif -->
 
-      <!-- #ifdef APP-PLUS -->
-      <web-view v-if="roomSrc" class="frame" :src="roomSrc" @message="onMessage" />
+      <!-- #ifdef APP-PLUS || MP-WEIXIN -->
+      <web-view v-if="roomSrc" :key="handoff?.hostId" class="frame" :src="roomSrc" @message="onMessage" @error="roomLoadFailed" />
       <!-- #endif -->
 
       <view v-if="tip" class="tip" :class="{ fade: tipFading }" @click="dismissTip">
@@ -36,9 +37,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
-import { onHide, onReady, onShow } from "@dcloudio/uni-app";
+import { onHide, onLoad, onReady, onShow } from "@dcloudio/uni-app";
 import { usePlayerStore } from "../../stores/player";
+import { roomActivity, recordRoomEvidence, syncRoomEvidence, type RoomActivity } from "../../utils/room-lesson";
 import { buildAuthenticatedRoomUrl, createNativeRoomOrientation } from "../../utils/room-bridge";
+import { practiceProfileIsCurrent } from "../../utils/practice-storage";
+import { acknowledgedRoomRewards, readRoomHostMessage } from "../../utils/room-entry-contract";
 import { chromePadStyle, hydrateSafeArea, statusBarPx } from "../../utils/safe-area";
 
 const BAR_CONTENT = 44;
@@ -49,6 +53,14 @@ const roomOrientation = createNativeRoomOrientation();
 const roomSrc = ref("");
 const tip = ref("");
 const tipFading = ref(false);
+let activity: RoomActivity | undefined;
+let handoff: Awaited<ReturnType<typeof buildAuthenticatedRoomUrl>> | undefined;
+const fromPracticeResult = ref(false);
+onLoad(query => {
+  activity = roomActivity(query?.activity);
+  const pages = getCurrentPages();
+  fromPracticeResult.value = !!activity && pages[pages.length - 2]?.route === 'pages/study/result';
+});
 let roomGeneration = 0;
 let pageActive = false;
 let layoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,14 +94,15 @@ function dismissTip() {
   tipFading.value = false;
 }
 
-function handleCreditsApplied(applied = 0, failed = 0) {
-  if (!roomSrc.value) return;
-  const query = roomSrc.value.split("?")[1]?.split("#")[0] || "";
-  const sent: {eventId:string}[] = JSON.parse(new URLSearchParams(query).get("pending") || "[]");
-  if (!sent.length) return;
-  if (failed || applied !== sent.length) { showTip("部分奖励还在同步，下次进入小屋会继续。"); return; }
-  player.clearPending(new Set(sent.map(event => event.eventId)));
-  showTip(`已同步学习奖励（${applied} 条），可在房内商店兑换。`);
+function handleCreditsApplied(room: NonNullable<typeof handoff>, detail: unknown) {
+  if (!room.pendingIds.length) return;
+  const acknowledged = new Set(acknowledgedRoomRewards(room.pendingIds, detail));
+  if (acknowledged.size && player.clearPending(acknowledged)) {
+    room.pendingIds = room.pendingIds.filter(id => !acknowledged.has(id));
+  }
+  if (!pageActive) return;
+  if (room.pendingIds.length) showTip("部分奖励还在同步，下次进入小屋会继续。");
+  else showTip(`已同步学习奖励（${acknowledged.size} 条），可在房内商店兑换。`);
 }
 
 /** App：把原生子 webview 顶下去，露出自定义薄荷绿顶栏 */
@@ -140,12 +153,15 @@ function clearLayoutTimer() {
 async function refresh() {
   if (!pageActive) return;
   const serial = ++roomGeneration;
+  handoff = undefined;
   player.hydrate(); hydrateSafeArea(); roomSrc.value = "";
   showTip("正在连接你的小屋…", true);
   try {
-    const url = await buildAuthenticatedRoomUrl();
+    const entry = await buildAuthenticatedRoomUrl(activity);
     if (serial !== roomGeneration) return;
-    roomSrc.value = url;
+    if (!practiceProfileIsCurrent(entry.profile)) throw new Error("档案刚发生切换，请重新打开小屋。");
+    handoff = entry;
+    roomSrc.value = entry.url;
     dismissTip();
     await nextTick();
     if (serial === roomGeneration) scheduleLayout();
@@ -156,6 +172,12 @@ async function refresh() {
 
 function reload() {
   void refresh();
+}
+
+function roomLoadFailed() {
+  if (!pageActive) return;
+  roomSrc.value = "";
+  showTip("小屋网页未能打开，请检查网络后点刷新。", true);
 }
 
 // #ifdef APP-PLUS
@@ -172,44 +194,71 @@ function back() {
   clearLayoutTimer();
   ++roomGeneration;
   roomOrientation.leave();
-  // 固定回到家园 Tab（学习小屋入口页），不依赖页面栈来源
+  let returnToPreviousPage = fromPracticeResult.value;
+  // #ifdef APP-PLUS
+  returnToPreviousPage = getCurrentPages().length > 1;
+  // #endif
+  if (returnToPreviousPage) {
+    uni.navigateBack({ fail: () => uni.switchTab({ url: "/pages/pet/index" }) });
+    return;
+  }
   uni.switchTab({ url: "/pages/pet/index" });
 }
 
-function onMessage(event: { detail?: { data?: unknown[] } }) {
-  const payload = event.detail?.data?.[0] as
-    | { event?: string; detail?: { applied?: number; failed?: number } }
-    | undefined;
-  if ((payload?.event === "room-access-exit" || payload?.event === "host-exit")) { back(); return; }
-  if (payload?.event === "host-credits-applied") {
-    handleCreditsApplied(payload.detail?.applied || 0,payload.detail?.failed || 0);
+function acceptRoomMessage(value: unknown) {
+  // Mini Program WebViews can deliver a final batch while the room page is closing.
+  const room = handoff;
+  if (!room || !practiceProfileIsCurrent(room.profile)) return false;
+  const message = readRoomHostMessage(room.hostId, value);
+  if (!message) return false;
+  if (message.event === "room-lesson-completed") {
+    const recorded = recordRoomEvidence(message.detail, room.childId, activity);
+    if (pageActive) showTip(recorded ? "任务记录已保存，联网后会同步。" : "暂时无法保存任务记录。");
+  } else if (message.event === "host-credits-applied") {
+    handleCreditsApplied(room, message.detail);
+  } else {
+    return true;
   }
+  return false;
 }
 
+function onMessage(event: { detail?: { data?: unknown[] } }) {
+  const messages = event.detail?.data;
+  if (!Array.isArray(messages)) return;
+  let exit = false;
+  for (const value of messages.slice(0, 50)) if (acceptRoomMessage(value)) exit = true;
+  if (exit && pageActive) back();
+}
+
+// #ifdef H5
 function onWindowMessage(event: MessageEvent) {
   const frame = document.querySelector(".room-page iframe") as HTMLIFrameElement | null;
-  if (!frame || event.source !== frame.contentWindow || !roomSrc.value || event.origin !== new URL(roomSrc.value).origin) return;
-  const data = event.data as { event?: string; detail?: { applied?: number; failed?: number } };
-  if ((data?.event === "room-access-exit" || data?.event === "host-exit")) { back(); return; }
-  if (data?.event === "host-credits-applied") {
-    handleCreditsApplied(data.detail?.applied || 0,data.detail?.failed || 0);
-  }
+  if (!frame || event.source !== frame.contentWindow || !roomSrc.value || event.origin !== new URL(roomSrc.value, location.href).origin) return;
+  const data = event.data as { protocolVersion?: number; type?: string };
+  if (data?.protocolVersion !== 1 || data.type !== "event") return;
+  if (acceptRoomMessage(data) && pageActive) back();
 }
+// #endif
 
 onReady(scheduleLayout);
 
 onMounted(() => {
   uni.onWindowResize(scheduleLayout);
+  uni.onNetworkStatusChange?.(onRoomNetworkChange);
   // #ifdef H5
   window.addEventListener("message", onWindowMessage);
   // #endif
 });
 
+function onRoomNetworkChange(event: { isConnected: boolean }) { if (event.isConnected) void syncRoomEvidence(); }
+
 onUnmounted(() => {
+  uni.offNetworkStatusChange?.(onRoomNetworkChange);
   pageActive = false;
   uni.offWindowResize(scheduleLayout);
   clearLayoutTimer();
   ++roomGeneration;
+  handoff = undefined;
   clearTipTimer();
   roomOrientation.leave();
   // #ifdef H5
@@ -222,6 +271,7 @@ onShow(() => {
   setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
   // #endif
   roomOrientation.enter();
+  void syncRoomEvidence();
   pageActive = true;
   void refresh();
 });

@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "lessons": [
+    {
+      "id": "garden-v1",
+      "unitId": "original-g2-home-v1-garden",
+      "grade": 2,
+      "title": "小小花园",
+      "description": "听懂花园里的词，再到小屋完成浇水和分享。",
+      "alignment": "认识常见自然物品和简单动作指令",
+      "contentOrigin": "原创课文与例句",
+      "reviewState": "pilot",
+      "audioVoice": "en_US-ljspeech-medium",
+      "cover": "garden-v1/cover.webp",
+      "words": [
+        {
+          "id": "original-g2-home-v1-garden-w01",
+          "spelling": "plant",
+          "phonetic": "/plænt/",
+          "meaning": "种植",
+          "example": "We plant a seed in a pot.",
+          "audio": "garden-v1/plant.mp3",
+          "exampleAudio": "garden-v1/plant-example.mp3",
+          "image": {
+            "src": "garden-v1/pictures.webp",
+            "column": 0,
+            "row": 0,
+            "columns": 2,
+            "rows": 2
+          }
+        },
+        {
+          "id": "original-g2-home-v1-garden-w02",
+          "spelling": "water",
+          "phonetic": "/ˈwɔːtər/",
+          "meaning": "浇水",
+          "example": "I water the plant in the morning.",
+          "audio": "garden-v1/water.mp3",
+          "exampleAudio": "garden-v1/water-example.mp3",
+          "image": {
+            "src": "garden-v1/pictures.webp",
+            "column": 1,
+            "row": 0,
+            "columns": 2,
+            "rows": 2
+          }
+        },
+        {
+          "id": "original-g2-home-v1-garden-w03",
+          "spelling": "strawberry",
+          "phonetic": "/ˈstrɔːberi/",
+          "meaning": "草莓",
+          "example": "A strawberry is red.",
+          "audio": "garden-v1/strawberry.mp3",
+          "exampleAudio": "garden-v1/strawberry-example.mp3",
+          "image": {
+            "src": "garden-v1/pictures.webp",
+            "column": 0,
+            "row": 1,
+            "columns": 2,
+            "rows": 2
+          }
+        },
+        {
+          "id": "original-g2-home-v1-garden-w04",
+          "spelling": "seed",
+          "phonetic": "/siːd/",
+          "meaning": "种子",
+          "example": "Put one seed in the pot.",
+          "audio": "garden-v1/seed.mp3",
+          "exampleAudio": "garden-v1/seed-example.mp3",
+          "image": {
+            "src": "garden-v1/pictures.webp",
+            "column": 1,
+            "row": 1,
+            "columns": 2,
+            "rows": 2
+          }
+        },
+        {
+          "id": "original-g2-home-v1-garden-w05",
+          "spelling": "leaf",
+          "phonetic": "/liːf/",
+          "meaning": "叶子",
+          "example": "Look at this green leaf.",
+          "audio": "garden-v1/leaf.mp3",
+          "exampleAudio": "garden-v1/leaf-example.mp3"
+        },
+        {
+          "id": "original-g2-home-v1-garden-w06",
+          "spelling": "soil",
+          "phonetic": "/sɔɪl/",
+          "meaning": "土壤",
+          "example": "The seed is in the soil.",
+          "audio": "garden-v1/soil.mp3",
+          "exampleAudio": "garden-v1/soil-example.mp3"
+        },
+        {
+          "id": "original-g2-home-v1-garden-w07",
+          "spelling": "sun",
+          "phonetic": "/sʌn/",
+          "meaning": "太阳",
+          "example": "The sun is warm today.",
+          "audio": "garden-v1/sun.mp3",
+          "exampleAudio": "garden-v1/sun-example.mp3"
+        },
+        {
+          "id": "original-g2-home-v1-garden-w08",
+          "spelling": "grow",
+          "phonetic": "/ɡroʊ/",
+          "meaning": "生长",
+          "example": "Plants grow in the garden.",
+          "audio": "garden-v1/grow.mp3",
+          "exampleAudio": "garden-v1/grow-example.mp3"
+        }
+      ]
+    },
+    {
+      "id": "science-v1",
+      "unitId": "original-g7-science-v1-observe",
+      "grade": 7,
+      "title": "校园科学小组",
+      "description": "学会观察、比较和记录，用英语解释发现。",
+      "alignment": "用过程动词和证据表达简单观察",
+      "contentOrigin": "原创课文与例句",
+      "reviewState": "pilot",
+      "audioVoice": "en_US-ljspeech-medium",
+      "cover": "science-v1/cover.webp",
+      "words": [
+        {
+          "id": "original-g7-science-v1-observe-w01",
+          "spelling": "observe",
+          "phonetic": "/əbˈzɜːrv/",
+          "meaning": "观察",
+          "example": "We observe how the seedlings change each day.",
+          "audio": "science-v1/observe.mp3",
+          "exampleAudio": "science-v1/observe-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w02",
+          "spelling": "record",
+          "phonetic": "/rɪˈkɔːrd/",
+          "meaning": "记录",
+          "example": "Record the height of each seedling in your notebook.",
+          "audio": "science-v1/record.mp3",
+          "exampleAudio": "science-v1/record-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w03",
+          "spelling": "measure",
+          "phonetic": "/ˈmeʒər/",
+          "meaning": "测量",
+          "example": "Measure the height with the same ruler.",
+          "audio": "science-v1/measure.mp3",
+          "exampleAudio": "science-v1/measure-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w04",
+          "spelling": "compare",
+          "phonetic": "/kəmˈper/",
+          "meaning": "比较",
+          "example": "Compare the seedlings in the sun and in the shade.",
+          "audio": "science-v1/compare.mp3",
+          "exampleAudio": "science-v1/compare-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w05",
+          "spelling": "predict",
+          "phonetic": "/prɪˈdɪkt/",
+          "meaning": "预测",
+          "example": "Predict which plant will grow faster this week.",
+          "audio": "science-v1/predict.mp3",
+          "exampleAudio": "science-v1/predict-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w06",
+          "spelling": "result",
+          "phonetic": "/rɪˈzʌlt/",
+          "meaning": "结果",
+          "example": "The result was different from our prediction.",
+          "audio": "science-v1/result.mp3",
+          "exampleAudio": "science-v1/result-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w07",
+          "spelling": "evidence",
+          "phonetic": "/ˈevɪdəns/",
+          "meaning": "证据",
+          "example": "Our measurements are evidence for the conclusion.",
+          "audio": "science-v1/evidence.mp3",
+          "exampleAudio": "science-v1/evidence-example.mp3"
+        },
+        {
+          "id": "original-g7-science-v1-observe-w08",
+          "spelling": "explain",
+          "phonetic": "/ɪkˈspleɪn/",
+          "meaning": "解释",
+          "example": "Explain how you reached your conclusion.",
+          "audio": "science-v1/explain.mp3",
+          "exampleAudio": "science-v1/explain-example.mp3"
+        }
+      ]
+    }
+  ]
+}

@@ -30,10 +30,14 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
   const sprite=label(guest,pet);root.add(sprite);return {root,label:sprite,avatar:createVisitorAvatar({root,scene,doc,pet,reducedMotion}),pet,guest,visual:JSON.stringify([pet,guest.name]),phase:'idle',action:null,lastActionId:null,route:[],exit:null,plan:null,lastFrameAt:clock()};
  }
  function changeAppearance(item,guest,pet){
-  // Keep the same spatial actor, including a safe descent from a seat. Changing
-  // a hat/name/species must not replay the canonical action or move the visitor.
-  cancel(item);item.avatar.dispose();item.label.material.map.dispose();item.label.material.dispose();item.label.removeFromParent();
-  item.avatar=createVisitorAvatar({root:item.root,scene,doc,pet,reducedMotion});item.label=label(guest,pet);item.root.add(item.label);item.pet=pet;item.visual=JSON.stringify([pet,guest.name]);
+  // A public name change updates just the label. A new avatar uses the same
+  // actor and descends safely if its previous seat action was cancelled.
+  if(JSON.stringify(item.pet)!==JSON.stringify(pet)){
+   cancel(item);item.avatar.dispose();
+   item.avatar=createVisitorAvatar({root:item.root,scene,doc,pet,reducedMotion});
+  }
+  item.label.material.map.dispose();item.label.material.dispose();item.label.removeFromParent();
+  item.label=label(guest,pet);item.root.add(item.label);item.pet=pet;item.visual=JSON.stringify([pet,guest.name]);
  }
  function safe(p,size){return Math.abs(p.x)<=size.width/2-.25&&Math.abs(p.z)<=size.depth/2-.25&&canStand(p.x,p.z);}
  function route(from,to,action,guest){
@@ -59,20 +63,29 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
  function set(input){
   if(disposed)return;const guests=[...new Map((Array.isArray(input)?input:[]).filter(g=>/^PET-[A-F0-9]{10}$/.test(g?.publicId)).map(g=>[g.publicId,g])).values()].sort((a,b)=>a.publicId.localeCompare(b.publicId)).slice(0,12),size=getSize();
   for(const[id,item]of people)if(!guests.some(g=>g.publicId===id)){remove(item);people.delete(id);}
-  const used=[];
-  for(const[index,guest]of guests.entries()){
+  const used=[],retained=new Set(),activeGuests=[];
+  // Reserve all existing actors first, regardless of the order in the snapshot.
+  // Idle actors with exactly the same coordinates may come from an older client.
+  for(const guest of guests){
    const pet=visitorPet(guest.pet);let item=people.get(guest.publicId);
    if(item&&item.visual!==JSON.stringify([pet,guest.name]))changeAppearance(item,guest,pet);
    if(!item){item=create(guest,pet);people.set(guest.publicId,item);}
-   item.guest=guest;
+   item.guest=guest;activeGuests.push({guest,item});
    // Seat positions correctly lie inside the reserved furniture collider.
-   const retained=(item.action||item.exit||item.placed)&&((item.phase==='playing'||item.phase==='seating'||item.exit)||safe(item.root.position,size));
-   if(!retained){
+   const acting=item.phase==='playing'||item.phase==='seating'||item.exit;
+   if((item.action||item.exit||item.placed)&&(acting||safe(item.root.position,size))){
+    if(!acting&&item.phase==='idle'&&used.some(p=>Math.hypot(p.x-item.root.position.x,p.z-item.root.position.z)<.001))continue;
+    retained.add(item);used.push(item.root.position);
+   }
+  }
+  for(const[index,{guest,item}]of activeGuests.entries()){
+   if(!retained.has(item)){
     if(item.action)cancel(item);let p;
     for(let row=0;row<9&&!p;row++)for(let col=0;col<9;col++){const candidate={x:(col-4)*Math.min(.7,(size.width-1)/9),z:size.depth/2-.7-row*.65};if(safe(candidate,size)&&used.every(o=>Math.hypot(candidate.x-o.x,candidate.z-o.z)>.6)){p=candidate;break;}}
     p||={x:Math.max(-size.width/2+.3,Math.min(size.width/2-.3,(index-(guests.length-1)/2)*.55)),z:size.depth/2-.3};item.root.position.set(p.x,FLOOR,p.z);item.root.rotation.y=.25;item.placed=true;
+    used.push(item.root.position);
    }
-   used.push(item.root.position);if(!guest.action){if(item.action)cancel(item);}else start(item,guest.action);
+   if(!guest.action){if(item.action)cancel(item);}else start(item,guest.action);
   }
  }
  function arrive(item){
@@ -108,5 +121,9 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
    while(remaining>1e-9){const step=Math.min(STEP,remaining);advance(item,step);remaining-=step;}
   }
  }
- return {set,frame,get count(){return people.size;},get active(){return [...people.values()].some(i=>i.action||i.exit);},getState(){return [...people.values()].map(i=>({publicId:i.guest.publicId,pet:structuredClone(i.pet),position:{x:i.root.position.x,y:i.root.position.y,z:i.root.position.z},yaw:i.root.rotation.y,phase:i.phase,actionId:i.action?.id||null,kind:i.action?.kind||null,lastFailure:i.lastFailure||null}));},dispose(){if(disposed)return;disposed=true;for(const item of people.values())remove(item);people.clear();group.removeFromParent();}};
+ function setReducedMotion(value){
+  reducedMotion=value;
+  for(const item of people.values())item.avatar.setReducedMotion(value);
+ }
+ return {set,frame,setReducedMotion,get count(){return people.size;},get active(){return [...people.values()].some(i=>i.action||i.exit);},getState(){return [...people.values()].map(i=>({publicId:i.guest.publicId,pet:structuredClone(i.pet),position:{x:i.root.position.x,y:i.root.position.y,z:i.root.position.z},yaw:i.root.rotation.y,phase:i.phase,actionId:i.action?.id||null,kind:i.action?.kind||null,lastFailure:i.lastFailure||null}));},dispose(){if(disposed)return;disposed=true;for(const item of people.values())remove(item);people.clear();group.removeFromParent();}};
 }

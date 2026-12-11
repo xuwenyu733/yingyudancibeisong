@@ -1,0 +1,99 @@
+import { shanghaiDate } from '../common/day';
+import { wordHead } from './answer-judge';
+
+export const DAY_MS = 86_400_000;
+export const ASSESSMENT_DAYS = [7, 30] as const;
+export const ASSESSMENT_WINDOW_MS = 2 * DAY_MS;
+export const LEARNING_SKILLS = ['meaning', 'listening', 'spelling', 'context'] as const;
+export type AssessmentDays = (typeof ASSESSMENT_DAYS)[number];
+export type LearningSkill = (typeof LEARNING_SKILLS)[number];
+export type Exercise = 'read' | 'listen' | 'spell' | 'write' | 'context';
+export type ErrorKind = 'skipped' | 'meaning' | 'listening' | 'spelling' | 'letter-order' | 'word-form' | 'context';
+
+const exerciseSkills: Record<Exercise, LearningSkill> = {
+  read: 'meaning', listen: 'listening', spell: 'spelling', write: 'spelling', context: 'context',
+};
+
+export function skillFor(exercise: Exercise, readingFallback = false): LearningSkill {
+  return readingFallback ? 'meaning' : exerciseSkills[exercise];
+}
+
+export function makeContextPrompt(spelling: string, example?: string | null) {
+  if (!example) return undefined;
+  const target = wordHead(spelling);
+  if (!/^[a-z]+(?:[-' ][a-z]+)*$/i.test(target)) return undefined;
+  // A simple exact-form cloze is safe for existing books. Inflection is only
+  // assessed when an editor supplies a sentence requiring that form.
+  const escaped = target.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const exact = new RegExp('\\b' + escaped + '\\b', 'gi');
+  const prompt = example.replace(exact, '_____');
+  return prompt === example || prompt.replace(/_____/g, '').trim().length < 6 ? undefined : prompt;
+}
+
+function normalizedLetters(text: string) {
+  return text.normalize('NFKC').toLowerCase().replace(/[^a-z]/g, '');
+}
+
+export function identifyError(skill: LearningSkill, answer: string, spelling: string): ErrorKind {
+  if (answer === '—' || answer === '我不会' || answer === '我不知道') return 'skipped';
+  if (skill === 'meaning' || skill === 'listening') return skill;
+  const found = normalizedLetters(answer);
+  const expected = normalizedLetters(wordHead(spelling));
+  if (found && expected && found !== expected && [...found].sort().join('') === [...expected].sort().join('')) {
+    return 'letter-order';
+  }
+  const forms = ['s', 'es', 'ed', 'ing'].map(suffix => expected + suffix);
+  if (found && expected && forms.includes(found)) return 'word-form';
+  return skill;
+}
+
+export function openAssessmentWindow(learnedAt: Date, days: AssessmentDays) {
+  const open = learnedAt.getTime() + days * DAY_MS;
+  return { open, close: open + ASSESSMENT_WINDOW_MS };
+}
+
+export function dueAssessmentCohort(now: Date, days: AssessmentDays) {
+  const newest = now.getTime() - days * DAY_MS;
+  return { gt: new Date(newest - ASSESSMENT_WINDOW_MS), lte: new Date(newest) };
+}
+
+export function exposureGapSeconds(now: Date, ...exposures: (Date | null | undefined)[]) {
+  const last = Math.max(0, ...exposures.map(date => date?.getTime() ?? 0));
+  return last > 0 ? Math.max(0, Math.floor((now.getTime() - last) / 1000)) : undefined;
+}
+
+export function updateSkill(
+  prior: { independentStreak: number; lastIndependentAt: Date | null } | null,
+  correct: boolean,
+  assisted: boolean,
+  now: Date,
+) {
+  const firstIndependentToday = !prior?.lastIndependentAt ||
+    shanghaiDate(prior.lastIndependentAt) !== shanghaiDate(now);
+  let independentStreak = prior?.independentStreak ?? 0;
+  let lastIndependentAt = prior?.lastIndependentAt ?? null;
+  let step = 1;
+  if (!correct) {
+    independentStreak = 0;
+  } else if (!assisted) {
+    if (firstIndependentToday || independentStreak === 0) independentStreak += 1;
+    lastIndependentAt = now;
+    step = [1, 2, 4, 7, 14, 30][Math.min(independentStreak, 5)];
+  }
+  return { independentStreak, lastIndependentAt, lastAt: now, dueAt: new Date(now.getTime() + step * DAY_MS) };
+}
+
+export function chooseWeakSkill(
+  states: { skill: string; independentStreak: number; dueAt: Date; lastError: string | null }[],
+  available: readonly LearningSkill[],
+  todayEnd: Date,
+): LearningSkill | undefined {
+  const priority = new Map<string, number>(available.map((skill, i) => [skill, i]));
+  const seen = states.filter(state => priority.has(state.skill));
+  const weak = seen.filter(state => state.dueAt <= todayEnd)
+    .sort((a, b) => Number(!a.lastError) - Number(!b.lastError) ||
+      a.independentStreak - b.independentStreak || a.dueAt.getTime() - b.dueAt.getTime() ||
+      priority.get(a.skill)! - priority.get(b.skill)!)[0];
+  return (weak?.skill as LearningSkill | undefined) ??
+    available.find(skill => !seen.some(entry => entry.skill === skill));
+}

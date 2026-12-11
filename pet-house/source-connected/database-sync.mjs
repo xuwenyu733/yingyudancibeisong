@@ -88,7 +88,17 @@ export async function openDatabaseStorage({storageKey,storage=globalThis.localSt
     }
     return {ok:false,code:blocked?'SYNC_CONFLICT':'SYNC_DISPOSED',revision};
   }
-  function flush(options={}){if(inflight)return inflight;clearTimers();if(disposed)return Promise.resolve({ok:false,code:'SYNC_DISPOSED'});if(blocked)return Promise.resolve({ok:false,code:'SYNC_CONFLICT'});inflight=worker(options).catch(cause=>{pending=true;status('offline','本机同步记录暂时无法读取，原存档仍保留，请先导出备份');return {ok:false,code:cause.code||'SYNC_LOCAL_WRITE_FAILED',message:cause.message};}).finally(()=>{inflight=null;});return inflight;}
+  function flush(options={}){
+    if(inflight)return inflight;clearTimers();if(disposed)return Promise.resolve({ok:false,code:'SYNC_DISPOSED'});if(blocked)return Promise.resolve({ok:false,code:'SYNC_CONFLICT'});
+    inflight=worker(options).catch(cause=>{
+      pending=true;
+      // Browser storage failures can have a numeric DOMException code and a message with a private storage key.
+      const code=typeof cause?.code==='string'?cause.code:'SYNC_LOCAL_WRITE_FAILED';
+      const message=code==='SYNC_LOCAL_WRITE_FAILED'?'本机暂时无法写入同步记录，原存档已保留':cause.message;
+      status('offline','本机同步记录暂时无法读取，原存档仍保留，请先导出备份');
+      return {ok:false,code,message};
+    }).finally(()=>{inflight=null;});return inflight;
+  }
   const online=()=>{if(pending)void flush();};
   const changed=event=>{if(disposed||!owns(event?.key)&&event?.key!==metaKey)return;conflict('另一窗口已修改小屋。请重新进入，避免旧页面覆盖新装修。');};
   const leaving=()=>{if(disposed||blocked||inflight||!pending)return;try{const size=JSON.stringify({baseRevision:revision,entries:collect()}).length;if(size<48000)void flush({keepalive:true});}catch{/* Durable pending marker guarantees retry on the next visit. */}};

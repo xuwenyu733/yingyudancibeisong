@@ -78,7 +78,7 @@ async function fixture(t,{storage=memory(),balance=1000,now=()=>new Date()}={}){
   for(const [id,config] of Object.entries(FURNITURE))await loadFurniture(id,config);
   const context={THREE,economy,profile,companionStore,initialAccount,scene,furniture,furnitureDefinitions,interactive,solidMaterial,materialCache:materials,
     createShopFurniture,giftProduct,giftCatalog,giftSku,createWallHanging,compatibleRoomLayout,buildDecorItem,loadFurniture,furnitureProduct,inventoryCatalog,SHOP_CATALOG,ROOM_TIERS,STORAGE_CATALOG,WATER_TARGETS,FURNITURE,placementOrder,applyRoomTier,petNavigationBounds,createPetCharacter,
-    furnitureActivityKind,planFurnitureActivity,options:{},disposed:false,lifecycle:'ready',commerceBusy:false,decoration:{active:false,pending:false,dragging:false,refresh(){}},
+    furnitureActivityKind,planFurnitureActivity,options:{},reducedMotion:false,disposed:false,lifecycle:'ready',commerceBusy:false,decoration:{active:false,pending:false,dragging:false,refresh(){}},
     prepareDecoration:()=>true,setTimeout,clearTimeout,resolveSeat(){},updateStatus(){},celebrateNewBadges(){},resize(){},schedule(){},syncCompanion(){},syncAppearance(){},feel:null,fx:null,defaultRoomLayout:null,
     notify:(type,detail)=>history.push({type,...detail}),gradient:null,
     disposer:{release(resource){released.add(resource);resource.dispose?.();}},

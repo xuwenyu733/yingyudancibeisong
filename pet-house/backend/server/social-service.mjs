@@ -13,7 +13,7 @@ const pair=(a,b)=>a<b?[a,b]:[b,a];
 const toMillis=value=>{if(value instanceof Date)return value.getTime();if(typeof value==='string'&&value)return Date.parse(value.includes('T')?value:value.replace(' ','T')+'Z');return 0;};
 const validPublic=value=>/^PET-[A-F0-9]{10}$/.test(value);
 function cleanName(value){const result=typeof value==='string'?value.trim():'';if(!result||[...result].length>20||/[\u0000-\u001f<>]/.test(result))throw fail(400,'INVALID_NAME','昵称需要1至20个字');return result;}
-export function createSocialService(pool,{repository,validate,sourceRoot,clock=Date.now}={}){
+export function createSocialService(pool,{repository,validate,sourceRoot,clock=Date.now,managedChat=false,requireChatPolicy=false,managedVisits=false,requireVisitPolicy=false}={}){
  const limits=new Map(),presence=createVisitRuntime({now:clock}),publicHome=createVisitPublicHomes(pool,{repository,validate,sourceRoot,now:clock});
  function limit(key,max,window=60000){const now=Date.now();if(limits.size>10000)for(const [key,value]of limits)if(value.until<now)limits.delete(key);let value=limits.get(key);if(!value||value.until<now){value={count:0,until:now+window};limits.set(key,value);}if(++value.count>max)throw fail(429,'RATE_LIMIT','操作太频繁，请稍后再试');}
  async function account(id){const normalized=publicId(id);if(!validPublic(normalized))throw fail(400,'INVALID_ID','请输入完整的好友ID，例如 PET-012345ABCD');const [rows]=await pool.execute('SELECT account_key,public_id,display_name FROM social_accounts WHERE public_id=?',[normalized]);if(!rows.length)throw fail(404,'NOT_FOUND','没有找到这个ID');return rows[0];}
@@ -57,15 +57,47 @@ export function createSocialService(pool,{repository,validate,sourceRoot,clock=D
    visiting:row.state==='accepted'&&presence.list(row.host_key).some(guest=>guest.id===row.invitation_id),
    expiresAt:row.expires_at,...peer(row),direction:row.host_key===me.accountKey?'sent':'received'})),blocks:blocks.map(peer)};
  }
+ async function checkChat(a,b,connection=pool){
+  const keys=[a,b].filter(key=>key.startsWith('learner-')).sort();
+  if(!keys.length)return;
+  if(!managedChat){if(requireChatPolicy)throw fail(503,'CHAT_POLICY_REQUIRED','私聊设置暂时不可用，仍可邀请好友参观');return;}
+  const [rows]=await connection.execute('SELECT account_key,enabled FROM room_chat_policy WHERE account_key IN ('+keys.map(()=>'?').join(',')+') ORDER BY account_key'+(connection!==pool?' FOR UPDATE':''),keys);
+  if(!keys.every(key=>rows.some(row=>row.account_key===key&&row.enabled)))throw fail(403,'CHAT_DISABLED','双方家庭开启私聊后才能聊天，仍可邀请好友参观');
+ }
+ async function report(me,input){
+  if(!managedChat)throw fail(503,'REPORT_UNAVAILABLE','举报功能暂时不可用');
+  limit('report:'+me.accountKey,10);
+  const {messageId,reason}=input;
+  if(typeof messageId!=='string'||!/^\d{1,20}$/.test(messageId)||BigInt(messageId)>18446744073709551615n||!['harassment','privacy','other'].includes(reason))throw fail(400,'INVALID_REPORT','请选择消息和举报原因');
+  const [result]=await pool.execute('INSERT INTO room_chat_reports(reporter_key,message_id,reason) SELECT recipient_key,message_id,? FROM social_messages WHERE message_id=? AND recipient_key=? ON DUPLICATE KEY UPDATE reason=room_chat_reports.reason',[reason,messageId,me.accountKey]);
+  if(!result.affectedRows){
+   const [prior]=await pool.execute('SELECT message_id FROM room_chat_reports WHERE reporter_key=? AND message_id=?',[me.accountKey,messageId]);
+   if(!prior.length)throw fail(404,'REPORT_NOT_FOUND','找不到要举报的消息');
+  }
+  return {ok:true};
+ }
+ async function reports(me){
+  if(!managedChat)return {ok:true,items:[]};
+  const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) id,state,created_at createdAt FROM room_chat_reports WHERE reporter_key=? ORDER BY created_at DESC LIMIT 50',[me.accountKey]);
+  return {ok:true,items:rows};
+ }
  async function send(me,input){limit('message:'+me.accountKey,60);const target=await account(input.peerId);const text=typeof input.text==='string'?input.text.trim():'';if(!text||[...text].length>1000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))throw fail(400,'INVALID_MESSAGE','消息需要1至1000个字符');if(typeof input.clientId!=='string'||!/^[a-zA-Z0-9:_-]{1,64}$/.test(input.clientId))throw fail(400,'INVALID_MESSAGE_ID','消息编号无效');
-  return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{await friends(me.accountKey,target.account_key,connection,link);
+  return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{await friends(me.accountKey,target.account_key,connection,link);await checkChat(me.accountKey,target.account_key,connection);
    try{await connection.execute('INSERT INTO social_messages(sender_key,recipient_key,client_id,body,created_at) VALUES(?,?,?,?,UTC_TIMESTAMP(3))',[me.accountKey,target.account_key,input.clientId,text]);}catch(error){if(error.code!=='ER_DUP_ENTRY')throw error;}
    const [rows]=await connection.execute('SELECT CAST(message_id AS CHAR) message_id,recipient_key,body,created_at FROM social_messages WHERE sender_key=? AND client_id=?',[me.accountKey,input.clientId]);const row=rows[0];if(row.recipient_key!==target.account_key||row.body!==text)throw fail(409,'MESSAGE_ID_REUSED','消息编号已用于其他内容');return {ok:true,message:{id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:true}};
   });
  }
- async function messages(me,id,after){const target=await account(id);await friends(me.accountKey,target.account_key);if(after!==undefined&&after!==null&&(!/^\d{1,20}$/.test(String(after))||BigInt(after)>18446744073709551615n))throw fail(400,'INVALID_CURSOR','消息位置无效');const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?))'+(after?' AND message_id>?':'')+' ORDER BY social_messages.message_id '+(after?'ASC':'DESC')+' LIMIT 100',[me.accountKey,target.account_key,target.account_key,me.accountKey,...(after?[String(after)]:[])]);if(!after)rows.reverse();await pool.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND message_id<=?',[target.account_key,me.accountKey,rows.at(-1)?.message_id||0]);return {ok:true,messages:rows.map(row=>({id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey}))};}
- async function invite(me,id){limit('invite:'+me.accountKey,20);const target=await account(id);await friends(me.accountKey,target.account_key);const saved=await repository.load(me.accountKey);if(!saved.entries)throw fail(409,'SAVE_FIRST','请先打开并保存自己的小屋');return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{await friends(me.accountKey,target.account_key,connection,link);const [existing]=await connection.execute("SELECT invitation_id FROM social_invitations WHERE host_key=? AND guest_key=? AND state IN ('pending','accepted') AND expires_at>UTC_TIMESTAMP(3) AND created_at>=? ORDER BY created_at DESC LIMIT 1",[me.accountKey,target.account_key,link.updated_at]);if(existing.length)return {ok:true,id:existing[0].invitation_id};const invitation=randomBytes(16).toString('hex');await connection.execute("INSERT INTO social_invitations(invitation_id,host_key,guest_key,state,expires_at,created_at) VALUES(?,?,?,'pending',DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE),UTC_TIMESTAMP(3))",[invitation,me.accountKey,target.account_key]);return {ok:true,id:invitation};});}
- async function invitation(me,id){if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))throw fail(404,'INVITATION_GONE','邀请不存在');const [rows]=await pool.execute('SELECT * FROM social_invitations WHERE invitation_id=?',[id]);const row=rows[0];if(!row||![row.host_key,row.guest_key].includes(me.accountKey)||toMillis(row.expires_at)<=Date.now())throw fail(403,'INVITATION_GONE','邀请无效、已过期或不属于你');const link=await friends(row.host_key,row.guest_key);if(toMillis(row.created_at)<toMillis(link.updated_at))throw fail(403,'INVITATION_GONE','好友关系已更新，请让主人重新邀请');return row;}
+ async function messages(me,id,after){const target=await account(id);await friends(me.accountKey,target.account_key);await checkChat(me.accountKey,target.account_key);if(after!==undefined&&after!==null&&(!/^\d{1,20}$/.test(String(after))||BigInt(after)>18446744073709551615n))throw fail(400,'INVALID_CURSOR','消息位置无效');const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?))'+(after?' AND message_id>?':'')+' ORDER BY social_messages.message_id '+(after?'ASC':'DESC')+' LIMIT 100',[me.accountKey,target.account_key,target.account_key,me.accountKey,...(after?[String(after)]:[])]);if(!after)rows.reverse();await pool.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND message_id<=?',[target.account_key,me.accountKey,rows.at(-1)?.message_id||0]);return {ok:true,messages:rows.map(row=>({id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey}))};}
+ async function checkVisits(a,b,connection=pool){
+  if(!managedVisits){
+   if(requireVisitPolicy&&(a.startsWith('learner-')||b.startsWith('learner-')))throw fail(503,'VISIT_POLICY_REQUIRED','参观设置暂时不可用');
+   return;
+  }
+  const [closed]=await connection.execute('SELECT account_key FROM room_visit_policy WHERE account_key IN (?,?) AND enabled=0 LIMIT 1'+(connection!==pool?' FOR UPDATE':''),pair(a,b));
+  if(closed.length)throw fail(403,'VISITS_DISABLED','家长已暂停这个孩子的好友参观');
+ }
+ async function invite(me,id){limit('invite:'+me.accountKey,20);const target=await account(id);await friends(me.accountKey,target.account_key);await checkVisits(me.accountKey,target.account_key);const saved=await repository.load(me.accountKey);if(!saved.entries)throw fail(409,'SAVE_FIRST','请先打开并保存自己的小屋');return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{await friends(me.accountKey,target.account_key,connection,link);await checkVisits(me.accountKey,target.account_key,connection);const [existing]=await connection.execute("SELECT invitation_id FROM social_invitations WHERE host_key=? AND guest_key=? AND state IN ('pending','accepted') AND expires_at>UTC_TIMESTAMP(3) AND created_at>=? ORDER BY created_at DESC LIMIT 1",[me.accountKey,target.account_key,link.updated_at]);if(existing.length)return {ok:true,id:existing[0].invitation_id};const invitation=randomBytes(16).toString('hex');await connection.execute("INSERT INTO social_invitations(invitation_id,host_key,guest_key,state,expires_at,created_at) VALUES(?,?,?,'pending',DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE),UTC_TIMESTAMP(3))",[invitation,me.accountKey,target.account_key]);return {ok:true,id:invitation};});}
+ async function invitation(me,id){if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))throw fail(404,'INVITATION_GONE','邀请不存在');const [rows]=await pool.execute('SELECT * FROM social_invitations WHERE invitation_id=?',[id]);const row=rows[0];if(!row||![row.host_key,row.guest_key].includes(me.accountKey)||toMillis(row.expires_at)<=Date.now())throw fail(403,'INVITATION_GONE','邀请无效、已过期或不属于你');const link=await friends(row.host_key,row.guest_key);await checkVisits(row.host_key,row.guest_key);if(toMillis(row.created_at)<toMillis(link.updated_at))throw fail(403,'INVITATION_GONE','好友关系已更新，请让主人重新邀请');return row;}
  async function respondInvite(me,id,action){
   const row=await invitation(me,id);
   if(action==='revoke'){if(row.host_key!==me.accountKey)throw fail(403,'NOT_HOST','只有主人可以结束邀请');}else if(row.guest_key!==me.accountKey)throw fail(403,'NOT_GUEST','只有受邀好友可以处理邀请');
@@ -94,23 +126,43 @@ export function createSocialService(pool,{repository,validate,sourceRoot,clock=D
   const guests=presence.list(hostKey);
   if(guests.length){
    // Never cache consent, friendship epochs or blocks. One permission query per roster.
-   const [rows]=await pool.execute("SELECT i.invitation_id FROM social_invitations i JOIN social_friendships f ON f.user_a=LEAST(i.host_key,i.guest_key) AND f.user_b=GREATEST(i.host_key,i.guest_key) WHERE i.host_key=? AND i.invitation_id IN ("+guests.map(()=>'?').join(',')+") AND i.state='accepted' AND i.expires_at>UTC_TIMESTAMP(3) AND f.state='accepted' AND i.created_at>=f.updated_at AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=i.host_key AND b.peer_key=i.guest_key) OR (b.owner_key=i.guest_key AND b.peer_key=i.host_key))",[hostKey,...guests.map(guest=>guest.id)]);
+   const [rows]=await pool.execute("SELECT i.invitation_id FROM social_invitations i JOIN social_friendships f ON f.user_a=LEAST(i.host_key,i.guest_key) AND f.user_b=GREATEST(i.host_key,i.guest_key) WHERE i.host_key=? AND i.invitation_id IN ("+guests.map(()=>'?').join(',')+") AND i.state='accepted' AND i.expires_at>UTC_TIMESTAMP(3) AND f.state='accepted' AND i.created_at>=f.updated_at AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=i.host_key AND b.peer_key=i.guest_key) OR (b.owner_key=i.guest_key AND b.peer_key=i.host_key))"+(managedVisits?' AND NOT EXISTS(SELECT 1 FROM room_visit_policy v WHERE v.account_key IN(i.host_key,i.guest_key) AND v.enabled=0)':''),[hostKey,...guests.map(guest=>guest.id)]);
    const allowed=new Set(rows.map(row=>row.invitation_id));for(const guest of guests)if(!allowed.has(guest.id))presence.removeInvitation(guest.id);
   }
   const home=knownHome||await publicHome(hostKey);presence.reconcile(hostKey,home);
   const allowedGuests=presence.list(hostKey),guestHomes=await publicHome.many(allowedGuests.map(guest=>guest.guestKey));
-  for(const guest of allowedGuests)presence.refreshPet(guest.guestKey,guestHomes.get(guest.guestKey).pet);
+  for(const guest of allowedGuests){
+   const guestHome=guestHomes.get(guest.guestKey);
+   presence.refreshPet(guest.guestKey,guestHome.pet,guestHome.revision);
+  }
   return presence.snapshot(hostKey,home.revision);
+ }
+ function guestSnapshot(snapshot,home,roomId){
+  const floor=home.floors.find(candidate=>candidate.id===snapshot.owner?.roomId);
+  return {...snapshot,visitors:snapshot.visitors.filter(guest=>guest.roomId===roomId),owner:floor?.id===roomId?snapshot.owner:null,hostFloor:floor?{roomId:floor.id,floor:floor.floor}:null};
  }
  async function visitPresence(me,input){
   presenceInput(input,{guest:true});limit('presence:'+me.accountKey,120);
-  const {id,sessionId,sequence,active,roomId,join}=input;
-  if(!active){const current=presence.updateGuest({guestKey:me.accountKey,sessionId,sequence,active:false,id});return current?.hostKey?{...await visitSnapshot(current.hostKey),generation:current.generation}:{ok:true,visitors:[],owner:null,serverNow:clock()};}
+  const {id,sessionId,sequence,active,roomId,join,followHost,generation}=input;
+  if(followHost!==undefined&&(typeof followHost!=='boolean'||followHost&&(!active||typeof generation!=='string')))throw fail(400,'INVALID_PRESENCE','跟随主人操作无效');
+  const inactive=()=>({ok:true,visitors:[],owner:null,hostFloor:null,serverNow:clock()});
+  if(!active){presence.updateGuest({guestKey:me.accountKey,sessionId,sequence,active:false,id});return inactive();}
   const row=await invitation(me,id);if(row.guest_key!==me.accountKey||row.state!=='accepted')throw fail(403,'NOT_INVITED','参观邀请已经失效');
-  const home=await publicHome(row.host_key),floor=home.floors.find(room=>room.id===roomId);if(!floor)throw fail(400,'INVALID_VISIT_FLOOR','这层房间不存在');
-  const pet=(await publicHome(me.accountKey)).pet;
-  const current=presence.updateGuest({id,guestKey:me.accountKey,hostKey:row.host_key,sessionId,sequence,active,join,publicId:me.publicId,name:me.name,roomId:floor.id,floor:floor.floor,roomName:floor.name,pet});
-  return {...await visitSnapshot(row.host_key,home),generation:current.generation};
+  const home=await publicHome(row.host_key);let floor=home.floors.find(room=>room.id===roomId);if(!floor)throw fail(400,'INVALID_VISIT_FLOOR','这层房间不存在');
+  const guestHome=await publicHome(me.accountKey);
+  if(followHost){
+   const snapshot=await visitSnapshot(row.host_key,home),current=presence.currentGuest(me.accountKey,sessionId,generation);
+   if(current.id!==id||current.hostKey!==row.host_key||current.roomId!==roomId||sequence<=current.sequence)throw fail(409,'VISIT_STALE_ACTION','楼层已经变化，请刷新后再试');
+   const destination=home.floors.find(room=>room.id===snapshot.owner?.roomId);
+   if(!destination)return {...guestSnapshot(snapshot,home,roomId),generation:current.generation,followedRoomId:null};
+   floor=destination;
+  }
+  const current=presence.updateGuest({id,guestKey:me.accountKey,hostKey:row.host_key,sessionId,sequence,active,join,publicId:me.publicId,name:me.name,roomId:floor.id,floor:floor.floor,roomName:floor.name,pet:guestHome.pet,petRevision:guestHome.revision});
+  if(!current.active)return {...inactive(),generation:current.generation};
+  // Follow already refreshed consent and the roster, so keep floor selection and its reply in the same runtime turn.
+  const snapshot=followHost?presence.snapshot(row.host_key,home.revision):await visitSnapshot(row.host_key,home);
+  if(!snapshot.visitors.some(guest=>guest.id===id&&guest.publicId===me.publicId))throw fail(403,'NOT_INVITED','参观邀请已经失效');
+  return {...guestSnapshot(snapshot,home,current.roomId),generation:current.generation,...(followHost?{followedRoomId:current.roomId}:{})};
  }
  async function visitAction(me,input){
   limit('visit-action:'+me.accountKey,60);const action=actionInput(input.action);
@@ -121,7 +173,7 @@ export function createSocialService(pool,{repository,validate,sourceRoot,clock=D
   if(current.id!==input.id||current.hostKey!==invite.host_key||current.roomId!==input.roomId||!floor)throw fail(409,'INVALID_VISIT_FLOOR','房间已切换，请重新操作');
   if(!['furniture','greet','cancel'].includes(action.type))throw fail(400,'INVALID_VISIT_ACTION','来访伙伴的操作无效');
   presence.perform(current,action,{floor,target:action.type==='furniture'?visitTarget(floor,action):null,requestId:input.requestId});
-  return {...presence.snapshot(invite.host_key,home.revision),generation:current.generation};
+  return {...guestSnapshot(presence.snapshot(invite.host_key,home.revision),home,current.roomId),generation:current.generation};
  }
  async function hostPresence(me,input){
   presenceInput(input);limit('host-presence:'+me.accountKey,120);
@@ -131,7 +183,7 @@ export function createSocialService(pool,{repository,validate,sourceRoot,clock=D
   if(input.seatId!==undefined&&input.seatId!==null&&(typeof input.seatId!=='string'||input.seatId.length>160))throw fail(400,'INVALID_VISIT_SEAT','座位状态无效');
   if(input.requestId!==undefined&&(typeof input.requestId!=='string'||!/^[a-zA-Z0-9:_-]{8,100}$/.test(input.requestId)))throw fail(400,'INVALID_VISIT_ACTION','互动编号无效');
   if(action&&presence.hostSequence(me.accountKey,input.sessionId)>=input.sequence)throw fail(409,'VISIT_STALE_ACTION','主人操作已经过时，请重新点击');
-  const current=presence.updateHost({hostKey:me.accountKey,sessionId:input.sessionId,sequence:input.sequence,join:input.join,active:input.active,roomId:input.roomId,publicId:me.publicId,name:me.name,pet:home.pet,position:input.active?{x:input.position.x,z:input.position.z}:null,busy:!!input.busy,floor:floor?.floor,roomName:floor?.name});
+  const current=presence.updateHost({hostKey:me.accountKey,sessionId:input.sessionId,sequence:input.sequence,join:input.join,active:input.active,roomId:input.roomId,publicId:me.publicId,name:me.name,pet:home.pet,petRevision:home.revision,position:input.active?{x:input.position.x,z:input.position.z}:null,busy:!!input.busy,floor:floor?.floor,roomName:floor?.name});
   await visitSnapshot(me.accountKey,home);
   if(action&&current?.active){
    // Heartbeat position is not a seat claim. Only this atomic action acquires a lease.
@@ -146,5 +198,5 @@ export function createSocialService(pool,{repository,validate,sourceRoot,clock=D
  }
  async function visitors(me){return visitSnapshot(me.accountKey);}
 
- return {authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
+ return {authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,report,reports,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
 }

@@ -7,16 +7,17 @@ import {exportAccountTransfer} from './account-migration.mjs';
 import {showDatabaseConflict} from './database-recovery-ui.js';
 
 /** Shared standalone entry: an optional transport wraps each account separately. */
-export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAccount,directHomeKey,extraApi={},designService,economyService,demo=true,initialPoints=1000,pointsLabel='体验积分',onReady,onGameEvent}={}){
+export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAccount,directHomeKey,roomCanvas,extraApi={},designService,economyService,demo=true,initialPoints=1000,pointsLabel='体验积分',onReady,onGameEvent,onGraphicsUnavailable}={}){
   const params=new URLSearchParams(location.search),app=document.getElementById('app');
   const storage=(()=>{try{return globalThis.localStorage;}catch{return null;}})();
-  let room=null,transport=null,alias=null,generation=0;
+  let room=null,transport=null,alias=null,generation=0,lastKey=null,initialCanvas=roomCanvas;
   function disposeRoom(){
     room?.dispose();room=null;
     if(alias&&window.HamsterRoom===alias)delete window.HamsterRoom;
     alias=null;
   }
   async function mount(storageKey,retryEntry=true){
+    lastKey=storageKey;
     const serial=++generation;
     disposeRoom();const previous=transport;transport=null;
     if(previous){try{await previous.flush();}finally{previous.dispose();}}
@@ -39,8 +40,10 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
         return exportAccountTransfer({storageAdapter:adapter,storageKey,id:session.id,name});
       };
       const utilities={...extraApi,getAccountId:()=>storageKey,exportTransfer};
+      const canvas=initialCanvas;initialCanvas=undefined;
       room=(params.get('preview')!=='single'?mountPetEstate:mountPetHouse)({
         container:app,storageKey,storageAdapter:adapter,designService,economyService,
+        roomCanvas:canvas,
         quality:['low','balanced','high'].includes(params.get('quality'))?params.get('quality'):'auto',
         initialPoints,pointsLabel,demo,styles:false,
         bridge:{legacyName:'PetRoom',roomId:'pet-room-demo'},
@@ -55,7 +58,12 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
       if(serial===generation)await next?.flush();
     }catch(error){
       if(serial!==generation)return;
-      disposeRoom();next?.dispose();transport=null;app.replaceChildren();
+      disposeRoom();app.replaceChildren();
+      if(error.code==='WEBGL_UNAVAILABLE'&&onGraphicsUnavailable){
+        onGraphicsUnavailable();
+        return;
+      }
+      next?.dispose();transport=null;
       // A visit can race another window between the initial load and the first server command.
       // Reopen through normal reconciliation once; pending local edits retain their recovery path.
       if(error.code==='ENTRY_VISIT_STALE'&&retryEntry)return mount(storageKey,false);
@@ -76,4 +84,5 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
   else if(directHomeKey)void mount(directHomeKey);
   else if(legacyStorageKey)void mount(legacyStorageKey);
   else void mount(resolveDirectHome(storage));
+  return {retry:()=>lastKey?mount(lastKey):undefined};
 }

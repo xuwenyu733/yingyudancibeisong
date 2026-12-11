@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view ref="profileForm" class="page">
     <button v-if="fromParent" class="return-parent" @click="backParent">‹ 返回家长中心</button>
     <view class="intro">
       <view class="heading">先认识一下，未来的单词探险家</view>
@@ -11,11 +11,13 @@
 
       <text class="label">选择一个专属形象</text>
       <view class="avatars">
-        <view
+        <button
           v-for="item in AVATAR_OPTIONS"
           :key="item.id"
           class="avatar"
           :class="{ active: avatarId === item.id }"
+          :aria-label="item.label"
+          :aria-pressed="avatarId === item.id"
           :style="{ background: item.bg, borderColor: item.color }"
           @click="avatarId = item.id"
         >
@@ -23,30 +25,31 @@
             {{ avatarLetter(nickname) }}
           </view>
           <text v-if="avatarId === item.id" class="tick">✓</text>
-        </view>
+        </button>
       </view>
 
-      <text class="label">你的昵称</text>
-      <input v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
-      <text class="hint">伙伴会这样称呼你</text>
+      <text class="label" data-native-input-label="child-nickname">你的昵称</text>
+      <input id="child-nickname" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
+      <text id="child-nickname-help" class="hint">伙伴会这样称呼你</text>
 
       <text class="label">正在读哪个学段？</text>
       <view class="pills">
-        <view class="pill" :class="{ active: stage === 'primary' }" @click="setStage('primary')">小学</view>
-        <view class="pill" :class="{ active: stage === 'junior' }" @click="setStage('junior')">初中</view>
+        <button class="pill" :class="{ active: stage === 'primary' }" :aria-pressed="stage === 'primary'" @click="setStage('primary')">小学</button>
+        <button class="pill" :class="{ active: stage === 'junior' }" :aria-pressed="stage === 'junior'" @click="setStage('junior')">初中</button>
       </view>
 
       <text class="label">年级</text>
       <view class="pills wrap">
-        <view
+        <button
           v-for="(label, index) in gradeLabels"
           :key="label"
           class="pill"
           :class="{ active: gradeIndex === index }"
+          :aria-pressed="gradeIndex === index"
           @click="gradeIndex = index"
         >
           {{ label }}
-        </view>
+        </button>
       </view>
 
       <text class="label">学习教材</text>
@@ -56,17 +59,19 @@
 
       <text class="label">每天的新词目标</text>
       <view class="pills">
-        <view
+        <button
           v-for="goal in goals"
           :key="goal"
           class="pill"
           :class="{ active: dailyGoal === goal }"
+          :aria-pressed="dailyGoal === goal"
           @click="dailyGoal = goal"
         >
           {{ goal }}词
-        </view>
+        </button>
       </view>
       <text class="hint">今日可练的新词数以词书内容和每日额度为准</text>
+      <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
 
       <button class="btn submit" :disabled="loading" @click="submit">
         {{ loading ? "保存中..." : "创建档案，开始冒险 >" }}
@@ -107,6 +112,11 @@ import { createChild, fetchTextbooks } from "../../api";
 import type { Textbook } from "../../types/api";
 import { AVATAR_OPTIONS, avatarLetter } from "../../utils/avatar";
 import { errorMessage, gradeLabel } from "../../utils/format";
+// #ifdef H5
+import { useH5InputLabels } from "../../utils/h5-input-labels";
+const profileForm = ref<unknown>(null);
+useH5InputLabels(profileForm,['child-nickname']);
+// #endif
 
 const goals = [10, 15, 20];
 function backParent() { uni.switchTab({ url: "/pages/parent/index" }); }
@@ -124,6 +134,7 @@ const nickname = ref("");
 const avatarId = ref(uni.getStorageSync("wq_avatar_id") || AVATAR_OPTIONS[0].id);
 const dailyGoal = ref(Number(uni.getStorageSync("wq_daily_goal") || 10));
 const loading = ref(false);
+const submitError = ref("");
 const books = ref<Textbook[]>([]);
 
 const selectedAvatar = computed(
@@ -161,14 +172,15 @@ function onVolume(event: { detail: { value: string | number } }) {
 
 async function submit() {
   if (loading.value) return;
+  submitError.value = "";
   const name = nickname.value.trim();
   if (!name) {
-    uni.showToast({ title: "请填写孩子昵称", icon: "none" });
+    submitError.value = "请填写孩子昵称";
     return;
   }
   const book = gradeBooks.value[volumeIndex.value];
   if (gradeBooks.value.length && !book) {
-    uni.showToast({ title: "请选择教材册别", icon: "none" });
+    submitError.value = "请选择教材册别";
     return;
   }
   loading.value = true;
@@ -186,7 +198,7 @@ async function submit() {
     uni.setStorageSync("wq_stage", stage.value);
     uni.switchTab({ url: fromParent.value ? "/pages/parent/index" : "/pages/home/index" });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    submitError.value = errorMessage(error);
   } finally {
     loading.value = false;
   }
@@ -206,6 +218,9 @@ onShow(() => {
 
 <style scoped>
 .return-parent {margin:0 0 12px; width:fit-content; padding:9px 16px; min-height:44px; background:#eff6ec;color:#255c49;border-radius:15px;font-size:15px;}
+.form-error { display:block; margin-top:14px; color:#9c3030; font-size:14px; }
+.avatars .avatar, .pills .pill { margin:0; }
+.avatars .avatar::after, .pills .pill::after { border:0; }
 .intro {
   margin-bottom: 16rpx;
 }

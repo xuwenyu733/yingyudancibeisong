@@ -43,6 +43,8 @@ export interface ProfileState {
 }
 export interface RoomAPI {
   playWithPet(kind:'nuzzle'|'cheer'|'ball'|'snack',options?:{recipe?:'cookies'|'juice'|'tea'}):{ok:boolean;message?:string};
+  hasHouseholdPractice(kind:'water'|'share'):boolean;
+  previewHouseholdPractice(kind:'water'|'share'):boolean;
   beginFurnitureTrial(sku:string,options?:{mode?:'shop'|'craft'}):Promise<{ok:boolean;message?:string}>;
   moveFurnitureTrial(patch:{x?:number;z?:number;y?:number;rotation?:number;wallSide?:'left'|'back'}):boolean;
   confirmFurnitureTrial():Promise<{ok:boolean;message?:string}>;

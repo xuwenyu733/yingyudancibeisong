@@ -35,7 +35,8 @@
         </view>
 
         <view class="switch-picker">
-          <button class="action-chip" :disabled="switching" @click="openChildSheet">切换孩子</button>
+          <button id="switch-child-trigger" class="action-chip" :disabled="switching" aria-haspopup="dialog"
+            :aria-expanded="childSheetOpen" @click="openChildSheet">切换孩子</button>
         </view>
 
         <text class="muted hint">学习教材随时可调整</text>
@@ -44,10 +45,11 @@
     </view>
 
     <view v-if="childSheetOpen" class="sheet-mask" @click="closeChildSheet">
-      <view class="child-sheet" @click.stop>
+      <view id="switch-child-sheet" class="child-sheet" role="dialog" aria-modal="true" aria-label="选择孩子"
+        @click.stop @keydown="onChildSheetKey">
         <view class="sheet-head">
           <text class="sheet-title">选择孩子</text>
-          <button class="sheet-close" @click="closeChildSheet">关闭</button>
+          <button class="sheet-close" tabindex="0" @click="closeChildSheet">关闭</button>
         </view>
         <button
           :disabled="switching"
@@ -179,8 +181,7 @@
     <button class="btn btn-line logout" @click="logout">退出登录</button>
     <view class="card family-practice">
       <text class="section-title">今晚怎么陪练</text>
-      <text>{{ report?.practiceSuggestion || "等加载完成后显示陪练建议。" }}</text>
-      <text class="muted">间隔至少七天的无提示回忆：{{ report?.delayedRecall?.total ? report.delayedRecall.correct + "/" + report.delayedRecall.total + " 题答对" : "样本还在积累" }}</text>
+      <LearningEvidence :report="report" />
     </view>
     <view class="card family-practice">
       <button class="btn btn-line" @click="showBind = !showBind">换设备时如何找回档案</button>
@@ -189,7 +190,16 @@
         <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" placeholder="设置家庭账号" />
         <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" placeholder="设置至少 10 个字符的密码" />
         <button class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
-        <text v-if="bindingMessage" role="status">{{ bindingMessage }}</text>
+        <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
+        <view v-if="currentId" class="family-practice">
+          <text class="muted">管理当前孩子的小屋私聊与朋友参观，请先填写已有的家庭账号和密码。</text>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat()">查看好友权限</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(true)">开启私聊</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(false)">关闭私聊</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, true)">允许朋友参观</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, false)">暂停朋友参观</button>
+        </view>
+        <text v-if="bindingMessage" role="status" selectable>{{ bindingMessage }}</text>
       </view>
     </view>
     <BrandBar :child-text="childText" />
@@ -197,11 +207,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import LearningEvidence from '../../components/LearningEvidence.vue';
+import { changeRoomChat } from '../../utils/room-bridge';
+import { computed, nextTick, ref } from "vue";
 import { onShow, onHide } from "@dcloudio/uni-app";
 import {
   acceptReminder,
   bindFamily,
+  issueFamilyRecoveryCode,
   fetchChildren,
   fetchMembership,
   fetchReminder,
@@ -223,6 +236,8 @@ import type {
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
+import { captureLearningSession, learningSessionIsCurrent } from "../../utils/learning-session";
+import { capturePracticeProfile, requirePracticeProfile } from "../../utils/practice-storage";
 
 const children = ref<Child[]>([]);
 const switching = ref(false);
@@ -241,6 +256,30 @@ const loginName = ref("");
 const loginPassword = ref("");
 const binding = ref(false);
 const bindingMessage = ref("");
+async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
+  if (binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
+  const childId = currentId.value;
+  binding.value = true;
+  bindingMessage.value = '';
+  try {
+    const result = await changeRoomChat({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled });
+    if (currentId.value === childId) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+  } catch (error) { bindingMessage.value = errorMessage(error); }
+  finally { loginPassword.value = ''; binding.value = false; }
+}
+
+async function getRecoveryCode() {
+  if (binding.value || !loginName.value || loginPassword.value.length < 10) return;
+  binding.value = true;
+  bindingMessage.value = '';
+  try {
+    const result = await issueFamilyRecoveryCode(loginName.value.trim(), loginPassword.value);
+    loginPassword.value = '';
+    bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
+  } catch (error) { bindingMessage.value = errorMessage(error); }
+  finally { binding.value = false; }
+}
+
 async function connectFamily() {
   if (binding.value) return;
   binding.value = true;
@@ -300,12 +339,14 @@ async function load() {
   try {
     const list = await fetchChildren();
     if (version !== loadVersion) return;
+    const profile = capturePracticeProfile();
     children.value = list.items;
     currentId.value = list.currentChildId;
     const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
       fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
     ]);
     if (version !== loadVersion) return;
+    requirePracticeProfile(profile);
     report.value = weekly;
     status.value = membership;
     reminder.value = reminderStatus;
@@ -318,13 +359,38 @@ async function load() {
 function openChildSheet() {
   childSheetOpen.value = true;
   uni.hideTabBar({ animation:false });
+  // #ifdef H5
+  void nextTick(() => document.querySelector<HTMLElement>("#switch-child-sheet .sheet-close")?.focus());
+  // #endif
 }
-function closeChildSheet() {
+function hideChildSheet(restoreFocus: boolean) {
   if (!childSheetOpen.value) return;
   childSheetOpen.value = false;
   uni.showTabBar({ animation:false });
+  // #ifdef H5
+  if (restoreFocus) void nextTick(() => document.getElementById("switch-child-trigger")?.focus());
+  // #endif
 }
-onHide(closeChildSheet);
+function closeChildSheet() { hideChildSheet(true); }
+onHide(() => hideChildSheet(false));
+
+function onChildSheetKey(event: KeyboardEvent) {
+  // #ifdef H5
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeChildSheet();
+  } else if (event.key === "Tab" && event.currentTarget instanceof HTMLElement) {
+    const controls = event.currentTarget.querySelectorAll<HTMLElement>('[tabindex="0"]:not([disabled])');
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    const boundary = event.shiftKey ? first : last;
+    if (boundary && document.activeElement === boundary) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+  // #endif
+}
 
 async function pickChild(id: string) {
   if (switching.value) return;
@@ -384,6 +450,7 @@ async function subscribe() {
     });
     return;
   }
+  const startedFor = captureLearningSession();
   try {
     const result = await new Promise<Record<string, string>>((resolve, reject) => {
       uni.requestSubscribeMessage({
@@ -392,19 +459,23 @@ async function subscribe() {
         fail: reject,
       });
     });
+    if (!learningSessionIsCurrent(startedFor)) return;
     if (result[templateId] !== "accept") {
       uni.showToast({ title: "未授权订阅", icon: "none" });
       return;
     }
-    reminder.value = await acceptReminder();
+    const updated = await acceptReminder();
+    if (!learningSessionIsCurrent(startedFor)) return;
+    reminder.value = updated;
     uni.showToast({ title: "授权成功", icon: "success" });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (learningSessionIsCurrent(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
   }
 }
 
 async function testSend() {
   if (testing.value) return;
+  const startedFor = captureLearningSession();
   testing.value = true;
   try {
     // #ifdef MP-WEIXIN
@@ -412,22 +483,25 @@ async function testSend() {
       await subscribe();
     }
     // #endif
+    if (!learningSessionIsCurrent(startedFor)) return;
     const result = await mockSendReminder();
+    if (!learningSessionIsCurrent(startedFor)) return;
     uni.showModal({
       title: result.status === "mock" || result.status === "sent" ? "提醒已触发" : "未发送",
       content: `${result.reason}\n提醒时间：${reminderTime.value}`,
       showCancel: false,
     });
-    reminder.value = await fetchReminder();
+    const updated = await fetchReminder();
+    if (learningSessionIsCurrent(startedFor)) reminder.value = updated;
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (learningSessionIsCurrent(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
     testing.value = false;
   }
 }
 
 function goCreate() {
-  closeChildSheet();
+  hideChildSheet(false);
   uni.navigateTo({ url: "/pages/child/create?from=parent" });
 }
 function goReport() {

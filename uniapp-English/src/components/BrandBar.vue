@@ -27,6 +27,8 @@ import { onShow } from "@dcloudio/uni-app";
 import { fetchChildren } from "../api";
 import { AVATAR_OPTIONS, avatarLetter } from "../utils/avatar";
 import { gradeLabel } from "../utils/format";
+import { captureLearningSession, learningSessionIsCurrent } from "../utils/learning-session";
+import { selectedPracticeChild } from "../utils/practice-storage";
 
 const props = defineProps<{
   childText?: string;
@@ -34,42 +36,50 @@ const props = defineProps<{
 
 const loaded = ref("");
 const avatar = ref<typeof AVATAR_OPTIONS[number] | null>(null);
-function syncAvatar() {
-  const id = uni.getStorageSync("wq_avatar_id");
-  avatar.value = AVATAR_OPTIONS.find(item => item.id === id) || null;
+let refreshVersion = 0;
+function syncAvatar(childId = selectedPracticeChild()) {
+  avatar.value = null;
+  if (!childId) return;
+  try {
+    const id = uni.getStorageSync("wq_avatar_" + childId);
+    avatar.value = AVATAR_OPTIONS.find(item => item.id === id) || null;
+  } catch { /* The default image also works without local storage. */ }
 }
 
 const label = computed(
   () =>
     props.childText ||
     loaded.value ||
-    (uni.getStorageSync("wq_nickname") as string) ||
-    "还没有孩子档案",
+    "学习档案",
 );
 
 async function refresh() {
-  syncAvatar();
-  if (props.childText) return;
+  const version = ++refreshVersion;
+  const session = captureLearningSession();
+  const selected = selectedPracticeChild();
+  loaded.value = "";
+  syncAvatar(selected);
+  if (props.childText || !session.token) return;
   try {
     const result = await fetchChildren();
+    if (version !== refreshVersion || !learningSessionIsCurrent(session) ||
+        (selected && selected !== selectedPracticeChild())) return;
     const current =
       result.items.find((item) => item.id === result.currentChildId) || result.items[0];
     if (current) {
       loaded.value = `${current.nickname} · ${gradeLabel(current.grade)}`;
+      syncAvatar(current.id);
       return;
     }
     loaded.value = "还没有孩子档案";
   } catch {
-    /* keep storage fallback */
+    /* Keep the neutral badge until the active profile is available. */
   }
 }
 
 watch(
   () => props.childText,
-  () => {
-    syncAvatar();
-    if (!props.childText) void refresh();
-  },
+  () => { void refresh(); },
 );
 
 onMounted(() => {

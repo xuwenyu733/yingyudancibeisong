@@ -39,7 +39,10 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
    if(!busy&&action&&action.kind!=='greet'&&action.id!==ownerAction){ownerAction=action.id;const a=getActor(),alreadySeated=['seat','sit'].includes(action.kind)&&a?.desiredSeated&&a.seatId===action.targetId;if(!alreadySeated&&!runLocal(action.targetId,{variant:action.variant,seatId:action.seatId}))cancel();}
    else if(!action&&ownerAction){ownerAction=null;stopLocal();}
   }
-  if(role==='guest'&&!next.owner&&ownerAction){ownerAction=null;stopLocal();}
+  if(role==='guest'&&!next.owner){
+   if(ownerAction){ownerAction=null;stopLocal();}
+   const a=getActor();if(a){a.root.visible=false;a.shadow.visible=false;}
+  }
   if(role==='guest'&&next.owner){
    const a=getActor(),owner=next.owner;if(owner.pet)applyOwnerPet(owner.pet);
    if(a){a.root.visible=!owner.roomId||!mode?.roomId||owner.roomId===mode.roomId;a.shadow.visible=a.root.visible;

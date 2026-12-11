@@ -117,6 +117,9 @@ export class AdminController {
   @Post('words/import/preview')
   previewImport(@Body() dto: WordImportDto) { return this.admin.importPreview(dto); }
 
+  @Post('words/import/rollback/:unitId')
+  rollbackImport(@Param('unitId') unitId: string) { return this.admin.rollbackImport(unitId); }
+
   @Post('words/import/publish')
   publishImport(@Body() dto: WordImportDto) { return this.admin.publishImport(dto); }
 

@@ -13,4 +13,5 @@ export interface AdminTokenPayload {
   typ: 'admin';
   role: AdminRole;
   exp: number;
+  credentialTag: string;
 }

@@ -1,0 +1,167 @@
+name: Project checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  learning:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-English
+    env:
+      DATABASE_URL: file:./ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend-English/package-lock.json
+      - run: npm ci
+      - run: npm audit
+      - run: npm run prisma:generate
+      - run: touch prisma/ci.db
+      - run: npx prisma migrate deploy
+      - run: npx prisma migrate diff --from-url file:./prisma/ci.db --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: npm run build
+      - run: npm run test:e2e -- --runInBand
+
+  clients:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - path: frontend-English
+            build: build
+          - path: admin-English
+            build: build
+          - path: uniapp-English
+            build: build:h5
+          - path: uniapp-English
+            build: build:mp-weixin
+          - path: uniapp-English
+            build: build:app
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ${{ matrix.path }}/package-lock.json
+      - run: npm ci
+      - if: matrix.path != 'uniapp-English'
+        run: npm audit
+      - if: matrix.build == 'build:h5'
+        name: Audit mobile dependencies
+        continue-on-error: true
+        run: npm audit
+      - run: npm run ${{ matrix.build }}
+      - if: matrix.build == 'build:mp-weixin'
+        run: node ../qa/check-mini-package.mjs dist/build/mp-weixin
+      - if: matrix.build == 'build:mp-weixin'
+        run: node --test qa/mobile/mini-room.test.mjs
+        working-directory: .
+      - if: matrix.build == 'build:app'
+        run: node --test qa/native-app-package.test.mjs
+        working-directory: .
+
+  room:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix pet-house/backend
+      - run: npm audit --omit=dev --prefix pet-house/backend
+      - run: npm test --prefix pet-house/backend
+      - run: npm test --prefix pet-house/source-connected
+      - run: cmp frontend-English/src/utils/use-practice.ts uniapp-English/src/utils/use-practice.ts
+      - run: node qa/check-course-assets.mjs
+      - run: node --test qa/pilot.test.mjs
+      - run: node --test qa/mobile/room-entry.test.mjs
+      - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs
+      - run: cmp frontend-English/src/utils/child-creation-request.ts uniapp-English/src/utils/child-creation-request.ts
+      - run: cmp frontend-English/src/utils/family-child-selection.ts uniapp-English/src/utils/family-child-selection.ts
+
+  journeys:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: quality-only-ci
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 33071:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-retries=20
+    env:
+      PET_ROOM_QA_MYSQL_PORT: '33071'
+      PET_ROOM_QA_MYSQL_PASSWORD: quality-only-ci
+      PET_ROOM_SOCIAL_INTEGRATION: '1'
+      PET_ROOM_MYSQL_INTEGRATION: '1'
+      VITE_API_BASE: http://127.0.0.1:3023/api
+      VITE_ROOM_URL: http://127.0.0.1:8957/
+      VITE_ROOM_API_BASE: http://127.0.0.1:8957
+      QA_FIRST_PROFILE_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend-English/package-lock.json
+            frontend-English/package-lock.json
+            uniapp-English/package-lock.json
+            pet-house/backend/package-lock.json
+      - run: |
+          npm ci
+          npm ci --prefix backend-English
+          npm ci --prefix frontend-English
+          npm ci --prefix uniapp-English
+          npm ci --prefix pet-house/backend
+      - run: |
+          npm run prisma:generate --prefix backend-English
+          npm run build --prefix backend-English
+          node qa/check-learning-migration.mjs
+          npm run build --prefix frontend-English
+          npm run build:h5 --prefix uniapp-English
+      - run: |
+          export PET_ROOM_QA_CONFIG="$RUNNER_TEMP/room-qa.json"
+          node qa/provision-room.mjs
+          echo "PET_ROOM_MYSQL_CONFIG=$PET_ROOM_QA_CONFIG" >> "$GITHUB_ENV"
+      - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
+      - run: node --test qa/mobile/room-handoff-scope.test.mjs
+      - run: node --test --test-concurrency=2 pet-house/source-connected/tests/room-language-browser.test.mjs
+      - run: node qa/check-browser-journeys.mjs
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-viewport.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --recovery > "$RUNNER_TEMP/h5-recovery.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --room-outbox > "$RUNNER_TEMP/h5-room-outbox.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --family-sessions > "$RUNNER_TEMP/h5-family-sessions.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-pocket-recovery.json"
+        env:
+          QA_H5_POCKET_RECOVERY: '1'
+          QA_H5_VIEWPORT_CASE: new-pocket
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-h5-viewport
+          path: ${{ runner.temp }}/h5-*.json
+          if-no-files-found: ignore

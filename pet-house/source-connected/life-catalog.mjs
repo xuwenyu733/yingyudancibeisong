@@ -44,7 +44,7 @@ export const LIFE_CATALOG=Object.freeze({
   {id:'design-show',name:'我的第一次作品展',npc:'🎨 画画熊',steps:[
    {text:'“作品有自己的故事。先亲手制作一件家具吧。”',require:'stat',stat:'crafted',need:1},
    {text:'“一套完整的布置，会让主题更加清楚。”集齐并领取一套家具图册奖励。',require:'stat',stat:'sets',need:1},
-   {text:'“让好朋友看看你的作品吧！”把一张摄影作品发布到好友展厅。',require:'stat',stat:'published',need:1}],gift:'第一次作品展纪念灯',kind:'lantern'},
+   {text:'“给自己的布置留个纪念吧！”在摄影室保存一张作品到私人相册。',require:'photo',need:1}],gift:'第一次作品展纪念灯',kind:'lantern'},
  ],
  themes:[{id:'forest',name:'森林阅读'},{id:'stars',name:'星空探险'},{id:'sweet',name:'甜甜童话'},{id:'original',name:'我的原创'}],
 });

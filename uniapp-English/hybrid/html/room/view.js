@@ -64,9 +64,16 @@ const TEMPLATE = `
   </section>
   <div data-room-control="edit-feedback" role="status" hidden></div>
   `;
-export function createRoomView(container,{controls=true}={}) {
+export function createRoomView(container,{controls=true,roomCanvas}={}) {
   if(!container?.ownerDocument)throw new TypeError('需要一个DOM容器');
-  const root=container.ownerDocument.createElement('div');root.className='pet-room-view';root.innerHTML=TEMPLATE;
+  const doc=container.ownerDocument;
+  if(roomCanvas!==undefined&&(!(roomCanvas instanceof doc.defaultView.HTMLCanvasElement)||roomCanvas.ownerDocument!==doc||roomCanvas.parentNode))throw new TypeError('小屋画布需要来自当前页面，且尚未挂载');
+  const root=doc.createElement('div');root.className='pet-room-view';root.innerHTML=TEMPLATE;
+  if(roomCanvas){
+    const placeholder=root.querySelector('[data-room-control="room"]');
+    for(const attr of placeholder.attributes)roomCanvas.setAttribute(attr.name,attr.value);
+    placeholder.replaceWith(roomCanvas);
+  }
   // 组件可能嵌在宿主 form 中；演示控件不能成为隐式提交按钮。
   for(const button of root.querySelectorAll('button'))button.type='button';
   container.append(root);const get=name=>root.querySelector(`[data-room-control="${name}"]`);
@@ -77,7 +84,12 @@ export function createRoomView(container,{controls=true}={}) {
   const responsive=observeRoomViewport(root);
   let hiddenTimer=0,disposed=false;
   return {root,canvas:get('room'),controlsRoot:controls?root:null,
-    updateState(state){if(!disposed){get('scene-status').textContent=JSON.stringify(state);if(state.shop?.width){const area=`${state.shop.roomName} · ${(state.shop.width*state.shop.depth).toFixed(1)} ㎡`;if(get('room-area').textContent!==area)get('room-area').textContent=area;} }},
+    updateState(state){if(!disposed){
+      const graphicsLost=state.lifecycle==='context-lost';
+      if(graphicsLost){root.dataset.roomGraphics='lost';get('room').setAttribute('aria-disabled','true');}
+      else if(root.dataset.roomGraphics){delete root.dataset.roomGraphics;get('room').removeAttribute('aria-disabled');}
+      get('scene-status').textContent=JSON.stringify(state);if(state.shop?.width){const area=`${state.shop.roomName} · ${(state.shop.width*state.shop.depth).toFixed(1)} ㎡`;if(get('room-area').textContent!==area)get('room-area').textContent=area;}
+    }},
     ready(){if(disposed)return;win.clearTimeout(hiddenTimer);const loading=get('loading');loading.classList.remove('error');loading.style.opacity='0';hiddenTimer=win.setTimeout(()=>{if(!disposed)loading.hidden=true;},300);},
     error(error){if(disposed)return;win.clearTimeout(hiddenTimer);const loading=get('loading');loading.hidden=false;loading.style.opacity='1';loading.classList.add('error');loading.textContent=`房间暂时无法打开：${error?.message||'未知错误'}。请检查WebGL2支持与资源路径，通过本地服务预览。`;},
     dispose(){if(disposed)return;disposed=true;responsive.dispose();win.clearTimeout(hiddenTimer);root.remove();},

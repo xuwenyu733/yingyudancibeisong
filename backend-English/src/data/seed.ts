@@ -519,6 +519,52 @@ for (const grade of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
   pushUnits(grade, `demo-g${grade}b`, GRADE_UNITS_LOWER[grade], `g${grade}b`);
 }
 
+// Original units authored for this application. IDs stay stable after publication.
+TEXTBOOKS.push(
+  { id: 'original-g2-home-v1', name: '原创主题词书 · 小小花园', publisher: '单词闯关自编', grade: 2, volume: '上册' },
+  { id: 'original-g7-science-v1', name: '原创主题词书 · 校园科学小组', publisher: '单词闯关自编', grade: 7, volume: '上册' },
+);
+pushUnits(2, 'original-g2-home-v1', [
+  { key: 'garden', title: '在花园里', words: [
+    ['plant', '/plænt/', '种植', 'We plant a seed in a pot.'],
+    ['water', '/ˈwɔːtər/', '浇水', 'I water the plant in the morning.'],
+    ['strawberry', '/ˈstrɔːberi/', '草莓', 'A strawberry is red.'],
+    ['seed', '/siːd/', '种子', 'Put one seed in the pot.'],
+    ['leaf', '/liːf/', '叶子', 'Look at this green leaf.'],
+    ['soil', '/sɔɪl/', '土壤', 'The seed is in the soil.'],
+    ['sun', '/sʌn/', '太阳', 'The sun is warm today.'],
+    ['grow', '/ɡroʊ/', '生长', 'Plants grow in the garden.'],
+  ] },
+  { key: 'snack', title: '做一份水果点心', words: [
+    ['wash', '/wɑːʃ/', '清洗', 'We wash the fruit first.'],
+    ['cut', '/kʌt/', '切', 'An adult can cut the apple.'],
+    ['mix', '/mɪks/', '混合', 'Mix the fruit in a bowl.'],
+    ['bowl', '/boʊl/', '碗', 'The fruit is in the bowl.'],
+    ['spoon', '/spuːn/', '勺子', 'Use a spoon to mix the fruit.'],
+    ['share', '/ʃer/', '分享', 'We share the snack with our friend.'],
+  ] },
+], 'original-g2-home-v1');
+pushUnits(7, 'original-g7-science-v1', [
+  { key: 'observe', title: '观察植物的生长', words: [
+    ['observe', '/əbˈzɜːrv/', '观察', 'We observe how the seedlings change each day.'],
+    ['record', '/rɪˈkɔːrd/', '记录', 'Record the height of each seedling in your notebook.'],
+    ['measure', '/ˈmeʒər/', '测量', 'Measure the height with the same ruler.'],
+    ['compare', '/kəmˈper/', '比较', 'Compare the seedlings in the sun and in the shade.'],
+    ['predict', '/prɪˈdɪkt/', '预测', 'Predict which plant will grow faster this week.'],
+    ['result', '/rɪˈzʌlt/', '结果', 'The result was different from our prediction.'],
+    ['evidence', '/ˈevɪdəns/', '证据', 'Our measurements are evidence for the conclusion.'],
+    ['explain', '/ɪkˈspleɪn/', '解释', 'Explain how you reached your conclusion.'],
+  ] },
+  { key: 'project', title: '完成一份小组报告', words: [
+    ['organize', '/ˈɔːrɡənaɪz/', '组织', 'Organize your notes before writing the report.'],
+    ['suggest', '/səˈdʒest/', '建议', 'I suggest testing one change at a time.'],
+    ['describe', '/dɪˈskraɪb/', '描述', 'Describe what you saw during the experiment.'],
+    ['discuss', '/dɪˈskʌs/', '讨论', 'Discuss the results with your group.'],
+    ['conclusion', '/kənˈkluːʒən/', '结论', 'Write a conclusion based on the evidence.'],
+    ['improve', '/ɪmˈpruːv/', '改进', 'How can we improve our experiment next time?'],
+  ] },
+], 'original-g7-science-v1');
+
 export interface ShopCatalogItem {
   id: string;
   name: string;

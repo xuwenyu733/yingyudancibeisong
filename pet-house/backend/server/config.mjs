@@ -24,6 +24,10 @@ export async function loadConfig({env=process.env,admin=false,configFile,default
   const publicOrigin=env.PET_ROOM_PUBLIC_ORIGIN||config.publicOrigin||'';
   if(publicOrigin){let parsed;try{parsed=new URL(publicOrigin);}catch{throw new Error('服务器公网地址无效');}if(parsed.origin!==publicOrigin||!['http:','https:'].includes(parsed.protocol))throw new Error('服务器公网地址需要完整的http/https源地址，不带路径');}
   const loaded={...config,password,publicOrigin,lifeEnabled:config.lifeEnabled!==false,roomAccessEnabled:config.roomAccessEnabled!==false,learningApi:env.PET_ROOM_LEARNING_API||config.learningApi||'http://127.0.0.1:3010/api',designCodesEnabled:config.designCodesEnabled!==false,socialEnabled:env.PET_ROOM_SOCIAL==='0'?false:config.socialEnabled===true||env.PET_ROOM_SOCIAL==='1'||config.socialEnabled!==false,trustProxy:env.PET_ROOM_TRUST_PROXY==='1'||config.trustProxy===true,httpHost:env.PET_ROOM_HTTP_HOST||config.httpHost||'127.0.0.1',sourceRoot:resolve(dirname(file),config.sourceRoot||'../source-connected'),configFile:file};
+  // Keep the original API identifier for an existing database when changing the network URL.
+  loaded.learningWebOrigin=env.PET_ROOM_LEARNING_WEB_ORIGIN||config.learningWebOrigin;
+  loaded.learningIdentityNamespace=env.PET_ROOM_LEARNING_IDENTITY_NAMESPACE||config.learningIdentityNamespace||'http://127.0.0.1:3010/api';
+  if(typeof loaded.learningIdentityNamespace!=='string'||loaded.learningIdentityNamespace.length>256)throw new Error('学习身份命名空间无效');
   if(!admin)assertSafeExposure(loaded);return loaded;
 }
 export function assertSafeExposure(config){

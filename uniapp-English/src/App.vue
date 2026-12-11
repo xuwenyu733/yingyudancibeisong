@@ -6,6 +6,7 @@ import { hydrateSafeArea } from "./utils/safe-area";
 
 // #ifdef H5
 import { installLearningOrientation } from "./utils/learning-orientation";
+import { installLearningControls } from "./utils/learning-controls";
 // #endif
 
 onLaunch(() => {
@@ -13,6 +14,7 @@ onLaunch(() => {
   // H5 / App WebView 页都写入变量，避免刘海/挖孔挡住内容
   // #ifdef H5
   installLearningOrientation();
+  installLearningControls();
   document.documentElement.style.setProperty("--app-status-bar", `${top}px`);
   // #endif
   // #ifdef APP-PLUS

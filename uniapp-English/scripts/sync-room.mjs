@@ -99,8 +99,11 @@ writeFileSync(
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f3eddd">
   <title>杏橘狐 · 学习小屋</title>
+  <link rel="stylesheet" href="./room-access.css">
+  <link rel="stylesheet" href="./host-mobile.css">
+  <template id="room-presentation">
   <link rel="stylesheet" href="./room.css">
-  <link rel="stylesheet" href="./shop.css">
+  <link rel="stylesheet" href="./room-hud.css" data-room-hud-style>
   <link rel="stylesheet" href="./profile-upgrade.css">
   <link rel="stylesheet" href="./themes.css">
   <link rel="stylesheet" href="./companion-ui.css">
@@ -112,14 +115,13 @@ writeFileSync(
   <link rel="stylesheet" href="./social.css">
   <link rel="stylesheet" href="./visitor.css">
   <link rel="stylesheet" href="./design-ui.css">
-  <link rel="stylesheet" href="./room-access.css">
   <link rel="stylesheet" href="./room-navigation.css">
   <link rel="stylesheet" href="./room-landscape.css">
   <link rel="stylesheet" href="./life-ui.css">
   <link rel="stylesheet" href="./studio.css?v=2.42.0-ui4">
   <link rel="stylesheet" href="./adventure.css?v=2.36.1">
   <link rel="stylesheet" href="./responsive-layout.css?v=2.36.1">
-  <link rel="stylesheet" href="./host-mobile.css">
+  </template>
   <style>html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}body{background:#f3eddd}</style>
 </head>
 <body>

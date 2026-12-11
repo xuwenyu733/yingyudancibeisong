@@ -3,10 +3,12 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 function trimString({ value }: { value: unknown }): unknown {
@@ -34,4 +36,8 @@ export class CreateChildDto {
   @IsOptional()
   @IsString()
   textbookId?: string;
+
+  @ValidateIf((_, requestId) => requestId !== undefined)
+  @IsUUID('4')
+  requestId?: string;
 }

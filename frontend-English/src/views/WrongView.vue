@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchReviewQueue, fetchTextbooks, fetchToday } from '../api'
+import { fetchChildren, fetchReviewQueue, fetchTextbooks, fetchToday } from '../api'
 import type { Word, Textbook } from '../types/api'
 import { errorMessage } from '../utils/format'
+import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
 
 const router = useRouter()
 const words = ref<Word[]>([])
@@ -40,7 +41,10 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
+    await fetchChildren()
+    const profile = capturePracticeProfile()
     const [queue, catalog, today] = await Promise.all([fetchReviewQueue(), fetchTextbooks(), fetchToday()])
+    requirePracticeProfile(profile)
     due.value = today.reviewDue ?? 0
     words.value = queue
     books.value = catalog.items

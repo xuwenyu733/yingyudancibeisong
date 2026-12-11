@@ -1,6 +1,6 @@
 import {createVisibleTicker} from './visible-ticker.mjs';
 import {createRequestId} from './request-id.mjs';
-import {visitAction,postVisit,createVisitSnapshotGate,applyVisitSnapshot} from './visit-sync.mjs';
+import {visitAction,postVisit,createVisitSnapshotGate,applyVisitSnapshot,projectVisitSnapshot} from './visit-sync.mjs';
 
 /** Owner presence and visitor pets share one canonical, account-scoped snapshot. */
 export function createVisitorPanel({client,getApi,doc=document}){
@@ -50,8 +50,19 @@ export function createVisitorPanel({client,getApi,doc=document}){
   const action=visitAction(intent);if(typeof intent.seatId==='string')action.seatId=intent.seatId;if(action.type==='cancel'&&!action.actionId&&snapshot?.owner?.action?.id)action.actionId=snapshot.owner.action.id;
   const attempt={controller:new win.AbortController(),serial:epoch,floor:floorId(),request:++requestSequence};acting=attempt;
   const timeout=win.setTimeout(()=>attempt.controller.abort(),10000);
-  try{const value=await hostPresence(true,action,{signal:attempt.controller.signal});if(!current(attempt.serial)||acting!==attempt||floorId()!==attempt.floor)throw new Error('这次互动已取消');receive(value,attempt.request);return value;}
-  catch(error){if(current(attempt.serial)&&acting===attempt)notice.textContent=error.message||'互动没有同步，请重试';throw error;}
+  try{
+   const value=await hostPresence(true,action,{signal:attempt.controller.signal});
+   if(!current(attempt.serial)||acting!==attempt||floorId()!==attempt.floor)throw new Error('这次互动已取消');
+   const accepted=receive(value,attempt.request);
+   if(!accepted&&action.type==='furniture'&&snapshot?.owner?.action?.id!==value.owner?.action?.id)throw new Error('这次互动已变化，请再试一次');
+   return projectVisitSnapshot(snapshot||{owner:null,visitors:[]},{roomId:attempt.floor,exclude:ended});
+  }catch(error){
+   if(current(attempt.serial)&&acting===attempt){
+    if(attempt.controller.signal.aborted){error=new Error('暂时没收到互动结果，正在同步小屋状态…');latestPoll=-Infinity;}
+    notice.textContent=error.message||'互动没有同步，请重试';
+   }
+   throw error;
+  }
   finally{win.clearTimeout(timeout);if(acting===attempt)acting=null;}
  }
  async function poll(){

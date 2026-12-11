@@ -9,6 +9,7 @@ import {
   fetchWords,
   previewWordImport,
   publishWordImport,
+  rollbackWordImport,
   upsertTextbook,
   upsertUnit,
   upsertWord,
@@ -53,6 +54,21 @@ async function publishImport() {
   } catch (e) { importStatus.value = e instanceof Error ? e.message : '发布失败' }
   finally { importBusy.value = false }
 }
+async function rollbackImport() {
+  if (!unitId.value || importBusy.value || !window.confirm('撤销这个单元最近一次未撤销的批量发布？学习记录将保留。')) return
+  importBusy.value = true
+  const selected = unitId.value
+  try {
+    const result = await rollbackWordImport(selected)
+    if (unitId.value === selected) {
+      wordPreview.value = null
+      await loadWords()
+      importStatus.value = '已撤销批次 ' + result.revision + '，共 ' + result.count + ' 个词。'
+    }
+  } catch (error) { importStatus.value = error instanceof Error ? error.message : '撤销失败' }
+  finally { importBusy.value = false }
+}
+
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
@@ -496,6 +512,7 @@ async function changeWordPage(delta: number) {
         <p>从表格粘贴最多 100 行，列顺序为单词、中文释义、音标、例句。相同拼写会预览为更正。</p>
         <textarea v-model="importText" :disabled="importBusy" rows="5" aria-label="批量词表" placeholder="从表格复制单元格后粘贴到这里"></textarea>
         <button class="btn line" type="button" :disabled="importBusy || !importText.trim()" @click="previewImport">预览</button>
+        <button class="btn line" type="button" :disabled="importBusy || !unitId" @click="rollbackImport">撤销上一次批量发布</button>
         <p role="status">{{ importStatus }}</p>
         <div v-if="wordPreview">
           <strong>{{ wordPreview.title }} · {{ wordPreview.rows.length }} 条</strong>

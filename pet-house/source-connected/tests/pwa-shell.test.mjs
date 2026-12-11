@@ -12,7 +12,10 @@ test('PWA shell files exist and register correctly', () => {
 
   const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(index.includes('rel="manifest"'), 'index.html 应链接 site.webmanifest');
-  assert.match(index,/<script type="module" src="\.\/register-worker\.js"><\/script>/,'index.html 应加载符合 CSP 的外部注册模块');
+  assert.match(index,/<script type="module" src="\.\/bootstrap\.js[^"]*"><\/script>/,'入口使用外部启动模块');
+  assert(!index.includes('src="./register-worker.js"'),'未经过保护入口的来访页面无需预缓存 3D');
+  const boot = readFileSync(new URL('../bootstrap.js', import.meta.url), 'utf8');
+  assert(boot.includes("import('./register-worker.js')"),'正常入口仍注册离线壳');
   const registration = readFileSync(new URL('../register-worker.js', import.meta.url), 'utf8');
   assert.ok(registration.includes('navigator.serviceWorker.register'), '外部模块应注册 service worker');
   assert.ok(registration.includes("new URL('./sw.js',import.meta.url)"), '注册路径应相对模块地址解析');

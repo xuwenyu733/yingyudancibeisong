@@ -12,6 +12,7 @@ model Parent {
   openid         String           @unique
   nickname       String
   currentChildId String?
+  authRevision   Int              @default(0)
   createdAt      DateTime         @default(now())
   children       Child[]
   membership     Membership?
@@ -24,6 +25,7 @@ model Parent {
 model FamilyCredential {
   username String @id
   secret   String
+  recoveryDigest String?
   parentId String @unique
   parent   Parent @relation(fields: [parentId], references: [id], onDelete: Cascade)
 }
@@ -36,14 +38,19 @@ model Child {
   textbookId         String?
   newWordsPerDay     Int             @default(10)
   reviewLimitPerDay  Int             @default(40)
+  creationRequestFingerprint String?
   createdAt          DateTime        @default(now())
   parent             Parent          @relation(fields: [parentId], references: [id], onDelete: Cascade)
   attempts           StudyAttempt[]
   practiceSessions   PracticeSession[]
+  wordSkills         WordSkillState[]
+  contextEvidence    RoomContextEvidence[]
   wrongWords         WrongWord[]
   reviewStates       ReviewState[]
   wallet             Wallet?
   ledger             WalletLedger[]
+  roomCredits        RoomLearningCredit[]
+  roomCreditBackfill RoomLearningBackfill?
   inventory          InventoryItem[]
   checkIns           DailyCheckIn[]
   taskClaims         DailyTaskClaim[]
@@ -110,6 +117,21 @@ model WalletLedger {
   @@index([childId, createdAt])
 }
 
+model RoomLearningCredit {
+  sequence Int    @id @default(autoincrement())
+  childId  String
+  eventId  String @unique
+  delta    Int
+  child    Child  @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@index([childId, sequence])
+}
+
+model RoomLearningBackfill {
+  childId String @id
+  child   Child  @relation(fields: [childId], references: [id], onDelete: Cascade)
+}
+
 model ShopItem {
   id          String          @id
   name        String
@@ -149,6 +171,7 @@ model Unit {
   free       Boolean
   textbook   Textbook @relation(fields: [textbookId], references: [id], onDelete: Cascade)
   words      Word[]
+  importRevisions WordImportRevision[]
 }
 
 model Word {
@@ -158,10 +181,23 @@ model Word {
   phonetic     String
   meaning      String
   example      String
+  retired      Boolean        @default(false)
   unit         Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade)
   attempts     StudyAttempt[]
   wrongWords   WrongWord[]
   reviewStates ReviewState[]
+  skills       WordSkillState[]
+}
+
+model WordImportRevision {
+  sequence     Int       @id @default(autoincrement())
+  unitId       String
+  changes      String
+  publishedAt  DateTime  @default(now())
+  revertedAt   DateTime?
+  unit         Unit      @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId, sequence])
 }
 
 model Membership {
@@ -209,6 +245,18 @@ model StudyAttempt {
   correct   Boolean
   rating    Int      @default(0)
   delayedRecall Boolean @default(false)
+  recallAssessment Boolean @default(false)
+  assessmentDays Int?
+  assessmentCohortDay String?
+  outsideWindow Boolean @default(false)
+  recentExposure Boolean @default(false)
+  exposureGapSeconds Int?
+  exercise String?
+  skill String?
+  assisted Boolean @default(false)
+  readingFallback Boolean @default(false)
+  errorKind String?
+  diagnosticOnly Boolean @default(false)
   review Boolean @default(false)
   day       String
   createdAt DateTime @default(now())
@@ -216,6 +264,44 @@ model StudyAttempt {
   word      Word     @relation(fields: [wordId], references: [id], onDelete: Cascade)
 
   @@index([childId, day])
+  @@index([childId, assessmentCohortDay])
+  @@index([childId, wordId, diagnosticOnly, createdAt])
+}
+
+model WordSkillState {
+  childId           String
+  wordId            String
+  skill             String
+  attempts          Int      @default(0)
+  independentStreak Int      @default(0)
+  lastIndependentAt DateTime?
+  lastAt            DateTime
+  dueAt             DateTime
+  lastError         String?
+  child             Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  word              Word     @relation(fields: [wordId], references: [id], onDelete: Cascade)
+
+  @@id([childId, wordId, skill])
+  @@index([childId, dueAt])
+}
+
+model RoomContextEvidence {
+  childId     String
+  attemptId   String
+  activity    String
+  version     Int
+  stepCount   Int
+  independentCorrect Int
+  assisted    Int
+  firstErrorSteps String
+  evidenceHash String?
+  startedAt   DateTime
+  completedAt DateTime
+  receivedAt  DateTime @default(now())
+  child       Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@id([childId, attemptId])
+  @@index([childId, receivedAt])
 }
 
 model WrongWord {
@@ -240,6 +326,10 @@ model ReviewState {
   lapses        Int      @default(0)
   lastRating    Int      @default(1)
   lastStudiedAt DateTime?
+  lastExercise  String?
+  lastExerciseCorrect Boolean?
+  recallAssessedAt DateTime?
+  recall30AssessedAt DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   child         Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
@@ -247,6 +337,7 @@ model ReviewState {
 
   @@id([childId, wordId])
   @@index([childId, nextReviewAt])
+  @@index([childId, createdAt])
 }
 
 model ReminderSetting {

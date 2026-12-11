@@ -7,7 +7,7 @@ import {createEstateStore} from '../../source-connected/estate-state.mjs';
 
 test('real MySQL authority rejects forged assets and commits concurrent commands exactly once',{skip:process.env.PET_ROOM_SOCIAL_INTEGRATION!=='1'},async()=>{
  const config={...await loadConfig(),roomAccessEnabled:true,lifeEnabled:true},child='economy-qa-'+randomBytes(8).toString('hex');let app,actor,base,seq=0,admission=0;
- const learningFetcher=async url=>Response.json(url.endsWith('/economy/wallet')?{childId:child,ledger:[]}:{currentChildId:child,items:[{id:child,nickname:'资产隔离测试'}]});
+ const learningFetcher=async url=>Response.json(new URL(url).pathname.endsWith('/economy/wallet')?{childId:child,ledger:[],nextCursor:0,hasMore:false}:{currentChildId:child,items:[{id:child,nickname:'资产隔离测试'}]});
  async function request(path,data,{token=actor?.accessToken,method=data===undefined?'GET':'POST'}={}){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(data?{'Content-Type':'application/json'}:{})},body:data?JSON.stringify(data):undefined});return {status:r.status,body:await r.json()};}
  const good=x=>{assert.equal(x.status,200,JSON.stringify(x.body));return x.body;};
  const envelope=async action=>{const issuedAt=Date.now();return {issuedAt,requestId:issuedAt.toString(36)+'_'+(++seq),baseRevision:(await app.repository.load(actor.identity.accountKey)).revision,roomId:'room-1',action};};

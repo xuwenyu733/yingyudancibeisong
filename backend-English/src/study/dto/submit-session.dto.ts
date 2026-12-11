@@ -29,6 +29,14 @@ export class AnswerDto {
   @IsBoolean()
   correct?: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  readingFallback?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  assisted?: boolean;
+
   /** 1 不认识 / 2 模糊 / 3 认识 */
   @IsOptional()
   @Type(() => Number)

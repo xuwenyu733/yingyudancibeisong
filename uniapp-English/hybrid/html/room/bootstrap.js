@@ -1,5 +1,20 @@
 const params=new URLSearchParams(location.search);
 const enabled=params.get('storage')!=='local';
+const embedded=params.get('host')==='1';
+async function prepareRoomPage(){
+  const template=document.getElementById('room-presentation');
+  if(template){
+    const links=[...template.content.querySelectorAll('link')];
+    const loaded=links.map(link=>new Promise(resolve=>{
+      link.addEventListener('load',resolve,{once:true});
+      link.addEventListener('error',resolve,{once:true});
+    }));
+    document.head.append(template.content);
+    template.remove();
+    await Promise.all(loaded);
+  }
+  void import('./register-worker.js').catch(()=>{});
+}
 const status=await fetch('/api/v1/status',{cache:'no-store',signal:AbortSignal.timeout(1500)}).then(response=>response.ok?response.json():null).catch(()=>null);
 if(status?.roomAccess){
   // An older active worker can still serve cached dependencies on the first online visit after an upgrade.
@@ -7,15 +22,20 @@ if(status?.roomAccess){
   if(release&&navigator.serviceWorker?.controller&&globalThis.caches){
     try{
       const names=await caches.keys();
-      await Promise.all(names.filter(name=>name.startsWith('pet-room-v')&&!name.startsWith(`pet-room-v${release}-`)).map(name=>caches.delete(name)));
+      const path=new URL('.',import.meta.url).pathname;
+      const scope=path==='/'?'':'@'+path;
+      const owned=name=>name.startsWith('pet-room-v')&&(scope?name.endsWith(scope):!name.includes('@'));
+      await Promise.all(names.filter(name=>owned(name)&&!name.startsWith(`pet-room-v${release}-`)).map(name=>caches.delete(name)));
     }catch{/* The browser may restrict Cache Storage in an embedded frame. */}
   }
-  const {startProtectedHouse}=await import('./protected-entry.js?v=2.42.0');await startProtectedHouse();
-}else if(!status){
-  const message=document.createElement('p');message.className='room-entry-message';message.textContent='无法核验仓鼠屋可用时间，请联网后从学习页面重新打开。';document.getElementById('app').append(message);
+  const {startProtectedHouse}=await import('./protected-entry.js?v=2.42.0&bridge=2&gate=1');await startProtectedHouse({embedded,prepareRoomPage});
+}else if(embedded||!status){
+  const message=document.createElement('p');message.className='room-entry-message';message.textContent='暂时无法核验仓鼠屋身份，请联网后从学习页面重新打开。';message.setAttribute('role','status');document.getElementById('app').append(message);
 }else if(enabled&&status?.social!==false){
+  await prepareRoomPage();
   await import('./online-entry.js');
 }else{
+await prepareRoomPage();
 const [{startDemo},{openDatabaseStorage}]=await Promise.all([import('./demo-app.js'),import('./database-sync.mjs')]);
 let badge;
 function showStatus(value){

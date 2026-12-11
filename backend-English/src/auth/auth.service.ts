@@ -1,5 +1,7 @@
 import {
   Injectable,
+  NotFoundException,
+  ForbiddenException,
   ConflictException,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -8,7 +10,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual, randomUUID } from
 import { Prisma } from '@prisma/client';
 import { hashPassword, verifyPassword } from '../admin/password';
 import { PrismaService } from '../prisma/prisma.service';
-import { FamilyLoginDto } from './dto/family-login.dto';
+import { FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
 import { FamilyLoginLimit } from './family-login-limit';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
@@ -17,6 +19,7 @@ import { authSecret } from '../common/env';
 interface TokenPayload {
   sub: string;
   exp: number;
+  revision?: number;
 }
 
 interface WechatSessionResponse {
@@ -56,9 +59,9 @@ export class AuthService {
     const secret = hashPassword(dto.password);
     try {
       const credential = await this.prisma.familyCredential.create({
-        data: { username, secret, parent: parent
-          ? { connect: { id: parent.id } }
-          : { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
+        data: parent
+          ? { username, secret, parentId: parent.id }
+          : { username, secret, parent: { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
         include: { parent: true },
       });
       return this.familySession(credential.parent);
@@ -70,8 +73,54 @@ export class AuthService {
     }
   }
 
-  private familySession(parent: { id: string; nickname: string; currentChildId: string | null }) {
-    return { token: this.sign(parent.id), mode: 'family', user: this.toPublicUser(parent) };
+  async confirmFamilyPassword(parent: ParentUser, dto: FamilyLoginDto, address: string) {
+    const username = dto.username.toLowerCase();
+    this.familyLimit.take('guardian:' + address, 18);
+    const credential = await this.prisma.familyCredential.findUnique({ where: { username } });
+    const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
+    if (!valid || !credential || credential.parentId !== parent.id) throw new ForbiddenException('请核对当前家庭账号和密码');
+    if (!parent.currentChildId) throw new NotFoundException('请先选择孩子档案');
+    return { childId: parent.currentChildId };
+  }
+
+  async issueRecoveryCode(parent: ParentUser, dto: FamilyLoginDto, address: string) {
+    const username = dto.username.toLowerCase();
+    this.familyLimit.take('recovery:' + address, 12);
+    const credential = await this.prisma.familyCredential.findUnique({ where: { username } });
+    const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
+    if (!valid || !credential || credential.parentId !== parent.id) throw new ForbiddenException('请核对当前家庭账号和密码');
+    const recoveryCode = randomBytes(16).toString('hex');
+    const changed = await this.prisma.familyCredential.updateMany({
+      where: { username, parentId: parent.id, secret: credential.secret, parent: { authRevision: parent.authRevision } },
+      data: { recoveryDigest: createHash('sha256').update(recoveryCode).digest('hex') },
+    });
+    if (!changed.count) throw new ConflictException('账号已更新，请重新登录');
+    return { recoveryCode };
+  }
+
+  async resetFamily(dto: FamilyResetDto, address: string) {
+    const username = dto.username.toLowerCase();
+    this.familyLimit.take('reset-ip:' + address, 24);
+    this.familyLimit.take('reset-name:' + username, 10);
+    const secret = hashPassword(dto.password);
+    const recoveryDigest = createHash('sha256').update(dto.recoveryCode.toLowerCase()).digest('hex');
+    return this.prisma.$transaction(async (db) => {
+      const consumed = await db.familyCredential.updateMany({
+        where: { username, recoveryDigest },
+        data: { secret, recoveryDigest: null },
+      });
+      if (!consumed.count) throw new UnauthorizedException('家庭账号或恢复码不正确');
+      const family = await db.familyCredential.findUniqueOrThrow({ where: { username } });
+      const parent = await db.parent.update({
+        where: { id: family.parentId },
+        data: { authRevision: { increment: 1 } },
+      });
+      return this.familySession(parent);
+    });
+  }
+
+  private familySession(parent: { id: string; nickname: string; currentChildId: string | null; authRevision: number }) {
+    return { token: this.sign(parent.id, parent.authRevision), mode: 'family', user: this.toPublicUser(parent) };
   }
 
   async loginByWechatCode(code: string) {
@@ -91,17 +140,23 @@ export class AuthService {
   private async session(openid: string, mode: string) {
     const parent = await this.store.getOrCreateParent(openid);
     return {
-      token: this.sign(parent.id),
+      token: this.sign(parent.id, parent.authRevision),
       mode,
       user: this.toPublicUser(parent),
     };
   }
 
-  async verify(token: string): Promise<ParentUser> {
-    const userId = this.readUserId(token);
-    const parent = await this.store.findParent(userId);
-    if (!parent) {
+  async verify(token: string, selectedChild?: string): Promise<ParentUser> {
+    const payload = this.readToken(token);
+    const parent = await this.store.findParent(payload.sub);
+    if (!parent || parent.authRevision !== (payload.revision ?? 0)) {
       throw new UnauthorizedException('登录已失效，请重新登录');
+    }
+    if (selectedChild !== undefined) {
+      if (!/^[a-zA-Z0-9_-]{1,160}$/.test(selectedChild)) throw new NotFoundException('找不到这个孩子档案');
+      const child = await this.store.findChild(selectedChild);
+      if (!child || child.parentId !== parent.id) throw new NotFoundException('找不到这个孩子档案');
+      return { ...parent, currentChildId: child.id };
     }
     return parent;
   }
@@ -145,9 +200,10 @@ export class AuthService {
     return { openid: data.openid, mode: 'wechat' };
   }
 
-  private sign(userId: string): string {
+  private sign(userId: string, revision: number): string {
     const payload: TokenPayload = {
       sub: userId,
+      revision,
       exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     };
     const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -157,9 +213,9 @@ export class AuthService {
     return `${body}.${signature}`;
   }
 
-  private readUserId(token: string): string {
-    const [body, signature] = token.split('.');
-    if (!body || !signature) {
+  private readToken(token: string): TokenPayload {
+    const [body, signature, extra] = token.split('.');
+    if (!body || !signature || extra !== undefined) {
       throw new UnauthorizedException('请先登录');
     }
 
@@ -178,7 +234,7 @@ export class AuthService {
     if (!payload.sub || payload.exp < Date.now()) {
       throw new UnauthorizedException('登录已过期');
     }
-    return payload.sub;
+    return payload;
   }
 
   private toPublicUser(parent: Pick<ParentUser, "id" | "nickname"> & { currentChildId?: string | null }) {

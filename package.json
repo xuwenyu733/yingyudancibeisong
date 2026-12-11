@@ -8,5 +8,8 @@
     "dev:mp": "npm run dev:mp-weixin --prefix uniapp-English",
     "db:push": "npm run db:push --prefix backend-English",
     "prisma:generate": "npm run prisma:generate --prefix backend-English"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0"
   }
 }

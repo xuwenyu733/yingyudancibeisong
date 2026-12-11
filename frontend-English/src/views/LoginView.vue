@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions } from '../api'
+import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword } from '../api'
 import { useSessionStore } from '../stores/session'
 import { errorMessage } from '../utils/format'
 
@@ -13,6 +13,8 @@ const errorText = ref('')
 const username = ref('')
 const password = ref('')
 const creating = ref(false)
+const recovering = ref(false)
+const recoveryCode = ref('')
 const browserEnabled = ref(false)
 onMounted(async () => {
   try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled } catch { /* family form still allows retry */ }
@@ -32,10 +34,18 @@ async function login(destination?: string, preview = false) {
   errorText.value = ''
   localStorage.setItem('wq_stage', stage.value)
   try {
-    const result = preview ? await browserLogin() : await familyLogin(username.value.trim(), password.value, creating.value)
+    const result = preview ? await browserLogin()
+      : recovering.value ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value)
+      : await familyLogin(username.value.trim(), password.value, creating.value)
+    recoveryCode.value = ''
     password.value = ""
     session.setToken(result.token)
     const children = await fetchChildren()
+    const design = route.query.design
+    if (typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)) {
+      await router.replace({ path: children.items.length ? '/partner' : '/child', query: { design } })
+      return
+    }
     await router.replace(destination === '/parent' || route.query.from === 'parent' ? '/parent' : children.items.length === 0 ? '/child' : '/home')
   } catch (error) {
     errorText.value = errorMessage(error)
@@ -107,13 +117,15 @@ async function login(destination?: string, preview = false) {
 
         <form class="family-form" @submit.prevent="login()">
           <label>家庭账号<input v-model.trim="username" class="field" required autocomplete="username" maxlength="32" placeholder="字母、数字或 . _ -" /></label>
-          <label>密码<input v-model="password" class="field" required type="password" :autocomplete="creating ? 'new-password' : 'current-password'" minlength="10" maxlength="128" /></label>
-          <button class="btn block" :disabled="loading">{{ loading ? "登录中…" : creating ? "创建家庭并开始" : "进入学习" }}</button>
-          <button v-if="!creating" class="btn line block" type="button" :disabled="loading || !username || password.length < 10" @click="login('/parent')">进入家长中心</button>
+          <label v-if="recovering">一次性恢复码<input v-model.trim="recoveryCode" class="field" required maxlength="32" autocomplete="off" /></label>
+          <label>{{ recovering ? '新密码' : '密码' }}<input v-model="password" class="field" required type="password" :autocomplete="creating || recovering ? 'new-password' : 'current-password'" minlength="10" maxlength="128" /></label>
+          <button class="btn block" :disabled="loading">{{ loading ? "登录中…" : recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+          <button v-if="!creating && !recovering" class="btn line block" type="button" :disabled="loading || !username || password.length < 10" @click="login('/parent')">进入家长中心</button>
         </form>
         <div class="family-form">
-          <button class="btn line block" type="button" :disabled="loading" @click="creating = !creating; errorText = ''">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
-          <button v-if="browserEnabled" class="btn line block" type="button" :disabled="loading" @click="login(undefined, true)">本机体验</button>
+          <button v-if="!recovering" class="btn line block" type="button" :disabled="loading" @click="creating = !creating; errorText = ''">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
+          <button v-if="!creating" class="btn line block" type="button" :disabled="loading" @click="recovering = !recovering; errorText = ''; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
+          <button v-if="browserEnabled && !recovering" class="btn line block" type="button" :disabled="loading" @click="login(undefined, true)">本机体验</button>
         </div>
         <p v-if="errorText" class="error">{{ errorText }}</p>
         <p class="muted tip">首次使用，可以请家长陪你一起完成</p>

@@ -5,6 +5,17 @@ import {evaluateHomeChallenge,stampProgress,recipeNeeds,petFriendship} from '../
 import {LIFE_CATALOG as C} from '../life-catalog.mjs';
 const now=1800000000000,act=(s,a,c={})=>applyLifeAction(s,a,{now,roomId:'room-1',roomName:'我的一楼',...c});
 const placed=['table','lamp','floor-pot','sofa'];
+test('a private album photo finishes the exhibition chapter without a public post',()=>{
+ const state=newLifeState();
+ state.story={chapter:2,step:2,choices:[],completed:['new-neighbor','garden-tea']};
+ assert.throws(()=>act(state,{type:'story-next'},{photoCount:0}),/小目标/);
+ const finished=act(state,{type:'story-next'},{photoCount:1});
+ assert.equal(finished.state.stats.published,0);
+ assert.equal(finished.state.story.chapter,3);
+ assert(finished.state.story.completed.includes('design-show'));
+ assert.equal(finished.gifts[0].id,'life-story-design-show');
+ assert.deepEqual(act(finished.state,{type:'story-next'},{photoCount:1}).gifts,[]);
+});
 test('old life records gain optional adventure state without losing inventory or progress',()=>{const s=newLifeState();delete s.adventures;s.inventory.wood=24;s.stats.cooked=5;const r=validateLifeState(s);assert.equal(r.inventory.wood,24);assert.equal(r.stats.cooked,5);assert.equal(r.adventures.pet.meals,0);assert.equal(Object.hasOwn(s,'adventures'),false);});
 test('challenge checks placed furniture, not warehouse ownership, and evaluates each requirement',()=>{const s=newLifeState();assert.throws(()=>act(s,{type:'claim-challenge',id:'cozy'},{owned:placed,placed:[]}));const c=evaluateHomeChallenge('cozy',{state:s,placed:['reading-shelf','star-lamp','clover-planter','mushroom-stool']});assert.equal(c.done,4);assert.equal(c.complete,true);});
 test('creative goals issue a cosmetic gift once and record the actual floor',()=>{const r=act(newLifeState(),{type:'claim-challenge',id:'cozy'},{placed,roomId:'room-2',roomName:'海边二楼'});assert.equal(r.gifts.length,1);assert.equal(r.state.stars,12);assert.deepEqual(r.state.adventures.completed.cozy,{at:now,roomId:'room-2',roomName:'海边二楼'});const repeat=act(r.state,{type:'claim-challenge',id:'cozy'});assert.deepEqual(repeat.state,r.state);assert.deepEqual(repeat.gifts,[]);});

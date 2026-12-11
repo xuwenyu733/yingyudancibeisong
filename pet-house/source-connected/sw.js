@@ -3,7 +3,14 @@
  * 本地模式可离线使用；联网账号、好友和MySQL同步需要服务器。
  * 只缓存静态文件，登录、私聊、存档和数据库接口不进入缓存。
  */
-const CACHE = 'pet-room-v2420-ui-4';
+const ROOM_PATH = new URL(self.registration.scope).pathname;
+const ROOM_SCOPE = ROOM_PATH === '/' ? '' : '@' + ROOM_PATH;
+const CACHE = 'pet-room-v2420-quality-9' + ROOM_SCOPE;
+const ownRoomCache = name => name.startsWith('pet-room-v') &&
+  (ROOM_SCOPE ? name.endsWith(ROOM_SCOPE) : !name.includes('@'));
+const ROOM_AUDIO = ['water','pick','put','share','dry','compare','record','explain','transfer-water','transfer-put']
+  .map(id => './assets/course-audio/room-' + id + '.mp3');
+const isRoomAudio = url => /\/assets\/course-audio\/room-[a-z-]+\.mp3$/.test(url.pathname);
 
 const SHELL = [
   './index.html',
@@ -16,7 +23,7 @@ const SHELL = [
   './inventory-key.mjs',
   './pet-preview.js',
   './room.css?v=2.30.8',
-  './shop.css',
+  './room-hud.css',
   './profile-upgrade.css',
   './themes.css?v=2.30.5',
   './companion-ui.css',
@@ -25,6 +32,8 @@ const SHELL = [
   './design-ui.css',
   './room-access.css',
   './room-access.mjs',
+  './room-interactivity.mjs',
+  './room-graphics-recovery.js',
   './room-navigation.css?v=2.30.8',
   './room-navigation.js',
   './responsive-layout.mjs',
@@ -38,6 +47,9 @@ const SHELL = [
   './room-landscape.css?v=2.42.0',
   './life-ui.css?v=2.30.8',
   './life-ui.js',
+  './room-language-lesson.mjs',
+  './room-language-ui.js',
+  './room-language-scene.js',
   './garden-scenery.js',
   './studio.css?v=2.42.0-ui4',
   './studio-art.mjs',
@@ -61,13 +73,13 @@ const SHELL = [
   './life-catalog.mjs',
   './life-engine.mjs',
   './life-photo.mjs',
-  './protected-entry.js?v=2.42.0',
-  './host-credits.mjs',
+  './protected-entry.js?v=2.42.0&bridge=2&gate=1',
+  './host-credits.mjs?bridge=2',
   './design-ui.js',
   './design-plan.mjs',
   './companion-tutorial.css',
   './moving-ceremony.css',
-  './bootstrap.js?v=2.42.0',
+  './bootstrap.js?v=2.42.0&bridge=2&gate=1',
   './creative-ui.css',
   './social.css',
   './visitor.css',
@@ -82,6 +94,8 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     try { await cache.addAll(SHELL); } catch { /* 预缓存失败不影响 SW 安装，后续按需缓存 */ }
+    // The room shell still installs if an optional audio file isn't available yet.
+    await Promise.allSettled(ROOM_AUDIO.map(path => cache.add(path)));
     self.skipWaiting();
   })());
 });
@@ -89,7 +103,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k.startsWith('pet-room-v') && k !== CACHE).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => ownRoomCache(k) && k !== CACHE).map(k => caches.delete(k)));
     self.clients.claim();
   })());
 });
@@ -102,17 +116,35 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/database')) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const cached = await cache.match(request);
+    const range = isRoomAudio(url) ? request.headers.get('range') : null;
+    const cached = await cache.match(range ? url.href : request);
+    if (range && cached) {
+      const bytes = await cached.arrayBuffer();
+      const match = /^bytes=(\d*)-(\d*)$/i.exec(range);
+      const suffix = match && !match[1] && match[2] ? Number(match[2]) : 0;
+      const start = suffix ? Math.max(0, bytes.byteLength - suffix) : match?.[1] ? Number(match[1]) : -1;
+      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), bytes.byteLength - 1) : bytes.byteLength - 1;
+      if (start < 0 || start > end || start >= bytes.byteLength) {
+        return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + bytes.byteLength } });
+      }
+      return new Response(bytes.slice(start, end + 1), {
+        status: 206,
+        headers: {
+          'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.byteLength,
+          'Content-Length': String(end - start + 1), 'Content-Type': cached.headers.get('content-type') || 'audio/mpeg',
+        },
+      });
+    }
     if (cached) {
       // 后台静默更新（stale-while-revalidate）
       fetch(request).then(response => {
-        if (response && response.ok) cache.put(request, response.clone());
+        if (response && response.ok && response.status !== 206) return cache.put(request, response.clone());
       }).catch(() => { /* 离线时忽略网络失败 */ });
       return cached;
     }
     try {
       const response = await fetch(request);
-      if (response.ok) cache.put(request, response.clone());
+      if (response.ok && response.status !== 206) await cache.put(request, response.clone()).catch(() => {});
       return response;
     } catch (error) {
       // 离线且未缓存时，导航请求回退到首页壳

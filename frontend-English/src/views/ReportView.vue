@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, onMounted, ref } from 'vue'
-import { fetchWeekly } from '../api'
+import { fetchChildren, fetchWeekly } from '../api'
 import type { WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 import { createWeeklyPosterDataUrl } from '../utils/poster'
+import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
 
 const report = ref<WeeklyReport | null>(null)
 const errorText = ref('')
@@ -42,14 +44,16 @@ function downloadPoster() {
   link.click()
 }
 
-onMounted(() => {
-  fetchWeekly()
-    .then((result) => {
-      report.value = result
-    })
-    .catch((error: unknown) => {
-      errorText.value = errorMessage(error)
-    })
+onMounted(async () => {
+  try {
+    await fetchChildren()
+    const profile = capturePracticeProfile()
+    const result = await fetchWeekly()
+    requirePracticeProfile(profile)
+    report.value = result
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  }
 })
 </script>
 
@@ -77,13 +81,15 @@ onMounted(() => {
         {{ making ? '生成中...' : '生成分享海报' }}
       </button>
     </div>
+    <LearningEvidence :report="report" />
     <div v-if="report" class="card">
-      <h2>薄弱词</h2>
-      <p v-if="!report?.wrongTop.length" class="muted">最近没有反复出错的词。</p>
-      <div v-for="word in report?.wrongTop || []" :key="word.spelling" class="row weak">
+      <h2>近 7 天答错的词</h2>
+      <p v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</p>
+      <div v-for="(word, index) in report.wrongTop" :key="index" class="row weak">
         <span>{{ word.spelling }} · {{ word.meaning }}</span>
-        <span class="lock">错 {{ word.wrongCount }}</span>
+        <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
+      <p class="muted">以前的错词可以在复习小站继续练。</p>
     </div>
     <div v-if="posterUrl" class="card">
       <h2>海报预览</h2>

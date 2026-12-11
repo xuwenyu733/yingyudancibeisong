@@ -82,19 +82,19 @@ export function drawWeeklyPoster(ctx: CanvasRenderingContext2D, payload: PosterP
 
   ctx.fillStyle = '#172033'
   ctx.font = '700 26px sans-serif'
-  ctx.fillText('薄弱词', 70, 650)
+  ctx.fillText('近 7 天答错的词', 70, 650)
   const wrongs = report.wrongTop.slice(0, 3)
   if (wrongs.length === 0) {
     ctx.fillStyle = '#6B7689'
     ctx.font = '22px sans-serif'
-    ctx.fillText('最近没有反复出错的词', 70, 700)
+    ctx.fillText(report.studiedCount ? '近 7 天没有答错的词' : '近 7 天还没有练习记录', 70, 700)
   } else {
     wrongs.forEach((word, i) => {
       ctx.fillStyle = '#172033'
       ctx.font = '22px sans-serif'
       ctx.fillText(`${word.spelling} · ${word.meaning}`, 70, 700 + i * 36)
       ctx.fillStyle = '#D97706'
-      ctx.fillText(`错${word.wrongCount}`, 460, 700 + i * 36)
+      ctx.fillText(`答错 ${word.wrongCount} 次`, 442, 700 + i * 36)
     })
   }
 

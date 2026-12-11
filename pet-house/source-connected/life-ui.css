@@ -14,3 +14,56 @@
 .life-gallery-tail{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:34px;padding:5px 8px;text-align:center;color:#697c61;overflow-anchor:none}
 .life-gallery-tail[hidden]{display:none}
 .life-body:focus-visible{outline-offset:-3px}
+/* English scene lessons use the existing life dialog and its focus management. */
+.room-life-panel[data-life-page="lesson"] .life-body{padding:0 14px 12px}
+.room-life-panel[data-life-page="lesson"] .life-toolbar:empty{display:none}
+.room-language{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(250px,.82fr);gap:12px;min-width:0}
+.room-language [hidden]{display:none!important}
+.room-language-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:14px;padding:16px 18px;border:1px solid #d9dfca;border-radius:16px;background:linear-gradient(125deg,#f4f6e9,#fff7e6)}
+.room-language-heading h3{margin:2px 0 0;color:#304d43;font-size:clamp(20px,4.2cqw,30px);line-height:1.18}
+.room-language-area{margin:0;color:#4e6f5e;font-weight:750;letter-spacing:.045em;font-size:12px}
+.room-language-progress{margin:0;flex:none;padding:5px 10px;border-radius:99px;background:#dfe9d7;color:#395644;font-weight:700}
+.room-language-stage,.room-language-task,.room-language-done{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px;border-radius:16px;border:1px solid #dce3cf;background:#fffdf6}
+.room-language-stage-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.room-language-view-tabs,.room-language-help,.room-language-done-actions{display:flex;flex-wrap:wrap;gap:6px}
+.room-life-panel .room-language button{min-height:44px;font-weight:700}
+.room-life-panel .room-language-view-tabs button[aria-pressed="true"]{color:#284f46;background:#dfece1;border-color:#aac6b4}
+.room-language-viewport{overflow:hidden;border-radius:11px;background:#e8eadb;min-width:0;height:clamp(130px,36cqh,255px)}
+.room-language-viewport canvas{display:block;width:100%;height:100%;touch-action:pan-y}
+.room-language-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.room-life-panel .room-language-choice{display:grid;justify-items:center;align-content:center;gap:4px;min-width:0;min-height:60px;padding:6px 4px;text-align:center;white-space:normal;overflow-wrap:anywhere;line-height:1.28;color:#365345}
+.room-language-choice-icon{font-size:20px;line-height:1.2}
+.room-language[data-view="light"] .room-language-options{grid-template-columns:1fr}
+.room-language[data-view="light"] .room-language-choice{grid-template-columns:76px 1fr;justify-items:start;text-align:left;align-items:center;padding:8px}
+.room-life-panel .room-language-choice[data-feedback="correct"]{background:#e4efda;border-color:#8aaf7d;opacity:1}
+.room-life-panel .room-language-choice[data-feedback="correct"] .room-language-choice-icon::after{content:" ✓"}
+.room-life-panel .room-language-choice[data-feedback="retry"]{border-color:#d69e79;background:#faf0e0}
+.room-language-task h4,.room-language-done h4{margin:0;color:#345548;font-size:17px}
+.room-language-task p,.room-language-done p{margin:0}
+.room-language-prompt,.room-language-view-note{color:#536857}
+.room-language-view-note{margin:0;font-size:12px}
+.room-life-panel .room-language .room-language-listen,.room-life-panel .room-language .room-language-next{border-color:#517769;background:#527e70;color:white}
+.room-language-transcript,.room-language-cue{border-radius:10px;padding:8px 10px;background:#f1f3e7;color:#344c46;overflow-wrap:anywhere}
+.room-language-transcript{font-size:15px;font-weight:720}
+.room-language-feedback{min-height:18px;color:#405f51}
+.room-language-footer{grid-column:1/-1;color:#526855}
+.room-language-footer p{margin:0}
+.room-language-done{grid-column:1/-1}
+.room-language-done ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.room-language-done li{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #e5e8d8;padding:6px 0}
+.room-language-done small{color:#4b6758}
+.life-photo-controls label[hidden],.life-photo-language[hidden]{display:none}
+.life-photo-language{display:grid;gap:5px;padding:9px 11px;border-radius:12px;background:#e8efe4;color:#395848}
+.life-photo-language p{margin:0;overflow-wrap:anywhere}
+.life-photo-language p[lang=en]{font-weight:700}
+.life-photo-language button{justify-self:start}
+@container room-life (max-width:620px){
+ .room-language{grid-template-columns:minmax(0,1fr)}
+ .room-language-task{grid-row:2}
+ .room-language-viewport{height:clamp(130px,29cqh,255px)}
+}
+@container room-life (orientation:landscape) and (max-height:410px){
+ .room-language{gap:8px}
+ .room-language-heading{padding:8px 12px}
+ .room-language-stage,.room-language-task{padding:8px;gap:6px}
+}

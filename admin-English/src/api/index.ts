@@ -94,6 +94,10 @@ export function previewWordImport(unitId: string, rows: string) {
   return request<{ unitId: string; title: string; previewId: string; rows: { before: Word | null; after: Pick<Word, 'spelling' | 'meaning' | 'phonetic' | 'example'> }[] }>('/admin/words/import/preview', { method: 'POST', data: { unitId, rows } })
 }
 
+export function rollbackWordImport(unitId: string) {
+  return request<{ count: number; revision: number }>('/admin/words/import/rollback/' + encodeURIComponent(unitId), { method: 'POST' })
+}
+
 export function publishWordImport(unitId: string, rows: string, previewId: string) {
   return request<{ count: number }>('/admin/words/import/publish', { method: 'POST', data: { unitId, rows, previewId } })
 }

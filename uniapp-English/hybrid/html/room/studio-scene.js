@@ -102,5 +102,12 @@ export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMateria
   if(!reducedMotion&&interaction.kind==='light')interaction.root.children[0].scale.setScalar(1+Math.sin(interaction.time*1.4)*.06);
   if(!reducedMotion&&interaction.kind==='rocket')interaction.root.children.forEach((p,i)=>{const phase=(interaction.time*1.2+i*.18)%1;p.position.y=-phase*.36;p.scale.setScalar(1-phase*.7);});
  }
- return {begin,move,confirm,cancel,getTrial,sync,interact,pick,frame,clearInteraction,get active(){return !!interaction;},dispose(){disposed=true;++beginSerial;abort.abort();release(trial?.root);release(ornaments);clearInteraction();trial=ornaments=null;uiRoot?.removeAttribute('data-room-trial');}};
+ function setReducedMotion(value){
+  reducedMotion=value;
+  if(!value||!interaction)return;
+  interaction.prop?.animate(interaction.time,true);
+  if(interaction.kind==='light')interaction.root.children[0].scale.setScalar(1);
+  if(interaction.kind==='rocket')interaction.root.children.forEach((p,i)=>{p.position.y=-i*.04;p.scale.setScalar(1);});
+ }
+ return {begin,move,confirm,cancel,getTrial,sync,interact,pick,frame,clearInteraction,setReducedMotion,get active(){return !!interaction;},dispose(){disposed=true;++beginSerial;abort.abort();release(trial?.root);release(ornaments);clearInteraction();trial=ornaments=null;uiRoot?.removeAttribute('data-room-trial');}};
 }

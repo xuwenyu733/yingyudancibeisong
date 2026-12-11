@@ -2,6 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabaseStorage} from '../database-sync.mjs';
 import {listDatabaseRecoveries} from '../database-recovery.mjs';
+test('a native quota DOMException fails safely before room upload and omits the private key',async()=>{
+ const f=await fixture();
+ f.transport.adapter.setItem(f.entry,'local unsent');
+ const before=new Map(f.local.map),write=f.local.setItem;
+ f.local.setItem=(key,value)=>{
+  if(key===f.metaKey&&JSON.parse(value).upload)throw new DOMException('Could not write '+key,'QuotaExceededError');
+  write(key,value);
+ };
+ const outcome=await f.transport.flush();
+ assert.deepEqual(outcome,{ok:false,code:'SYNC_LOCAL_WRITE_FAILED',message:'本机暂时无法写入同步记录，原存档已保留'});
+ assert.deepEqual((await f.transport.verifyCurrent()),outcome);
+ assert.equal(f.transport.pending,true);
+ assert.deepEqual(f.local.map,before);
+ assert.equal(f.getRemote().entries[f.entry],'server original');
+ f.transport.dispose();
+});
 function storage(){const map=new Map();return {map,get length(){return map.size;},key:i=>[...map.keys()][i]??null,getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};}
 test('recovery preflight checks the live server revision before applying a floor',async()=>{const f=await fixture();assert.equal((await f.transport.verifyCurrent()).ok,true);f.setRemote({revision:2,entries:{[f.entry]:'new wallet and furniture'}});const before=new Map(f.local.map),result=await f.transport.verifyCurrent();assert.equal(result.code,'SYNC_CONFLICT');assert.deepEqual(f.local.map,before);assert.equal(f.getRemote().entries[f.entry],'new wallet and furniture');f.transport.dispose();});
 async function fixture(){const local=storage(),events={},win={setTimeout:()=>0,clearTimeout(){},addEventListener:(k,f)=>events[k]=f,removeEventListener:k=>delete events[k]},storageKey='recovery-user',entry=storageKey+'-estate-v1';let remote={revision:1,entries:{[entry]:'server original'}},writes=0;const fetcher=async(url,opts)=>{assert.equal(opts.method,'GET','recovery must never PUT over server progress');return Response.json({ok:true,...remote});};const open=()=>openDatabaseStorage({storageKey,storage:local,win,fetcher});const transport=await open();return {local,events,open,transport,storageKey,entry,metaKey:storageKey+'-mysql-sync-v1',setRemote:value=>remote=value,getRemote:()=>remote};}

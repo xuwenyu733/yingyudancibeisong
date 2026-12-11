@@ -21,7 +21,7 @@ export function expandEstateWithBackup({estate,storage,backupsKey,input}){
 }
 /** Stable host API: worlds share one wallet while the active renderer is replaced on travel. */
 export function mountPetEstate(options={}){
-  const {container,music:musicConfiguration=DESIGNER_MUSIC_CONFIG,onState,onEvent,onInteraction,onEstateEvent,designService,...roomOptions}=options;
+  const {container,roomCanvas,music:musicConfiguration=DESIGNER_MUSIC_CONFIG,onState,onEvent,onInteraction,onEstateEvent,designService,...roomOptions}=options;
   const doc=container?.ownerDocument,win=doc?.defaultView;
   if(!win||typeof container.append!=='function')throw roomError('INVALID_CONTAINER','需要一个浏览器容器');
   if(mounted.has(container))throw roomError('ALREADY_MOUNTED','此容器已经有庄园，请先卸载');
@@ -33,7 +33,7 @@ export function mountPetEstate(options={}){
   try{const saved=JSON.parse(estate.storageForRoom(initial.activeRoomId).getItem(storageKey+COMPANION_SUFFIX));if(saved?.sound)initialSound=saved.sound;}catch{/* Remain silent until the room can validate preferences. */}
   const music=createRoomMusic({eventTarget:doc,configuration:musicConfiguration,sound:initialSound});
   const accessPause=event=>music.setAccessPaused(!!event.detail?.paused);win.addEventListener('room-access-pause',accessPause);
-  let current=null,panel=null,disposed=false,busy=false,generation=0,autoBackupTimer=0,controller=null,activeCurtain=null,suppressDesignShare=false;
+  let current=null,panel=null,disposed=false,busy=false,generation=0,autoBackupTimer=0,controller=null,activeCurtain=null,initialCanvas=roomCanvas;
   const backupsKey=storageKey+'-estate-backups-v1';
   const safe=(fn,...args)=>{try{fn?.(...args);}catch{/* Host observers cannot reverse an accepted operation. */}};
   const hasDrawingDraft=()=>current?.view.root.dataset.roomDrawingDirty==='true'||current?.view.root.dataset.roomWallDrawingDirty==='true';
@@ -125,7 +125,7 @@ export function mountPetEstate(options={}){
   const designPanel=createDesignPanel({doc,api:{publishDesign,findDesign,previewDesign,applyDesign}});
   async function openDesignPanel(mode='share'){
     if(hasDrawingDraft()||disposed||busy)return unavailable();
-    if(current?.api.getState().decoration){suppressDesignShare=true;try{const saved=await current.api.setDecorationMode(false);if(saved?.ok===false)return saved;}finally{suppressDesignShare=false;}}
+    if(current?.api.getState().decoration){const saved=await current.api.setDecorationMode(false);if(saved?.ok===false)return saved;}
     if(!canTravel())return unavailable();designPanel.open(mode);return {ok:true};
   }
   const methods={openDesignPanel,publishDesign,findDesign,previewDesign,applyDesign,getEstate,createEstateRoom,selectEstateRoom,setEstateMode,getMusic:()=>music.getState(),exportArchive,importArchive:importSave,exportSave,importSave,createBackup,listBackups,removeBackup:removeBackupEntry,restoreBackup,
@@ -145,11 +145,13 @@ export function mountPetEstate(options={}){
     if(disposed)throw roomError('ABORTED','庄园已关闭');
     const roomMount=doc.createElement('div');roomMount.style.cssText='width:100%;height:100%';stage.append(roomMount);
     let next;
+    const canvas=initialCanvas;initialCanvas=undefined;
     next=mountPetHouse({...roomOptions,container:roomMount,storageKey,storageAdapter:estate.storageForRoom(id),autoBackup:false,
-      extendApi:core=>{const extended={...core,getEstate,createEstateRoom,selectEstateRoom,setEstateMode,getMusic:methods.getMusic,exportArchive,importArchive:importSave,exportSave,importSave,createBackup,listBackups,removeBackup:removeBackupEntry,restoreBackup,...Object.fromEntries(Object.entries(methods).filter(([name])=>name.includes('RoomWorld')))};return typeof roomOptions.extendApi==='function'?roomOptions.extendApi(extended):extended;},
+      roomCanvas:canvas,
+      extendApi:core=>{const extended={...core,openDesignPanel,getEstate,createEstateRoom,selectEstateRoom,setEstateMode,getMusic:methods.getMusic,exportArchive,importArchive:importSave,exportSave,importSave,createBackup,listBackups,removeBackup:removeBackupEntry,restoreBackup,...Object.fromEntries(Object.entries(methods).filter(([name])=>name.includes('RoomWorld')))};return typeof roomOptions.extendApi==='function'?roomOptions.extendApi(extended):extended;},
       onInteraction:plan=>safe(onInteraction,plan),
       onState(state){if(disposed||serial!==generation)return;music.configureSound(next?.api.getCompanion?.().companion?.sound||{});panel?.update(state);safe(onState,state);},
-      onEvent(type,detail){if(disposed||serial!==generation)return;safe(onEvent,type,detail);if(designService&&type==='decoration-mode'&&detail?.active===false&&detail.saved&&detail.changed===true&&!suppressDesignShare){win.setTimeout(()=>{if(!disposed&&serial===generation&&canTravel())designPanel.open('share',{autoPublish:!!designService});},0);}if(['layout-change','room-expanded','companion-change','profile-change','gift-unlocked','checkin-done','makeup-done','level-up','learning-reward'].includes(type))scheduleBackup();},
+      onEvent(type,detail){if(disposed||serial!==generation)return;safe(onEvent,type,detail);if(['layout-change','room-expanded','companion-change','profile-change','gift-unlocked','checkin-done','makeup-done','level-up','learning-reward'].includes(type))scheduleBackup();},
     });
     current=next;
     const actions=next.view.root.querySelector('[data-room-control="decoration-panel"] .edit-actions');

@@ -205,5 +205,14 @@ export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getS
     }
     if(walkRitual){walkRitual.t+=dt;if(actor.state==='idle')actor.gait.rotation.y=gaitBase.rotation.y+Math.sin(Math.min(1,walkRitual.t/1.8)*Math.PI*2)*.45;if(walkRitual.t>1.8){actor.gait.rotation.y=gaitBase.rotation.y;walkRitual=null;}}
   }
-  return {sync,land,transition,react,shareMeal,startFurniture,ritual,setNight,fetchGift,frame,interrupt(){wake();cancelFetch();cancelMeal();restoreBlink();restoreJoints();reaction=walkRitual=null;},get sleeping(){return sleeping;},get active(){return !disposed&&(!!reaction||!!walkRitual||!!fetching||motions.size>0);},dispose(){if(disposed)return;disposed=true;wake();cancelFetch();cancelMeal();restoreGrowth();restoreBlink();restoreJoints();resetGait();if(scaledModel&&modelBaseScale)scaledModel.scale.copy(modelBaseScale);release(worldRoot);release(outfitRoot);for(const data of cosmetics.values())restoreMaterials(data);for(const root of [...pivots.keys()])unwrapPivot(root);for(const resource of [...ownedResources]){try{releaseResource(resource);}catch{}}ownedResources.clear();motions.clear();cosmetics.clear();reaction=walkRitual=null;hatAttachment=hatAnchor=scaledModel=currentActor=null;}};
+  function setReducedMotion(value){
+    reducedMotion=value;
+    if(!value||disposed)return;
+    for(const {pivot}of motions.values())resetPivot(pivot);
+    motions.clear();
+    walkRitual=null;cancelFetch();restoreBlink();restoreJoints();resetGait();
+    if(reaction?.kind!=='snack')reaction=null;
+    getActor()?.pose?.setCelebrate?.(0);
+  }
+  return {sync,land,transition,react,shareMeal,startFurniture,ritual,setNight,fetchGift,frame,setReducedMotion,interrupt(){wake();cancelFetch();cancelMeal();restoreBlink();restoreJoints();reaction=walkRitual=null;},get sleeping(){return sleeping;},get active(){return !disposed&&(!!reaction||!!walkRitual||!!fetching||motions.size>0);},dispose(){if(disposed)return;disposed=true;wake();cancelFetch();cancelMeal();restoreGrowth();restoreBlink();restoreJoints();resetGait();if(scaledModel&&modelBaseScale)scaledModel.scale.copy(modelBaseScale);release(worldRoot);release(outfitRoot);for(const data of cosmetics.values())restoreMaterials(data);for(const root of [...pivots.keys()])unwrapPivot(root);for(const resource of [...ownedResources]){try{releaseResource(resource);}catch{}}ownedResources.clear();motions.clear();cosmetics.clear();reaction=walkRitual=null;hatAttachment=hatAnchor=scaledModel=currentActor=null;}};
 }

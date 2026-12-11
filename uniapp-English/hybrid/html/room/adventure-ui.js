@@ -37,6 +37,22 @@ export function createAdventureView({container,mode,data,getApi,perform,navigate
  if(mode==='home'){
   hero('MY LITTLE HOME','今天想创造什么？','选一件喜欢的小事，慢慢把小屋变成你的样子。');
   const quick=el('div',null,shell,'adventure-quick');tile('⌂','布置我的家','主题、试摆、自由创作',()=>navigate('quests'),quick);tile('♧','照顾小花园','播种、浇水、等候收获',()=>navigate('garden'),quick);tile('♨','做一份点心','做料理，和伙伴分享',()=>navigate('kitchen'),quick);tile('♡','陪陪小伙伴','摸摸头、踢球、分享食物',()=>navigate('pet'),quick);
+  const trail=el('div',null,shell,'adventure-next');
+  el('h4','小小花园英语任务',trail);
+  const strawberries=state.plots.filter(plot=>plot?.crop==='berry');
+  if(a.pet.recipes.includes('juice')){
+   el('p','你已经从种子一路做到草莓果汁，还和伙伴分享过。',trail);
+  }else if(state.inventory.juice>0){
+   tile('♡','Share · 和伙伴分享','把做好的草莓果汁端给自己的伙伴。',()=>navigate('pet'),trail);
+  }else if(state.inventory.berry>=2){
+   tile('♨','Make · 做草莓果汁','厨房需要两颗草莓和一份清水。',()=>navigate('kitchen',{recipe:'juice'}),trail);
+  }else if(strawberries.some(plot=>plot.readyAt<=data.serverNow)){
+   tile('♧','Pick · 收获草莓','点成熟的花坛，把草莓带去厨房。',()=>navigate('garden'),trail);
+  }else if(strawberries.length){
+   tile('♧','Water · 给草莓浇水','回花园照顾小苗。成熟后可以随时收摘。',()=>navigate('garden'),trail);
+  }else{
+   tile('♧','Plant · 种下草莓','先到小花园找一处空花坛，再选草莓种子。',()=>navigate('garden'),trail);
+  }
   const prompt=el('div',null,shell,'adventure-next');el('h4','你可以接着做',prompt);
   const matured=state.plots.map((p,slot)=>({p,slot})).filter(x=>x.p&&x.p.readyAt<=data.serverNow);
   if(matured.length)tile('♧',`${matured.length} 块花坛已经成熟`,'成熟后不会枯萎，想收获时再来',()=>navigate('garden'),prompt);

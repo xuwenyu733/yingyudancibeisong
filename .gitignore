@@ -27,3 +27,7 @@ Thumbs.db
 # 日志与缓存
 *.log
 .cache/
+
+# Python bytecode
+__pycache__/
+*.pyc

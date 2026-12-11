@@ -231,8 +231,9 @@ function goParent() {
 onShow(() => {
   if (!ensureLogin()) return;
   errorText.value = "";
-  Promise.all([fetchTextbooks(), fetchToday(), fetchChildren()])
-    .then(([textbookResult, today, children]) => {
+  fetchChildren()
+    .then(async (children) => {
+      const [textbookResult, today] = await Promise.all([fetchTextbooks(), fetchToday()]);
       books.value = textbookResult.items;
       task.value = today;
       const current =

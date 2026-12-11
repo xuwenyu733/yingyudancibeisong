@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   bindFamily,
+  issueFamilyRecoveryCode,
   fetchChildren,
   fetchMembership,
   fetchReminder,
@@ -23,6 +25,7 @@ import type {
 } from '../types/api'
 import { resolveAvatar } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
+import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
 
 const children = ref<Child[]>([])
 const currentId = ref('')
@@ -43,6 +46,39 @@ const loginName = ref('')
 const loginPassword = ref('')
 const binding = ref(false)
 const bindingMessage = ref('')
+async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
+  if (binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
+  const childId = currentId.value;
+  binding.value = true;
+  bindingMessage.value = '';
+  try {
+    const base = new URL(import.meta.env.VITE_ROOM_API_BASE || import.meta.env.VITE_ROOM_URL || location.origin);
+    if (!import.meta.env.VITE_ROOM_API_BASE && !import.meta.env.VITE_ROOM_URL) base.port = '8899';
+    if (!/^https?:$/.test(base.protocol) || base.username || base.password) throw new Error('仓鼠屋服务器地址未正确配置');
+    const response = await fetch(new URL('/api/v1/room-access/guardian', base), {
+      method: 'POST', signal: AbortSignal.timeout(8000),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.token },
+      body: JSON.stringify({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled }),
+    });
+    const result = await response.json();
+    if (!response.ok || typeof result.enabled !== 'boolean') throw new Error(result.message || '无法读取小屋好友设置');
+    if (currentId.value === childId) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+  } catch (error) { bindingMessage.value = errorMessage(error); }
+  finally { loginPassword.value = ''; binding.value = false; }
+}
+
+async function getRecoveryCode() {
+  if (binding.value || !loginName.value || loginPassword.value.length < 10) return;
+  binding.value = true;
+  bindingMessage.value = '';
+  try {
+    const result = await issueFamilyRecoveryCode(loginName.value.trim(), loginPassword.value);
+    loginPassword.value = '';
+    bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
+  } catch (error) { bindingMessage.value = errorMessage(error); }
+  finally { binding.value = false; }
+}
+
 async function connectFamily() {
   if (binding.value) return
   binding.value = true
@@ -75,14 +111,12 @@ function barHeight(count: number) {
 }
 
 async function load() {
-  const [childResult, weekly, membership, reminderStatus, textbookResult] =
-    await Promise.all([
-      fetchChildren(),
-      fetchWeekly(),
-      fetchMembership(),
-      fetchReminder(),
-      fetchTextbooks(),
-    ])
+  const childResult = await fetchChildren()
+  const profile = capturePracticeProfile()
+  const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
+    fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
+  ])
+  requirePracticeProfile(profile)
   children.value = childResult.items
   currentId.value = childResult.currentChildId || childResult.items[0]?.id || ''
   report.value = weekly
@@ -248,8 +282,7 @@ function logout() {
     <p class="muted sample">过去七天 {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
     <section class="card family-practice">
       <h2>今晚怎么陪练</h2>
-      <p>{{ report?.practiceSuggestion || "等加载完成后显示陪练建议。" }}</p>
-      <p class="muted">间隔至少七天的无提示回忆：{{ report?.delayedRecall?.total ? report.delayedRecall.correct + "/" + report.delayedRecall.total + " 题答对" : "样本还在积累" }}</p>
+      <LearningEvidence :report="report" />
     </section>
     <details class="card family-practice">
       <summary>换设备时如何找回档案</summary>
@@ -258,6 +291,15 @@ function logout() {
         <label>家庭账号 <input v-model.trim="loginName" class="field" required maxlength="32" autocomplete="username" /></label>
         <label>设置密码 <input v-model="loginPassword" class="field" required minlength="10" maxlength="128" type="password" autocomplete="new-password" /></label>
         <button class="btn line" :disabled="binding">绑定当前家庭</button>
+        <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
+        <div v-if="currentId">
+          <p class="muted">管理当前孩子的小屋私聊与朋友参观，请先填写已有的家庭账号和密码。</p>
+          <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat()">查看好友权限</button>
+          <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(true)">开启私聊</button>
+          <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(false)">关闭私聊</button>
+          <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, true)">允许朋友参观</button>
+          <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, false)">暂停朋友参观</button>
+        </div>
         <p v-if="bindingMessage" role="status">{{ bindingMessage }}</p>
       </form>
     </details>

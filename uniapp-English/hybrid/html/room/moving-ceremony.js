@@ -26,7 +26,8 @@ export function createMovingCeremony({scene,camera,root,getFurniture,reducedMoti
     c.boxes.children.forEach((box,i)=>{const delay=i*.16,travel=Math.max(0,Math.min(1,(p-delay)/.64));box.position.set(-1.1+i*.7,-Math.min(1,Math.max(0,(p-.76)*5))*.9,3.1-travel*(1.5+i*.12));box.rotation.y=Math.sin(travel*Math.PI)*.22;box.scale.setScalar(1-Math.min(.99,Math.max(0,(p-.76)*5)));});
     if(p>=1)finish();
   }
-  return {start,frame,cancel:finish,get active(){return !!current;},dispose(){if(disposed)return;finish();disposed=true;for(const [shell,pivot]of pivots){if(!shell)continue;for(const child of [...pivot.children])shell.add(child);pivot.removeFromParent();}pivots.clear();}};
+  function setReducedMotion(value){reducedMotion=value;if(value)finish();}
+  return {start,frame,cancel:finish,setReducedMotion,get active(){return !!current;},dispose(){if(disposed)return;finish();disposed=true;for(const [shell,pivot]of pivots){if(!shell)continue;for(const child of [...pivot.children])shell.add(child);pivot.removeFromParent();}pivots.clear();}};
 }
 
 export function createTravelCurtain({container,source,roomName='新楼层',reducedMotion=false}){

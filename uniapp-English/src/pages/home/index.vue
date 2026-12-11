@@ -13,7 +13,25 @@
       </view>
     </view>
 
-    <view v-if="errorText" class="card">{{ errorText }}<button v-if="localDraft" class="btn" @click="start">继续上次练习</button><button class="btn btn-line" @click="load">重新加载</button></view>
+    <view v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
+      <view>
+        <text class="last-practice-title">{{ continuation.title }}</text>
+        <text class="muted last-practice-note">{{ continuation.waiting ? '答案已写在这台设备上，等待提交。' : `上次做到第 ${continuation.position} / ${continuation.total} 题` }}</text>
+      </view>
+      <button class="btn btn-line" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
+    </view>
+
+    <view v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
+      <view>
+        <text v-if="lastRecap?.evidenceVersion === 2 && lastRecap.corrected.length" class="last-practice-title">上次自己改对了 {{ lastRecap.corrected.length }} 个词 · {{ lastRecap.corrected.slice(0, 3).join('、') }}</text>
+        <text v-else-if="lastRecap" class="last-practice-title">上次练习已完成</text>
+        <text v-if="nextReview" class="muted last-practice-note">{{ nextReview }}。</text>
+      </view>
+      <button v-if="lastRecap" class="btn btn-line" @click="openRecap">回看上次练习</button>
+    </view>
+
+    <view v-if="loading" class="card muted" role="status">正在加载今日计划…</view>
+    <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">刷新今日计划</button></view>
 
     <view v-else-if="task?.needChild" class="card">
       <view class="heading">先给孩子建档</view>
@@ -33,6 +51,8 @@
             <view class="progress-fill" :style="{ width: progress }" />
           </view>
           <button class="btn action" :disabled="!canStart" @click="start">{{ startLabel }}</button>
+          <button v-if="task?.recallReady" class="btn btn-line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
+          <button v-if="task?.recall30Ready" class="btn btn-line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
         </view>
         <image
           class="hero-art"
@@ -66,13 +86,13 @@
       <view class="modules">
         <view class="card module" @click="start">
           <text class="icon">📖</text>
-          <text class="mod-title">新词学习</text>
+          <text class="mod-title">今日练习</text>
           <text class="muted">今日可学新词 {{ task?.newRemaining ?? 0 }} 个</text>
         </view>
         <view class="card module" @click="goWrong">
           <text class="icon">🔁</text>
-          <text class="mod-title">{{ isJunior ? "到期复习" : "温故知新" }}</text>
-          <text class="muted">错词本 {{ wrongCount }} 词</text>
+          <text class="mod-title">复习小站</text>
+          <text class="muted">{{ dueCount ? dueCount + ' 个词已到期' : '错词本 ' + wrongCount + ' 词' }}</text>
         </view>
         <view v-if="isJunior" class="card module" @click="goReport">
           <text class="icon">📊</text>
@@ -123,15 +143,21 @@
 
 
     </template>
+    <CoursePacks :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
     <BrandBar :child-text="brandChildText" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { readPractice } from '../../utils/practice-storage';
+import { syncPendingPractice } from '../../utils/practice-submission';
+import { syncRoomEvidence } from '../../utils/room-lesson';
+import CoursePacks from '../../components/CoursePacks.vue';
+import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
+import { reviewPreviewText } from '../../utils/practice-recap';
+import { studyDay, untilNextStudyDay } from '../../utils/study-day';
 import { computed, ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
-import { fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from "../../api";
+import { onHide, onShow } from "@dcloudio/uni-app";
+import { fetchChildren, fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from "../../api";
 import type { Textbook, TodayTask, WeeklyReport } from "../../types/api";
 import BrandBar from "../../components/BrandBar.vue";
 import { usePlayerStore } from "../../stores/player";
@@ -144,6 +170,11 @@ const books = ref<Textbook[]>([]);
 const weekly = ref<WeeklyReport | null>(null);
 const wrongCount = ref(0);
 const errorText = ref("");
+const loading = ref(true);
+let loadVersion = 0;
+let active = false;
+let checkedDay = '';
+let dayTimer: ReturnType<typeof setTimeout> | undefined;
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 
 const brandChildText = computed(() => {
@@ -161,7 +192,25 @@ const progress = computed(() => {
   return `${Math.min(100, Math.round((done / limit) * 100))}%`;
 });
 const localDraft = ref(readPractice('normal||today|'));
+const continuation = ref(latestPracticeToContinue());
+const lastRecap = ref(readPracticeRecap());
+let shownPractice = capturePracticeProfile();
+let shownPlan = shownPractice;
+const practiceChild = ref(shownPractice.childId);
+const nextReview = computed(() => reviewPreviewText(
+  task.value ? task.value.nextReview : lastRecap.value?.result.nextReview,
+  task.value?.day,
+));
+function refreshPractice() {
+  shownPractice = capturePracticeProfile();
+  practiceChild.value = shownPractice.childId;
+  player.hydrate();
+  localDraft.value = readPractice('normal||today|');
+  continuation.value = latestPracticeToContinue();
+  lastRecap.value = readPracticeRecap();
+}
 const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0);
+const dueCount = computed(() => task.value?.reviewDue || 0);
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || "小朋友";
   return isJunior.value ? "今天，也进步一点点" : `你好，${name}！`;
@@ -175,10 +224,11 @@ const unitTitle = computed(() =>
     : task.value?.unit?.title || "打个招呼，认识新朋友",
 );
 const startLabel = computed(() => {
+  if (dueCount.value) return "先复习 " + Math.min(3, dueCount.value) + " 个词";
+  if (localDraft.value?.waitingForSync) return "查看练习结果";
   if (localDraft.value) return "继续上次练习";
   if (!task.value) return "加载中...";
   if (!canStart.value) return "今天的练习已完成";
-  if (task.value.reviewDue) return "先复习 " + Math.min(3, task.value.reviewDue) + " 个词";
   return task.value.unit ? "继续 · " + task.value.unit.title : "开始今日练习";
 });
 const currentBook = computed(() => {
@@ -195,27 +245,112 @@ const recentDays = computed(() => {
   }));
 });
 
+function isInForeground() {
+  // #ifdef H5
+  return active && !document.hidden;
+  // #endif
+  // #ifndef H5
+  return active;
+  // #endif
+}
+
+function scheduleDayCheck() {
+  clearTimeout(dayTimer);
+  if (isInForeground()) dayTimer = setTimeout(checkStudyDay, untilNextStudyDay() + 50);
+}
+
+function checkStudyDay() {
+  if (!isInForeground()) { clearTimeout(dayTimer); return; }
+  if (checkedDay !== studyDay() || !practiceProfileIsCurrent(shownPractice)) void load();
+  else scheduleDayCheck();
+}
+
 async function load() {
+  const version = ++loadVersion;
+  const current = () => active && version === loadVersion;
+  checkedDay = studyDay();
+  scheduleDayCheck();
+  loading.value = true;
   errorText.value = "";
+  refreshPractice();
+  task.value = null;
+  weekly.value = null;
+  wrongCount.value = 0;
+  // #ifdef H5
+  if (navigator.onLine === false) {
+    errorText.value = '当前离线。联网后会刷新今日计划。';
+    loading.value = false;
+    return;
+  }
+  // #endif
+  void syncRoomEvidence();
+  if (!books.value.length) void fetchTextbooks().then(result => { if (current()) books.value = result.items; }).catch(() => {});
   try {
-    const [today, textbookResult, report, wrong] = await Promise.all([
-      fetchToday(),
-      fetchTextbooks(),
-      fetchWeekly(),
-      fetchWrongWords(),
-    ]);
-    task.value = today;
-    books.value = textbookResult.items;
-    weekly.value = report;
-    wrongCount.value = wrong.items.length;
+    await fetchChildren();
+    if (!current()) return;
+    const profile = capturePracticeProfile();
+    const stillSelected = () => current() && practiceProfileIsCurrent(profile);
+    refreshPractice();
+    void player.refreshWallet().catch(() => undefined);
+    let request = 0;
+    async function readPlan() {
+      const serial = ++request;
+      const latest = () => current() && serial === request;
+      void fetchWeekly().then(result => { if (latest() && stillSelected()) weekly.value = result; }).catch(() => {});
+      void fetchWrongWords().then(result => { if (latest() && stillSelected()) wrongCount.value = result.items.length; }).catch(() => {});
+      try {
+        const result = await fetchToday();
+        if (latest()) {
+          shownPlan = capturePracticeProfile();
+          task.value = result;
+          errorText.value = '';
+          refreshPractice();
+        }
+      } catch (error) { if (latest()) errorText.value = errorMessage(error); }
+    }
+    void syncPendingPractice().then(submitted => {
+      if (!stillSelected()) return;
+      refreshPractice();
+      if (submitted) {
+        void player.refreshWallet().catch(() => undefined);
+        void readPlan();
+      }
+    });
+    await readPlan();
   } catch (error) {
-    errorText.value = errorMessage(error);
+    if (current()) errorText.value = errorMessage(error);
+  } finally {
+    if (current()) loading.value = false;
+  }
+}
+
+function stillShown(profile: typeof shownPractice) {
+  if (practiceProfileIsCurrent(profile)) return true;
+  void load();
+  return false;
+}
+
+function startRecall(days: 7 | 30) {
+  if (stillShown(shownPlan)) uni.navigateTo({ url: "/pages/study/play?focus=" + (days === 30 ? 'recall30' : 'recall') });
+}
+
+function openRecap() {
+  if (stillShown(shownPractice) && lastRecap.value) {
+    uni.navigateTo({ url: '/pages/study/result?receipt=' + encodeURIComponent(lastRecap.value.sessionId) });
   }
 }
 
 function start() {
+  if (!stillShown(task.value ? shownPlan : shownPractice)) return;
   if (!canStart.value) { uni.showToast({ title: startLabel.value, icon: "none" }); return; }
-  uni.navigateTo({ url: "/pages/study/play?focus=today" });
+  uni.navigateTo({ url: "/pages/study/play?focus=today" + (dueCount.value ? "&mode=review" : "") });
+}
+
+function continuePractice() {
+  if (!stillShown(shownPractice) || !continuation.value) return;
+  const query = Object.entries(continuation.value.query).filter(([, value]) => value)
+    .map(([key, value]) => key + '=' + encodeURIComponent(value!)).join('&');
+  uni.navigateTo({ url: '/pages/study/play?' + query });
 }
 
 function goCreate() {
@@ -235,16 +370,65 @@ function goReport() {
   uni.navigateTo({ url: "/pages/report/index" });
 }
 
+function connectivityChanged(event: { isConnected: boolean }) {
+  if (event.isConnected && active) void load();
+}
+
+// #ifdef H5
+function storageChanged(event: StorageEvent) {
+  if (!active) return;
+  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+    event.key.startsWith('wq-practice-child:')) void load();
+  else refreshPractice();
+}
+// #endif
+
 onShow(() => {
   if (!ensureLogin()) return;
-  localDraft.value = readPractice('normal||today|');
-  player.hydrate();
-  void player.refreshWallet().catch(() => undefined);
+  if (!active) {
+    // #ifndef H5
+    uni.onNetworkStatusChange?.(connectivityChanged);
+    // #endif
+    // #ifdef H5
+    document.addEventListener('visibilitychange',checkStudyDay);
+    window.addEventListener('focus',checkStudyDay);
+    window.addEventListener('storage',storageChanged);
+    window.addEventListener('online',load);
+    // #endif
+  }
+  active = true;
   void load();
+});
+onHide(() => {
+  active = false;
+  loadVersion++;
+  clearTimeout(dayTimer);
+  // #ifndef H5
+  uni.offNetworkStatusChange?.(connectivityChanged);
+  // #endif
+  // #ifdef H5
+  document.removeEventListener('visibilitychange',checkStudyDay);
+  window.removeEventListener('focus',checkStudyDay);
+  window.removeEventListener('storage',storageChanged);
+  window.removeEventListener('online',load);
+  // #endif
 });
 </script>
 
 <style scoped>
+.last-practice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 24rpx 32rpx;
+}
+
+.last-practice-title { display: block; font-weight: 750; overflow-wrap: anywhere; }
+.last-practice-note { display: block; margin-top: 8rpx; }
+.last-practice .btn { width: auto; margin: 0; }
+
 .top {
   margin-bottom: 16rpx;
 }

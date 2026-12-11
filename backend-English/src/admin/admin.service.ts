@@ -20,7 +20,7 @@ import {
   UpsertWordDto,
   WalletCreditDto,
 } from './dto/admin.dto';
-import { hashPassword } from './password';
+import { hashPassword, isPublishedAdminPassword } from './password';
 import { createHash } from 'crypto';
 import type { Prisma as Db } from '@prisma/client';
 import { WordImportDto } from './dto/word-import.dto';
@@ -225,6 +225,7 @@ export class AdminService {
     const { page, pageSize, skip } = this.pageOf(params.page, params.pageSize);
     const q = params.q?.trim();
     const where = {
+      retired: false,
       ...(params.unitId ? { unitId: params.unitId } : {}),
       ...(q
         ? {
@@ -254,7 +255,7 @@ export class AdminService {
     const lines = dto.rows.replace(/^\uFEFF/, '').split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter((row) => row.line.trim());
     if (lines[0]?.line.split('\t')[0].trim().toLowerCase().match(/^(单词|拼写|spelling)$/)) lines.shift();
     if (!lines.length || lines.length > 100) throw new BadRequestException('每次请粘贴 1 至 100 行单词');
-    const existing = await db.word.findMany({ where: { unitId: unit.id }, orderBy: { id: 'asc' } });
+    const existing = await db.word.findMany({ where: { unitId: unit.id, retired: false }, orderBy: { id: 'asc' } });
     const seen = new Set<string>();
     const rows = [];
     for (const row of lines) {
@@ -280,11 +281,46 @@ export class AdminService {
     return this.prisma.$transaction(async (db) => {
       const preview = await this.importPreview(dto, db);
       if (preview.previewId !== dto.previewId) throw new BadRequestException('内容已变化，请重新预览后再发布');
+      const changes = [];
       for (const row of preview.rows) {
-        if (row.before) await db.word.update({ where: { id: row.before.id }, data: row.after });
-        else await db.word.create({ data: { id: dto.unitId + '-w' + randomUUID(), unitId: dto.unitId, ...row.after } });
+        const id = row.before?.id ?? dto.unitId + '-w' + randomUUID();
+        if (row.before) await db.word.update({ where: { id }, data: row.after });
+        else await db.word.create({ data: { id, unitId: dto.unitId, ...row.after } });
+        const before = row.before && {
+          spelling: row.before.spelling, meaning: row.before.meaning,
+          phonetic: row.before.phonetic, example: row.before.example,
+        };
+        changes.push({ id, before, after: row.after });
       }
-      return { count: preview.rows.length };
+      const revision = await db.wordImportRevision.create({
+        data: { unitId: dto.unitId, changes: JSON.stringify(changes) },
+      });
+      return { count: changes.length, revision: revision.sequence };
+    });
+  }
+
+  async rollbackImport(unitId: string) {
+    return this.prisma.$transaction(async (db) => {
+      const revision = await db.wordImportRevision.findFirst({
+        where: { unitId, revertedAt: null },
+        orderBy: { sequence: 'desc' },
+      });
+      if (!revision) throw new NotFoundException('没有可撤销的批量发布');
+      const claimed = await db.wordImportRevision.updateMany({
+        where: { sequence: revision.sequence, revertedAt: null },
+        data: { revertedAt: new Date() },
+      });
+      if (!claimed.count) throw new BadRequestException('这次发布已撤销，请刷新词库');
+      type Content = { spelling: string; meaning: string; phonetic: string; example: string };
+      const changes = JSON.parse(revision.changes) as { id: string; before: Content | null; after: Content }[];
+      for (const item of changes) {
+        const changed = await db.word.updateMany({
+          where: { id: item.id, unitId, retired: false, ...item.after },
+          data: item.before ?? { retired: true },
+        });
+        if (!changed.count) throw new BadRequestException('发布后已有其他修改，请核对词库并逐条处理');
+      }
+      return { count: changes.length, revision: revision.sequence };
     });
   }
 
@@ -322,7 +358,7 @@ export class AdminService {
         `该单词已有 ${related} 条学习相关记录，暂不可删除`,
       );
     }
-    await this.prisma.word.delete({ where: { id } });
+    await this.prisma.word.update({ where: { id }, data: { retired: true } });
     return { ok: true };
   }
 
@@ -584,6 +620,7 @@ export class AdminService {
   }
 
   async createAdmin(dto: CreateAdminDto) {
+    this.assertNewAdminPassword(dto.password);
     const exists = await this.prisma.adminUser.findUnique({
       where: { username: dto.username },
     });
@@ -605,6 +642,7 @@ export class AdminService {
     dto: UpdateAdminDto,
     actor: { id: string; role: string },
   ) {
+    if (dto.password !== undefined) this.assertNewAdminPassword(dto.password);
     const row = await this.prisma.adminUser.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('管理员不存在');
 
@@ -636,12 +674,16 @@ export class AdminService {
       data: {
         role: nextRole,
         enabled: nextEnabled,
-        passwordHash: dto.password
-          ? hashPassword(dto.password)
-          : row.passwordHash,
+        passwordHash: dto.password ? hashPassword(dto.password) : undefined,
       },
     });
     return this.adminAuth.toPublic(updated);
+  }
+
+  private assertNewAdminPassword(password: string) {
+    if (process.env.NODE_ENV === 'production' && isPublishedAdminPassword(password)) {
+      throw new BadRequestException('请使用独立密码，正式环境禁止使用开发演示密码');
+    }
   }
 
   async creditWallet(childId: string, dto: WalletCreditDto) {

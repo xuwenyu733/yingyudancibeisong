@@ -9,7 +9,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 
 test('canonical guest and owner transport lifecycle',{skip:!playwright&&'Requires Playwright',timeout:45000},async t=>{
  const server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http://local').pathname;if(path==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><body></body>');return;}
- if(path==='/pet-house.js'){res.setHeader('Content-Type','text/javascript');res.end(`export function mountPetHouse(options){window.mountOptions=options;window.mountCount=(window.mountCount||0)+1;window.applied=[];const api={applyRoomVisitState(value){applied.push(value);},setVisitInteractionTransport(callback,options){window.transport=callback;window.transportOptions=options;}};return {api,ready:Promise.resolve(),dispose(){window.mountDisposed=true;}};}`);return;}
+ if(path==='/pet-house.js'){res.setHeader('Content-Type','text/javascript');res.end(`export function mountPetHouse(options){window.mountOptions=options;window.mountCount=(window.mountCount||0)+1;window.applied=[];const api={greetOwnerPet(){return window.transport?.({type:'greet'});},applyRoomVisitState(value){applied.push(value);},setVisitInteractionTransport(callback,options){window.transport=callback;window.transportOptions=options;}};return {api,ready:Promise.resolve(),dispose(){window.mountDisposed=true;}};}`);return;}
  const file=resolve(root,'.'+path);if(!file.startsWith(root+sep)&&!file.startsWith(root))throw Error('path');res.setHeader('Content-Type',extname(file)==='.css'?'text/css':'text/javascript');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
  try{browser=await playwright.chromium.launch({headless:true,...process.env.PET_ROOM_CHROMIUM_EXECUTABLE?{executablePath:process.env.PET_ROOM_CHROMIUM_EXECUTABLE}:{}});const url='http://127.0.0.1:'+server.address().port;
@@ -26,6 +26,88 @@ test('canonical guest and owner transport lifecycle',{skip:!playwright&&'Require
  await t.test('an older heartbeat cannot undo an accepted furniture action',()=>fixture(async page=>{
   await guest(page);await page.evaluate(()=>{window.deferBeat=true;tick();});await page.waitForFunction(()=>typeof finishBeat==='function');await page.evaluate(()=>transport({type:'furniture',targetId:'sofa'}));await page.evaluate(()=>finishBeat(snap(2)));assert.equal(await page.evaluate(()=>applied.at(-1).revision),3);
   assert.equal(await page.evaluate(()=>calls.filter(x=>x.path==='visit-presence'&&x.data.active).at(-1).data.join),undefined);await page.evaluate(()=>visit.close());
+ }));
+ await t.test('a late guest action returns the current floor roster to the renderer',()=>fixture(async page=>{
+  await guest(page);
+  await page.evaluate(()=>{
+   client.request=async path=>{
+    if(path==='visit-action')return new Promise(resolve=>window.finishAction=resolve);
+    return snap(9);
+   };
+   window.pendingAction=transport({type:'furniture',targetId:'sofa'});
+   tick();
+  });
+  await page.waitForFunction(()=>applied.at(-1).revision===9);
+  const result=await page.evaluate(async()=>{
+   finishAction({...snap(5),visitors:[self,{publicId:'PET-OLDGUEST01',roomId:'room-1'}]});
+   const rendered=await pendingAction;
+   return {revision:rendered.revision,visitors:rendered.visitors.map(row=>row.publicId)};
+  });
+  assert.deepEqual(result,{revision:9,visitors:['PET-GUESTAAAAA']});
+  await page.evaluate(()=>visit.close());
+ }));
+ await t.test('an unreceived action response reports uncertainty and reconciles through presence',()=>fixture(async page=>{
+  await guest(page);
+  const timing=await page.evaluate(async()=>{
+   const setTimeoutOriginal=window.setTimeout;
+   window.setTimeout=(callback,delay,...args)=>setTimeoutOriginal(callback,delay===10000?30:delay,...args);
+   client.request=async(path,{signal})=>{
+    if(path==='visit-action'){
+     self.action={id:'confirmed-seat',kind:'seat',targetId:'sofa'};
+     return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('朋友连接暂时不可用，请稍后重试')),{once:true}));
+    }
+    return snap(9);
+   };
+   try{await transport({type:'furniture',targetId:'sofa'});return 'success';}
+   catch(error){return error.message;}
+  });
+  assert.equal(timing,'暂时没收到互动结果，正在同步小屋状态…');
+  await page.locator('.social-visit-status').filter({hasText:timing}).waitFor();
+  await page.waitForFunction(()=>applied.at(-1).visitors[0].action?.id==='confirmed-seat');
+  assert.equal(await page.getByRole('button',{name:'结束互动',exact:true}).isEnabled(),true);
+  await page.evaluate(()=>visit.close());
+ }));
+ await t.test('keyboard focus enters the visit dialog, wraps and returns to the opener',()=>fixture(async page=>{
+  await page.evaluate(()=>{
+   window.visitOpener=document.createElement('button');visitOpener.textContent='打开参观';document.body.append(visitOpener);
+   const other=document.createElement('button');other.textContent='小屋按钮';document.body.append(other);visitOpener.focus();
+  });
+  await guest(page);
+  const modal=page.getByRole('dialog',{name:'好友房间参观'});
+  assert.equal(await modal.getAttribute('aria-modal'),'true');
+  const active=()=>page.evaluate(()=>({label:document.activeElement.getAttribute('aria-label'),inside:!!document.activeElement.closest('.social-visit')}));
+  assert.deepEqual(await active(),{label:'返回我的小屋',inside:true});
+  for(let i=0;i<4;i++){await page.keyboard.press('Tab');assert.equal((await active()).inside,true);}
+  for(let i=0;i<4;i++){await page.keyboard.press('Shift+Tab');assert.equal((await active()).inside,true);}
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>document.activeElement===visitOpener),true);
+  assert.equal(await modal.count(),0);
+ }));
+ await t.test('Tab stays in the visit when the focused action button disappears',()=>fixture(async page=>{
+  await guest(page);
+  await page.evaluate(async()=>{
+   let revision=10;
+   client.request=async(path,options)=>{
+    if(path==='visit-action')self.action=options.data.action.type==='cancel'?null:{id:'occupied-seat',kind:'seat',targetId:'sofa'};
+    return snap(++revision);
+   };
+   await transport({type:'furniture',targetId:'sofa'});
+  });
+  const end=page.getByRole('button',{name:'结束互动',exact:true});
+  await end.focus();await page.keyboard.press('Enter');await end.waitFor({state:'hidden'});
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>!!document.activeElement.closest('.social-visit')),true);
+  await page.evaluate(()=>visit.close());
+ }));
+ await t.test('keyboard greeting uses the same canonical intent and visible feedback',()=>fixture(async page=>{
+  await guest(page);
+  const greet=page.getByRole('button',{name:'和主人打招呼',exact:true});
+  await greet.focus();await page.keyboard.press('Enter');
+  await page.getByRole('status').filter({hasText:'正在和朋友打招呼'}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>calls.filter(call=>call.path==='visit-action').map(call=>call.data.action)),[{type:'greet'}]);
+  await page.evaluate(()=>hide());
+  assert.equal(await greet.getAttribute('aria-disabled'),'true');
+  await page.evaluate(()=>visit.close());
  }));
  await t.test('hiding a guest removes actors, aborts polling and sends an inactive beacon',()=>fixture(async page=>{
   await guest(page);await page.evaluate(()=>{window.deferBeat=true;tick();});await page.waitForFunction(()=>typeof finishBeat==='function');await page.evaluate(()=>hide());assert.equal(await page.evaluate(()=>transport),null);assert.equal(await page.evaluate(()=>timers.size),0);assert.equal(await page.evaluate(()=>applied.at(-1).visitors.length),0);assert.equal(await page.evaluate(()=>calls.at(-1).data.active),false);assert.equal(await page.evaluate(()=>calls.at(-1).keepalive),true);await page.evaluate(()=>finishBeat(snap(9)));assert.equal(await page.evaluate(()=>applied.at(-1).visitors.length),0);await page.evaluate(()=>visit.close());
@@ -48,6 +130,25 @@ test('canonical guest and owner transport lifecycle',{skip:!playwright&&'Require
   await page.evaluate(()=>hostTransport({type:'furniture',targetId:'sofa',seatId:'sofa',position:{x:99,z:99}}));
   const call=await page.evaluate(()=>calls.at(-1));assert.equal(call.path,'host-presence');assert.deepEqual(call.data.position,{x:1,z:2});assert.equal(call.data.seatId,null);assert.deepEqual(call.data.action,{type:'furniture',targetId:'sofa',seatId:'sofa'});
   await page.evaluate(()=>panel.setAway(true));assert.equal(await page.evaluate(()=>hostTransport),null);assert.equal(await page.evaluate(()=>calls.at(-1).data.active),false);await page.evaluate(()=>panel.dispose());assert.equal(await page.evaluate(()=>timers.size),0);
+ }));
+ await t.test('host action sends the renderer visitors on the current floor only',()=>fixture(async page=>{
+  await page.evaluate(async()=>{
+   const {createVisitorPanel}=await import('/visitor-ui.js');
+   window.ownerApplied=[];
+   const homeApi={getState:()=>({ready:true}),getEstate:()=>({estate:{activeRoomId:'room-1'}}),getVisitActorState:()=>({position:{x:1,z:2}}),applyRoomVisitState:value=>ownerApplied.push(value),setRoomVisitors(){},setVisitInteractionTransport:callback=>window.hostTransport=callback};
+   const upstairs={...self,id:'second-invite',publicId:'PET-SECOND001',roomId:'room-2',floor:1};
+   window.panel=createVisitorPanel({client:{identity:{publicId:owner.publicId},request:async(_path,options)=>{
+    const acting=!!options.data.action;
+    return {...snap(acting?2:1),owner:{...owner,action:acting?{id:'seat-1',kind:'seat',targetId:'sofa'}:null},visitors:[self,upstairs]};
+   }},getApi:()=>homeApi});
+  });
+  await page.waitForFunction(()=>typeof hostTransport==='function');
+  const result=await page.evaluate(async()=>{
+   const rendered=await hostTransport({type:'furniture',targetId:'sofa'});
+   return {action:rendered.owner.action.id,projected:ownerApplied.at(-1).visitors.map(row=>row.publicId),renderer:rendered.visitors.map(row=>row.publicId)};
+  });
+  assert.deepEqual(result,{action:'seat-1',projected:['PET-GUESTAAAAA'],renderer:['PET-GUESTAAAAA']});
+  await page.evaluate(()=>panel.dispose());
  }));
  }finally{await browser?.close();await new Promise(r=>server.close(r));}
 });

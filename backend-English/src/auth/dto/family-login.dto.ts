@@ -9,3 +9,9 @@ export class FamilyLoginDto {
   @Length(10, 128)
   password!: string;
 }
+
+export class FamilyResetDto extends FamilyLoginDto {
+  @IsString()
+  @Matches(/^[0-9a-f]{32}$/i)
+  recoveryCode!: string;
+}

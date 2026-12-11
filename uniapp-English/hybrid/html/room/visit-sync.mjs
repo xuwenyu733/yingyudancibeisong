@@ -27,9 +27,13 @@ export function createVisitSnapshotGate(){
  };
 }
 
-export function applyVisitSnapshot(api,snapshot,{roomId,exclude=new Set()}={}){
+export function projectVisitSnapshot(snapshot,{roomId,exclude=new Set()}={}){
  const visitors=(Array.isArray(snapshot.visitors)?snapshot.visitors:[]).filter(row=>!exclude.has(row.id)&&(!roomId||row.roomId===roomId));
- const projected={...snapshot,visitors};
- if(api?.applyRoomVisitState)api.applyRoomVisitState(projected);else api?.setRoomVisitors?.(visitors);
+ return {...snapshot,visitors};
+}
+
+export function applyVisitSnapshot(api,snapshot,options){
+ const projected=projectVisitSnapshot(snapshot,options);
+ if(api?.applyRoomVisitState)api.applyRoomVisitState(projected);else api?.setRoomVisitors?.(projected.visitors);
  return projected;
 }

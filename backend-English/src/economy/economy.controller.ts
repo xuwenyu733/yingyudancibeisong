@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
@@ -10,8 +10,13 @@ export class EconomyController {
   constructor(private readonly economy: EconomyService) {}
 
   @Get('wallet')
-  wallet(@CurrentUser() parent: ParentUser) {
-    return this.economy.getWallet(parent);
+  wallet(@CurrentUser() parent: ParentUser, @Query('rewardCursor') rewardCursor?: string) {
+    if (rewardCursor === undefined) return this.economy.getWallet(parent);
+    const cursor = Number(rewardCursor);
+    if (typeof rewardCursor !== 'string' || !/^\d{1,10}$/.test(rewardCursor) || cursor > 2_147_483_647) {
+      throw new BadRequestException('积分同步位置无效');
+    }
+    return this.economy.getRoomCredits(parent, cursor);
   }
 
   @Get('shop')

@@ -37,10 +37,47 @@ test('two simultaneous guests and host arbitrate one seat; stored target cancels
  f.homes.get(f.host.accountKey).estate.rooms[0].scene.stored.push('sofa');f.revisions.set(f.host.accountKey,2);assert((await f.service.visitors(f.host)).visitors.every(g=>!g.action));
  await assert.rejects(f.action(f.a,a.generation,{type:'furniture',targetId:'sofa'}),e=>e.code==='VISIT_TARGET_GONE');
 });
+test('changing a seated guest pet releases the canonical seat before another guest sits',async()=>{
+ const f=fixture(),a=await f.heartbeat(f.a),b=await f.heartbeat(f.b);
+ const occupied=await f.action(f.a,a.generation,{type:'furniture',targetId:'sofa'});
+ assert.equal(occupied.visitors.find(guest=>guest.publicId===f.a.publicId).action.kind,'seat');
+ await assert.rejects(f.action(f.b,b.generation,{type:'furniture',targetId:'sofa'}),{code:'VISIT_SEAT_OCCUPIED'});
+ f.homes.get(f.a.accountKey).estate.bank.activePet='mint-cat';f.revisions.set(f.a.accountKey,2);
+ for(const snapshot of [await f.service.visitors(f.host),await f.heartbeat(f.a,{sequence:2})]){
+  const guest=snapshot.visitors.find(row=>row.publicId===f.a.publicId);
+  assert.equal(guest.pet.sku,'mint-cat');assert.equal(guest.action,null);
+ }
+ const next=await f.action(f.b,b.generation,{type:'furniture',targetId:'sofa'});
+ assert.equal(next.visitors.find(guest=>guest.publicId===f.b.publicId).action.kind,'seat');
+ assert.equal(next.visitors.find(guest=>guest.publicId===f.a.publicId).action,null);
+});
 test('greeting uses shared canonical geometry and owner busy state cancels both without save mutation',async()=>{
  const f=fixture(),joined=await f.heartbeat(),before=JSON.stringify([...f.homes]);await f.hostbeat();const result=await f.action(f.a,joined.generation,{type:'greet'});
  assert.equal(result.owner.action.id,result.visitors[0].action.id);assert.equal(result.owner.action.actorPublicId,f.a.publicId);assert.deepEqual(result.owner.action.facing,{x:0,z:2});assert(Number.isFinite(result.owner.action.approach.x));
  const ended=await f.hostbeat({sequence:2,busy:true});assert.equal(ended.owner.action,null);assert.equal(ended.visitors[0].action,null);assert.equal(JSON.stringify([...f.homes]),before);
+});
+test('follow shares only a currently permitted owner floor and validates movement at click time',async()=>{
+ const f=fixture();await f.hostbeat();
+ const upstairs=await f.heartbeat(f.a,{roomId:'room-2'});
+ assert.equal(upstairs.owner,null);assert.deepEqual(upstairs.hostFloor,{roomId:'room-1',floor:0});
+ const follow=(sequence,generation,roomId='room-2')=>f.heartbeat(f.a,{sequence,generation,roomId,followHost:true});
+ await f.hostbeat({sequence:2,roomId:'room-2'});
+ const moved=await follow(2,upstairs.generation);
+ assert.equal(moved.followedRoomId,'room-2');assert.equal(moved.owner.roomId,'room-2');assert.equal(moved.visitors[0].action,null);
+ await f.hostbeat({sequence:3,roomId:'room-2',active:false});
+ const offline=await follow(3,moved.generation);
+ assert.equal(offline.followedRoomId,null);assert.equal(offline.hostFloor,null);assert.equal(offline.owner,null);assert.equal(offline.visitors[0].roomId,'room-2');
+ await f.hostbeat({sequence:4,roomId:'room-1'});
+ const downstairs=await follow(4,moved.generation);
+ assert.equal(downstairs.followedRoomId,'room-1');assert.notEqual(downstairs.generation,moved.generation);assert.equal(downstairs.visitors[0].action,null);
+ await assert.rejects(follow(5,moved.generation),{code:'VISIT_SESSION_REPLACED'});
+ await f.hostbeat({sequence:5,roomId:'room-2'});
+ f.homes.get(f.host.accountKey).estate.rooms=f.homes.get(f.host.accountKey).estate.rooms.filter(room=>room.id!=='room-2');f.revisions.set(f.host.accountKey,2);
+ const removed=await follow(5,downstairs.generation,'room-1');
+ assert.equal(removed.followedRoomId,null);assert.equal(removed.hostFloor,null);assert.equal(removed.owner,null);
+ f.block();await assert.rejects(follow(6,downstairs.generation,'room-1'),{code:'NOT_INVITED'});
+ const leaving=await f.heartbeat(f.a,{sequence:7,active:false});
+ assert.deepEqual(leaving.visitors,[]);assert.equal(leaving.hostFloor,null);assert.equal(leaving.owner,null);
 });
 test('revoke/permission change removes actor and rejects further actions immediately',async()=>{
  const f=fixture(),joined=await f.heartbeat();await f.action(f.a,joined.generation,{type:'furniture',targetId:'sofa'});f.block();assert.equal((await f.service.visitors(f.host)).visitors.length,0);

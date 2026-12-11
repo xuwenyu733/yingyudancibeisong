@@ -11,7 +11,7 @@ const hash=value=>createHash('sha256').update(JSON.stringify(Object.fromEntries(
 const schema={
  'focus-challenge':['id'],'claim-challenge':['id'],'collect-stamp':['id'],'feed-pet':['id'],
  'accept-quest':['id'],'claim-quest':['id'],'claim-set':['id'],craft:['id'],'buy-material':['id','quantity'],plant:['slot','crop'],water:['slot'],harvest:['slot'],cook:['id'],deliver:['id'],'choose-job':['id'],'claim-career':['id'],'wear-career':['id'],'story-next':['choice'],
- 'photo-save':['title','image'],'photo-delete':['id'],'publish':['photoId','title','theme'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
+ 'photo-save':['title','image','draftId'],'photo-delete':['id'],'publish':['photoId','title','theme'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
 };
 export async function createRoomLifeService(pool,{repository,validate,sourceRoot,clock}={}){
  const load=name=>import(pathToFileURL(resolve(sourceRoot,name)).href);
@@ -48,13 +48,23 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
  async function act(account,input){
   if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).some(x=>!['requestId','baseRevision','roomId','issuedAt','action'].includes(x))||!key(input.requestId)||input.requestId.startsWith('economy:')||!Number.isSafeInteger(input.baseRevision)||input.baseRevision<0)throw fail(400,'生活操作格式无效');
   const action=input.action;if(!action||Object.getPrototypeOf(action)!==Object.prototype||!Object.hasOwn(schema,action.type)||Object.keys(action).some(x=>x!=='type'&&!schema[action.type].includes(x)))throw fail(400,'生活操作参数无效');
-  const digest=hash(action),c=await pool.getConnection();let response;
+  const durablePhoto=action.type==='photo-save'&&action.draftId!==undefined;
+  if(durablePhoto&&(typeof action.draftId!=='string'||!/^[0-9a-f]{32}$/.test(action.draftId)||!key(input.roomId)))throw fail(400,'明信片草稿编号或楼层无效');
+  const durablePhotoId=durablePhoto?hash({account,roomId:input.roomId,draftId:action.draftId}).slice(0,32):null;
+  const digest=hash(durablePhoto?{...action,roomId:input.roomId}:action),c=await pool.getConnection();let response;
   try{
    await c.beginTransaction();const [owners]=await c.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[account]);if(!owners.length)throw fail(401,'小屋身份已失效');
    await initialize(c,account);
    const [seen]=await c.execute('SELECT body_hash,response FROM room_life_requests WHERE account_key=? AND request_id=?',[account,input.requestId]);
    if(seen.length){if(seen[0].body_hash!==digest)throw fail(409,'这个操作编号已用于另一项操作');const previous=parse(seen[0].response);response={...previous,replayed:true};}
    else {
+    if(durablePhotoId){
+     const [saved]=await c.execute('SELECT title FROM room_life_photos WHERE photo_id=? AND owner_key=? AND room_id=?',[durablePhotoId,account,input.roomId]);
+     if(saved.length){
+      const data=await readState(account,{connection:c});await c.commit();
+      return {...data,photoId:durablePhotoId,photoTitle:saved[0].title,homeChanged:false,replayed:true,message:'作品已保存到摄影相册'};
+     }
+    }
     requestWindow(input,await now(c));
     const [records]=await c.execute('SELECT state FROM room_life_accounts WHERE account_key=? FOR UPDATE',[account]),state=validateLifeState(parse(records[0].state));
     const home=await repository.load(account,{connection:c});if(home.revision!==input.baseRevision)throw fail(409,'房间已被另一窗口更新，请刷新小屋后再操作','LIFE_HOME_CONFLICT');
@@ -65,7 +75,9 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
      if(Number(photoCount[0].count)>=8)throw fail(400,'相册最多保存8张作品，请先下载或删除一张');
      if(typeof action.image!=='string'||action.image.length>180000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(action.image))throw fail(400,'请保存180KB以内的JPEG作品');
      const bytes=Buffer.from(action.image.split(',')[1],'base64');if(bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.at(-2)!==255||bytes.at(-1)!==217)throw fail(400,'作品不是有效的JPEG图片');
-     const id=randomBytes(16).toString('hex');await c.execute('INSERT INTO room_life_photos(photo_id,owner_key,room_id,title,image) VALUES(?,?,?,?,?)',[id,account,context.room.id,title(action.title),action.image]);state.stats.photos++;result.message='作品已保存到摄影相册';
+     const id=durablePhotoId||randomBytes(16).toString('hex'),photoTitle=title(action.title);
+     await c.execute('INSERT INTO room_life_photos(photo_id,owner_key,room_id,title,image) VALUES(?,?,?,?,?)',[id,account,context.room.id,photoTitle,action.image]);state.stats.photos++;result.message='作品已保存到摄影相册';
+     if(durablePhoto)Object.assign(result,{photoId:id,photoTitle});
     }else if(action.type==='photo-delete'){
      const [deleted]=await c.execute('DELETE FROM room_life_photos WHERE photo_id=? AND owner_key=?',[String(action.id),account]);if(!deleted.affectedRows)throw fail(404,'这张照片不存在或不属于你');result.message='照片已删除；已发布的展厅作品会单独保留';
     }else if(action.type==='publish'){
@@ -94,7 +106,7 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
      committed=await repository.saveWithin(c,account,home.revision,Object.fromEntries(map),{trustedAuthority:true});if(!committed.ok)throw fail(409,committed.message,'LIFE_HOME_CONFLICT');
     }
     await c.execute('UPDATE room_life_accounts SET revision=revision+1,state=?,updated_at=UTC_TIMESTAMP(3) WHERE account_key=?',[JSON.stringify(validateLifeState(result.state)),account]);
-    response={ok:true,message:result.message,homeChanged:!committed.unchanged,requestWindowUntil:input.issuedAt+5*60000};
+    response={ok:true,message:result.message,...(result.photoId?{photoId:result.photoId,photoTitle:result.photoTitle}:{}),homeChanged:!committed.unchanged,requestWindowUntil:input.issuedAt+5*60000};
     await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,input.requestId,digest,JSON.stringify(response)]);
    }
    const data=await readState(account,{connection:c});if(response.homeChanged)response.home=await repository.load(account,{connection:c});

@@ -12,10 +12,23 @@ export interface Child {
   newWordsPerDay?: number;
 }
 
-export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write';
-export interface PracticeWord extends Word { exercise: PracticeExercise }
-export interface PracticePacket { sessionId: string; childId: string; grade: number; title: string; words: PracticeWord[] }
-export interface PracticeAnswer { wordId: string; answer: string }
+export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context';
+export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
+export interface PracticeWord extends Word {
+  exercise: PracticeExercise;
+  skill?: PracticeSkill;
+  contextPrompt?: string;
+  showSpellingHint?: boolean;
+  exampleAudioUrl?: string;
+  courseImage?: { src: string; column: number; row: number; columns: number; rows: number };
+}
+export interface PracticePacket {
+  sessionId: string; childId: string; grade: number; title: string; words: PracticeWord[];
+  assessmentDays?: 7 | 30;
+  preparedLesson?: string;
+  courseVersion?: number;
+}
+export interface PracticeAnswer { wordId: string; answer: string; readingFallback?: boolean; assisted?: boolean }
 
 export interface Word {
   unitId?: string;
@@ -50,7 +63,13 @@ export interface Textbook {
   units: UnitView[];
 }
 
+export interface ReviewPreview { day: string; count: number }
+
 export interface TodayTask {
+  day?: string;
+  nextReview?: ReviewPreview;
+  recallReady?: number;
+  recall30Ready?: number;
   needChild: boolean;
   child: Child | null;
   textbook: { id: string; name: string } | null;
@@ -69,6 +88,14 @@ export interface TodayTask {
 }
 
 export interface SessionResult {
+  day?: string;
+  nextReview?: ReviewPreview;
+  assessment?: boolean;
+  assessmentDays?: 7 | 30;
+  independentCorrect?: number;
+  outsideWindow?: number;
+  uncreditedAnswers?: number;
+  mode: 'normal' | 'review';
   retryWords: number;
   correct: number;
   total: number;
@@ -101,6 +128,10 @@ export interface WrongWord extends Word {
 }
 
 export interface WeeklyReport {
+  recallWindows?: { days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
+  skills?: { skill: PracticeSkill; attempted: number; secure: number }[];
+  contextEvidence?: { activity: string; attempts?: number; completed?: number; assisted?: number; independentCorrect?: number; steps?: number }[];
+  recallCoverage?: { assessed: number; eligible: number };
   period: { start: string; end: string };
   delayedRecall: { correct: number; total: number; accuracy: number | null };
   practiceSuggestion: string;

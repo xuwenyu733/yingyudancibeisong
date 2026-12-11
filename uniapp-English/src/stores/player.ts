@@ -9,9 +9,15 @@ import {
 } from "../api";
 import type { ShopGoods } from "../types/api";
 import { errorMessage } from "../utils/format";
+import { capturePracticeProfile, practiceAccountScope, practiceProfileIsCurrent, selectedPracticeChild } from "../utils/practice-storage";
 
-const MIRROR_KEY = "word-quest-player-mirror-v1";
+const MIRROR_KEY = "word-quest-player-mirror-v2:";
 const PENDING_KEY = "word-quest-room-pending-v1";
+
+export function playerProfileScope() {
+  const account = practiceAccountScope();
+  return account ? account + ':' + selectedPracticeChild() : '';
+}
 
 interface PendingLearning {
   eventId: string;
@@ -34,10 +40,10 @@ function readPending(): PendingLearning[] {
 }
 
 function writePending(events: PendingLearning[]) {
-  uni.setStorageSync(
-    PENDING_KEY,
-    JSON.stringify({ events, updatedAt: Date.now() }),
-  );
+  try {
+    uni.setStorageSync(PENDING_KEY, JSON.stringify({ events, updatedAt: Date.now() }));
+    return true;
+  } catch { return false; }
 }
 
 /**
@@ -50,6 +56,9 @@ export const usePlayerStore = defineStore("player", () => {
   const inventory = ref<ShopGoods[]>([]);
   const shopItems = ref<ShopGoods[]>([]);
   const activeChild = ref("");
+  let hydrated = '';
+  let profileGeneration = 0;
+  let walletRequest = 0;
   const queueRevision = ref(0);
   const pendingCount = computed(() => {
     void queueRevision.value;
@@ -67,8 +76,18 @@ export const usePlayerStore = defineStore("player", () => {
   );
 
   function hydrate() {
+    const scope = playerProfileScope();
+    if (hydrated === scope) return;
+    hydrated = scope;
+    profileGeneration++;
+    points.value = 0;
+    lastEarned.value = 0;
+    inventory.value = [];
+    shopItems.value = [];
+    activeChild.value = scope ? selectedPracticeChild() : '';
+    if (!activeChild.value) return;
     try {
-      const raw = uni.getStorageSync(MIRROR_KEY);
+      const raw = uni.getStorageSync(MIRROR_KEY + scope);
       if (!raw) return;
       const data = typeof raw === "string" ? JSON.parse(raw) : raw;
       points.value = Number(data.points) || 0;
@@ -78,17 +97,24 @@ export const usePlayerStore = defineStore("player", () => {
     }
   }
 
+  function profileRequest() {
+    hydrate();
+    const generation = profileGeneration;
+    const profile = capturePracticeProfile();
+    return () => profileGeneration === generation && practiceProfileIsCurrent(profile);
+  }
+
   function persistMirror() {
-    uni.setStorageSync(
-      MIRROR_KEY,
-      JSON.stringify({
-        points: points.value,
-        lastEarned: lastEarned.value,
-      }),
-    );
+    if (!hydrated || !selectedPracticeChild()) return;
+    try {
+      uni.setStorageSync(MIRROR_KEY + hydrated, JSON.stringify({
+        points: points.value, lastEarned: lastEarned.value,
+      }));
+    } catch { /* The confirmed API balance remains visible when local storage is full. */ }
   }
 
   function setBalance(balance: number, earned = 0) {
+    hydrate();
     points.value = Math.max(0, Math.floor(balance));
     if (earned > 0) lastEarned.value = earned;
     persistMirror();
@@ -101,9 +127,12 @@ export const usePlayerStore = defineStore("player", () => {
     eventId?: string;
     learned?: number;
     reviewed?: number;
+    childId?: string;
   }) {
     const earned = Math.max(0, Math.floor(payload.earnedPoints || 0));
-    setBalance(payload.balance ?? points.value + earned, earned);
+    if (!payload.childId || payload.childId === selectedPracticeChild()) {
+      setBalance(payload.balance ?? points.value + earned, earned);
+    }
     if (earned <= 0 || !payload.eventId) return earned;
 
     const events = readPending();
@@ -115,28 +144,34 @@ export const usePlayerStore = defineStore("player", () => {
         estimatedPoints: earned,
         createdAt: Date.now(),
       });
-      writePending(events);
-      queueRevision.value++;
+      if (writePending(events)) queueRevision.value++;
     }
     return earned;
   }
 
   async function refreshWallet() {
+    const serial = ++walletRequest;
+    const current = profileRequest();
     const wallet = await fetchWallet();
+    if (serial !== walletRequest || !current() || (selectedPracticeChild() && selectedPracticeChild() !== wallet.childId)) return wallet;
     activeChild.value = wallet.childId;
     setBalance(wallet.balance);
     return wallet;
   }
 
   async function refreshShop() {
+    const current = profileRequest();
     const result = await fetchShop();
+    if (!current()) return result;
     shopItems.value = result.items;
     setBalance(result.balance);
     return result;
   }
 
   async function refreshInventory() {
+    const current = profileRequest();
     const result = await fetchInventory();
+    if (!current()) return result;
     inventory.value = result.items;
     setBalance(result.balance);
     return result;
@@ -147,11 +182,13 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   async function redeem(item: { id: string; name: string; price: number }) {
+    const current = profileRequest();
     try {
       const result = await buyShopItem(item.id);
+      if (!current()) return { ok:true, message:"原档案的兑换已完成" };
       setBalance(result.balance);
       await refreshInventory();
-      await refreshShop();
+      if (current()) await refreshShop();
       if (result.alreadyOwned) {
         return { ok: true, message: "已经拥有啦" };
       }
@@ -165,8 +202,10 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   async function equipOutfit(itemId: string) {
+    const current = profileRequest();
     try {
       const result = await equipInventoryItem(itemId);
+      if (!current()) return { ok:true, message:"原档案的穿戴已完成" };
       inventory.value = result.items;
       setBalance(result.balance);
       return { ok: true, message: "穿戴成功" };
@@ -176,8 +215,10 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   async function applyOwnedDecor(itemId: string) {
+    const current = profileRequest();
     try {
       const result = await equipInventoryItem(itemId);
+      if (!current()) return { ok:true, message:"原档案的布置已更新" };
       inventory.value = result.items;
       setBalance(result.balance);
       return { ok: true, message: "已标记应用到房间" };
@@ -187,8 +228,9 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   function clearPending(acknowledged: Set<string>) {
-    writePending(readPending().filter(event => !acknowledged.has(event.eventId)));
+    if (!writePending(readPending().filter(event => !acknowledged.has(event.eventId)))) return false;
     queueRevision.value++;
+    return true;
   }
 
   return {

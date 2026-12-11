@@ -12,7 +12,7 @@ export function createRendererSurface({canvas,renderer,render}){
     if(disposed)return false;
     let candidate=poster;
     try{
-      render();
+      if(render()===false)return false;
       if(!candidate){candidate=canvas.ownerDocument.createElement('canvas');candidate.dataset.roomControl='room-poster';candidate.className='room-poster';candidate.setAttribute('aria-hidden','true');candidate.hidden=true;}
       const context=candidate.getContext('2d');if(!context)throw new Error('静态画布不可用');
       if(candidate.width!==canvas.width)candidate.width=canvas.width;
@@ -26,9 +26,10 @@ export function createRendererSurface({canvas,renderer,render}){
       canvas.style.visibility=originalVisibility;return false;
     }
   }
-  function resume(){
+  function resume(redraw=true){
     if(disposed)return;
-    render();canvas.style.visibility=originalVisibility;if(poster)poster.hidden=true;
+    if(redraw&&render()===false)return;
+    canvas.style.visibility=originalVisibility;if(poster)poster.hidden=true;
   }
-  return {resize,capture,resume,dispose(){if(disposed)return;disposed=true;poster?.remove();poster=null;canvas.style.visibility=originalVisibility;}};
+  return {resize,capture,resume,invalidateSize(){size=null;},dispose(){if(disposed)return;disposed=true;poster?.remove();poster=null;canvas.style.visibility=originalVisibility;}};
 }

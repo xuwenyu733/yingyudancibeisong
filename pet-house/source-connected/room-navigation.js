@@ -32,15 +32,16 @@ export function createRoomNavigation({root,api}){
   button.addEventListener('click',()=>{for(const panel of root.querySelectorAll('.studio-panel,.studio-guide'))panel.hidden=true;run();},listen);dock.append(button);all.push(button);
   return button;
  }
- function activate(selector,global=false){const target=(global?doc:root).querySelector(selector);if(!target||target.disabled)return;more.hidden=true;moreButton.setAttribute('aria-expanded','false');for(const close of root.querySelectorAll('.room-shop[data-open="true"] .room-shop__close,.companion-panel:not([hidden]) .companion-close,.estate-panel:not([hidden]) .estate-close,.creative-panel:not([hidden]) header button,.room-profile:not([hidden]) .room-profile-close'))if(close!==target)close.click();target.click();}
+ function dismissShopLoading(){root.querySelector('.room-shop[data-style-state] [data-shop-style-cancel]')?.click();}
+ function activate(selector,global=false){const target=(global?doc:root).querySelector(selector);if(!target||target.disabled)return;dismissShopLoading();more.hidden=true;moreButton.setAttribute('aria-expanded','false');for(const close of root.querySelectorAll('.room-shop[data-open="true"] .room-shop__close,.companion-panel:not([hidden]) .companion-close,.estate-panel:not([hidden]) .estate-close,.creative-panel:not([hidden]) header button,.room-profile:not([hidden]) .room-profile-close'))if(close!==target)close.click();target.click();}
  for(const [key,label,selector]of [
   ['shop','商店','.room-shop__trigger:not(.room-shop__storage-trigger)'],
   ['storage','仓库','.room-shop__storage-trigger'],
   ['decorate','装修','[data-room-control="decorate"]'],
  ])action(key,label,label,()=>activate(selector));
  if(typeof api.interactFurniture==='function')action('play','找家具互动','找互动',()=>activate('.studio-play-launch'));
- if(typeof api.openLife==='function')action('life','小屋生活','生活',()=>{closeMore();api.openLife();});
- if(typeof api.inviteFriends==='function')action('friends','邀请朋友参观','邀好友',()=>{closeMore();api.inviteFriends();});
+ if(typeof api.openLife==='function')action('life','小屋生活','生活',()=>{dismissShopLoading();closeMore();api.openLife();});
+ if(typeof api.inviteFriends==='function')action('friends','邀请朋友参观','邀好友',()=>{dismissShopLoading();closeMore();api.inviteFriends();});
  function closeMore(){more.hidden=true;moreButton.setAttribute('aria-expanded','false');}
  const moreButton=action('more','更多小屋功能','更多',()=>{
   more.hidden=!more.hidden;moreButton.setAttribute('aria-expanded',String(!more.hidden));
@@ -59,8 +60,19 @@ export function createRoomNavigation({root,api}){
    root.querySelector('[data-shop-tab="pets"]')?.click();
  },listen);more.append(petButton);
  for(const [text,selector,global]of [['城堡楼层','.estate-trigger'],['涂鸦墙','.creative-dock button'],['个人主页','.room-profile-level'],['朋友','.social-trigger',true],['伙伴手册','.companion-handbook-trigger']]){const button=node('button',text);button.type='button';button.addEventListener('click',()=>activate(selector,global),listen);more.append(button);}
+ if(typeof api.openDesignPanel==='function'){
+   const designs=node('button','装修码');
+   designs.type='button';
+   designs.addEventListener('click',()=>{
+     dismissShopLoading();
+     closeMore();
+     moreButton.focus({preventScroll:true});
+     void api.openDesignPanel('share');
+   },listen);
+   more.append(designs);
+ }
  if(typeof api.returnToLearning==='function'){const back=node('button','返回学习');back.type='button';back.addEventListener('click',()=>api.returnToLearning(),listen);more.append(back);}
- if(typeof api.openSyncBackups==='function'){const backup=node('button','存档备份');backup.type='button';backup.addEventListener('click',()=>{closeMore();api.openSyncBackups();},listen);more.append(backup);}
+ if(typeof api.openSyncBackups==='function'){const backup=node('button','存档备份');backup.type='button';backup.addEventListener('click',()=>{dismissShopLoading();closeMore();api.openSyncBackups();},listen);more.append(backup);}
  if(typeof api.enterRoomLandscape==='function'){const fullscreen=node('button');fullscreen.type='button';fullscreen.dataset.roomOrientation='true';fullscreen.append(node('span','全屏横屏'),node('span','退出横屏模式'));fullscreen.addEventListener('click',()=>{closeMore();void api.enterRoomLandscape();},listen);more.append(fullscreen);}
  const themes=root.querySelector('.room-theme-controls');
  if(unified&&themes)more.append(themes);

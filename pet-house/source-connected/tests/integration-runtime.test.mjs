@@ -45,13 +45,17 @@ test('default storage follows the canvas iframe window, explicit adapters never 
   const denied=resolveRoomStorage(undefined,blocked);assert.throws(()=>denied.getItem('key'),/storageAdapter/);
 });
 test('WebGL restore cannot unfreeze an imported archive or revive a disposed room',()=>{
-  const handlers={},events=[];
-  const begin=source.indexOf("  canvas.addEventListener('webglcontextlost'");
+  const events=[];let contextLost=false,draws=0;
+  const begin=source.indexOf('  function loseGraphics(event){');
   const body=source.slice(begin,source.indexOf('  const controller=',begin));
-  const context={canvas:{addEventListener:(type,handler)=>{handlers[type]=handler;}},eventOptions:{},disposed:false,actor:{},lifecycle:'reload-required',
-    resize(){},visibility(){},notify:type=>events.push(type)};
+  const context={canvas:{style:{}},disposed:false,lifecycle:'reload-required',interruptedGraphicsPhase:null,resumeInitialization:null,
+    renderer:{getContext:()=>({isContextLost:()=>contextLost})},renderSurface:{invalidateSize(){},resume(redraw){assert.equal(redraw,false);}},
+    viewPinch:{pointerIds:[]},decoration:null,down:null,hintTarget:null,presentationPaused:false,
+    resize(){draws++;},visibility(){},notify:type=>events.push(type)};
   vm.runInNewContext(body,context);
-  handlers.webglcontextlost({preventDefault(){}});handlers.webglcontextrestored();assert.equal(context.lifecycle,'reload-required');
-  context.lifecycle='ready';handlers.webglcontextlost({preventDefault(){}});assert.equal(context.lifecycle,'context-lost');handlers.webglcontextrestored();assert.equal(context.lifecycle,'ready');
-  context.disposed=true;context.lifecycle='disposed';handlers.webglcontextrestored();assert.equal(context.lifecycle,'disposed');assert.deepEqual(events,['context-lost','context-restored']);
+  context.loseGraphics({preventDefault(){}});context.restoreGraphics();assert.equal(context.lifecycle,'reload-required');
+  context.lifecycle='ready';context.loseGraphics({preventDefault(){}});assert.equal(context.lifecycle,'context-lost');
+  contextLost=true;context.restoreGraphics();assert.equal(context.lifecycle,'context-lost');
+  contextLost=false;context.restoreGraphics();context.restoreGraphics();assert.equal(context.lifecycle,'ready');assert.equal(draws,1);
+  context.disposed=true;context.lifecycle='disposed';context.restoreGraphics();assert.equal(context.lifecycle,'disposed');assert.deepEqual(events,['context-lost','context-restored']);
 });

@@ -1,4 +1,4 @@
-/** 独立商店视图；只使用传入的 room API，不访问存储或修改场景对象。另行引入 shop.css。 */
+/** 独立商店视图；只使用传入的 room API，不访问存储或修改场景对象。商店面板在首次打开时加载样式。 */
 import {SURFACE_CATALOG} from './surface-catalog.mjs';
 import {drawSurfaceIllustration,decorateShopIllustration,drawBuiltinIllustration} from './shop-art.mjs';
 import {PRODUCT_PREVIEW_INFO} from './product-previews.mjs';
@@ -15,12 +15,44 @@ const number=value=>Number.isFinite(value)?value:0;
 const format=value=>number(value).toLocaleString('zh-CN');
 const localDate=()=>{const now=new Date();return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;};
 
+const shopStyles=new WeakMap();
+const roomStyleURL=name=>new URL(name,import.meta.url).href;
+const shopStyleURL=roomStyleURL('./shop-panel.css');
+const legacyShopStyleURL=roomStyleURL('./shop.css');
+
+function pendingShopStyles(root){
+  const doc=root.ownerDocument,tree=root.getRootNode(),scope=tree?.host?tree:doc.head;
+  const links=[...scope.querySelectorAll('link[rel="stylesheet"]')];
+  if(links.some(link=>link.sheet&&[shopStyleURL,legacyShopStyleURL].includes(link.href)))return null;
+  const existing=shopStyles.get(scope);
+  if(existing)return existing.ready;
+  const link=doc.createElement('link');link.rel='stylesheet';link.href=shopStyleURL;
+  const eventScope=new doc.defaultView.AbortController();
+  let timer;
+  const ready=new Promise((resolve,reject)=>{
+    const finish=loaded=>{
+      doc.defaultView.clearTimeout(timer);eventScope.abort();
+      if(loaded)resolve();
+      else{link.remove();shopStyles.delete(scope);reject(new Error('商店样式暂时没加载成功。'));}
+    };
+    link.addEventListener('load',()=>finish(true),{signal:eventScope.signal});
+    link.addEventListener('error',()=>finish(false),{signal:eventScope.signal});
+    timer=doc.defaultView.setTimeout(()=>finish(false),10000);
+  });
+  shopStyles.set(scope,{ready});
+  // Keep navigation and theme overrides later in the cascade.
+  const hud=links.find(item=>item.hasAttribute('data-room-hud-style'));
+  const bundled=links.find(item=>item.href===roomStyleURL('./styles.css'));
+  if(hud)hud.after(link);else if(bundled)bundled.before(link);else scope.append(link);
+  return ready;
+}
+
 export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}={}){
   if(!root?.ownerDocument||!api||typeof api.getState!=='function')throw new TypeError('商店需要房间根节点和 API');
   const doc=root.ownerDocument,win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal},id=`room-shop-${++nextPanel}`;
   const label=typeof pointsLabel==='string'&&pointsLabel.trim()?pointsLabel:'学习积分';
   let disposed=false,opened=false,activeTab='furniture',state={},pending=false,sequence=0,returnFocus=null,lastRenderKey=null;
-  let feedback={text:'',tone:'neutral'},lastPlaced=null;
+  let feedback={text:'',tone:'neutral'},lastPlaced=null,styleGeneration=0;
   const cards=new Map(),claimed=new Set(),tabs=new Map(),panels=new Map();
   // v2.17/F4：每类一个筛选条（搜索/价格排序/只看未拥有）+ 每类心愿目标（本地持久化）。
   const views=new Map();const wish={targets:null,key:null,init:false};
@@ -135,6 +167,12 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   const decorate=root.querySelector('[data-room-control="decorate"]');
   const decorateParent=decorate?.parentNode,decorateNext=decorate?.nextSibling,decorateClass=decorate?.className;
   if(decorate){decorate.classList.add('room-shop__decorate');topbar.append(decorate);}
+  wrapper.dataset.open='false';
+  const styleNotice=el('section','room-shop__style-notice',undefined,wrapper);styleNotice.hidden=true;styleNotice.setAttribute('aria-label','商店加载');
+  const styleMessage=el('p',null,'',styleNotice);styleMessage.setAttribute('role','status');
+  const styleActions=el('div','room-shop__style-actions',undefined,styleNotice);
+  const styleRetry=el('button',null,'重试加载商店',styleActions);styleRetry.dataset.shopStyleRetry='true';styleRetry.hidden=true;
+  const styleCancel=el('button',null,'取消',styleActions);styleCancel.dataset.shopStyleCancel='true';
   const shade=el('div','room-shop__shade',undefined,wrapper);shade.hidden=true;shade.setAttribute('aria-hidden','true');
   const dialog=el('section','room-shop__sheet',undefined,wrapper);dialog.id=id;dialog.hidden=true;dialog.tabIndex=-1;dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-labelledby',`${id}-title`);
   const header=el('header','room-shop__header',undefined,dialog),heading=el('div','',undefined,header);
@@ -519,18 +557,52 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     catch(error){if(!disposed)feedback={text:error?.message||'暂时未能完成操作，请稍后重试。',tone:'error'};}
     finally{if(!disposed){pending=false;refresh();}}
   }
-  function open(tab='furniture'){
-    if(disposed)return;if(!opened)api.setPresentationPaused?.(true);refresh();selectTab(tab);if(!opened)returnFocus=activeElementFor(root);opened=true;wrapper.dataset.open='true';shade.hidden=false;dialog.hidden=false;trigger.setAttribute('aria-expanded','true');storageTrigger.setAttribute('aria-expanded',String(activeTab==='storage'));
+  function setStyleState(state){
+    if(state)wrapper.dataset.styleState=state;else delete wrapper.dataset.styleState;
+    styleNotice.hidden=!state;styleRetry.hidden=state!=='error';
+    styleMessage.textContent=state==='error'?'商店样式暂时没加载成功，可以重试。':'正在加载商店样式…';
+  }
+  function revealShop(){
+    setStyleState('');
+    if(!opened)api.setPresentationPaused?.(true);
+    refresh();opened=true;wrapper.dataset.open='true';shade.hidden=false;dialog.hidden=false;trigger.setAttribute('aria-expanded','true');storageTrigger.setAttribute('aria-expanded',String(activeTab==='storage'));
     revealTab();
     queueMicrotask(()=>{if(opened&&!disposed)closeButton.focus({preventScroll:true});});
   }
-  function close(){if(disposed||!opened)return;opened=false;petSettings.close();wrapper.dataset.open='false';shade.hidden=true;dialog.hidden=true;trigger.setAttribute('aria-expanded','false');storageTrigger.setAttribute('aria-expanded','false');api.setPresentationPaused?.(false);const target=returnFocus?.isConnected&&!returnFocus.closest?.('[hidden]')?returnFocus:(root.dataset.roomToolbar?root.querySelector('[data-room-action="more"]'):null)||trigger;returnFocus=null;target.focus?.({preventScroll:true});}
+  function open(tab='furniture'){
+    if(disposed)return;
+    if(!opened&&styleNotice.hidden)returnFocus=activeElementFor(root);
+    selectTab(tab);
+    const pendingStyle=pendingShopStyles(root);
+    if(!pendingStyle){revealShop();return;}
+    const generation=++styleGeneration;
+    setStyleState('loading');styleCancel.focus({preventScroll:true});
+    void pendingStyle.then(()=>{
+      if(!disposed&&generation===styleGeneration)revealShop();
+    },()=>{
+      if(disposed||generation!==styleGeneration)return;
+      setStyleState('error');
+      if(styleNotice.contains(activeElementFor(root)))styleRetry.focus({preventScroll:true});
+    });
+  }
+  function close(){
+    if(disposed||!opened&&styleNotice.hidden)return;
+    ++styleGeneration;setStyleState('');
+    if(opened){
+      opened=false;petSettings.close();wrapper.dataset.open='false';shade.hidden=true;dialog.hidden=true;
+      trigger.setAttribute('aria-expanded','false');storageTrigger.setAttribute('aria-expanded','false');api.setPresentationPaused?.(false);
+    }
+    const target=returnFocus?.isConnected&&!returnFocus.closest?.('[hidden]')?returnFocus:(root.dataset.roomToolbar?root.querySelector('[data-room-action="more"]'):null)||trigger;
+    returnFocus=null;target.focus?.({preventScroll:true});
+  }
   trigger.addEventListener('click',()=>opened?close():open('furniture'),listen);storageTrigger.addEventListener('click',()=>opened&&activeTab==='storage'?close():open('storage'),listen);balanceButton.addEventListener('click',()=>open('points'),listen);closeButton.addEventListener('click',close,listen);shade.addEventListener('click',close,listen);
+  styleCancel.addEventListener('click',close,listen);styleRetry.addEventListener('click',()=>open(activeTab),listen);
   root.querySelector('[data-room-control="decoration-shop"]')?.addEventListener('click',()=>open('expansion'),listen);
   expandButton.addEventListener('click',()=>{void act(()=>api.expandRoom(requestId('expand')));},listen);
   doc.addEventListener('keydown',event=>{
     // 多个独立房间共用 document 时，仅当前持有焦点的面板响应快捷键。
     const focused=activeElementFor(root);
+    if(!styleNotice.hidden&&root.contains(focused)&&event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
     if(!opened||disposed||!dialog.contains(focused))return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
     if(event.key!=='Tab')return;
     const focusable=[...dialog.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),[href],[tabindex]:not([tabindex="-1"])')].filter(node=>!node.closest('[hidden]'));

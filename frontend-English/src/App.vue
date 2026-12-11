@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchChildren } from './api'
 import { useSessionStore } from './stores/session'
 import { resolveAvatar } from './utils/avatar'
 import { gradeLabel } from './utils/format'
+import { capturePracticeProfile, practiceProfileIsCurrent } from './utils/practice-storage'
 
 const route = useRoute()
 const session = useSessionStore()
@@ -22,13 +23,30 @@ const links = [
 ] as const
 
 let generation = 0
+let shownProfile = capturePracticeProfile()
+
+function clearChildBadge(name: string) {
+  childName.value = name
+  childGrade.value = ''
+  avatar.value = resolveAvatar()
+}
+
 async function loadChild() {
   const generationAtStart = ++generation
-  if (!session.token) return
+  const requested = capturePracticeProfile()
+  if (!requested.session.token) {
+    shownProfile = requested
+    clearChildBadge('未建档')
+    return
+  }
+  if (!practiceProfileIsCurrent(shownProfile)) clearChildBadge('正在读取档案')
   try {
     const result = await fetchChildren()
     if (generationAtStart !== generation) return
-    const current = result.items.find((item) => item.id === result.currentChildId) || result.items[0]
+    const profile = capturePracticeProfile()
+    if ((result.currentChildId ?? '') !== profile.childId) return
+    shownProfile = profile
+    const current = result.items.find((item) => item.id === profile.childId)
     if (current) {
       childName.value = current.nickname
       childGrade.value = gradeLabel(current.grade)
@@ -39,12 +57,33 @@ async function loadChild() {
       avatar.value = resolveAvatar()
     }
   } catch {
-    if (generationAtStart !== generation) return
-    childName.value = '档案暂不可用'
-    childGrade.value = ''
-    avatar.value = resolveAvatar()
+    if (generationAtStart !== generation || !practiceProfileIsCurrent(requested)) return
+    shownProfile = requested
+    clearChildBadge('档案暂不可用')
   }
 }
+
+function refreshChangedBadge() {
+  if (!practiceProfileIsCurrent(shownProfile)) void loadChild()
+}
+
+function onProfileStorage(event: StorageEvent) {
+  if (event.key === null || event.key === 'wq_token' || event.key.startsWith('wq-practice-child:')) {
+    refreshChangedBadge()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('storage', onProfileStorage)
+  window.addEventListener('focus', refreshChangedBadge)
+  document.addEventListener('visibilitychange', refreshChangedBadge)
+})
+onUnmounted(() => {
+  generation++
+  window.removeEventListener('storage', onProfileStorage)
+  window.removeEventListener('focus', refreshChangedBadge)
+  document.removeEventListener('visibilitychange', refreshChangedBadge)
+})
 
 watch(
   () => [route.fullPath, session.token, session.profileVersion],

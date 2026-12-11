@@ -172,7 +172,7 @@ export class MissionService {
 
   private async computeProgress(childId: string, day: string) {
     const rows = await this.prisma.studyAttempt.findMany({
-      where: { childId, day },
+      where: { childId, day, recallAssessment: false, diagnosticOnly: false },
       select: { correct: true, rating: true, wordId: true, createdAt: true },
     });
 

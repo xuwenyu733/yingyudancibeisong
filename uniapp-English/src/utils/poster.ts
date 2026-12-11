@@ -84,19 +84,19 @@ export function drawWeeklyPoster(ctx: Ctx, payload: PosterPayload) {
 
   ctx.setFillStyle("#172033");
   ctx.setFontSize(26);
-  ctx.fillText("薄弱词", 70, 650);
+  ctx.fillText("近 7 天答错的词", 70, 650);
   const wrongs = report.wrongTop.slice(0, 3);
   if (wrongs.length === 0) {
     ctx.setFillStyle("#6B7689");
     ctx.setFontSize(22);
-    ctx.fillText("最近没有反复出错的词", 70, 700);
+    ctx.fillText(report.studiedCount ? "近 7 天没有答错的词" : "近 7 天还没有练习记录", 70, 700);
   } else {
     wrongs.forEach((word, i) => {
       ctx.setFillStyle("#172033");
       ctx.setFontSize(22);
       ctx.fillText(`${word.spelling} · ${word.meaning}`, 70, 700 + i * 36);
       ctx.setFillStyle("#D97706");
-      ctx.fillText(`错${word.wrongCount}`, 460, 700 + i * 36);
+      ctx.fillText(`答错 ${word.wrongCount} 次`, 442, 700 + i * 36);
     });
   }
 

@@ -3,6 +3,7 @@ export interface ParentUser {
   openid: string;
   nickname: string;
   currentChildId: string | null;
+  authRevision: number;
 }
 
 export interface ChildProfile {
@@ -72,6 +73,18 @@ export interface OrderRecord {
 
 export interface AttemptRecord {
   delayedRecall?: boolean;
+  recallAssessment?: boolean;
+  assessmentDays?: 7 | 30;
+  assessmentCohortDay?: string;
+  outsideWindow?: boolean;
+  recentExposure?: boolean;
+  exposureGapSeconds?: number;
+  exercise?: string;
+  skill?: string;
+  assisted?: boolean;
+  readingFallback?: boolean;
+  errorKind?: string | null;
+  diagnosticOnly?: boolean;
   review?: boolean;
   id: string;
   childId: string;

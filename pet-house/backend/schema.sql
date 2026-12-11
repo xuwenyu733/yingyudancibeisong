@@ -611,7 +611,7 @@ ON DUPLICATE KEY UPDATE description=VALUES(description);
 
 USE pet_room;
 CREATE TABLE IF NOT EXISTS social_room_designs (
- design_code CHAR(4) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '四位装修码，保留开头的0',
+ design_code VARCHAR(25) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '四位装修码或分享编号，保留开头的0',
  owner_key VARCHAR(160) NOT NULL COMMENT '发布者的小屋身份键',
  room_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '所属楼层',
  snapshot_json JSON NOT NULL COMMENT '仅公开装修，不包含积分、身份、照片和备份',
@@ -620,7 +620,7 @@ CREATE TABLE IF NOT EXISTS social_room_designs (
  updated_at DATETIME(3) NOT NULL COMMENT '最近更新UTC时间',
  PRIMARY KEY(design_code), UNIQUE KEY owner_room(owner_key,room_id),
  CONSTRAINT fk_design_owner FOREIGN KEY(owner_key) REFERENCES social_accounts(account_key) ON DELETE CASCADE,
- CONSTRAINT ck_design_code CHECK (design_code REGEXP '^[0-9]{4}$')
+ CONSTRAINT ck_design_code CHECK (design_code REGEXP '^([0-9]{4}|s[0-9a-f]{24})$')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin COMMENT='每位玩家每层楼独立发布的装修方案';
 CREATE OR REPLACE ALGORITHM=TEMPTABLE SQL SECURITY INVOKER VIEW `新手_12_装修分享` AS
  SELECT d.design_code AS `装修码`,a.public_id AS `主人ID`,a.display_name AS `主人昵称`,d.room_id AS `楼层编号`,d.revision AS `发布版本`,DATE_FORMAT(TIMESTAMPADD(HOUR,8,d.updated_at),'%Y-%m-%d %H:%i:%s') AS `更新时间_北京时间`,d.owner_key AS `账号编号`
@@ -772,3 +772,49 @@ CREATE OR REPLACE ALGORITHM=TEMPTABLE SQL SECURITY INVOKER VIEW `新手_16_创�
 INSERT INTO sys_schema_migrations(version,description) VALUES('1.6.1','创作目标、真实料理分享与成长印章的中文查询入口；不重置旧存档') ON DUPLICATE KEY UPDATE description=VALUES(description);
 
 INSERT INTO sys_schema_migrations(version,description) VALUES('1.6.2','初中简洁创作模式；仅扩展适龄模式约束，保留已有存档') ON DUPLICATE KEY UPDATE description=VALUES(description);
+
+CREATE TABLE IF NOT EXISTS room_learning_sync (
+  account_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '学习孩子对应的小屋账号',
+  credit_cursor INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已与小屋余额一起提交的学习积分流水位置',
+  PRIMARY KEY (account_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+CREATE TABLE IF NOT EXISTS room_chat_policy (
+  account_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '学习孩子对应的小屋账号',
+  enabled BOOLEAN NOT NULL DEFAULT FALSE COMMENT '家长是否授权私聊',
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '授权更新时间 UTC',
+  PRIMARY KEY (account_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS room_chat_reports (
+  reporter_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '消息接收人和举报提交人',
+  message_id BIGINT UNSIGNED NOT NULL COMMENT '对应的原消息编号',
+  reason ENUM('harassment','privacy','other') NOT NULL COMMENT '不友善、索要隐私或其他',
+  state ENUM('pending','reviewed','dismissed') NOT NULL DEFAULT 'pending' COMMENT '待处理、已处理、已结案',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '举报提交时间 UTC',
+  PRIMARY KEY (reporter_key, message_id),
+  KEY pending_chats (state, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO sys_schema_migrations(version,description)
+VALUES('1.6.3','学习积分补账和家庭私聊设置')
+ON DUPLICATE KEY UPDATE description=VALUES(description);
+CREATE TABLE IF NOT EXISTS room_visit_policy (
+  account_key VARCHAR(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL COMMENT '所选孩子对应的小屋账号',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE COMMENT '家长是否允许已确认的好友参观',
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '设置更新时间 UTC',
+  PRIMARY KEY (account_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家长的小屋参观设置';
+
+CREATE TABLE IF NOT EXISTS room_chat_review_receipts (
+  message_id BIGINT UNSIGNED NOT NULL COMMENT '举报对应的消息编号',
+  reviewer VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '运营审核员标识',
+  outcome ENUM('reviewed','dismissed') NOT NULL COMMENT '结案结果',
+  reviewed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '处理完成时间 UTC',
+  PRIMARY KEY (message_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='儿童社交举报审核回执';
+
+INSERT INTO sys_schema_migrations(version,description)
+VALUES('1.6.4','家长参观控制与举报处理回执')
+ON DUPLICATE KEY UPDATE description=VALUES(description);

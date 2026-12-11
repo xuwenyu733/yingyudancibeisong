@@ -2,6 +2,15 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 
 const KEYLEN = 64;
 
+export const DEV_ADMIN_CREDENTIALS = [
+  { username: 'superadmin', password: 'SuperAdmin123!', role: 'SUPER_ADMIN' },
+  { username: 'admin', password: 'Admin123!', role: 'ADMIN' },
+] as const;
+
+export function isPublishedAdminPassword(password: string): boolean {
+  return DEV_ADMIN_CREDENTIALS.some((entry) => entry.password === password);
+}
+
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString('hex');
   const hash = scryptSync(password, salt, KEYLEN).toString('hex');

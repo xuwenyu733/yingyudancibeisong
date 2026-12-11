@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { readPractice } from '../utils/practice-storage'
-import { computed, onMounted, ref } from 'vue'
+import { syncPendingPractice } from '../utils/practice-submission'
+import CoursePacks from '../components/CoursePacks.vue'
+import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
+import { reviewPreviewText } from '../utils/practice-recap'
+import { studyDay, untilNextStudyDay } from '../utils/study-day'
+import { useSessionStore } from '../stores/session'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from '../api'
+import { fetchChildren, fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from '../api'
 import type { Textbook, TodayTask, WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 
@@ -12,6 +17,7 @@ const weekly = ref<WeeklyReport | null>(null)
 const wrongCount = ref(0)
 const errorText = ref('')
 const router = useRouter()
+const session = useSessionStore()
 
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7)
 const newToday = computed(() => {
@@ -25,7 +31,24 @@ const progress = computed(() => {
   return Math.min(100, Math.round((newToday.value / limit) * 100))
 })
 const localDraft = ref(readPractice('normal||today|'))
+const continuation = ref(latestPracticeToContinue())
+const lastRecap = ref(readPracticeRecap())
+let shownPractice = capturePracticeProfile()
+let shownPlan = shownPractice
+const practiceChild = ref(shownPractice.childId)
+const nextReview = computed(() => reviewPreviewText(
+  task.value ? task.value.nextReview : lastRecap.value?.result.nextReview,
+  task.value?.day,
+))
+function refreshPractice() {
+  shownPractice = capturePracticeProfile()
+  practiceChild.value = shownPractice.childId
+  localDraft.value = readPractice('normal||today|')
+  continuation.value = latestPracticeToContinue()
+  lastRecap.value = readPracticeRecap()
+}
 const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0)
+const dueCount = computed(() => task.value?.reviewDue || 0)
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id
   return books.value.find((item) => item.id === id) || books.value[0] || null
@@ -43,10 +66,11 @@ const heroTitle = computed(() =>
   isJunior.value ? '按自己的节奏，完成今天的学习' : '今天，去单词森林探险',
 )
 const ctaLabel = computed(() => {
+  if (dueCount.value) return '先复习 ' + Math.min(3, dueCount.value) + ' 个词'
+  if (localDraft.value?.waitingForSync) return '查看练习结果'
   if (localDraft.value) return '继续上次练习'
   if (!task.value) return '加载中...'
   if (!canStart.value) return task.value.remaining === 0 ? '今日学习已完成' : '暂无可练单词'
-  if (task.value.reviewDue) return '先复习 ' + Math.min(3, task.value.reviewDue) + ' 个词'
   return task.value.unit ? '继续 · ' + task.value.unit.title : '开始今日练习'
 })
 const recentDays = computed(() => {
@@ -59,21 +83,116 @@ const recentDays = computed(() => {
   }))
 })
 
+let loadVersion = 0
+let checkedDay = ''
+let dayTimer: number | undefined
+
+function scheduleDayCheck() {
+  window.clearTimeout(dayTimer)
+  if (!document.hidden) dayTimer = window.setTimeout(checkStudyDay, untilNextStudyDay() + 50)
+}
+
+function checkStudyDay() {
+  if (document.hidden) { window.clearTimeout(dayTimer); return }
+  if (checkedDay !== studyDay() || !practiceProfileIsCurrent(shownPractice)) void load()
+  else scheduleDayCheck()
+}
+
+async function load() {
+  const version = ++loadVersion
+  checkedDay = studyDay()
+  scheduleDayCheck()
+  errorText.value = ''
+  task.value = null
+  weekly.value = null
+  wrongCount.value = 0
+  refreshPractice()
+  if (navigator.onLine === false) {
+    errorText.value = '当前离线。联网后会刷新今日计划。'
+    return
+  }
+  const inView = () => version === loadVersion
+  if (!books.value.length) void fetchTextbooks().then(result => { if (inView()) books.value = result.items }).catch(() => {})
+  try {
+    await fetchChildren()
+    if (!inView()) return
+    const profile = capturePracticeProfile()
+    const current = () => inView() && practiceProfileIsCurrent(profile)
+    refreshPractice()
+    let request = 0
+    async function readPlan() {
+      const serial = ++request
+      const latest = () => inView() && serial === request
+      void fetchWeekly().then(result => { if (latest() && current()) weekly.value = result }).catch(() => {})
+      void fetchWrongWords().then(result => { if (latest() && current()) wrongCount.value = result.items.length }).catch(() => {})
+      try {
+        const today = await fetchToday()
+        if (latest()) {
+          shownPlan = capturePracticeProfile()
+          task.value = today
+          errorText.value = ''
+          refreshPractice()
+        }
+      } catch (error) { if (latest()) errorText.value = errorMessage(error) }
+    }
+    void syncPendingPractice().then(submitted => {
+      if (!current()) return
+      refreshPractice()
+      if (submitted) void readPlan()
+    })
+    await readPlan()
+  } catch (error) {
+    if (inView()) errorText.value = errorMessage(error)
+  }
+}
+
+function onStorage(event: StorageEvent) {
+  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+    event.key.startsWith('wq-practice-child:')) void load()
+  else refreshPractice()
+}
+
+watch(() => [session.token, session.profileVersion], load)
 onMounted(() => {
-  Promise.all([fetchToday(), fetchTextbooks(), fetchWeekly(), fetchWrongWords()])
-    .then(([today, textbookResult, report, wrong]) => {
-      task.value = today
-      books.value = textbookResult.items
-      weekly.value = report
-      wrongCount.value = wrong.items.length
-    })
-    .catch((error: unknown) => {
-      errorText.value = errorMessage(error)
-    })
+  window.addEventListener('storage', onStorage)
+  window.addEventListener('online', load)
+  window.addEventListener('focus', checkStudyDay)
+  document.addEventListener('visibilitychange', checkStudyDay)
+  void load()
+})
+onUnmounted(() => {
+  loadVersion++
+  window.clearTimeout(dayTimer)
+  window.removeEventListener('storage', onStorage)
+  window.removeEventListener('online', load)
+  window.removeEventListener('focus', checkStudyDay)
+  document.removeEventListener('visibilitychange', checkStudyDay)
 })
 
+function stillShown(profile: typeof shownPractice) {
+  if (practiceProfileIsCurrent(profile)) return true
+  void load()
+  return false
+}
+
+function startRecall(days: 7 | 30) {
+  if (stillShown(shownPlan)) void router.push({ path: '/study', query: { focus: days === 30 ? 'recall30' : 'recall' } })
+}
+
 function start() {
-  if (canStart.value) void router.push({ path: '/study', query: { focus: 'today' } })
+  if (!stillShown(task.value ? shownPlan : shownPractice)) return
+  if (canStart.value) void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
+}
+
+function continuePractice() {
+  if (!stillShown(shownPractice)) return
+  if (continuation.value) void router.push({ path: '/study', query: continuation.value.query })
+}
+
+function openRecap() {
+  if (stillShown(shownPractice) && lastRecap.value) {
+    void router.push({ path: '/result', query: { receipt: lastRecap.value.sessionId } })
+  }
 }
 </script>
 
@@ -91,7 +210,24 @@ function start() {
       </div>
     </header>
 
-    <div v-if="errorText" class="card">{{ errorText }} <button v-if="localDraft" class="btn" @click="start">继续上次练习</button></div>
+    <aside v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
+      <div>
+        <strong>{{ continuation.title }}</strong>
+        <p class="muted">{{ continuation.waiting ? '答案已写在这台设备上，等待提交。' : `上次做到第 ${continuation.position} / ${continuation.total} 题` }}</p>
+      </div>
+      <button class="btn line" type="button" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
+    </aside>
+
+    <aside v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
+      <div>
+        <p v-if="lastRecap?.evidenceVersion === 2 && lastRecap.corrected.length"><strong>上次自己改对了 {{ lastRecap.corrected.length }} 个词</strong><span> · {{ lastRecap.corrected.slice(0, 3).join('、') }}</span></p>
+        <p v-else-if="lastRecap"><strong>上次练习已完成</strong></p>
+        <p v-if="nextReview" class="muted">{{ nextReview }}。</p>
+      </div>
+      <button v-if="lastRecap" type="button" class="btn line" @click="openRecap">回看上次练习</button>
+    </aside>
+
+    <div v-if="errorText" class="card">{{ errorText }} <button class="btn line" type="button" @click="load">刷新今日计划</button></div>
     <div v-else-if="task?.needChild" class="card">
       <h2>先给孩子建档</h2>
       <p class="muted">建档后才能开始今日任务。</p>
@@ -118,6 +254,8 @@ function start() {
             <div class="progress"><span :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
               <button class="btn" :disabled="!canStart" @click="start">{{ ctaLabel }}</button>
+              <button v-if="task?.recallReady" class="btn line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
+              <button v-if="task?.recall30Ready" class="btn line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
               <p class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
             </div>
             <button
@@ -161,13 +299,13 @@ function start() {
       <div class="modules">
         <button class="card module" type="button" :disabled="!canStart" @click="start">
           <div class="icon">📖</div>
-          <strong>新词学习</strong>
+          <strong>今日练习</strong>
           <span>{{ newToday }} / {{ dailyGoal }} 个新词</span>
         </button>
         <button class="card module" type="button" @click="router.push('/wrong')">
           <div class="icon">🔁</div>
-          <strong>{{ isJunior ? '到期复习' : '温故知新' }}</strong>
-          <span>{{ wrongCount }} 个错词</span>
+          <strong>复习小站</strong>
+          <span>{{ dueCount ? dueCount + ' 个词已到期' : wrongCount + ' 个错词' }}</span>
         </button>
         <button
           v-if="isJunior"
@@ -231,10 +369,22 @@ function start() {
         </div>
       </div>
     </div>
+    <CoursePacks :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
   </section>
 </template>
 
 <style scoped>
+.last-practice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 16px 20px;
+}
+
+.last-practice p { margin: 3px 0; overflow-wrap: anywhere; }
+
 .top {
   display: flex;
   justify-content: space-between;

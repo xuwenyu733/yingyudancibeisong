@@ -1,12 +1,25 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { createHash, randomUUID } from 'crypto';
 import { toPublicChild, ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { CreateChildDto } from './dto/create-child.dto';
+
+function childIdForRequest(parentId: string, requestId: string) {
+  const bytes = createHash('sha256')
+    .update(JSON.stringify(['child-creation-v1', parentId, requestId]))
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
 
 @Injectable()
 export class ChildrenService {
@@ -20,20 +33,48 @@ export class ChildrenService {
   }
 
   async create(parent: ParentUser, dto: CreateChildDto) {
+    const nickname = dto.nickname.trim();
+    const newWordsPerDay = dto.newWordsPerDay ?? 10;
+    const requestId = dto.requestId?.toLowerCase();
+    const id = requestId ? childIdForRequest(parent.id, requestId) : randomUUID();
+    const fingerprint = requestId
+      ? createHash('sha256').update(JSON.stringify([id, requestId, nickname, dto.grade, dto.textbookId || null, newWordsPerDay])).digest('hex')
+      : undefined;
+    if (fingerprint) {
+      const replay = await this.replayCreation(parent.id, id, fingerprint);
+      if (replay) return replay;
+    }
+
     const textbookId = await this.resolveTextbookId(dto.grade, dto.textbookId);
     const child = {
-      id: randomUUID(),
+      id,
       parentId: parent.id,
-      nickname: dto.nickname.trim(),
+      nickname,
       grade: dto.grade,
       textbookId,
-      newWordsPerDay: dto.newWordsPerDay ?? 10,
+      newWordsPerDay,
       reviewLimitPerDay: 40,
     };
-    await this.store.saveChild(child);
+    try {
+      await this.store.createChildAndSelect(child, fingerprint);
+    } catch (error) {
+      if (fingerprint && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const replay = await this.replayCreation(parent.id, id, fingerprint);
+        if (replay) return replay;
+      }
+      throw error;
+    }
     parent.currentChildId = child.id;
-    await this.store.saveParent(parent);
     return toPublicChild(child);
+  }
+
+  private async replayCreation(parentId: string, childId: string, fingerprint: string) {
+    const record = await this.store.findChildCreation(childId);
+    if (!record) return undefined;
+    if (record.child.parentId !== parentId || record.fingerprint !== fingerprint) {
+      throw new ConflictException('同一次建档请求不能用于不同的档案信息');
+    }
+    return { ...toPublicChild(record.child), replayed: true };
   }
 
   async select(parent: ParentUser, childId: string) {

@@ -78,6 +78,7 @@ export function mountRoom(options={}) {
   function vibrate(pattern){try{if(win.navigator?.vibrate)win.navigator.vibrate(pattern);}catch{}}
   const disposer=createDisposer(),scene=new THREE.Scene();scene.background=new THREE.Color(PALETTE.background);
   let renderer=null,disposed=false,lifecycle='loading',lastError=null,loadTimedOut=false,loadFailure=null;
+  let interruptedGraphicsPhase=null,resumeInitialization=null;
   let frameId=0,resizeObserver=null,intersectionObserver=null,canvasVisible=true;
   let presentationPaused=false,renderSurface=null,renderCount=0,themeMode='light';
   let initTimer=0,previous=0,lastRender=0,lastMetrics=0,metricsFrames=0,fps=0,lowFpsStreak=0;
@@ -88,7 +89,8 @@ export function mountRoom(options={}) {
   let economy=createEconomy({storageAdapter:roomStorage,storageKey:storageKey+'-account-v1',initialBalance:options.initialPoints??0});
   let profile=createProfile({storageAdapter:roomStorage,storageKey:storageKey+'-profile-v1',onEvent:(type,detail)=>notify(type,detail)});
   const companionStore=createCompanionStore({adapter:roomStorage,key:storageKey+COMPANION_SUFFIX});
-  const reducedMotion=!!win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  const motionQuery=win.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let reducedMotion=!!motionQuery?.matches;
   let activities=null,feel=null,fx=null,ceremony=null,lastTouched=0,lastIdleCheck=0,returnVisit=null,nightActive=false,nightChecked=0,ritualPoints=[],lastHiddenAt=0,giftTimer=0,lastSnore=0,pendingVoiceGreeting=true;
   const voice=createPetVoice({win,eventTarget:doc});
   let play=null,creative=null;
@@ -117,12 +119,13 @@ export function mountRoom(options={}) {
   // 光照过渡（清单85）：白天/夜晚/护眼主题的切换不是"啪"地跳变，而是在渲染帧里指数趋近目标，柔和渐变。
   // 清单32 学习光点复用同一通道：学习成功时 lampGlow 短暂脉冲并回落。
   let themeTargets=null,glowPulseUntil=0,glowPulsePeak=0;
+  function pulseLamp(){if(!reducedMotion){glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;}}
   // 间歇强化（清单45）：不定时轻轻鼓励一句，保持陪伴感（概率低、间隔长，不打扰）。
   let lastCheer=0,lastLeash=0;
   feel=createCompanionScene({THREE,scene,doc,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
   creative=createCreativeScene({THREE,scene,doc,getSize:()=>({width:roomTier.width,depth:roomTier.depth})});
   play=createPlayScene({THREE,scene,doc,getActor:()=>actor,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),getFurniture:()=>furniture,canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion,onEvent:(type,detail)=>notify(type,detail)});
-  ceremony=createMovingCeremony({scene,camera,root:uiRoot,getFurniture:()=>furniture,reducedMotion,onFinish:()=>{if(!disposed)resize();}});
+  ceremony=createMovingCeremony({scene,camera,root:uiRoot,getFurniture:()=>furniture,reducedMotion,onFinish:()=>{if(!disposed)resize({preserveFocus:true});}});
   if(uiRoot)fx=createCompanionFx({root:uiRoot,doc,getOwner:()=>profile.getState().name,onSound:name=>sfx.play(name),reducedMotion});
   const studio=createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager:()=>layoutManager,getSize:()=>roomTier,getCatalog:()=>SHOP_CATALOG,getState:()=>companionStore.getState(),getShop,reducedMotion,onInteract:interactFurniture,prepare:async()=>{if(decoration?.active||decoration?.pending)return false;return lifecycle==='ready'&&!commerceBusy;},purchase:(sku,id,placement)=>FLOOR_CATALOG.some(item=>item.sku===sku)&&economy.getState().owned.includes(sku)?applyFlooring(sku):purchaseFurniture(sku,id,placement),notify,say:text=>fx?.say(text),schedule});
   activities=createFurnitureActivities({getActor:()=>actor,getFurniture:()=>furniture,getNavigation:()=>({bounds,obstacles}),isBlocked:()=>disposed||lifecycle!=='ready'||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||!!studio.getTrial(),say:text=>fx?.say(text),onStart:activity=>{studio.interact(activity.id,activity.choice);if(['read','tea'].includes(activity.kind))feel?.startFurniture(activity.kind,activity.choice);else feel?.react(activity.kind==='rocket'?'clap':'nuzzle');},onEnd:()=>{studio.clearInteraction();feel?.interrupt();feel?.setNight(nightActive);},onChange:state=>{notify('furniture-activity',{activity:state});schedule();}});
@@ -151,8 +154,32 @@ export function mountRoom(options={}) {
   for(const id of Object.keys(WATER_TARGETS)){const root=furniture.get(id);if(!root)continue;root.userData.interaction='water';root.userData.waterTargetId=id;interactive.push(root);}
   const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),-.09),pointerTarget=new THREE.Vector3();
   let liveVisitors=[],visitInteractions=null,remoteOwnerPet=null,greetingYaw=null;
-  const visitorActors=createVisitorScene({scene,doc,reducedMotion,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canStand:(x,z)=>insidePetBounds({x,z},bounds)&&!insideObstacle(x,z),getOwner:()=>visitInteractions?.ownerState(),planPath:(from,to,action)=>visitInteractions?.path(from,to,action),resolveAction:(action,from,guest)=>visitInteractions?.resolveAction(action,from,guest),onAction:(phase,action,guest)=>visitInteractions?.actionEvent(phase,action,guest)});
-  visitInteractions=createVisitInteractions({mode:options.visitMode,getActor:()=>actor,getFurniture:()=>furniture,getNavigation:()=>({bounds,obstacles}),getVisitors:()=>visitorActors,getSeatWorld:id=>{if(id!=='sofa')return null;resolveSeat();return seatWorld;},getBusy:()=>disposed||lifecycle!=='ready'||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||!!studio.getTrial()||!!activities?.active||!!actor&&actor.state!=='idle'&&actor.state!=='seated',runLocal:runFurnitureInteraction,stopLocal:()=>{activities?.cancel('visit-cancel');if(actor?.desiredSeated){actor.desiredSeated=false;actor.standUp();}},applyOwnerPet:pet=>{if(!actor||!initialAccount.pets.catalog.some(item=>item.sku===pet.sku))return;const oldSku=remoteOwnerPet?.sku||initialAccount.pets.active;remoteOwnerPet=pet;if(oldSku!==pet.sku){const previous=actor.character,character=createPetCharacter(pet.sku,options.characterOptions||{});actor.facing.add(character.model);actor.character=character;actor.pose=character.pose;disposeCharacter(previous);}syncCompanion();},say:text=>fx?.say(text),schedule,effect:(phase,action)=>{if(phase==='playing'&&action?.kind==='lamp'){glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;}if(phase==='playing'&&['read','tea','light','rocket'].includes(action?.kind))studio.interact(action.targetId,activityChoice(action.kind,action.variant));else if(['ended','cancelled'].includes(phase))studio.clearInteraction();},greetOwner:guest=>{if(!actor)return;if(guest){const point=visitorActors.getState?.().find?.(g=>g.publicId===guest.publicId)?.position;if(greetingYaw===null)greetingYaw=actor.ctrl.yaw;if(point){const yaw=Math.atan2(point.x-actor.root.position.x,point.z-actor.root.position.z);actor.root.rotation.y=yaw;actor.ctrl.yaw=actor.ctrl.renderYaw=yaw;}feel?.react('cheer');}else if(greetingYaw!==null){actor.root.rotation.y=greetingYaw;actor.ctrl.yaw=actor.ctrl.renderYaw=greetingYaw;greetingYaw=null;feel?.interrupt();}}});
+  const visitorActors=createVisitorScene({scene,doc,reducedMotion,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canStand:(x,z)=>insidePetBounds({x,z},bounds)&&!insideObstacle(x,z),getOwner:()=>visitInteractions?.ownerState(),planPath:(from,to,action)=>visitInteractions?.path(from,to,action),resolveAction:(action,from,guest)=>visitInteractions?.resolveAction(action,from,guest),onAction:visitorAction});
+  function visitorAction(phase,action,guest){
+    visitInteractions?.actionEvent(phase,action,guest);
+    if(!reducedMotion||phase!=='playing'||action?.kind!=='greet')return;
+    if(options.visitMode?.role==='guest'){
+      if(guest?.publicId===options.visitMode.selfPublicId)safeCall(options.onEvent,'visit-greeting-confirmed',{actionId:action.id});
+    }else fx?.say('朋友向你打招呼啦。');
+  }
+  function changeMotionPreference(event){
+    if(disposed||reducedMotion===event.matches)return;
+    reducedMotion=event.matches;
+    const wasMovingIn=ceremony?.active;
+    ceremony?.setReducedMotion(reducedMotion);
+    feel?.setReducedMotion(reducedMotion);
+    play?.setReducedMotion(reducedMotion);
+    fx?.setReducedMotion(reducedMotion);
+    studio.setReducedMotion(reducedMotion);
+    visitorActors.setReducedMotion(reducedMotion);
+    if(reducedMotion){
+      glowPulseUntil=0;ritualPoints=[];
+      actor?.pose?.setCelebrate?.(0);
+      if(wasMovingIn)fx?.say('新家已经准备好了，可以开始布置啦。');
+    }
+    touchActivity();schedule();
+  }
+  visitInteractions=createVisitInteractions({mode:options.visitMode,getActor:()=>actor,getFurniture:()=>furniture,getNavigation:()=>({bounds,obstacles}),getVisitors:()=>visitorActors,getSeatWorld:id=>{if(id!=='sofa')return null;resolveSeat();return seatWorld;},getBusy:()=>disposed||lifecycle!=='ready'||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||!!studio.getTrial()||!!activities?.active||!!actor&&actor.state!=='idle'&&actor.state!=='seated',runLocal:runFurnitureInteraction,stopLocal:()=>{activities?.cancel('visit-cancel');if(actor?.desiredSeated){actor.desiredSeated=false;actor.standUp();}},applyOwnerPet:pet=>{if(!actor||!initialAccount.pets.catalog.some(item=>item.sku===pet.sku))return;const oldSku=remoteOwnerPet?.sku||initialAccount.pets.active;remoteOwnerPet=pet;if(oldSku!==pet.sku){const previous=actor.character,character=createPetCharacter(pet.sku,options.characterOptions||{});actor.facing.add(character.model);actor.character=character;actor.pose=character.pose;disposeCharacter(previous);}syncCompanion();},say:text=>fx?.say(text),schedule,effect:(phase,action)=>{if(phase==='playing'&&action?.kind==='lamp')pulseLamp();if(phase==='playing'&&['read','tea','light','rocket'].includes(action?.kind))studio.interact(action.targetId,activityChoice(action.kind,action.variant));else if(['ended','cancelled'].includes(phase))studio.clearInteraction();},greetOwner:guest=>{if(!actor)return;if(guest){const point=visitorActors.getState?.().find?.(g=>g.publicId===guest.publicId)?.position;if(greetingYaw===null)greetingYaw=actor.ctrl.yaw;if(point){const yaw=Math.atan2(point.x-actor.root.position.x,point.z-actor.root.position.z);actor.root.rotation.y=yaw;actor.ctrl.yaw=actor.ctrl.renderYaw=yaw;}feel?.react('cheer');}else if(greetingYaw!==null){actor.root.rotation.y=greetingYaw;actor.ctrl.yaw=actor.ctrl.renderYaw=greetingYaw;greetingYaw=null;feel?.interrupt();}}});
   const originalTouchAction=canvas.style.touchAction,originalTabIndex=canvas.getAttribute('tabindex');
   canvas.style.touchAction='none';if(canvas.tabIndex<0)canvas.tabIndex=0;
   const rightAxis=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);rightAxis.y=0;rightAxis.normalize();
@@ -189,7 +216,7 @@ export function mountRoom(options={}) {
       namePlate.hidden=!!detail.active;
       resize();
     }
-    if(type==='room-expanded'){syncCompanion();ceremony?.start({fromWidth:detail.fromWidth||roomTier.width,fromDepth:detail.fromDepth||roomTier.depth,toWidth:roomTier.width,toDepth:roomTier.depth,roomName:companionStore.getState().roomName});feel?.ritual();fx?.say('{owner}，搬进新家啦！我先转一圈看看～');if(actor){const x=actor.ctrl.x,z=actor.ctrl.z;ritualPoints=[{x:x+.55,z},{x:x+.55,z:z+.55},{x,z:z+.55},{x,z}].filter(p=>p.x>bounds.minX&&p.x<bounds.maxX&&p.z>bounds.minZ&&p.z<bounds.maxZ&&!insideObstacle(p.x,p.z));}schedule();}
+    if(type==='room-expanded'){syncCompanion();ceremony?.start({fromWidth:detail.fromWidth||roomTier.width,fromDepth:detail.fromDepth||roomTier.depth,toWidth:roomTier.width,toDepth:roomTier.depth,roomName:companionStore.getState().roomName});feel?.ritual();fx?.say(reducedMotion?'{owner}，新家已经准备好了，可以开始布置啦。':'{owner}，搬进新家啦！我先转一圈看看～');if(actor&&!reducedMotion){const x=actor.ctrl.x,z=actor.ctrl.z;ritualPoints=[{x:x+.55,z},{x:x+.55,z:z+.55},{x,z:z+.55},{x,z}].filter(p=>p.x>bounds.minX&&p.x<bounds.maxX&&p.z>bounds.minZ&&p.z<bounds.maxZ&&!insideObstacle(p.x,p.z));}schedule();}
     if(presentationPaused&&['furniture-placed','furniture-stored','flooring-applied','wall-color-changed','room-expanded','pet-selected','pet-purchased','layout-change'].includes(type))capturePoster();
     if(type==='water-done')lastWateredAt=(win.performance?.now?.()||Date.now());
     if(type==='seat-blocked')fx?.say(detail.message||'座椅边的通道太窄啦，往屋里挪一点再坐吧～');
@@ -484,16 +511,16 @@ class PetActor {
     }
     // 按实际路程驱动起伏，停止时渐隐；脸的朝向始终来自实际位移方向。
     const weight=mobile?Math.min(1,this.ctrl.currentSpeed/this.ctrl.speed):0;
-    this.gaitWeight=THREE.MathUtils.damp(this.gaitWeight,weight,12,dt);
+    this.gaitWeight=reducedMotion?0:THREE.MathUtils.damp(this.gaitWeight,weight,12,dt);
     this.phase+=this.ctrl.stepDistance/.48*Math.PI*2;
-    this.pose.setLocomotion?.({speed:mobile?this.ctrl.currentSpeed:0,phase:this.phase,weight:this.gaitWeight});
+    this.pose.setLocomotion?.({speed:mobile&&!reducedMotion?this.ctrl.currentSpeed:0,phase:this.phase,weight:this.gaitWeight});
     this.shadow.position.set(this.root.position.x,(mobile||this.state==='watering')?.077:this.seatWorld.y+.012,this.root.position.z);
     this.shadow.visible=!['hopping-on','hopping-off'].includes(this.state);
     this.shadow.scale.setScalar(mobile?1:.85);
   }
 }
-function resize() {
-  if(!renderer||disposed)return;
+function resize({preserveFocus=false}={}) {
+  if(!renderer||disposed||lifecycle==='context-lost')return;
   const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);
   renderSurface.resize(w,h,Math.min(win.devicePixelRatio||1,quality.maxPixelRatio));
 
@@ -538,7 +565,8 @@ function resize() {
   const projected=unscaledShellBounds.clone().applyMatrix4(view);
   const center=projected.getCenter(new THREE.Vector3());
   const scale=Math.max((projected.max.x-projected.min.x)/(right-left),(projected.max.y-projected.min.y)/(bottom-top));
-  viewFocus=null;fittedView={center,scale,screenX:(left+right)/2,screenY:(top+bottom)/2,w,h};
+  if(!preserveFocus)viewFocus=null;
+  fittedView={center,scale,screenX:(left+right)/2,screenY:(top+bottom)/2,w,h};
   applyViewZoom();
   if(presentationPaused)capturePoster();else renderScene();
 }
@@ -550,9 +578,12 @@ function applyViewZoom(){
   camera.top=center.y+unitsPerPixel*screenY;camera.bottom=center.y-unitsPerPixel*(h-screenY);
   camera.updateProjectionMatrix();
 }
-function resetView(){if(disposed||!fittedView)return false;viewZoom=1;viewFocus=null;applyViewZoom();renderScene();return true;}
+function resetView(){if(disposed||lifecycle!=='ready'||!fittedView)return false;viewZoom=1;viewFocus=null;applyViewZoom();renderScene();return true;}
 function findPet(){if(disposed||lifecycle!=='ready'||!fittedView||!actor)return false;const p=actor.facing.getWorldPosition(new THREE.Vector3());p.y+=.55;viewFocus=p.applyMatrix4(camera.matrixWorldInverse);viewZoom=1.8;applyViewZoom();renderScene();return true;}
-function renderScene(){if(renderer&&!disposed){renderer.render(scene,camera);renderCount++;}}
+function renderScene(){
+  if(!renderer||disposed||lifecycle==='context-lost'||renderer.getContext().isContextLost())return false;
+  renderer.render(scene,camera);renderCount++;return true;
+}
 function capturePoster(){
   return renderSurface?.capture()||false;
 }
@@ -570,8 +601,9 @@ function captureRoomPhoto({pose='front'}={}){
   finally{if(face){face.rotation.copy(rotation);face.position.copy(position);}if(presentationPaused)capturePoster();else renderSurface?.resume();}
 }
 function setPresentationPaused(enabled){
-  if(typeof enabled!=='boolean'||disposed||lifecycle!=='ready')return false;
+  if(typeof enabled!=='boolean'||disposed||!['ready','context-lost'].includes(lifecycle))return false;
   if(enabled===presentationPaused)return true;
+  if(lifecycle==='context-lost'){presentationPaused=enabled;updateStatus();return true;}
   if(enabled){activities?.cancel('panel');studio.clearInteraction();capturePoster();presentationPaused=true;viewPinch.cancel();releaseKeys();hintTarget=null;renderHint();}
   else{presentationPaused=false;renderSurface?.resume();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
   updateStatus();return true;
@@ -602,14 +634,14 @@ function applyLightTargetsImmediate(){
 // 每帧向目标趋近（清单85 柔和过渡）；响应轻微，异常时不抛。
 function applyLightingLerp(){
   if(!themeTargets)return;
-  const k=.18;
+  const k=reducedMotion?1:.18;
   try{
     scene.background.lerp(themeTargets.background,k);sun.color.lerp(themeTargets.sun,k);sun.intensity+=(themeTargets.sunI-sun.intensity)*k;
     skyLight.color.lerp(themeTargets.sky,k);skyLight.intensity+=(themeTargets.skyI-skyLight.intensity)*k;
     if(renderer)renderer.toneMappingExposure+=(themeTargets.exposure-renderer.toneMappingExposure)*k;
     if(lampLight)lampLight.intensity+=(themeTargets.lamp-lampLight.intensity)*k;
     let glow=themeTargets.glow;
-    if(Date.now()<glowPulseUntil){const left=glowPulseUntil-Date.now();glow=Math.min(1,glow+glowPulsePeak*(left/1200));}
+    if(!reducedMotion&&Date.now()<glowPulseUntil){const left=glowPulseUntil-Date.now();glow=Math.min(1,glow+glowPulsePeak*(left/1200));}
     lampGlow.value+=(glow-lampGlow.value)*Math.min(1,k*1.4);
   }catch{/* 光照过渡失败不影响主流程 */}
 }
@@ -689,7 +721,23 @@ function aim(event) {
   pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);
   raycaster.setFromCamera(pointer,camera);
 }
+function guestPointerTarget(){
+  const pet=actor?.root,targets=[...furniture].filter(([id])=>canInteractWithFurniture(id)).map(([,root])=>root);
+  if(pet?.visible)targets.push(pet);
+  for(const hit of raycaster.intersectObjects(targets,true)){
+    const material=Array.isArray(hit.object.material)?hit.object.material[hit.face?.materialIndex??0]:hit.object.material;
+    if(!material||material.visible===false||material.colorWrite===false||material.transparent&&material.opacity<=.55)continue;
+    let target=null;
+    for(let node=hit.object;node;node=node.parent){
+      if(!node.visible){target=null;break;}
+      if(!target&&(node===pet||furniture.get(node.name)===node))target=node;
+    }
+    if(target)return target;
+  }
+  return null;
+}
 function hoveredFurniture() {
+  if(options.visitMode?.role==='guest'){const target=guestPointerTarget();return target===actor?.root?null:target;}
   const targets=[...furniture.values()].filter(root=>root.name!=='room-shell');
   let root=raycaster.intersectObjects(targets,true)[0]?.object;
   while(root&&furniture.get(root.name)!==root)root=root.parent;
@@ -745,7 +793,7 @@ function followDrag(){
   actor?.walkTo({x,z});
   schedule();
 }
-canvas.addEventListener('pointerdown',e=>{if(e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}if(e.pointerType==='touch'){hintTarget=null;renderHint();}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
+canvas.addEventListener('pointerdown',e=>{if(lifecycle!=='ready'||presentationPaused||e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}if(e.pointerType==='touch'){hintTarget=null;renderHint();}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:options.visitMode?.role==='guest'?null:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
 canvas.addEventListener('pointerup',e=>{
   if(commerceBusy||decoration?.active||decoration?.pending||!actor||!down||e.pointerId!==down.id)return;
   const moved=Math.max(down.moved,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&moved>8){aim(e);followDrag();}down=null;try{canvas.releasePointerCapture(e.pointerId);}catch{}canvas.style.cursor='default';if(moved>8)return;
@@ -753,11 +801,13 @@ canvas.addEventListener('pointerup',e=>{
 },eventOptions);
 // 点击/键盘 Enter 共用的交互触发：灯、座位、花盆；都不是则当点击地面行走。
 function triggerInteraction(picked){
-  if(!actor)return;
+  if(!actor||lifecycle!=='ready'||presentationPaused)return;
   if(options.visitMode?.role==='guest'){
-    if(actor.root.visible&&actor.root&&raycaster.intersectObject(actor.root,true)[0]){void visitInteractions.request({type:'greet'});return;}
-    const hit=raycaster.intersectObjects([...furniture.values()].filter(root=>root!==actor.root),true)[0];let root=hit?.object;while(root&&!furniture.has(root.name))root=root.parent;
-    if(root&&canInteractWithFurniture(root.name))void interactFurniture(root.name);else visitInteractions?.cancel();return;
+    const target=guestPointerTarget();
+    if(target===actor.root)void visitInteractions.request({type:'greet'});
+    else if(target)void interactFurniture(target.name);
+    else visitInteractions?.cancel();
+    return;
   }
   if(visitInteractions.enabled&&picked?.userData.interaction){void interactFurniture(picked.userData.seatId||picked.userData.waterTargetId||picked.name);return;}
   if(!picked?.userData.interaction)visitInteractions?.cancel();
@@ -799,7 +849,7 @@ function releaseKeys(){
 }
 win.addEventListener('blur',releaseKeys,eventOptions);canvas.addEventListener('blur',releaseKeys,eventOptions);
 canvas.addEventListener('pointermove',e=>{
-  if(decoration?.active||decoration?.pending){hintTarget=null;renderHint();return;}
+  if(lifecycle!=='ready'||presentationPaused||decoration?.active||decoration?.pending){hintTarget=null;renderHint();return;}
   if(down&&e.pointerId!==down.id)return;
   aim(e);const picked=down?pickedFurniture():null;
   if(down){down.moved=Math.max(down.moved||0,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&down.moved>8){if(Date.now()-lastLeash>80){lastLeash=Date.now();followDrag();}canvas.style.cursor='grabbing';hintTarget=null;renderHint();return;}}
@@ -844,7 +894,7 @@ function renderHint(){
 }
 const controlKeys=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','Space','Enter','NumpadEnter'];
 win.addEventListener('keydown',e=>{
-  if(options.visitMode?.role==='guest')return;
+  if(lifecycle!=='ready'||presentationPaused||options.visitMode?.role==='guest')return;
   if(activeElementFor(canvas)!==canvas||decoration?.active||decoration?.pending||e.target.matches?.('input,button,select,textarea'))return;
   if(controlKeys.includes(e.code)){
     e.preventDefault();keys.add(e.code);
@@ -871,6 +921,16 @@ function inputAxis() {
   return {x:rightAxis.x*x+downAxis.x*y,z:rightAxis.z*x+downAxis.z*y};
 }
 function canInteractWithFurniture(id){return furniture.has(id)&&!!(furnitureActivityKind(id)||SEATS[id]||WATER_TARGETS[id]||id==='lamp');}
+function householdPracticeTarget(kind){
+  if(options.visitMode?.role==='guest'||disposed||lifecycle!=='ready'||!actor)return null;
+  if(kind==='share')return {id:'primary-pet'};
+  if(kind!=='water')return null;
+  const current=actor.waterTarget?.id;
+  if((actor.pendingWater||actor.state==='watering')&&furniture.has(current))return {id:current,active:true};
+  const navigation={obstacles,bounds,from:{x:actor.ctrl.x,z:actor.ctrl.z},petRadius:PET_BODY_RADIUS};
+  const id=Object.keys(WATER_TARGETS).find(candidate=>resolveWaterApproach(furniture.get(candidate),candidate,navigation));
+  return id?{id}:null;
+}
 function interactFurniture(id,options={}){
   if(!canInteractWithFurniture(id))return false;
   if(visitInteractions?.enabled){if(visitInteractions.role==='host'&&SEATS[id]&&actor?.desiredSeated&&actor.seatId===id)return visitInteractions.request({type:'cancel'}).then(ok=>{if(ok&&actor?.desiredSeated)actor.toggleSeat(id);return ok;});return visitInteractions.furniture(id,options);}
@@ -1098,7 +1158,7 @@ function prepareDecoration() {
     const previousCharacter=actor.character;
     actor.facing.add(character.model);actor.character=character;actor.pose=character.pose;
     disposeCharacter(previousCharacter);
-    actor.pose.setLocomotion?.({speed:0,phase:0,weight:0});actor.pose.setCelebrate?.(1);
+    actor.pose.setLocomotion?.({speed:0,phase:0,weight:0});if(!reducedMotion)actor.pose.setCelebrate?.(1);
     if(buy)celebrateNewBadges();
     notify(buy?'pet-purchased':'pet-selected',{sku,balance:result.state.balance});
     return result;
@@ -1316,7 +1376,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       const seconds=learned*1200+reviewed*600;
       if(learned||reviewed){const study=profile.addStudyTime(seconds);if(!study.ok)notify('study-save-warning',{message:study.message});companionStore.learning(event.eventId,seconds);feel?.react('clap');fx?.say('{owner}，学会新本领啦！小花也长高了一点～');syncCompanion();
         // 学习光点（清单32）：台灯光晕短暂亮起又缓缓回落，像"学会啦"的一颗小星星。
-        try{if(!lampOn)setLamp(true);glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;vibrate([18,30,18]);sfx.play('click');}catch{/* 光点增强失败不影响学习奖励 */}
+        try{if(!lampOn)setLamp(true);pulseLamp();vibrate([18,30,18]);sfx.play('click');}catch{/* 光点增强失败不影响学习奖励 */}
       }
       evaluateBadges();notify('learning-reward',{balance:result.state.balance,eventId:event.eventId});
     } else updateStatus();
@@ -1351,7 +1411,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   function settleProfilePending(){if(options.economyService)return {ok:true};return profile.settlePending(input=>economy.reward(input));}
   function evaluateBadges(){if(options.economyService)return {ok:true,unlocked:[]};const result=profile.evaluate(economy.getState(),localDate());if(result?.unlocked?.length){const skinMap={'first-purchase':economy.getState().owned.find(sku=>!FLOOR_CATALOG.some(f=>f.sku===sku)),'streak-3':'sofa','study-1h':'table'};for(const id of result.unlocked){const candidates=['sofa','table','lamp-cabinet','plant-shelf','rug','ottoman-a','floor-pot','front-fence'],key=skinMap[id]||candidates[BADGES.findIndex(badge=>badge.id===id)%candidates.length];if(key){const furnitureId=BUILTIN_STORAGE.some(item=>item.id===key)?key:`shop-${key}`,style=companionStore.getState().furnitureStyles[furnitureId]||{};companionStore.customize(furnitureId,{achievementSkin:true,skinId:id,...(!style.sticker||style.sticker==='none'?{sticker:'star'}:{})});}}syncAchievementDisplays();syncCompanion();feel?.react('cheer');const p=profile.getState(),badge=BADGES.find(item=>item.id===result.unlocked[0]);let image=null;try{if(badge)image=emblemDataUrl(doc,badge,p.gender);}catch{}fx?.celebrate({name:result.unlocked.length>1?`点亮 ${result.unlocked.length} 枚新成就！`:badge?.name||'新的成就',image});safeCall(options.onEvent,'badge-unlocked',{ids:result.unlocked});}return result;}
   // 勋章解锁时让角色庆祝一下（无新勋章则不动，保持原行为）。
-  function celebrateNewBadges(){const ev=evaluateBadges();if(ev?.unlocked?.length){try{actor?.pose?.setCelebrate?.(1);}catch{/* 纯增强，失败不影响交易 */}}syncAchievementDisplays();}
+  function celebrateNewBadges(){const ev=evaluateBadges();if(!reducedMotion&&ev?.unlocked?.length){try{actor?.pose?.setCelebrate?.(1);}catch{/* 纯增强，失败不影响交易 */}}syncAchievementDisplays();}
   // v2.17/F5：成就墙 + 展示柜（未注册进布局，只读展示；解锁/性别/房型变化时重建）。
   let achievementDisplay=null,achievementSignature='',achievementTextureLoader=null;
   function syncAchievementDisplays(force=false){
@@ -1405,7 +1465,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       const gift=companionStore.checkin(result.streak||profile.getState().streakDays);for(const item of gift.gifts||[])companionStore.remember(item.id,profile.getState().name||'小主人','checkin');syncCompanion();feel?.react('cheer');fx?.celebrate({name:`连续第 ${result.streak||1} 天`,kind:'checkin'});if(gift.gifts?.length)fx?.say(`盖好章啦！${gift.gifts[0].name} 来陪你住七天～`);
       pointsSettled=settleProfilePending().ok; // 失败则积分挂待入账，下次 getProfile/checkIn 自动补
       // 签到成功小庆祝：露出可庆祝姿势的角色会点头摇尾（约 1 秒自动结束）。
-      try{actor?.pose?.setCelebrate?.(1);}catch{/* 庆祝是纯增强，失败不影响签到结果 */}
+      if(!reducedMotion)try{actor?.pose?.setCelebrate?.(1);}catch{/* 庆祝是纯增强，失败不影响签到结果 */}
       if(result.levelUps?.length)notify('level-up',{level:result.levelUps.at(-1),points:result.pendingPoints-result.points});
       notify('checkin-done',{streak:result.streak,exp:result.exp,points:result.points,balance:economy.getState().balance});
     }
@@ -1525,6 +1585,17 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     beginFurnitureTrial:(sku,options)=>studio.begin(sku,options),moveFurnitureTrial:patch=>studio.move(patch),confirmFurnitureTrial:()=>studio.confirm(),cancelFurnitureTrial:()=>studio.cancel(),getFurnitureTrial:()=>studio.getTrial(),
     getFurnitureHintTargets(){if(lifecycle!=='ready'||presentationPaused||decoration?.active||studio.getTrial())return [];const w=canvas.clientWidth,h=canvas.clientHeight;return [...furniture].filter(([id])=>furnitureActivityKind(id)||WATER_TARGETS[id]||SEATS[id]||id==='lamp').map(([id,root])=>{const box=new THREE.Box3().setFromObject(root),p=box.getCenter(new THREE.Vector3());p.y=box.max.y+.12;p.project(camera);return {id,x:(p.x+1)*w/2,y:(1-p.y)*h/2,z:p.z};}).filter(p=>p.z>=-1&&p.z<=1&&p.x>20&&p.x<w-20&&p.y>35&&p.y<h-90).map(({id,x,y})=>({id,x,y}));},
     interactFurniture,getFurnitureActivity:()=>activities.getState(),cancelFurnitureActivity:()=>activities.cancel('user'),
+    hasHouseholdPractice:kind=>!!householdPracticeTarget(kind),
+    previewHouseholdPractice(kind){
+      const target=householdPracticeTarget(kind);
+      if(!target||presentationPaused)return false;
+      if(kind==='share'){
+        const shared=api.playWithPet('snack',{recipe:'juice'}).ok;
+        if(shared)fx?.say('谢谢，你把草莓点心递给我啦！');
+        return shared;
+      }
+      return target.active||runFurnitureInteraction(target.id);
+    },
     getDecorationSelection:()=>decoration?.selection||[],selectDecorationFurniture:(id,add=false)=>decoration?.selectItem?.(id,add),transformFurnitureGroup:action=>decoration?.transformGroup?.(action),
 
     saveWallDrawing:drawing=>changeProfile(()=>saveCompanionResult(companionStore.saveWallDrawing(drawing))),
@@ -1536,7 +1607,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       if(kind==='ball'){const result=play.kickBall();fx?.say(result.message);schedule();return {ok:true,message:result.message};}
       if(kind==='snack'){const recipe=options?.recipe||'cookies';if(!['cookies','juice','tea'].includes(recipe))return {ok:false,message:'没有这种料理'};feel?.shareMeal(recipe);}else feel?.react(kind==='nuzzle'?'nuzzle':'cheer');fx?.say(({nuzzle:'蹭蹭你的手，陪在一起就很开心。',cheer:'看！这是送给你的开心小舞步。',snack:'谢谢你亲手做的点心，好香呀！'})[kind]);schedule();return {ok:true};
     },
-    getState,getShop,getCompanion,resetView,findPet,captureRoomPhoto,updateCompanion,customizeFurniture,redeemSecret,speakPetGreeting:()=>{fx?.say('欢迎回家！我在小屋等你哦～',4200);return {ok:true,message:'欢迎语已变成文字小气泡啦，不再播放语音朗读'};},playMoveInCeremony(){if(disposed||lifecycle!=='ready')return false;const started=ceremony.start({fromWidth:roomTier.width,fromDepth:roomTier.depth,roomName:companionStore.getState().roomName});feel?.ritual();schedule();return started;},getLayout:()=>layoutManager?.snapshot()||null,purchaseFurniture,expandRoom,setRoomLevel,creditLearning,setPresentationPaused,setTheme,
+    getState,getShop,getCompanion,resetView,findPet,captureRoomPhoto,updateCompanion,customizeFurniture,redeemSecret,speakPetGreeting:()=>{fx?.say('欢迎回家！我在小屋等你哦～',4200);return {ok:true,message:'欢迎语已变成文字小气泡啦，不再播放语音朗读'};},playMoveInCeremony(){if(disposed||lifecycle!=='ready')return false;const roomName=companionStore.getState().roomName;if(reducedMotion){fx?.say(`搬进「${roomName}」啦，可以开始布置。`);return false;}const started=ceremony.start({fromWidth:roomTier.width,fromDepth:roomTier.depth,roomName});feel?.ritual();schedule();return started;},getLayout:()=>layoutManager?.snapshot()||null,purchaseFurniture,expandRoom,setRoomLevel,creditLearning,setPresentationPaused,setTheme,
     // 派对模式（清单97）：一键小热闹，纯增强不影响存档/经济。
     celebrateParty(){
       if(disposed||lifecycle!=='ready')return false;
@@ -1573,6 +1644,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   }
   function dispose(preserveError=false){
     if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);win.clearTimeout(autoBackupTimer);win.clearInterval(giftTimer);voice.dispose();win.cancelAnimationFrame(frameId);
+    resumeInitialization=null;
     resizeObserver?.disconnect();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
     activities?.dispose();studio.dispose();decoration?.dispose();if(decorationReady){decorationReady(false);decorationReady=null;}
     renderSurface?.dispose();renderSurface=null;presentationPaused=false;
@@ -1676,6 +1748,9 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       if(disposed)throw roomError('ABORTED','房间加载已取消');
       try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:quality.profile==='low'?'low-power':'default'});}
       catch(error){throw roomError('WEBGL_UNAVAILABLE','当前设备未能创建WebGL2场景',error);}
+      // Three registers its handlers in the constructor. Restore our surfaces after Three has reinitialized.
+      canvas.addEventListener('webglcontextlost',loseGraphics,eventOptions);
+      canvas.addEventListener('webglcontextrestored',restoreGraphics,eventOptions);
       renderSurface=createRendererSurface({canvas,renderer,render:renderScene});
       renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
       renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=themeMode==='eye-care'?.83:1;
@@ -1725,6 +1800,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
         getStorage:()=>{const account=economy.getState(),owned=new Set([...BUILTIN_STORAGE.map(item=>item.id),...account.owned]);return [...inventoryCatalog(account.owned),...giftCatalog(companionStore.getState().rewards)].filter(item=>owned.has(item.sku||item.id)&&!item.expired).map(item=>({...item,furnitureId:item.sku?`shop-${item.sku}`:item.id,stored:account.stored.includes(item.sku||item.id)}));},
         onUnstoreItem:(sku,placement)=>unstoreFurniture(sku,undefined,placement),getRoomSize:()=>({width:roomTier.width,depth:roomTier.depth}),getAppearance:()=>economy.getState().appearance,onWallColor:setWallColor,onFlooring:applyFlooring};
       decoration=uiRoot?createDecoration({...decorationOptions,uiRoot}):createDecorationSession(decorationOptions);
+      if(lifecycle==='context-lost')await waitForLoad(new Promise(resolve=>{resumeInitialization=resolve;}));
       win.clearTimeout(initTimer);setLamp(true);if(disposed)throw roomError('ABORTED','房间加载已取消');resize();
       if(win.ResizeObserver){resizeObserver=new win.ResizeObserver(resize);resizeObserver.observe(canvas);}
       uiRoot?.addEventListener('room-viewport-change',resize,eventOptions);
@@ -1745,9 +1821,34 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   }
   win.addEventListener('resize',resize,eventOptions);
   doc.addEventListener('visibilitychange',visibility,eventOptions);
-  canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();if(disposed||lifecycle!=='ready')return;lifecycle='context-lost';visibility();notify('context-lost');},eventOptions);
-  canvas.addEventListener('webglcontextrestored',()=>{if(disposed||!actor||lifecycle!=='context-lost')return;lifecycle='ready';resize();visibility();notify('context-restored');},eventOptions);
+  function loseGraphics(event){
+    event.preventDefault();
+    if(disposed||!['loading','ready'].includes(lifecycle))return;
+    interruptedGraphicsPhase=lifecycle;lifecycle='context-lost';
+    const pointers=new Set([...viewPinch.pointerIds,...(down?[down.id]:[])]);
+    visibility();hintTarget=null;canvas.style.cursor='default';
+    for(const id of pointers)if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+    if(decoration?.dragging)decoration.cancelCanvasDrag();
+    notify('context-lost',{duringLoad:interruptedGraphicsPhase==='loading'});
+  }
+  function restoreGraphics(){
+    if(disposed||lifecycle!=='context-lost'||renderer.getContext().isContextLost())return;
+    const phase=interruptedGraphicsPhase;
+    if(phase==='loading'){
+      lifecycle='loading';interruptedGraphicsPhase=null;resumeInitialization?.();resumeInitialization=null;
+    }else{
+      lifecycle='ready';
+      try{
+        renderSurface.invalidateSize();resize({preserveFocus:true});
+        if(!presentationPaused)renderSurface.resume(false);
+      }catch{lifecycle='context-lost';return;}
+      interruptedGraphicsPhase=null;visibility();
+    }
+    notify('context-restored',{duringLoad:phase==='loading'});
+  }
   const controller={api,ready:null,dispose:()=>dispose(),version:'2.42.0',protocolVersion:1};mountedRooms.set(canvas,controller);
+  if(motionQuery?.addEventListener)motionQuery.addEventListener('change',changeMotionPreference,eventOptions);
+  else if(motionQuery?.addListener){motionQuery.addListener(changeMotionPreference);events.signal.addEventListener('abort',()=>motionQuery.removeListener?.(changeMotionPreference),{once:true});}
   if(options.signal){if(options.signal.aborted)dispose();else options.signal.addEventListener('abort',()=>dispose(),eventOptions);}
   controller.ready=initialize();controller.ready.catch(()=>{});return controller;
 }

@@ -2,12 +2,13 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {requestWindow} from './request-window.mjs';
+import {roomLearningKey} from './room-entry-service.mjs';
 const fail=(message,code='ECONOMY_REJECTED',status=409)=>Object.assign(new Error(message),{status,code});
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const parse=x=>typeof x==='string'?JSON.parse(x):x;
 class BeijingDate extends Date {getFullYear(){return new Date(this.getTime()+8*3600000).getUTCFullYear();}getMonth(){return new Date(this.getTime()+8*3600000).getUTCMonth();}getDate(){return new Date(this.getTime()+8*3600000).getUTCDate();}}
 const schemas={visit:[],purchase:['sku'],'purchase-pet':['sku'],'select-pet':['sku'],expand:[],'set-room-level':['level'],'create-room':['name','template'],'apply-design':['code','buyMissing','expectedFingerprint'],'check-in':[],'makeup-check-in':[],'redeem-secret':['code'],'claim-learning':['eventId'],'restore-decoration':['archive']};
-export async function createEconomicAuthority(pool,{repository,validate,sourceRoot,clock=Date.now,learningApi='http://127.0.0.1:3010/api',learningFetcher=fetch}={}){
+export async function createEconomicAuthority(pool,{repository,validate,sourceRoot,clock=Date.now,learningApi='http://127.0.0.1:3010/api',learningIdentityNamespace=learningApi,learningFetcher=fetch,persistentCursor=false}={}){
  const load=x=>import(pathToFileURL(resolve(sourceRoot,x)).href);
  const [{createEstateStore},{createEconomy,furnitureProduct},{createProfile,previousDay},{createCompanionStore},{giftSku}]=await Promise.all(['estate-state.mjs','economy.mjs','profile.mjs','companion-state.mjs','gift-catalog.mjs'].map(load));
  const {snapshotRoom,applyRoomSnapshot}=await load('room-world.mjs');
@@ -33,7 +34,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     case 'expand':result=success(economy.expand({requestId:input.requestId}));break;
     case 'set-room-level':result=success(economy.setRoomLevel(a.level,{requestId:input.requestId}));break;
     case 'create-room':result=success(estate.createRoom({...(a.name===undefined?{}:{name:a.name}),...(a.template===undefined?{}:{template:a.template}),requestId:input.requestId}));if(result.roomId)success(estate.selectRoom(result.roomId));break;
-    case 'apply-design':{if(!/^\d{4}$/.test(a.code||'')||typeof a.buyMissing!=='boolean')throw fail('请重新查询装修码并确认购买');const [rows]=await c.execute('SELECT snapshot_json FROM social_room_designs WHERE design_code=?',[a.code]);if(!rows.length)throw fail('装修码不存在');result=success(estate.applyRoomDesign(room,{snapshot:parse(rows[0].snapshot_json),buyMissing:a.buyMissing,requestId:input.requestId,...a.expectedFingerprint===undefined?{}:{expectedFingerprint:a.expectedFingerprint}}));break;}
+    case 'apply-design':{if(!/^(?:\d{4}|s[0-9a-f]{24})$/.test(a.code||'')||typeof a.buyMissing!=='boolean')throw fail('请重新查询装修码并确认购买');const [rows]=await c.execute('SELECT snapshot_json FROM social_room_designs WHERE design_code=?',[a.code]);if(!rows.length)throw fail('装修码不存在');result=success(estate.applyRoomDesign(room,{snapshot:parse(rows[0].snapshot_json),buyMissing:a.buyMissing,requestId:input.requestId,...a.expectedFingerprint===undefined?{}:{expectedFingerprint:a.expectedFingerprint}}));break;}
     case 'check-in':result=success(profile.checkIn(today(now)));success(companion.checkin(profile.getState().streakDays));break;
     case 'makeup-check-in':{const date=today(now),target=previousDay(date);result=success(profile.makeUp(target,date));if(!result.unchanged)success(economy.spend({eventId:'makeup:'+target,points:100,reason:'profile'}));success(companion.checkin(profile.getState().streakDays));break;}
     case 'redeem-secret':if(typeof a.code!=='string'||a.code.length>40)throw fail('口令格式无效');result=success(companion.redeem(a.code));break;
@@ -51,15 +52,72 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
    await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,id,digest,JSON.stringify({result:compact,requestWindowUntil:input.issuedAt+5*60000})]);const updated=await repository.load(account,{connection:c});await c.commit();return {...compact,home:updated};
   }catch(error){await c.rollback();throw error;}finally{c.release();}
  }
- async function syncLearning(account,authorization){
+ async function syncLearning(account,authorization,childId){
   if(typeof authorization!=='string'||!/^Bearer [A-Za-z0-9_.-]{20,4096}$/.test(authorization))return {ok:false,code:'LEARNING_UNVERIFIED'};
-  const fetchJson=async suffix=>{const r=await learningFetcher(learningApi.replace(/\/$/,'')+suffix,{headers:{Authorization:authorization},signal:AbortSignal.timeout(5000),redirect:'error'});if(!r.ok)throw fail('学习奖励暂时无法核验','LEARNING_UNAVAILABLE',503);return r.json();};
-  const wallet=await fetchJson('/economy/wallet');if(typeof wallet?.childId!=='string'||'learner-'+hash(learningApi+'|'+wallet.childId).slice(0,48)!==account||!Array.isArray(wallet.ledger))throw fail('学习奖励身份不一致','LEARNING_UNVERIFIED');
-  const rows=wallet.ledger.filter(x=>typeof x?.eventId==='string'&&x.eventId.startsWith('study:'+wallet.childId+':')&&x.eventId.length<=128&&Number.isSafeInteger(x.delta)&&x.delta>0&&x.delta<=100000).slice(0,30),now=valueNow(),c=await pool.getConnection();
-  try{await c.beginTransaction();await c.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[account]);const home=await repository.load(account,{connection:c});let ctx=context(account,home.entries,null,now),credited=0;
-   for(const row of rows){const state=ctx.economy.getState();if(state.claims.learning.includes(row.eventId))continue;success(ctx.economy.reward({eventId:'upstream:'+row.eventId,points:row.delta,reason:'verified-learning'}));const raw=JSON.parse(ctx.estate.storageForRoom(ctx.room).getItem(account+'-account-v1'));raw.claims.learning.push(row.eventId);ctx.estate.storageForRoom(ctx.room).setItem(account+'-account-v1',JSON.stringify(raw));credited++;ctx=context(account,ctx.map,null,now);const seconds=row.delta*120;for(let remaining=seconds;remaining>0;remaining-=86400*90)success(ctx.profile.addStudyTime(Math.min(remaining,86400*90)));success(ctx.companion.learning(row.eventId,seconds));ctx=context(account,ctx.map,null,now);}
-   if(credited){settle(ctx,now);const saved=await repository.saveWithin(c,account,home.revision,Object.fromEntries(ctx.map),{trustedAuthority:true});if(!saved.ok)throw fail(saved.message,saved.code);}await c.commit();return {ok:true,credited};
-  }catch(error){await c.rollback();throw error;}finally{c.release();}
+  const headers={Authorization:authorization,...(childId?{'X-Learning-Child':childId}:{})};
+  const fetchWallet=async after=>{
+   const endpoint=new URL(learningApi.replace(/\/$/,'')+'/economy/wallet');
+   if(persistentCursor)endpoint.searchParams.set('rewardCursor',String(after));
+   const response=await learningFetcher(endpoint.href,{headers,signal:AbortSignal.timeout(5000),redirect:'error'});
+   if(!response.ok)throw fail('学习奖励暂时无法核验','LEARNING_UNAVAILABLE',503);
+   const wallet=await response.json();
+   if(typeof wallet?.childId!=='string'||roomLearningKey(learningIdentityNamespace,wallet.childId)!==account||!Array.isArray(wallet.ledger))throw fail('学习奖励身份不一致','LEARNING_UNVERIFIED');
+   return wallet;
+  };
+  const readCursor=async connection=>{
+   const [records]=await connection.execute('SELECT credit_cursor FROM room_learning_sync WHERE account_key=?',[account]);
+   return Number(records[0]?.credit_cursor??0);
+  };
+  let after=persistentCursor?await readCursor(pool):0,credited=0;
+  for(let batch=0;batch<3;batch++){
+   const wallet=await fetchWallet(after);
+   const validRow=row=>typeof row?.eventId==='string'&&row.eventId.startsWith('study:'+wallet.childId+':')&&row.eventId.length<=128&&Number.isSafeInteger(row.delta)&&row.delta>0&&row.delta<=100000;
+   let next=after;
+   if(persistentCursor){
+    for(const row of wallet.ledger){
+     if(!validRow(row)||!Number.isInteger(row.sequence)||row.sequence<=next)throw fail('学习流水顺序无效','LEARNING_UNVERIFIED');
+     next=row.sequence;
+    }
+    if(wallet.ledger.length>128||wallet.nextCursor!==next||typeof wallet.hasMore!=='boolean'||(wallet.hasMore&&next===after))throw fail('学习流水页无效','LEARNING_UNVERIFIED');
+   }
+   const rows=persistentCursor?wallet.ledger:wallet.ledger.filter(validRow).slice(0,30);
+   if(!rows.length)return {ok:true,credited};
+   const now=valueNow(),c=await pool.getConnection();
+   try{
+    await c.beginTransaction();
+    await c.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[account]);
+    const committed=persistentCursor?await readCursor(c):0;
+    const home=await repository.load(account,{connection:c});
+    let ctx=context(account,home.entries,null,now),changed=0;
+    for(const row of rows){
+     if(persistentCursor&&row.sequence<=committed||ctx.economy.getState().claims.learning.includes(row.eventId))continue;
+     success(ctx.economy.reward({eventId:'upstream:'+row.eventId,points:row.delta,reason:'verified-learning'}));
+     const storage=ctx.estate.storageForRoom(ctx.room),key=account+'-account-v1';
+     const raw=JSON.parse(storage.getItem(key));
+     raw.claims.learning.push(row.eventId);
+     storage.setItem(key,JSON.stringify(raw));
+     ctx=context(account,ctx.map,null,now);
+     const seconds=row.delta*120;
+     for(let remaining=seconds;remaining>0;remaining-=86400*90)success(ctx.profile.addStudyTime(Math.min(remaining,86400*90)));
+     success(ctx.companion.learning(row.eventId,seconds));
+     ctx=context(account,ctx.map,null,now);
+     changed++;
+    }
+    if(changed){
+     settle(ctx,now);
+     const saved=await repository.saveWithin(c,account,home.revision,Object.fromEntries(ctx.map),{trustedAuthority:true});
+     if(!saved.ok)throw fail(saved.message,saved.code);
+    }
+    if(persistentCursor&&next>committed){
+     await c.execute('INSERT INTO room_learning_sync(account_key,credit_cursor) VALUES(?,?) ON DUPLICATE KEY UPDATE credit_cursor=GREATEST(credit_cursor,?)',[account,next,next]);
+    }
+    await c.commit();
+    credited+=changed;
+   }catch(error){await c.rollback();throw error;}finally{c.release();}
+   if(!persistentCursor||!wallet.hasMore)return {ok:true,credited};
+   after=next;
+  }
+  return {ok:true,credited};
  }
  return {act,syncLearning};
 }

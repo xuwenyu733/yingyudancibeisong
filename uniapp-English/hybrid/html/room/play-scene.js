@@ -124,5 +124,12 @@ export function createPlayScene({THREE,scene,doc,getActor,getSize,getFurniture=(
   }
   function getState(){return {books:knownEvents?.size||0,visibleBooks:books.size,ball:{...ball},pendingKick:!!pendingKick};}
   function dispose(){if(disposed)return;disposed=true;unwrapPivots();world.removeFromParent();for(const resource of resources)resource.dispose();resources.clear();books.clear();}
-  return {sync,update,interact,interrupt(){pendingKick=null;kick=null;touch=null;for(const pivot of pivots.values()){pivot.position.set(0,0,0);pivot.rotation.set(0,0,0);}},kickBall:requestKick,hasHit:raycaster=>!!findHit(raycaster),pickAnimal:raycaster=>findHit(raycaster)?.kind==='primary'?'primary':null,getState,dispose,get active(){return !!pendingKick||!!kick||!!touch||Math.hypot(ball.vx,ball.vz)>0||[...books.values()].some(book=>book.t<1);}};
+  function setReducedMotion(value){
+    reducedMotion=value;
+    if(!value||disposed)return;
+    kick=touch=null;resetPivots();
+    ball.y=BALL_RADIUS+.09;ball.vy=0;ballRoot.position.y=ball.y;ballShadow.scale.setScalar(1);
+    for(const book of books.values())book.t=1;
+  }
+  return {sync,update,interact,setReducedMotion,interrupt(){pendingKick=null;kick=null;touch=null;resetPivots();},kickBall:requestKick,hasHit:raycaster=>!!findHit(raycaster),pickAnimal:raycaster=>findHit(raycaster)?.kind==='primary'?'primary':null,getState,dispose,get active(){return !!pendingKick||!!kick||!!touch||Math.hypot(ball.vx,ball.vz)>0||[...books.values()].some(book=>book.t<1);}};
 }

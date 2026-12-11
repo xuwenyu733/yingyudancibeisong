@@ -5,6 +5,7 @@ import { ParentUser } from '../domain/types';
 import { SubmitSessionDto } from './dto/submit-session.dto';
 import { StartPracticeDto } from './dto/start-practice.dto';
 import { StudyService } from './study.service';
+import { ContextEvidenceDto } from './dto/context-evidence.dto';
 
 @Controller()
 @UseGuards(AuthGuard)
@@ -29,6 +30,11 @@ export class StudyController {
   @Post('study/sessions')
   submit(@CurrentUser() parent: ParentUser, @Body() dto: SubmitSessionDto) {
     return this.studyService.submit(parent, dto);
+  }
+
+  @Post('study/context-evidence')
+  contextEvidence(@CurrentUser() parent: ParentUser, @Body() dto: ContextEvidenceDto) {
+    return this.studyService.contextEvidence(parent, dto);
   }
 
   @Get('wrong-words')

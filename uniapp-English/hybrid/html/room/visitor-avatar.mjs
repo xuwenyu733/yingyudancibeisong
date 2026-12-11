@@ -25,7 +25,7 @@ export function createVisitorAvatar({root,scene,doc,pet,reducedMotion=false}){
  function sparkles(kind){
   const group=new THREE.Group(),geometry=new THREE.SphereGeometry(.035,6,4),material=new THREE.MeshBasicMaterial({color:kind==='rocket'?0xffd17d:0xffef9f,transparent:true,opacity:.85});
   for(let i=0;i<7;i++){const p=new THREE.Mesh(geometry,material);p.position.set(Math.sin(i*2.4)*.35,.55+(i%3)*.13,Math.cos(i*2.4)*.30);group.add(p);}
-  facing.add(group);let released=false;return {root:group,animate(t){if(!reducedMotion){group.rotation.y=t*.7;group.children.forEach((p,i)=>p.scale.setScalar(.75+Math.sin(t*3+i)*.25));}},dispose(){if(released)return;released=true;group.removeFromParent();geometry.dispose();material.dispose();}};
+  facing.add(group);let released=false;return {root:group,animate(t){group.rotation.y=reducedMotion?0:t*.7;group.children.forEach((p,i)=>p.scale.setScalar(reducedMotion?1:.75+Math.sin(t*3+i)*.25));},dispose(){if(released)return;released=true;group.removeFromParent();geometry.dispose();material.dispose();}};
  }
  function wateringCan(){
   const group=new THREE.Group(),bodyGeo=new THREE.CylinderGeometry(.10,.13,.19,10),spoutGeo=new THREE.CylinderGeometry(.025,.035,.23,7),material=new THREE.MeshLambertMaterial({color:0x8ebdb2});
@@ -40,7 +40,11 @@ export function createVisitorAvatar({root,scene,doc,pet,reducedMotion=false}){
   }else if(['light','lamp','rocket','star-lamp'].includes(kind)){prop=sparkles(kind);character.pose.setCelebrate?.(reducedMotion?0:.6);}
   else if(kind==='greet')character.pose.setCelebrate?.(reducedMotion?0:1);
  }
- return {actor,play,clear,get contactOffset(){return (character.pose.contactY||0)*ROOM.petHeight*(character.pose.amount||0);},
+ function setReducedMotion(value){
+  reducedMotion=value;appearance.setReducedMotion(value);
+  if(value){character.pose.setCelebrate?.(0);prop?.animate(time,true);}
+ }
+ return {actor,play,clear,setReducedMotion,get contactOffset(){return (character.pose.contactY||0)*ROOM.petHeight*(character.pose.amount||0);},
   frame(dt,{walking=false,speed=0}={}){if(disposed)return;time+=dt;walkPhase+=dt*7;actor.state=walking?'walking':activity==='seat'||activity==='sit'?'seated':'idle';character.pose.setLocomotion?.({speed:reducedMotion?0:speed,phase:walkPhase,weight:walking&&!reducedMotion?1:0});character.pose.update?.(dt);appearance.frame(dt);prop?.animate(time,reducedMotion);},
   dispose(){if(disposed)return;disposed=true;clear();appearance.dispose();character.dispose();gait.removeFromParent();}};
 }

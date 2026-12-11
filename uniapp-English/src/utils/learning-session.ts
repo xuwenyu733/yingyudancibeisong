@@ -1,0 +1,39 @@
+const read = (key: string) => (uni.getStorageSync(key) as string) || '';
+const write = (key: string, value: string) => uni.setStorageSync(key,value);
+const remove = (key: string) => uni.removeStorageSync(key);
+
+const tokenKey = 'wq_token';
+const generationKey = 'wq-learning-session-generation-v1';
+
+export interface LearningSession {
+  token: string;
+  generation: string;
+}
+
+export function captureLearningSession(): LearningSession {
+  return { token:read(tokenKey), generation:read(generationKey) };
+}
+
+export function learningSessionIsCurrent(session: LearningSession) {
+  const current = captureLearningSession();
+  return current.token === session.token && current.generation === session.generation;
+}
+
+export class LearningSessionChangedError extends Error {
+  constructor() {
+    super('登录档案已切换，请在当前账号重新操作。');
+    this.name = 'LearningSessionChangedError';
+  }
+}
+
+export function requireLearningSession(session: LearningSession) {
+  if (!learningSessionIsCurrent(session)) throw new LearningSessionChangedError();
+}
+
+export function setLearningToken(token: string) {
+  // A new sign-in is a new UI session, even if the server returns the same bearer.
+  const generation = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  write(generationKey,generation);
+  if (token) write(tokenKey,token);
+  else remove(tokenKey);
+}

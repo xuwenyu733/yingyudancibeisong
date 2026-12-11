@@ -1,14 +1,33 @@
+import { capturePracticeProfile } from '../utils/practice-storage'
+import { requireLearningSession, setLearningToken } from '../utils/learning-session'
+
 const BASE_URL = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:3010/api'
 
 interface RequestOptions {
   method?: 'GET' | 'POST'
   data?: unknown
   auth?: boolean
+  learningChildId?: string
+}
+
+export class ApiResponseError extends Error {
+  readonly status: number
+  readonly serverMessage: unknown
+
+  constructor(status: number, serverMessage: unknown) {
+    const message = Array.isArray(serverMessage) ? serverMessage[0] : serverMessage
+    super(typeof message === 'string' && message ? message : '请求失败')
+    this.status = status
+    this.serverMessage = serverMessage
+  }
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const auth = options.auth !== false
-  const token = localStorage.getItem('wq_token')
+  const { session, childId: selectedChild } = capturePracticeProfile()
+  const childId = auth ? options.learningChildId ??
+    (path !== '/study/sessions' && path !== '/study/context-evidence' ? selectedChild : '') : ''
+  const token = session.token
   if (auth && !token) {
     window.location.assign('/login')
     throw new Error('请先登录')
@@ -21,23 +40,30 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       headers: {
         'Content-Type': 'application/json',
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(childId ? { 'X-Learning-Child': childId } : {}),
       },
       body: options.data === undefined ? undefined : JSON.stringify(options.data),
     })
   } catch {
+    if (auth) requireLearningSession(session)
     throw new Error('网络异常，请确认后端已启动')
   }
 
-  if (response.ok) return response.json() as Promise<T>
-
-  if (auth && response.status === 401 && localStorage.getItem('wq_token') === token) {
-    localStorage.removeItem('wq_token')
+  if (auth) requireLearningSession(session)
+  const payload = await response.json().catch((error: unknown) => {
+    if (auth) requireLearningSession(session)
+    if (response.ok) throw error
+    return null
+  })
+  if (auth) requireLearningSession(session)
+  if (response.ok) return payload as T
+  const body = payload as { message?: unknown } | null
+  if (auth && response.status === 401) {
+    setLearningToken('')
     if (!window.location.pathname.startsWith('/login')) {
       window.location.assign('/login')
     }
   }
 
-  const body = (await response.json().catch(() => ({}))) as { message?: string | string[] }
-  const message = Array.isArray(body.message) ? body.message[0] : body.message
-  throw new Error(message || '请求失败')
+  throw new ApiResponseError(response.status, body?.message)
 }

@@ -1,21 +1,22 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { captureLearningSession, setLearningToken } from "../utils/learning-session";
 
 export const useSessionStore = defineStore("session", () => {
   const token = ref("");
 
   function hydrate() {
-    token.value = (uni.getStorageSync("wq_token") as string) || "";
+    token.value = captureLearningSession().token;
   }
 
   function setToken(value: string) {
+    setLearningToken(value);
     token.value = value;
-    uni.setStorageSync("wq_token", value);
   }
 
   function logout() {
+    setLearningToken("");
     token.value = "";
-    uni.removeStorageSync("wq_token");
     uni.reLaunch({ url: "/pages/auth/login" });
   }
 

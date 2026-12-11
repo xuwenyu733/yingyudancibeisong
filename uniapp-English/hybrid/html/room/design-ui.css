@@ -5,3 +5,6 @@
 .design-box button{font:inherit;cursor:pointer;border:1px solid #d7c49b;border-radius:12px;background:#f3e6c9;color:inherit;padding:9px 13px;margin:4px 5px 4px 0;min-height:42px}.design-box button:disabled{opacity:.5;cursor:default}.design-box button[aria-pressed=true]{background:#ddebd7}.design-box button:focus-visible,.design-box input:focus-visible{outline:3px solid #6b9875;outline-offset:2px}
 .design-box input{display:block;box-sizing:border-box;width:100%;font:28px/1.5 monospace;letter-spacing:10px;border:1px solid #d6c4a1;border-radius:12px;padding:7px 12px;margin-top:8px;background:white;color:inherit}
 .design-code{display:block;text-align:center;font:bold 46px/1.6 monospace;letter-spacing:10px;background:#eee8d8;border-radius:15px;margin:14px 0;white-space:nowrap}.design-preview{border-top:1px solid #ddceae;margin-top:12px;overflow-wrap:anywhere}.design-box [role=status]{min-height:1.6em;overflow-wrap:anywhere}.design-open-buttons{display:flex;gap:6px;flex-wrap:wrap}
+
+.design-share-link{width:100%;min-width:0;margin:8px 0}
+.design-share-qr{max-width:100%;height:auto;margin:8px auto;image-rendering:pixelated}

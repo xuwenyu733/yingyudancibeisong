@@ -5,7 +5,13 @@
       <text class="page-title">学习周报</text>
     </view>
 
-    <view class="card">
+    <view v-if="loading" class="card muted" role="status">正在加载学习周报…</view>
+    <view v-else-if="loadError" class="card">
+      <text class="muted" role="alert">{{ loadError }}</text>
+      <button class="btn btn-line" @click="load">重新加载周报</button>
+    </view>
+
+    <view v-else-if="report" class="card">
       <text class="kicker">近 7 天</text>
       <view class="heading">{{ title }}</view>
       <view class="stats">
@@ -33,13 +39,15 @@
       </button>
     </view>
 
-    <view class="card">
-      <view class="heading">薄弱词</view>
-      <text v-if="!report?.wrongTop.length" class="muted">最近没有反复出错的词。</text>
-      <view v-for="word in report?.wrongTop || []" :key="word.spelling" class="weak">
+    <LearningEvidence v-if="report" :report="report" />
+    <view v-if="report" class="card">
+      <view class="heading">近 7 天答错的词</view>
+      <text v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</text>
+      <view v-for="(word, index) in report.wrongTop" :key="index" class="weak">
         <text>{{ word.spelling }} · {{ word.meaning }}</text>
-        <text class="count">错 {{ word.wrongCount }}</text>
+        <text class="count">答错 {{ word.wrongCount }} 次</text>
       </view>
+      <text class="muted">以前的错词可以在复习小站继续练。</text>
     </view>
 
     <view v-if="posterPath" class="card preview">
@@ -60,17 +68,22 @@
 </template>
 
 <script setup lang="ts">
+import LearningEvidence from '../../components/LearningEvidence.vue';
 import { computed, ref } from "vue";
-import { onShareAppMessage, onShow } from "@dcloudio/uni-app";
-import { fetchWeekly } from "../../api";
+import { onHide, onShareAppMessage, onShow } from "@dcloudio/uni-app";
+import { fetchChildren, fetchWeekly } from "../../api";
 import type { WeeklyReport } from "../../types/api";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage } from "../../utils/format";
 import { drawWeeklyPoster } from "../../utils/poster";
+import { capturePracticeProfile, requirePracticeProfile } from "../../utils/practice-storage";
 
 const report = ref<WeeklyReport | null>(null);
+const loading = ref(true);
+const loadError = ref("");
 const posterPath = ref("");
 const making = ref(false);
+let loadVersion = 0;
 const title = computed(() =>
   report.value?.child ? `${report.value.child.nickname}的学习周报` : "学习周报",
 );
@@ -92,12 +105,14 @@ function goBack() {
 }
 
 function makePoster() {
-  if (!report.value) return;
+  if (!report.value || making.value) return;
+  const version = loadVersion;
   making.value = true;
   const ctx = uni.createCanvasContext("weeklyPoster");
   drawWeeklyPoster(ctx, { title: title.value, report: report.value });
   ctx.draw(false, () => {
     setTimeout(() => {
+      if (version !== loadVersion) return;
       uni.canvasToTempFilePath({
         canvasId: "weeklyPoster",
         width: 600,
@@ -105,14 +120,16 @@ function makePoster() {
         destWidth: 600,
         destHeight: 900,
         success: (res) => {
+          if (version !== loadVersion) return;
           posterPath.value = res.tempFilePath;
           uni.showToast({ title: "海报已生成", icon: "success" });
         },
         fail: () => {
+          if (version !== loadVersion) return;
           uni.showToast({ title: "海报生成失败", icon: "none" });
         },
         complete: () => {
-          making.value = false;
+          if (version === loadVersion) making.value = false;
         },
       });
     }, 120);
@@ -155,16 +172,30 @@ onShareAppMessage(() => ({
   imageUrl: posterPath.value || undefined,
 }));
 
-onShow(() => {
-  if (!ensureLogin()) return;
-  fetchWeekly()
-    .then((result) => {
+async function load() {
+  const version = ++loadVersion;
+  report.value = null;
+  posterPath.value = "";
+  making.value = false;
+  loading.value = true;
+  loadError.value = "";
+  try {
+    await fetchChildren();
+    if (version !== loadVersion) return;
+    const profile = capturePracticeProfile();
+    const result = await fetchWeekly();
+    if (version === loadVersion) {
+      requirePracticeProfile(profile);
       report.value = result;
-    })
-    .catch((error: unknown) => {
-      uni.showToast({ title: errorMessage(error), icon: "none" });
-    });
-});
+    }
+  } catch (error) {
+    if (version === loadVersion) loadError.value = errorMessage(error);
+  } finally {
+    if (version === loadVersion) loading.value = false;
+  }
+}
+onShow(() => { if (ensureLogin()) void load(); });
+onHide(() => { loadVersion++; });
 </script>
 
 <style scoped>

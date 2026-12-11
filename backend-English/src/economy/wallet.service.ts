@@ -49,6 +49,9 @@ export class WalletService {
     await db.walletLedger.create({
       data: { id: randomUUID(), childId, eventId, reason, balanceAfter: wallet.balance, delta: amount },
     });
+    if (eventId.startsWith('study:' + childId + ':')) {
+      await db.roomLearningCredit.create({ data: { childId, eventId, delta: amount } });
+    }
     return { balance: wallet.balance, applied: true, delta: amount };
   }
 
@@ -113,6 +116,28 @@ export class WalletService {
       });
       return { balance, applied: true, delta: -amount };
     });
+  }
+
+  async listRoomCredits(childId: string, after: number) {
+    if (!await this.prisma.roomLearningBackfill.findUnique({ where: { childId } })) {
+      const prefix = 'study:' + childId + ':';
+      await this.prisma.$transaction(async (db) => {
+        const started = await db.$executeRaw`INSERT OR IGNORE INTO "RoomLearningBackfill" ("childId") VALUES (${childId})`;
+        if (started) await db.$executeRaw`
+          INSERT OR IGNORE INTO "RoomLearningCredit" ("childId", "eventId", "delta")
+          SELECT "childId", "eventId", "delta" FROM "WalletLedger"
+          WHERE "childId" = ${childId} AND "delta" > 0 AND substr("eventId", 1, length(${prefix})) = ${prefix}
+          ORDER BY "createdAt", "id"`;
+      });
+    }
+    const page = await this.prisma.roomLearningCredit.findMany({
+      where: { childId, sequence: { gt: after } },
+      orderBy: { sequence: 'asc' },
+      take: 129,
+      select: { sequence: true, eventId: true, delta: true },
+    });
+    const ledger = page.slice(0, 128);
+    return { ledger, nextCursor: ledger.at(-1)?.sequence ?? after, hasMore: page.length > ledger.length };
   }
 
   async listLedger(childId: string, take = 30) {

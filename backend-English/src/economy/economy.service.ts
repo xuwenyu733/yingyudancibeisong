@@ -23,6 +23,11 @@ export class EconomyService {
     };
   }
 
+  async getRoomCredits(parent: ParentUser, after: number) {
+    const child = await this.requireChild(parent);
+    return { childId: child.id, ...await this.wallets.listRoomCredits(child.id, after) };
+  }
+
   async catalog(parent: ParentUser) {
     const child = await this.requireChild(parent);
     return this.shop.listCatalog(child.id);

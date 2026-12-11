@@ -12,23 +12,26 @@ function readPendingFromUrl() {
 
 export async function applyPendingCredits(api) {
   const events = readPendingFromUrl();
-  if (!events.length) return { applied: 0, failed: 0, earnedHint: 0 };
-  let applied = 0;
+  const eventIds = [];
+  const seen = new Set();
   let failed = 0;
   let earnedHint = 0;
-  for (const event of events) {
-    if (!event?.eventId) continue;
+  for (const event of events.slice(0, 20)) {
+    const eventId = event?.eventId;
+    if (typeof eventId !== 'string' || !eventId || eventId.length > 128) continue;
+    if (seen.has(eventId)) continue;
+    seen.add(eventId);
     try {
       const learned = Number(event.learned) || 0;
       const reviewed = Number(event.reviewed) || 0;
       const result = await api.creditLearning({
-        eventId: String(event.eventId).slice(0, 128),
+        eventId,
         learned,
         reviewed,
         checkIn: Boolean(event.checkIn),
       });
       if (result?.ok) {
-        applied += 1;
+        eventIds.push(eventId);
         if (result.code !== 'ALREADY_CLAIMED' && result.code !== 'ALREADY_APPLIED') {
           earnedHint += learned * 10 + reviewed * 5;
         }
@@ -39,20 +42,39 @@ export async function applyPendingCredits(api) {
       failed += 1;
     }
   }
-  return { applied, failed, earnedHint };
+  return { applied: eventIds.length, failed, earnedHint, eventIds };
 }
 
 export function notifyHost(event, detail) {
+  const hostId=params.get('roomHostId');
+  const data={event,detail,...(/^[a-z0-9]{1,20}-[a-z0-9]{1,20}$/.test(hostId||'')?{hostId}:{})};
   try {
     window.parent?.postMessage?.(
-      { protocolVersion: 1, type: 'event', event, detail },
+      { protocolVersion: 1, type: 'event', ...data },
       '*',
     );
   } catch {
     /* ignore */
   }
-  const send=()=>{try{window.uni?.postMessage?.({data:{event,detail}});}catch{}};
+  if (params.get('mobileHost') === 'wechat' && /micromessenger/i.test(navigator.userAgent)) {
+    void loadWeChatBridge().then(api => api?.postMessage({data})).catch(() => {});
+    return;
+  }
+  const send=()=>{try{window.uni?.postMessage?.({data});}catch{}};
   if(window.UniAppJSBridge)send();
   else if(window.uni)document.addEventListener('UniAppJSBridgeReady',send,{once:true});
+}
+
+let wechatBridge;
+function loadWeChatBridge() {
+  if (window.wx?.miniProgram?.postMessage) return Promise.resolve(window.wx.miniProgram);
+  wechatBridge ??= new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
+    script.onload = () => resolve(window.wx?.miniProgram);
+    script.onerror = () => { wechatBridge = undefined; resolve(undefined); };
+    document.head.append(script);
+  });
+  return wechatBridge;
 }
 

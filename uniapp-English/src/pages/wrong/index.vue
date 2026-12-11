@@ -86,11 +86,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
-import { fetchReview, fetchToday, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
+import { fetchChildren, fetchReview, fetchToday, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
 import type { Textbook, Word } from "../../types/api";
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage } from "../../utils/format";
+import { capturePracticeProfile, requirePracticeProfile } from "../../utils/practice-storage";
 
 const items = ref<Word[]>([]);
 const dueCount = ref(0);
@@ -140,9 +141,13 @@ async function load() {
   loading.value = true;
   errorText.value = "";
   try {
-    const [wrong, due, weekly, books, today] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks(), fetchToday()]);
-    dueCount.value = today.reviewDue || 0;
+    await fetchChildren();
     if (id !== requestId) return;
+    const profile = capturePracticeProfile();
+    const [wrong, due, weekly, books, today] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks(), fetchToday()]);
+    if (id !== requestId) return;
+    requirePracticeProfile(profile);
+    dueCount.value = today.reviewDue || 0;
     catalog.value = books.items;
     items.value = [...new Map([...wrong.items, ...due.words].map(word => [word.id, word])).values()];
     weeklyCount.value = weekly.studiedCount;

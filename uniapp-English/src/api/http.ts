@@ -1,3 +1,6 @@
+import { capturePracticeProfile } from '../utils/practice-storage';
+import { LearningSessionChangedError, learningSessionIsCurrent, setLearningToken } from '../utils/learning-session';
+
 function resolveApiBase() {
   const fromEnv = import.meta.env.VITE_API_BASE as string | undefined;
   if (fromEnv) return fromEnv;
@@ -22,11 +25,27 @@ interface RequestOptions {
   method?: "GET" | "POST";
   data?: Record<string, unknown>;
   auth?: boolean;
+  learningChildId?: string;
+}
+
+export class ApiResponseError extends Error {
+  readonly status: number;
+  readonly serverMessage: unknown;
+
+  constructor(status: number, serverMessage: unknown) {
+    const message = Array.isArray(serverMessage) ? serverMessage[0] : serverMessage;
+    super(typeof message === "string" && message ? message : "请求失败");
+    this.status = status;
+    this.serverMessage = serverMessage;
+  }
 }
 
 export function request<T>(path: string, options: RequestOptions = {}) {
-  const auth = options.auth !== false;
-  const token = uni.getStorageSync("wq_token") as string;
+  const auth = options.auth !== false
+  const { session, childId: selectedChild } = capturePracticeProfile();
+  const childId = auth ? options.learningChildId ??
+    (path !== '/study/sessions' && path !== '/study/context-evidence' ? selectedChild : '') : '';
+  const token = session.token;
 
   if (auth && !token) {
     uni.reLaunch({ url: "/pages/auth/login" });
@@ -41,23 +60,25 @@ export function request<T>(path: string, options: RequestOptions = {}) {
       header: {
         "Content-Type": "application/json",
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(childId ? { 'X-Learning-Child': childId } : {}),
       },
       success: (res) => {
+        if (auth && !learningSessionIsCurrent(session)) {
+          reject(new LearningSessionChangedError());
+          return;
+        }
         if (res.statusCode >= 200 && res.statusCode < 300) {
           resolve(res.data as T);
           return;
         }
-        if (auth && res.statusCode === 401 && uni.getStorageSync("wq_token") === token) {
-          uni.removeStorageSync("wq_token");
+        if (auth && res.statusCode === 401) {
+          setLearningToken("");
           uni.reLaunch({ url: "/pages/auth/login" });
         }
-        const body = res.data as { message?: string | string[] };
-        const message = Array.isArray(body?.message)
-          ? body.message[0]
-          : body?.message || "请求失败";
-        reject(new Error(message));
+        const body = res.data as { message?: unknown } | null;
+        reject(new ApiResponseError(res.statusCode, body?.message));
       },
-      fail: () => reject(new Error("网络连接失败，请检查网络后重试")),
+      fail: () => reject(auth && !learningSessionIsCurrent(session) ? new LearningSessionChangedError() : new Error("网络连接失败，请检查网络后重试")),
     });
   });
 }

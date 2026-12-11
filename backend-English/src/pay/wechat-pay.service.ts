@@ -60,6 +60,10 @@ export class WechatPayService {
     return process.env.WECHAT_PAY_NOTIFY_URL?.trim() || '';
   }
 
+  private get platformKeyId() {
+    return process.env.WECHAT_PLATFORM_KEY_ID?.trim() || '';
+  }
+
   get privateKeyPem() {
     const inline = process.env.WECHAT_MCH_PRIVATE_KEY?.replace(/\\n/g, '\n');
     if (inline?.includes('BEGIN')) return inline;
@@ -116,7 +120,7 @@ export class WechatPayService {
       '/v3/pay/transactions/jsapi',
       body,
     );
-    if (!data.prepay_id) {
+    if (typeof data?.prepay_id !== 'string' || !data.prepay_id) {
       throw new ServiceUnavailableException('微信未返回 prepay_id');
     }
 
@@ -144,7 +148,9 @@ export class WechatPayService {
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException('微信支付未配置完整');
     }
-    return this.requestJson<{
+    const order = await this.requestJson<{
+      appid?: string;
+      mchid?: string;
       trade_state?: string;
       transaction_id?: string;
       out_trade_no?: string;
@@ -153,6 +159,11 @@ export class WechatPayService {
       'GET',
       `/v3/pay/transactions/out-trade-no/${encodeURIComponent(outTradeNo)}?mchid=${encodeURIComponent(this.mchId)}`,
     );
+    if (order?.appid !== this.appId || order?.mchid !== this.mchId ||
+        order?.out_trade_no !== outTradeNo || !order.trade_state) {
+      throw new ServiceUnavailableException('微信查单返回的商户、应用或订单与请求不一致');
+    }
+    return order;
   }
 
   /**
@@ -160,6 +171,14 @@ export class WechatPayService {
    * - 仅允许 WECHAT_PAY_SKIP_NOTIFY_VERIFY=1（开发）
    */
   verifyNotifySignature(headers: Record<string, string | string[] | undefined>, rawBody: string) {
+    return this.verifyPlatformSignature(headers, rawBody, this.platformPublicKey);
+  }
+
+  private verifyPlatformSignature(
+    headers: Record<string, string | string[] | undefined>,
+    rawBody: string,
+    publicKey: string,
+  ) {
     const timestamp = header(headers, 'wechatpay-timestamp');
     const nonce = header(headers, 'wechatpay-nonce');
     const signature = header(headers, 'wechatpay-signature');
@@ -167,8 +186,7 @@ export class WechatPayService {
       return false;
     }
     const message = `${timestamp}\n${nonce}\n${rawBody}\n`;
-    const pub = this.platformPublicKey;
-    if (!pub) {
+    if (!publicKey) {
       if (process.env.NODE_ENV !== 'production' && process.env.WECHAT_PAY_SKIP_NOTIFY_VERIFY === '1') {
         this.logger.warn('已跳过微信回调验签（仅开发）');
         return true;
@@ -177,12 +195,12 @@ export class WechatPayService {
       return false;
     }
     if (!/^\d{10}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
-    const keyId = process.env.WECHAT_PLATFORM_KEY_ID?.trim();
+    const keyId = this.platformKeyId;
     if (keyId && header(headers, 'wechatpay-serial') !== keyId) return false;
     return verify(
       'RSA-SHA256',
       Buffer.from(message),
-      pub,
+      publicKey,
       Buffer.from(signature, 'base64'),
     );
   }
@@ -227,6 +245,7 @@ export class WechatPayService {
     const url = `https://api.mch.weixin.qq.com${path}`;
     const bodyText = body ? JSON.stringify(body) : '';
     const authorization = this.buildAuthorization(method, path, bodyText);
+    const platformKeyId = this.platformKeyId;
     let response: Response;
     let text: string;
     try {
@@ -237,7 +256,9 @@ export class WechatPayService {
           Accept: 'application/json',
           'Content-Type': 'application/json',
           'User-Agent': 'word-quest-english/1.0',
+          ...(platformKeyId ? { 'Wechatpay-Serial': platformKeyId } : {}),
         },
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
         body: method === 'POST' ? bodyText : undefined,
       });
@@ -249,7 +270,16 @@ export class WechatPayService {
       this.logger.warn('微信支付 ' + method + ' 请求失败，状态 ' + response.status);
       throw new ServiceUnavailableException('微信支付暂时无法处理此请求');
     }
-    return text ? (JSON.parse(text) as T) : ({} as T);
+    const publicKey = this.platformPublicKey;
+    if ((publicKey || process.env.NODE_ENV === 'production') &&
+        !this.verifyPlatformSignature(Object.fromEntries(response.headers), text, publicKey)) {
+      throw new ServiceUnavailableException('微信支付应答签名无法验证，请稍后重试');
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new ServiceUnavailableException('微信支付应答格式有误，请稍后重试');
+    }
   }
 
   private buildAuthorization(method: string, path: string, body: string) {

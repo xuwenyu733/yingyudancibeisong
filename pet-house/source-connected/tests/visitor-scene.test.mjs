@@ -18,6 +18,25 @@ test('heartbeat ordering and another guest leaving do not move an existing visit
  const scene=new Scene(),doc={createElement:()=>({getContext:()=>({fillRect(){},fillText(){}})})},visitors=createVisitorScene({scene,doc,getSize:()=>({width:8,depth:8})}),a={publicId:'PET-AAAAAAAAAA',name:'甲'},b={publicId:'PET-BBBBBBBBBB',name:'乙'};
  visitors.set([a,b]);const figure=scene.getObjectByName('visitor-'+b.publicId),position=figure.position.clone();visitors.set([b,a]);assert(figure.position.equals(position),'a newer heartbeat must not swap positions');visitors.set([b]);assert(figure.position.equals(position),'another guest leaving must not move this guest');visitors.dispose();
 });
+test('a replacement guest reserves the remaining visitor position before taking an open slot',()=>{
+ const names=[];
+ const scene=new Scene(),doc={createElement:()=>({getContext:()=>({fillRect(){},fillText(value){names.push(value);}})})};
+ const visitors=createVisitorScene({scene,doc,getSize:()=>({width:8,depth:8}),getOwner:()=>({position:{x:0,z:0}}),clock:()=>1000});
+ const a={publicId:'PET-AAAAAAAAAA',name:'甲'},b={publicId:'PET-BBBBBBBBBB',name:'乙'},c={publicId:'PET-CCCCCCCCCC',name:'丙'};
+ visitors.set([b,c]);
+ const bRoot=scene.getObjectByName('visitor-'+b.publicId),existing=bRoot.position.clone();
+ visitors.set([a,{...b,name:'乙改名'}]);
+ const aRoot=scene.getObjectByName('visitor-'+a.publicId);
+ assert(bRoot.position.equals(existing));
+ assert(aRoot.position.distanceTo(bRoot.position)>.6,'new visitor must not share the retained position');
+ assert(names.some(label=>label.startsWith('乙改名')));
+ assert.equal(scene.getObjectByName('visitor-'+c.publicId),undefined);
+ const added=aRoot.position.clone();
+ visitors.set([b,a]);assert(aRoot.position.equals(added));assert(bRoot.position.equals(existing));
+ visitors.set([{...a,action:{id:'hello',kind:'greet',expiresAt:5000}},b]);
+ assert.equal(visitors.getState().find(item=>item.publicId===a.publicId).actionId,'hello');
+ visitors.dispose();
+});
 test('a furniture change relocates a blocked visitor even when the guest list is unchanged',()=>{
  let blocked=false;const scene=new Scene(),doc={createElement:()=>({getContext:()=>({fillRect(){},fillText(){}})})},visitors=createVisitorScene({scene,doc,getSize:()=>({width:8,depth:8}),canStand:x=>!blocked||x>0}),guest={publicId:'PET-AAAAAAAAAA',name:'甲'};
  visitors.set([guest]);const figure=scene.getObjectByName('visitor-'+guest.publicId);assert(figure.position.x<0);blocked=true;visitors.set([guest]);assert(figure.position.x>0,'guest cannot remain inside newly placed furniture');assert.equal(visitors.count,1);visitors.dispose();

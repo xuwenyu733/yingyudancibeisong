@@ -7,7 +7,7 @@ import {assertSafeExposure,connectionOptions} from './config.mjs';
 import {limitAccountSessions,createSessionMaintenance} from './session-maintenance.mjs';
 import {createSocialService} from './social-service.mjs';
 
-async function fixture(t,{fetcher=async()=>Response.json({}, {status:401})}={}){
+async function fixture(t,{fetcher=async()=>Response.json({}, {status:401}),sourceRoot=fileURLToPath(new URL('../../source-connected',import.meta.url))}={}){
  const trace=[],key='learner-security-fixture',token='a'.repeat(64);let live=true;
  const execute=async(sql,args=[])=>{
   trace.push({sql,args});
@@ -23,12 +23,27 @@ async function fixture(t,{fetcher=async()=>Response.json({}, {status:401})}={}){
   throw Error('Unexpected SQL: '+sql);
  };
  const pool={async query(){return [[],[]];},execute,async getConnection(){return{execute,async beginTransaction(){},async commit(){},async rollback(){},release(){}};},async end(){}};
- const sourceRoot=fileURLToPath(new URL('../../source-connected',import.meta.url));
  const app=await createAppServer({sourceRoot,database:'pet_room',socialEnabled:true,designCodesEnabled:false,lifeEnabled:false,roomAccessEnabled:true},{pool,learningFetcher:fetcher});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
- const call=async(path,{data,auth=true}={})=>{const response=await fetch('http://127.0.0.1:'+app.server.address().port+path,{method:data===undefined?'GET':'POST',headers:{...(auth?{Authorization:'Bearer '+token}:{}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data)});return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie'),retry:response.headers.get('retry-after')};};
- return {call,trace,key};
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const call=async(path,{data,auth=true}={})=>{const response=await fetch(origin+path,{method:data===undefined?'GET':'POST',headers:{...(auth?{Authorization:'Bearer '+token}:{}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data)});return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie'),retry:response.headers.get('retry-after')};};
+ return {call,trace,key,origin};
 }
+
+test('preview serves the room shell with a slash-formatted root and protects hidden files',async t=>{
+ const sourceRoot=fileURLToPath(new URL('../../source-connected/',import.meta.url)).replaceAll('\\','/');
+ const {origin}=await fixture(t,{sourceRoot});
+ const requests=[['/','text/html'],['/index.html','text/html'],['/bootstrap.js','text/javascript']];
+ for(const [path,type] of requests){
+  const response=await fetch(origin+path);
+  assert.equal(response.status,200,path);
+  assert(response.headers.get('content-type')?.startsWith(type),path);
+  assert((await response.text()).length>0,path);
+ }
+ const hidden=await fetch(origin+'/.env');
+ assert.equal(hidden.status,403);
+ assert.equal((await hidden.json()).ok,false);
+});
 
 test('normal learner enter preserves short session, clears legacy persistent cookie and authenticates once',async t=>{
  const f=await fixture(t),result=await f.call('/api/v1/social/enter',{data:{}});

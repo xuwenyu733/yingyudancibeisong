@@ -10,7 +10,6 @@ import type {
   PracticeAnswer,
   ShopGoods,
   Textbook,
-  TodayTask,
   ReminderSendResult,
   ReminderStatus,
   WeeklyReport,
@@ -18,7 +17,15 @@ import type {
   WrongWord,
 } from "../types/api";
 import { request } from "./http";
-import { rememberPracticeChild } from '../utils/practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, rememberPracticeChild } from '../utils/practice-storage';
+import { requireLearningSession } from '../utils/learning-session';
+import { createChildRequestTracker } from '../utils/child-creation-request';
+
+const childCreation = createChildRequestTracker({
+  read:key => uni.getStorageSync(key) as string,
+  write:(key,value) => uni.setStorageSync(key,value),
+  remove:key => uni.removeStorageSync(key),
+});
 
 export function wechatLogin(code: string) {
   return request<{ token: string; user: PublicUser }>("/auth/wechat", {
@@ -44,23 +51,39 @@ export function familyLogin(username: string, password: string, create = false) 
   });
 }
 
+export function issueFamilyRecoveryCode(username: string, password: string) {
+  return request<{ recoveryCode: string }>('/auth/family/recovery-code', {
+    method: 'POST', data: { username, password },
+  });
+}
+
+export function resetFamilyPassword(username: string, recoveryCode: string, password: string) {
+  return request<{ token: string; user: PublicUser }>('/auth/family/reset', {
+    method: 'POST', data: { username, recoveryCode, password }, auth: false,
+  });
+}
+
 export function bindFamily(username: string, password: string) {
   return request<{ token: string; user: PublicUser }>('/auth/family/bind', {
     method: 'POST', data: { username, password },
   });
 }
 
-export function fetchChildren() {
-  return request<{ currentChildId: string | null; items: Child[] }>("/children").then((result) => { rememberPracticeChild(result.currentChildId); return result; });
-}
+export { fetchChildren, fetchToday, selectChild } from '../utils/family-child-selection';
 
-export function createChild(data: {
+export async function createChild(data: {
   nickname: string;
   grade: number;
   textbookId?: string;
   newWordsPerDay?: number;
 }) {
-  return request<Child>("/children", { method: "POST", data }).then((child) => { rememberPracticeChild(child.id); return child; });
+  const profile = capturePracticeProfile();
+  const requestId = childCreation.start(profile.account,data);
+  const child = await request<Child>("/children", { method: "POST", data:{ ...data, requestId } });
+  childCreation.confirmed(profile.account,requestId);
+  requireLearningSession(profile.session);
+  if (practiceProfileIsCurrent(profile)) rememberPracticeChild(child.id);
+  return child;
 }
 
 export function updateChildTextbook(childId: string, textbookId: string) {
@@ -68,13 +91,6 @@ export function updateChildTextbook(childId: string, textbookId: string) {
     method: "POST",
     data: { textbookId },
   });
-}
-
-export function selectChild(id: string) {
-  return request<{ currentChildId: string; child: Child }>(
-    `/children/${id}/current`,
-    { method: "POST" },
-  ).then((result) => { rememberPracticeChild(result.currentChildId); return result; });
 }
 
 export function fetchTextbooks() {
@@ -85,11 +101,7 @@ export function fetchUnitWords(unitId: string) {
   return request<{ words: Word[] }>(`/units/${unitId}/words`);
 }
 
-export function fetchToday() {
-  return request<TodayTask>("/study/today").then((task) => { rememberPracticeChild(task.child?.id); return task; });
-}
-
-export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today'; wordIds?: string[] }) {
+export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30'; wordIds?: string[] }) {
   return request<PracticePacket>('/study/practice', { method: 'POST', data });
 }
 
@@ -118,7 +130,7 @@ export function fetchPlans() {
 }
 
 export function fetchMembership() {
-  return request<MembershipStatus>("/membership/status");
+  return request<MembershipStatus>("/membership/status", { learningChildId: "" });
 }
 
 export function createOrder(planId: string) {
@@ -135,7 +147,7 @@ export function mockPay(orderId: string) {
 }
 
 export function fetchOrders() {
-  return request<{ items: MembershipOrder[] }>("/membership/orders");
+  return request<{ items: MembershipOrder[] }>("/membership/orders", { learningChildId: "" });
 }
 
 export function syncOrder(orderId: string) {

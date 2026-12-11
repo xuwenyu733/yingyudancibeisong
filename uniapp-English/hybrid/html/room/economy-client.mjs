@@ -1,4 +1,5 @@
 import {createRequestId} from './request-id.mjs';
+import {setRoomInteractivity} from './room-interactivity.mjs';
 
 /** Online transactions are commands: only the server may change assets. */
 export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis.document,clock=Date.now}={}){
@@ -13,10 +14,10 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
   const room=getRoom(),transport=getTransport();
   if(!room?.api?.getState().ready||!transport)return fail('NOT_READY','房间还没准备好，请稍后再试');
   if(room.api.hasUnsavedDrawing?.())return fail('UNSAVED_DRAWING','先保存手绘，再进行兑换');
-  busy=true;const app=doc?.getElementById('app'),wasInert=!!app?.inert;
+  busy=true;
   const wasShop=!!doc?.querySelector('.room-shop[data-open="true"]'),wasProfile=!!doc?.querySelector('.room-profile:not([hidden])');
   const shopTab=doc?.querySelector('.room-shop__tab[aria-selected="true"]')?.dataset.shopTab;
-  if(app)app.inert=true;room.api.setPresentationPaused?.(true);
+  setRoomInteractivity(doc,room.api,'economy',true);
   try{
    const saved=await transport.flush();if(!saved.ok)return saved;
    const fingerprint=scope,now=clock();
@@ -42,7 +43,7 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
    if(callerKey){completed.set(callerKey,{scope,result:{...answer,home:undefined}});if(completed.size>100)completed.delete(completed.keys().next().value);}
    return answer;
   }catch(error){return {...fail(error.code||'ECONOMY_NETWORK',error.message||'尚未确认服务器结果，请重试同一项；不会重复扣分'),...(error.code==='SYNC_CONFLICT'&&error.recovery?{recovery:error.recovery}:{})};}
-  finally{busy=false;if(app)app.inert=wasInert;room.api.setPresentationPaused?.(wasInert||!!doc?.querySelector('.room-shop[data-open="true"]'));}
+  finally{busy=false;setRoomInteractivity(doc,getRoom()?.api||room.api,'economy',false);}
  }
  return {execute,get busy(){return busy;}};
 }

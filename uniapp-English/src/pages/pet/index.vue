@@ -83,35 +83,51 @@ import {
   postCheckIn,
   type MissionStatus,
 } from "../../api";
-import { usePlayerStore } from "../../stores/player";
+import { playerProfileScope, usePlayerStore } from "../../stores/player";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage } from "../../utils/format";
+import { capturePracticeProfile, practiceProfileIsCurrent } from "../../utils/practice-storage";
 
 const player = usePlayerStore();
 const missions = ref<MissionStatus | null>(null);
 const missionLoading = ref(false);
 const checking = ref(false);
 const claiming = ref(false);
+let missionsScope = "";
+let missionRequest = 0;
 
 async function loadMissions() {
+  const scope = playerProfileScope();
+  const profile = capturePracticeProfile();
+  const serial = ++missionRequest;
+  const current = () => serial === missionRequest && practiceProfileIsCurrent(profile);
+  if (missionsScope !== scope) {
+    missionsScope = scope;
+    missions.value = null;
+  }
   missionLoading.value = true;
   try {
-    missions.value = await fetchMissions();
+    const result = await fetchMissions();
+    if (!current()) return;
+    missions.value = result;
     player.setBalance(missions.value.balance);
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (current()) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
-    missionLoading.value = false;
+    if (current()) missionLoading.value = false;
   }
 }
 
 async function doCheckIn() {
   if (checking.value || missions.value?.checkIn.done) return;
+  const profile = capturePracticeProfile();
   checking.value = true;
   try {
     const result = await postCheckIn();
+    if (!practiceProfileIsCurrent(profile)) return;
     player.setBalance(result.balance, result.reward);
     await loadMissions();
+    if (!practiceProfileIsCurrent(profile)) return;
     uni.showToast({
       title: result.already
         ? "今天已经签过啦"
@@ -119,7 +135,7 @@ async function doCheckIn() {
       icon: "none",
     });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (practiceProfileIsCurrent(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
     checking.value = false;
   }
@@ -127,9 +143,11 @@ async function doCheckIn() {
 
 async function claim(taskId: string) {
   if (claiming.value) return;
+  const profile = capturePracticeProfile();
   claiming.value = true;
   try {
     const result = await claimDailyTask(taskId);
+    if (!practiceProfileIsCurrent(profile)) return;
     player.setBalance(result.balance, result.reward);
     missions.value = result.status;
     uni.showToast({
@@ -137,7 +155,7 @@ async function claim(taskId: string) {
       icon: "none",
     });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (practiceProfileIsCurrent(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
     claiming.value = false;
   }

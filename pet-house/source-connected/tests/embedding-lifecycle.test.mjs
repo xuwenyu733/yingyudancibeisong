@@ -29,6 +29,18 @@ test('embedded room style roots, focus and failed resource lifecycle',{skip:!pla
     b.room.dispose();const retained=b.tree.querySelectorAll('[data-pet-house-style]').length;third.dispose();a.room.dispose();return {before,retained,docAfter:document.head.querySelectorAll('[data-pet-house-style]').length,shadowAfter:b.tree.querySelectorAll('[data-pet-house-style]').length};
    });assert.deepEqual(result,{before:{doc:1,shadow:1,position:'relative'},retained:1,docAfter:0,shadowAfter:0});
   }));
+  await t.test('a preflight WebGL canvas is mounted with its original context and foreign canvases are rejected',()=>pageFor(async page=>{
+   const result=await page.evaluate(async()=>{
+    const container=document.createElement('div');container.className='host';document.body.append(container);
+    const foreign=document.implementation.createHTMLDocument().createElement('canvas');
+    let rejected=false;try{mountPetHouse({container,roomCanvas:foreign});}catch(error){rejected=error instanceof TypeError;}
+    const roomCanvas=document.createElement('canvas'),gl=roomCanvas.getContext('webgl2',{alpha:true,antialias:true,powerPreference:'low-power'});
+    const room=mountPetHouse({container,roomCanvas,storageAdapter:null,quality:'low'});await room.ready;
+    const facts={rejected,sameCanvas:room.view.canvas===roomCanvas,sameContext:!!gl&&room.view.canvas.getContext('webgl2')===gl,
+      canFocus:roomCanvas.tabIndex===0,engine:roomCanvas.dataset.engine};room.dispose();return facts;
+   });assert.equal(result.rejected,true);assert.equal(result.sameCanvas,true);assert.equal(result.sameContext,true);
+   assert.equal(result.canFocus,true);assert.match(result.engine,/three\.js/);
+  }));
   for(const mode of ['open','closed'])await t.test(`${mode} shadow root keeps shop Escape, decoration shortcuts and canvas hit-testing usable`,()=>pageFor(async page=>{
    await page.evaluate(mode=>makeRoom({shadow:true,mode}),mode);
    // ready resolves before the loading overlay's exit transition completes.

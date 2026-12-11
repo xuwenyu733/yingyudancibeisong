@@ -47,12 +47,12 @@ function acquireStyles(container,timeoutMs=30000){
 
 /** 完整 UI 挂载入口。只在调用时访问 DOM；React/Vue 卸载时调用 dispose。 */
 export function mountPetHouse(options={}){
-  const {container,panels=true,controls=true,styles=true,bridge=false,onError,pointsLabel='学习积分',demo=false,extendApi,...roomOptions}=options;
+  const {container,roomCanvas,panels=true,controls=true,styles=true,bridge=false,onError,pointsLabel='学习积分',demo=false,extendApi,...roomOptions}=options;
   const doc=container?.ownerDocument;
   if(!doc?.defaultView||typeof container.append!=='function')throw roomError('INVALID_CONTAINER','需要一个已创建的浏览器 DOM 容器');
   if(mounted.has(container))throw roomError('ALREADY_MOUNTED','此容器已有小屋，请先调用 dispose');
   if(roomOptions.signal?.aborted)throw roomError('ABORTED','小屋挂载已取消');
-  const view=createRoomView(container,{controls});
+  const view=createRoomView(container,{controls,roomCanvas});
   let navigation=null,studioPanel=null;
   let disposed=false,failed=false,controller=null,shop=null,profile=null,companion=null,creativePanel=null,connection=null,styleToken=null,theme=null,themeListener=null;
   const safe=(callback,...args)=>{try{callback?.(...args);}catch{/* 宿主观察者异常不影响已完成的操作。 */}};

@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { hashPassword } from '../admin/password';
+import { DEV_ADMIN_CREDENTIALS, hashPassword, isPublishedAdminPassword, verifyPassword } from '../admin/password';
 import {
   DAILY_TASKS,
   LIMITS,
@@ -59,12 +59,7 @@ export class DataStore implements OnModuleInit {
           grade: book.grade,
           volume: book.volume,
         },
-        update: {
-          name: book.name,
-          publisher: book.publisher,
-          grade: book.grade,
-          volume: book.volume,
-        },
+        update: {},
       });
     }
 
@@ -78,12 +73,7 @@ export class DataStore implements OnModuleInit {
           order: unit.order,
           free: unit.free,
         },
-        update: {
-          textbookId: unit.textbookId,
-          title: unit.title,
-          order: unit.order,
-          free: unit.free,
-        },
+        update: {},
       });
     }
 
@@ -98,13 +88,7 @@ export class DataStore implements OnModuleInit {
           meaning: word.meaning,
           example: word.example,
         },
-        update: {
-          unitId: word.unitId,
-          spelling: word.spelling,
-          phonetic: word.phonetic,
-          meaning: word.meaning,
-          example: word.example,
-        },
+        update: {},
       });
     }
 
@@ -163,33 +147,10 @@ export class DataStore implements OnModuleInit {
 
   private async seedAdminUsers() {
     if (process.env.NODE_ENV === 'production') {
-      if (await this.prisma.adminUser.count()) return;
-      const username = process.env.BOOTSTRAP_ADMIN_USERNAME?.trim();
-      const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
-      if (!username && !password) return;
-      if (!username || username.length < 3 || !password || password.length < 12) {
-        throw new Error('初始管理员需要至少 3 个字符的用户名和至少 12 个字符的密码');
-      }
-      await this.prisma.adminUser.upsert({
-        where: { username },
-        update: {},
-        create: { id: randomUUID(), username, passwordHash: hashPassword(password), role: 'SUPER_ADMIN', enabled: true },
-      });
+      await this.bootstrapProductionAdmin();
       return;
     }
-    const seeds: Array<{
-      username: string;
-      password: string;
-      role: 'SUPER_ADMIN' | 'ADMIN';
-    }> = [
-      {
-        username: 'superadmin',
-        password: 'SuperAdmin123!',
-        role: 'SUPER_ADMIN',
-      },
-      { username: 'admin', password: 'Admin123!', role: 'ADMIN' },
-    ];
-    for (const item of seeds) {
+    for (const item of DEV_ADMIN_CREDENTIALS) {
       const existing = await this.prisma.adminUser.findUnique({
         where: { username: item.username },
       });
@@ -208,6 +169,37 @@ export class DataStore implements OnModuleInit {
         // 并发启动时可能已由另一进程写入
       }
     }
+  }
+
+  private async bootstrapProductionAdmin() {
+    const username = process.env.BOOTSTRAP_ADMIN_USERNAME?.trim();
+    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if (!username && !password) return;
+
+    const [developmentSuperAdmin] = DEV_ADMIN_CREDENTIALS;
+    const legacy = username === developmentSuperAdmin.username
+      ? await this.prisma.adminUser.findUnique({ where: { username } })
+      : null;
+    const replaceLegacy = legacy?.enabled && legacy.role === developmentSuperAdmin.role &&
+      verifyPassword(developmentSuperAdmin.password, legacy.passwordHash);
+    if (!replaceLegacy && (await this.prisma.adminUser.count()) > 0) return;
+    if (!username || username.length < 3 || !password || password.length < 12 || isPublishedAdminPassword(password)) {
+      throw new Error('初始管理员需要至少 3 个字符的用户名和至少 12 个字符的独立密码');
+    }
+    const passwordHash = hashPassword(password);
+    if (replaceLegacy) {
+      // 只替换刚刚验证过的旧默认凭据。并发改密时保留已更新的账号。
+      await this.prisma.adminUser.updateMany({
+        where: { id: legacy.id, username, enabled: true, role: legacy.role, passwordHash: legacy.passwordHash },
+        data: { passwordHash },
+      });
+      return;
+    }
+    await this.prisma.adminUser.upsert({
+      where: { username },
+      update: {},
+      create: { id: randomUUID(), username, passwordHash, role: 'SUPER_ADMIN', enabled: true },
+    });
   }
 
   async getOrCreateParent(openid: string): Promise<ParentUser> {
@@ -251,6 +243,22 @@ export class DataStore implements OnModuleInit {
   async findChild(id: string): Promise<ChildProfile | undefined> {
     const child = await this.prisma.child.findUnique({ where: { id } });
     return child ? this.toChild(child) : undefined;
+  }
+
+  async findChildCreation(id: string) {
+    const child = await this.prisma.child.findUnique({ where: { id } });
+    if (!child) return undefined;
+    return { child: this.toChild(child), fingerprint: child.creationRequestFingerprint };
+  }
+
+  async createChildAndSelect(child: ChildProfile, fingerprint?: string): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.child.create({ data: { ...child, creationRequestFingerprint: fingerprint } }),
+      this.prisma.parent.update({
+        where: { id: child.parentId },
+        data: { currentChildId: child.id },
+      }),
+    ]);
   }
 
   async saveChild(child: ChildProfile): Promise<void> {
@@ -386,7 +394,7 @@ export class DataStore implements OnModuleInit {
 
   async listWords(unitId?: string): Promise<Word[]> {
     return this.prisma.word.findMany({
-      where: unitId ? { unitId } : undefined,
+      where: { ...(unitId ? { unitId } : {}), retired: false },
       orderBy: { id: 'asc' },
     });
   }
@@ -406,6 +414,18 @@ export class DataStore implements OnModuleInit {
         correct: record.correct,
         rating: record.rating ?? 0,
         delayedRecall: record.delayedRecall ?? false,
+        recallAssessment: record.recallAssessment ?? false,
+        assessmentDays: record.assessmentDays,
+        assessmentCohortDay: record.assessmentCohortDay,
+        outsideWindow: record.outsideWindow ?? false,
+        recentExposure: record.recentExposure ?? false,
+        exposureGapSeconds: record.exposureGapSeconds,
+        exercise: record.exercise,
+        skill: record.skill,
+        assisted: record.assisted ?? false,
+        readingFallback: record.readingFallback ?? false,
+        errorKind: record.errorKind,
+        diagnosticOnly: record.diagnosticOnly ?? false,
         review: record.review ?? false,
         day: record.day,
         createdAt: new Date(record.createdAt),
@@ -428,20 +448,19 @@ export class DataStore implements OnModuleInit {
     }));
   }
 
-  async countToday(childId: string, day = shanghaiDate()): Promise<number> {
+  async countToday(childId: string, day = shanghaiDate(), includeAssessments = true): Promise<number> {
     return this.prisma.studyAttempt.count({
-      where: { childId, day },
+      where: { childId, day, diagnosticOnly: false, recallAssessment: includeAssessments ? undefined : false },
     });
   }
 
-  async streak(childId: string): Promise<number> {
+  async streak(childId: string, today = shanghaiDate()): Promise<number> {
     const attempts = await this.prisma.studyAttempt.findMany({
-      where: { childId },
+      where: { childId, diagnosticOnly: false },
       select: { day: true },
       distinct: ['day'],
     });
     const active = new Set(attempts.map((item) => item.day));
-    const today = shanghaiDate();
     let cursor = active.has(today) ? today : addDays(today, -1);
     if (!active.has(cursor)) return 0;
 
@@ -553,8 +572,9 @@ export class DataStore implements OnModuleInit {
       where: {
         childId,
         nextReviewAt: { lte: dueBefore },
+        word: { retired: false },
       },
-      orderBy: [{ box: 'asc' }, { nextReviewAt: 'asc' }],
+      orderBy: [{ box: 'asc' }, { nextReviewAt: 'asc' }, { wordId: 'asc' }],
       take,
     });
     return rows.map((row) => this.toReview(row));
@@ -588,7 +608,7 @@ export class DataStore implements OnModuleInit {
   ): Promise<number> {
     // 今日答题里，非当日新建的 ReviewState 视为复习
     const attempts = await this.prisma.studyAttempt.findMany({
-      where: { childId, day },
+      where: { childId, day, recallAssessment: false, diagnosticOnly: false },
       select: { wordId: true, createdAt: true },
     });
     if (attempts.length === 0) return 0;
@@ -631,8 +651,8 @@ export class DataStore implements OnModuleInit {
 
   async listWrong(childId: string): Promise<WrongRecord[]> {
     const rows = await this.prisma.wrongWord.findMany({
-      where: { childId },
-      orderBy: { wrongCount: 'desc' },
+      where: { childId, word: { retired: false } },
+      orderBy: [{ wrongCount: 'desc' }, { wordId: 'asc' }],
     });
     return rows.map((row) => ({
       childId: row.childId,
@@ -741,12 +761,14 @@ export class DataStore implements OnModuleInit {
     openid: string;
     nickname: string;
     currentChildId: string | null;
+    authRevision: number;
   }): ParentUser {
     return {
       id: parent.id,
       openid: parent.openid,
       nickname: parent.nickname,
       currentChildId: parent.currentChildId,
+      authRevision: parent.authRevision,
     };
   }
 

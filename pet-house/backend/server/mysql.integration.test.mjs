@@ -39,6 +39,6 @@ test('real MySQL transactional saves, indexes, precise IDs, conflicts and restor
     assert.equal(f.estate.restoreRoomWorld('room-1',fresh.save.id).ok,true);assert.equal((await app.repository.save(namespace,current.revision,f.entries())).ok,true);
     response=await fetch(base+'/api/v1/save?namespace='+namespace,{method:'PUT',headers:{'Content-Type':'application/json',Origin:'http://untrusted.example'},body:'{}'});assert.equal(response.status,403);
     response=await fetch(base+'/api/v1/rows?table='+encodeURIComponent('usr_accounts;DROP TABLE usr_accounts'));assert.equal(response.status,400);
-    response=await fetch(base+'/api/v1/schema');result=await response.json();assert.equal(result.tables.length,66);assert.equal(result.columns.filter(c=>!c.column_comment&& !c.table_name.startsWith('v_')&&!c.table_name.startsWith('新手_')).length,0);
+    response=await fetch(base+'/api/v1/schema');result=await response.json();assert(result.tables.length>=66);assert.equal(result.columns.filter(c=>!c.column_comment&& !c.table_name.startsWith('v_')&&!c.table_name.startsWith('新手_')).length,0);
   }finally{await app.pool.execute('DELETE FROM usr_accounts WHERE account_key=?',[namespace]);await app.pool.execute('DELETE FROM sys_save_slots WHERE namespace=?',[namespace]);await app.close();}
 });

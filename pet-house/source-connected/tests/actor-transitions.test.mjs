@@ -14,7 +14,7 @@ import {createFurnitureActivities,planFurnitureActivity} from '../furniture-acti
 // 直接提取正在交付的内部 Actor 与连续碰撞函数，避免测试另写一份相似的状态机。
 // 使用真实 movement/path/seat/角色动作；只替代 DOM 画布软影，不创建 WebGL。
 const source=readFileSync(new URL('../room.js',import.meta.url),'utf8');
-const actorStart=source.indexOf('class PetActor {'),actorEnd=source.indexOf('\nfunction resize()',actorStart);
+const actorStart=source.indexOf('class PetActor {'),actorEnd=source.indexOf('\nfunction resize(',actorStart);
 const collisionStart=source.indexOf('function insideObstacle('),collisionEnd=source.indexOf('\nfunction resolveSeat()',collisionStart);
 assert.ok(actorStart>=0&&actorEnd>actorStart&&collisionStart>=0&&collisionEnd>collisionStart,'room Actor source boundaries changed');
 const actorSource=source.slice(actorStart,actorEnd),collisionSource=source.slice(collisionStart,collisionEnd);
@@ -32,7 +32,7 @@ function fixture(t,{angle=0,scale=1}={}) {
   });
   const obstacles=toPathObstacles(colliders,{padding:.48}),bounds={minX:-5,maxX:5,minZ:-5,maxZ:5};
   let actor;
-  const context={THREE,ROOM:{petHeight:1.22},scene,furniture,MovementController,createPath,SEATS,fitSeat,resolveSeatApproach,
+  const context={THREE,reducedMotion:false,ROOM:{petHeight:1.22},scene,furniture,MovementController,createPath,SEATS,fitSeat,resolveSeatApproach,
     WATER_TARGETS,fitWater,resolveWaterApproach,PET_BODY_RADIUS,insidePetBounds,obstacles,bounds,
     notify:(type,detail={})=>history.push({type,...detail,seatId:actor?.seatId}),updateStatus(){},seatWorld:new THREE.Vector3(),
     resolveSeat(){context.seatWorld=furniture.get('sofa').localToWorld(new THREE.Vector3(.075,.242,0));},

@@ -5,6 +5,7 @@ const nonce=()=>randomBytes(12).toString('hex');
 export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxActors=10000}={}){
  const guests=new Map(),hosts=new Map(),retired=new Map(),receipts=new Map(),runtimeId=nonce();let revision=0;
  const touch=()=>++revision;
+ const differentPet=(a,b)=>a&&b&&JSON.stringify(a)!==JSON.stringify(b);
  function cancel(row){if(!row)return;const id=row.action?.id;if(id){delete row.action;touch();for(const owner of hosts.values())if(owner.action?.id===id){delete owner.action;touch();}for(const guest of guests.values())if(guest.action?.id===id){delete guest.action;touch();}}row.seatId=null;}
  function prune(){const at=now();for(const map of [guests,hosts])for(const [key,row]of map){if(at-row.at>=ttl&&row.active){row.active=false;cancel(row);touch();}if(at-row.at>retention)map.delete(key);if(row.action&&row.action.expiresAt<=at)cancel(row);}for(const [key,until]of retired)if(until<=at)retired.delete(key);for(const [key,row]of receipts)if(row.until<=at)receipts.delete(key);}
  function update(map,key,input){
@@ -12,11 +13,12 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
   if(retired.has(retiredKey))throw fail('VISIT_SESSION_REPLACED','这个参观窗口已被新窗口替代，请重新进入');
   if(old&&old.sessionId!==input.sessionId){if(!input.active)return old;if(!input.join)throw fail('VISIT_SESSION_REPLACED','请从参观入口重新进入');if(retired.size>=maxActors)throw fail('VISIT_BUSY','来访连接繁忙，请稍后再试');retired.set(key+':'+old.sessionId,now()+retention);cancel(old);old=null;}
   if(old&&input.sequence<=old.sequence)return old;
+  if(old&&input.petRevision<old.petRevision)input={...input,pet:old.pet,petRevision:old.petRevision};
   if(!old&&!input.active)return null;
   if(map===guests&&input.active&&(!old?.active||old.hostKey!==input.hostKey)&&[...guests.values()].filter(row=>row.active&&row.hostKey===input.hostKey&&row.guestKey!==key).length>=12)throw fail('VISIT_ROOM_FULL','小屋已有12位来访伙伴，请稍后再来');
   if(!old&&map.size>=maxActors)throw fail('VISIT_BUSY','来访连接繁忙，请稍后再试');
   const changedPlace=old&&(old.roomId!==input.roomId||old.hostKey!==input.hostKey||old.id!==input.id);
-  if(changedPlace||!input.active)cancel(old);
+  if(changedPlace||!input.active||differentPet(old?.pet,input.pet))cancel(old);
   const row={...old,...input,generation:!old||changedPlace?nonce():old.generation,at:now()};
   delete row.join;map.set(key,row);touch();return row;
  }
@@ -61,7 +63,11 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
   syncHostSeat(row,seatId,{floor,target}={}){if(seatId===undefined)return;if(seatId===null){if(row.seatConfirmed)cancel(row);return;}if(row.seatId===seatId){row.seatConfirmed=true;return;}if(!target||target.kind!=='seat')throw fail('VISIT_TARGET_GONE','这个座位已经移走或收起');if(row.action)throw fail('VISIT_ACTOR_BUSY','请先结束当前互动再换座位');perform(row,{type:'seat',targetId:seatId},{host:true,floor,target});row.seatConfirmed=true;},
   currentGuest,perform,reconcile,
   list(hostKey){prune();return [...guests.values()].filter(row=>row.active&&row.hostKey===hostKey);},
-  refreshPet(key,pet){const row=guests.get(key);if(row&&JSON.stringify(row.pet)!==JSON.stringify(pet)){row.pet=pet;touch();}},
+  refreshPet(key,pet,petRevision){
+   const row=guests.get(key);if(!row||!pet||petRevision<row.petRevision)return;
+   row.petRevision=petRevision;
+   if(!row.pet||differentPet(row.pet,pet)){cancel(row);row.pet=pet;touch();}
+  },
   removeInvitation(id){for(const row of guests.values())if(row.id===id){row.active=false;cancel(row);touch();}},
   snapshot(hostKey,homeRevision){prune();const owner=hosts.get(hostKey);return {ok:true,runtimeId,revision,serverNow:now(),homeRevision,owner:owner?.active?{...publicRow(owner),position:owner.position,seatId:owner.seatId||null,busy:owner.busy||false}:null,visitors:this.list(hostKey).slice(0,12).map(publicRow)};},
  };

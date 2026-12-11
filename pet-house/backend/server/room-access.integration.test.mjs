@@ -6,13 +6,21 @@ import {createAppServer} from './server.mjs';
 test('real MySQL child identities and unlimited online statistics survive legacy locks and restarts', {skip:process.env.PET_ROOM_SOCIAL_INTEGRATION!=='1'},async()=>{
  const suffix=randomBytes(8).toString('hex'),aId='room-qa-a-'+suffix,bId='room-qa-b-'+suffix,cId='room-qa-c-'+suffix;
  let selected=aId,now=Date.UTC(2026,10,5,2),app,base;const keys=new Set(),config={...await loadConfig(),roomAccessEnabled:true};
- const learningFetcher=async(url,options)=>{assert([config.learningApi+'/children',config.learningApi+'/economy/wallet'].includes(url));if(options.headers.Authorization!=='Bearer '+ 'a'.repeat(40))return new Response('{}',{status:401});if(url.endsWith('/economy/wallet'))return Response.json({childId:selected,ledger:[]});return Response.json({currentChildId:selected,items:[{id:aId,nickname:'小屋限时测试甲'},{id:bId,nickname:'小屋限时测试乙'},{id:cId,nickname:'并发首次入屋'}]});};
+ const learningFetcher=async(url,options)=>{
+  if(options.headers.Authorization!=='Bearer '+ 'a'.repeat(40))return new Response('{}',{status:401});
+  const childId=options.headers['X-Learning-Child']||selected;
+  if(![aId,bId,cId].includes(childId))return new Response('{}',{status:404});
+  const endpoint=new URL(url);
+  if(endpoint.pathname.endsWith('/economy/wallet'))return Response.json({childId,ledger:[],nextCursor:0,hasMore:false});
+  assert(endpoint.pathname.endsWith('/children'));
+  return Response.json({currentChildId:childId,items:[{id:childId,nickname:'小屋测试'}]});
+ };
  async function start(){app=await createAppServer(config,{roomClock:()=>now,learningFetcher});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;}
  async function call(path,{token,data,origin}={}){const res=await fetch(base+path,{method:data===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{}),...(origin?{Origin:origin}:{})},body:data===undefined?undefined:JSON.stringify(data)});return {status:res.status,body:await res.json()};}
  const ok=value=>{assert.equal(value.status,200,JSON.stringify(value.body));assert.equal(value.body.ok,true);return value.body;};
  async function enter(id){
   selected=id;
-  const issued=ok(await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{}}));
+  const issued=ok(await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{childId:id}}));
   assert.equal(issued.childId,id);
   const entered=ok(await call('/api/v1/room-access/redeem',{data:{ticket:issued.ticket}}));
   keys.add(entered.identity.accountKey);return entered;
@@ -20,7 +28,7 @@ test('real MySQL child identities and unlimited online statistics survive legacy
  const beat=(actor,sessionId,sequence,active=true)=>call('/api/v1/room-access/heartbeat',{token:actor.accessToken,data:{sessionId,sequence,active}});
  try{
   await start();assert.equal((await call('/api/v1/social/enter',{data:{}})).status,401);assert.equal((await call('/api/v1/room-access/ticket',{token:'x'.repeat(40),data:{}})).status,401);
-  assert.equal((await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{childId:bId}})).status,400);
+  assert.equal((await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{childId:'different-family'}})).status,404);
   assert.equal((await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{},origin:'https://untrusted.example'})).status,403);
   const a=await enter(aId),b=await enter(bId);assert.notEqual(a.identity.accountKey,b.identity.accountKey);
   const concurrent=await Promise.all([enter(cId),enter(cId)]);assert.equal(concurrent[0].identity.accountKey,concurrent[1].identity.accountKey);assert.notEqual(concurrent[0].accessToken,concurrent[1].accessToken);
@@ -39,7 +47,11 @@ test('real MySQL child identities and unlimited online statistics survive legacy
   const designResponse=await call('/api/v1/designs/0000',{token:a.accessToken});assert.notEqual(designResponse.body.code,'ROOM_TIME_LIMIT');assert.notEqual(designResponse.status,403);
   assert.equal(ok(await beat(b,'other-child',1)).usedMs,0);
   const reopened=await enter(aId);assert.equal(reopened.identity.accountKey,a.identity.accountKey);assert.equal(ok(await beat(reopened,'new-device',1)).allowed,true);
-  await app.close();await start();assert.equal(ok(await call('/api/v1/room-access/status',{token:a.accessToken})).allowed,true);
+  await app.close();
+  config.learningApi='http://new-gateway.test/api';
+  await start();
+  assert.equal(ok(await call('/api/v1/room-access/status',{token:a.accessToken})).allowed,true);
+  assert.equal((await enter(aId)).identity.accountKey,a.identity.accountKey,'changing the API address preserves the original room identity');
   now=Math.floor(now/86400000)*86400000+86400000;const next=ok(await beat(a,'next-day',1));assert.equal(next.allowed,true);assert.equal(next.usedMs,0);assert.equal(next.limitMs,null);
   const [views]=await app.pool.execute('SELECT * FROM `新手_13_仓鼠屋在线时长` WHERE `账号编号`=?',[a.identity.accountKey]);assert.equal(views.length,2);
   const sessions=[];for(let i=0;i<9;i++)sessions.push(await enter(aId));

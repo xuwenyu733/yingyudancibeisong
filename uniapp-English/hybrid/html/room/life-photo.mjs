@@ -1,10 +1,23 @@
 import {createRequestId} from './request-id.mjs';
-export async function drawLifePhoto(canvas,{image,title='',caption='',frame='cream',sticker='⭐',zoom=1}={}){
+import {ROOM_LESSON_STEPS} from './room-language-lesson.mjs';
+
+export const LIFE_PHOTO_PHRASES=Object.freeze([
+ Object.freeze({id:'water',english:ROOM_LESSON_STEPS.water.text,chinese:'给植物浇水。'}),
+ Object.freeze({id:'share',english:ROOM_LESSON_STEPS.share.text,chinese:'和你的伙伴分享草莓。'}),
+ Object.freeze({id:'record',english:ROOM_LESSON_STEPS.record.text,chinese:'把结果记在笔记本里。'}),
+]);
+export const lifePhotoPhrase=id=>LIFE_PHOTO_PHRASES.find(phrase=>phrase.id===id);
+
+export async function drawLifePhoto(canvas,{image,title='',caption='',phraseId='',frame='cream',sticker='⭐',zoom=1}={}){
  const win=canvas.ownerDocument.defaultView,picture=new win.Image();await new Promise((resolve,reject)=>{picture.onload=resolve;picture.onerror=()=>reject(new Error('照片无法打开，请重新拍摄'));picture.src=image;});
  canvas.width=960;canvas.height=600;const c=canvas.getContext('2d'),colors={cream:['#faf3df','#756248'],forest:['#e6efdc','#506c42'],stars:['#e6e7f3','#5b5c8c'],candy:['#fae3e8','#985b73']},palette=colors[frame]||colors.cream;
  c.fillStyle=palette[0];c.fillRect(0,0,960,600);c.save();c.beginPath();c.rect(24,24,912,480);c.clip();
  const scale=Math.max(912/picture.width,480/picture.height)*Math.max(1,Math.min(1.5,Number(zoom)||1)),w=picture.width*scale,h=picture.height*scale;c.drawImage(picture,24+(912-w)/2,24+(480-h)/2,w,h);c.restore();
- c.fillStyle=palette[1];c.textAlign='left';c.font='bold 27px system-ui';c.fillText([...title].slice(0,26).join(''),30,544,850);c.font='19px system-ui';c.fillText([...caption].slice(0,40).join(''),30,577,850);
+ const phrase=lifePhotoPhrase(phraseId);
+ c.fillStyle=palette[1];c.textAlign='left';c.font='bold 27px system-ui';c.fillText([...title].slice(0,26).join(''),30,phrase?536:544,850);
+ c.font='19px system-ui';
+ if(phrase){c.fillText(phrase.english,30,562,850);c.fillText(phrase.chinese,30,587,850);}
+ else c.fillText([...caption].slice(0,40).join(''),30,577,850);
  if(sticker){c.font='56px system-ui';c.textAlign='right';c.fillText(sticker,920,83);}return canvas;
 }
 export function photoJpeg(canvas){let quality=.78,image=canvas.toDataURL('image/jpeg',quality);while(image.length>175000&&quality>.30){quality-=.10;image=canvas.toDataURL('image/jpeg',quality);}if(image.length>180000)throw new Error('这张照片太大，试试降低缩放或重新拍摄');return image;}

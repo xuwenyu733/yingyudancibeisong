@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { createChild, fetchTextbooks } from '../api'
 import type { Textbook } from '../types/api'
 import { AVATAR_OPTIONS, avatarDataUrl } from '../utils/avatar'
@@ -21,6 +21,7 @@ const bookError = ref('')
 const loading = ref(false)
 const errorText = ref('')
 const router = useRouter()
+const route = useRoute()
 
 const primaryGrades = [1, 2, 3, 4, 5, 6]
 const juniorGrades = [7, 8, 9]
@@ -65,7 +66,9 @@ async function submit() {
     })
     localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
     localStorage.setItem('wq_stage', stage.value)
-    await router.push('/home')
+    const design = route.query.design
+    await router.push(typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)
+      ? { path: '/partner', query: { design } } : '/home')
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
