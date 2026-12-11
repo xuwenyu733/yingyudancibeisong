@@ -34,6 +34,7 @@ export function installLearningOrientation() {
     }
     document.documentElement.classList.toggle("learning-portrait-paused", block);
   }
+  landscape.addEventListener("change", refresh);
   for (const event of ["resize","hashchange","popstate","learning-route-change"]) window.addEventListener(event, refresh);
   refresh();
 }
