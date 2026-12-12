@@ -4,7 +4,8 @@ import type { WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
 const timeWindows = computed(() => props.report?.recallWindows || []);
-const roomActivities = { garden: '花园任务', 'garden-junior': '花园科学任务', 'garden-transfer': '新情境任务', 'garden-junior-transfer': '新情境科学任务', 'room-water': '给小苗浇水', 'room-share': '和伙伴分享草莓' };
+import { homeActivityLabels } from '../utils/room-lesson';
+const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-junior': '花园科学任务', 'garden-transfer': '新情境任务', 'garden-junior-transfer': '新情境科学任务', 'room-water': '给小苗浇水', 'room-share': '和伙伴分享草莓' };
 </script>
 
 <template>

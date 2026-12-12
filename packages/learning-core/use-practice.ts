@@ -1,0 +1,374 @@
+import { computed, ref } from '@client/utils/reactivity';
+import { startPractice } from '@client/api';
+import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
+import type { PracticeExercise, SessionResult } from '../contracts/api';
+import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
+import { learningSessionIsCurrent } from './learning-session';
+import { coursePracticeRequest, courseTrackSuffix, decorateCoursePacket, loadCourseCatalog, type CourseId } from '@client/utils/course-packs';
+import { matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
+import { playWordAudio } from '@client/utils/audio';
+import { errorMessage } from '@client/utils/format';
+
+type PracticeRequest = Parameters<typeof startPractice>[0];
+const captions: Record<PracticeExercise, string> = { read: '看单词，选中文', listen: '听发音，选中文', spell: '看中文，选正确拼写', write: '看提示，写出英文', context: '读句子，填入合适的单词' };
+const expressions: Record<string, string> = {
+  learn: 'learn → learned → learning · learn English（学英语）',
+  study: 'study → studies → studied · study for a test（为考试学习）',
+  review: 'review → reviewed · review the words（复习单词）',
+  make: 'make → made → making · make a plan（制订计划）',
+  take: 'take → took → taken · take notes（记笔记）',
+  go: 'go → went → gone · go to school（去上学）',
+  write: 'write → wrote → written · write a letter（写信）',
+  read: 'read（现在式 /riːd/）→ read（过去式 /red/）· read aloud（朗读）',
+  help: 'help → helped · help with homework（帮忙做作业）',
+  work: 'work → worked · work together（一起合作）',
+  play: 'play → played · play basketball（打篮球）',
+  practice: 'practice → practiced · practice speaking（练习口语）',
+  observe: 'observe → observed → observation · observe a change（观察变化）',
+  compare: 'compare → compared → comparison · compare A with B（把 A 和 B 作比较）',
+  evidence: 'evidence 是不可数名词 · a piece of evidence（一条证据）',
+  predict: 'predict → predicted → prediction · make a prediction（作出预测）',
+  conclude: 'conclude → conclusion · draw a conclusion（得出结论）',
+  conclusion: 'conclude → conclusion · draw a conclusion（得出结论）',
+};
+const pictures: Record<string, string> = { 苹果: '🍎', 香蕉: '🍌', 鸟: '🐦', 狗: '🐶', 猫: '🐱', 学校: '🏫', 书: '📘', 铅笔: '✏️', 水: '💧', 浇水: '💧', 种子: '🌰', 种植: '🌱', 叶子: '🍃', 太阳: '☀️', 碗: '🥣', 勺子: '🥄', 牛奶: '🥛', 鱼: '🐟', 草莓: '🍓', 鸡蛋: '🥚', 红色: '🔴', 蓝色: '🔵', 黄色: '🟡' };
+
+const unconfirmedMessage = (stored: boolean) => '这组练习已有提交。' +
+  (stored ? '本机答案仍保留。' : '答案还在当前页面。') + '请在先提交的窗口或设备查看结果。';
+
+export function usePractice(onResult: (result: SessionResult, recap: PracticeRecap, alreadyCompleted?: boolean) => void) {
+  const draft = ref<PracticeDraft | null>(null);
+  const typed = ref('');
+  const listeningFallback = ref(false);
+  const audioNotice = ref('');
+  const error = ref('');
+  const loading = ref(true);
+  const saving = ref(false);
+  const saveFailed = ref(false);
+  const storageFailed = ref(false);
+  let active = true;
+  let sequence = 0;
+  let audioAttempt = 0;
+  let cancelPlayback: (() => void) | undefined;
+  let resolvedSession = '';
+  let lesson: CourseId | undefined;
+  let loadedProfile = capturePracticeProfile();
+  const paused = ref(false);
+  const canResume = ref(false);
+  const assessment = computed(() => draft.value?.assessmentDays ?? (request.focus === 'recall' ? 7 : request.focus === 'recall30' ? 30 : undefined));
+  let track = '';
+  let request: PracticeRequest = { mode: 'normal' };
+  let originalRequest = request;
+  const title = ref('单词练习');
+  const currentStep = computed(() => draft.value?.steps[draft.value.cursor]);
+  const word = computed(() => currentStep.value && draft.value?.words[currentStep.value.word]);
+  const exercise = computed<PracticeExercise>(() => listeningFallback.value ? 'read' : word.value?.exercise ?? 'read');
+  const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context');
+  const prompt = computed(() => assessment.value ? '看中文，独立写出英文' : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
+  const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
+  const options = computed(() => {
+    if (!word.value || typedExercise.value || !draft.value) return [];
+    const field = exercise.value === 'spell' ? 'spelling' : 'meaning';
+    const answer = word.value[field];
+    const support = field === 'meaning' ? ['苹果', '书', '铅笔'] : ['book', 'school', 'apple', 'happy'];
+    const middle = field === 'spelling' && answer.length > 2 ? [answer.slice(0, -1), answer + 's', answer[0] + answer.slice(2)] : [];
+    const values = [...new Set([...middle, ...draft.value.words.map((item) => item[field]), ...support])]
+      .filter((item) => item !== answer).slice(0, 3);
+    const seed = Number.parseInt(draft.value.sessionId.slice(0, 8), 16);
+    values.splice((seed + (currentStep.value?.word ?? 0) * 3) % (values.length + 1), 0, answer);
+    return values;
+  });
+  const cloze = computed(() => {
+    const item = word.value;
+    if (!item || !draft.value || assessment.value) return '';
+    if (exercise.value === 'context' && item.contextPrompt) return item.contextPrompt;
+    if (!item.example || !item.spelling || exercise.value !== 'write') return '';
+    if (item.queueKind === 'review' && !currentStep.value?.retry) return '';
+    const head = item.spelling.split('/')[0].trim();
+    const escaped = head.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sentence = item.example.replace(new RegExp('\\b' + escaped + '\\w*\\b', 'gi'), '______');
+    return sentence !== item.example ? sentence : '';
+  });
+  const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && draft.value?.picked ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
+  const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked && !draft.value.assisted && exercise.value === 'spell' && (word.value?.showSpellingHint ?? draft.value.grade <= 2));
+  const spellingHint = computed(() => draft.value?.assisted ? word.value?.spelling.slice(0, 1) : '');
+  const listeningReady = computed(() => exercise.value !== 'listen' || !!draft.value?.audioStarted || !!draft.value?.picked);
+  const courseImage = (choice: string) => (draft.value?.grade ?? 9) <= 2 && ['read', 'listen'].includes(exercise.value)
+    ? draft.value?.words.find(item => item.meaning === choice)?.courseImage : undefined;
+  function pictureStyle(choice: string) {
+    const image = courseImage(choice);
+    if (!image) return undefined;
+    const offset = (index: number, count: number) => count > 1 ? index * 100 / (count - 1) : 0;
+    return { backgroundImage: 'url("' + image.src + '")', backgroundSize: (image.columns * 100) + '% ' + (image.rows * 100) + '%', backgroundPosition: offset(image.column, image.columns) + '% ' + offset(image.row, image.rows) + '%' };
+  }
+  const wrongHint = computed(() => {
+    if (!draft.value?.picked || draft.value.correct || !expected.value) return '';
+    if (draft.value.picked === '—') return '可以先看正确答案，再继续下一题。';
+    if (exercise.value === 'context') return '读完整句话，看看这里应用「' + expected.value + '」。';
+    if (!typedExercise.value && exercise.value !== 'spell') return '你选了「' + draft.value.picked + '」，这个词的意思是「' + expected.value + '」。';
+    return spellingFeedback(draft.value.picked, expected.value);
+  });
+  function support(state: PracticeDraft): CorrectionSupport {
+    const item = word.value;
+    return item ? practiceEvidence(item,{readingFallback:state.readingFallbackNow,assisted:state.assisted}) : 'independent';
+  }
+  const answerFeedback = computed(() => {
+    const state = draft.value;
+    if (assessment.value) return '答案已记录';
+    if (!state?.correct) return wrongHint.value;
+    const kind = support(state);
+    if (kind === 'reading') return '看词答对了';
+    if (kind === 'hint') return '借助提示答对了';
+    if (kind === 'choice' && currentStep.value?.retry) return '这次从选项里认对了';
+    return currentStep.value?.retry ? '这次自己答对了' : '答对了';
+  });
+
+  function persist() {
+    if (!draft.value) return;
+    if (!checkProfile()) return;
+    if (checkSettled()) return;
+    draft.value.typed = typed.value;
+    storageFailed.value = !writePractice(track, draft.value);
+    checkSettled();
+  }
+
+  function checkSettled() {
+    const state = draft.value;
+    if (!active || paused.value || !state || loadedProfile.childId !== state.childId || !practiceProfileIsCurrent(loadedProfile)) return false;
+    if (resolvedSession === state.sessionId) return true;
+    const recap = readPracticeRecap(state.sessionId);
+    if (!recap || recap.result.total !== state.words.length || resultOnlyOnPage(recap)) return false;
+    resolvedSession = state.sessionId;
+    forgetPractice(track, state.childId, state.sessionId);
+    if (state.preparedLesson) forgetPreparedLesson(state.preparedLesson, state);
+    storageFailed.value = false;
+    resetPracticeAudio();
+    onResult(recap.result, recap, true);
+    return true;
+  }
+
+  async function load(next: PracticeRequest, prepareId?: CourseId) {
+    if (paused.value || !active) return;
+    const serial = ++sequence;
+    resetPracticeAudio();
+    listeningFallback.value = false;
+    lesson = prepareId;
+    const profile = capturePracticeProfile();
+    loadedProfile = profile;
+    originalRequest = next;
+    request = coursePracticeRequest(next, prepareId);
+    track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + courseTrackSuffix(prepareId);
+    resolvedSession = '';
+    loading.value = true; error.value = ''; draft.value = null;
+    try {
+      const saved = readPractice(track, true);
+      if (saved) {
+        if (prepareId && !saved.courseId) saved.courseId = prepareId;
+        draft.value = saved;
+        typed.value = saved.typed || '';
+        title.value = saved.title;
+        listeningFallback.value = !!saved.readingFallbackNow;
+        if (checkSettled()) return;
+        if (saved.settlementUnconfirmed && !saved.syncedResult) {
+          saveFailed.value = true;
+          error.value = unconfirmedMessage(true);
+        } else if (saved.waitingForSync) void finish();
+        return;
+      }
+      const prepared = lesson && readPreparedLesson(lesson);
+      const catalog = prepared ? [] : await loadCourseCatalog().catch(() => []);
+      if (!active || serial !== sequence) return;
+      requirePracticeProfile(profile);
+      const raw = prepared || await startPractice(request);
+      if (!active || serial !== sequence) return;
+      requirePracticeProfile(profile);
+      if (profile.childId && raw.childId !== profile.childId) throw new Error('题组与当前孩子不一致，请重新进入。');
+      const pack = catalog.find(item => item.id === lesson) ||
+        catalog.find(item => item.words.some(entry => raw.words.some(word => word.id === entry.id)));
+      const packet = pack ? decorateCoursePacket(raw, pack) : raw;
+      if (!selectedPracticeChild()) {
+        rememberPracticeChild(packet.childId);
+        loadedProfile = capturePracticeProfile();
+      }
+      title.value = packet.title;
+      if (!packet.words.length) return;
+      draft.value = { ...packet, courseId: prepareId, cursor: 0, steps: packet.words.map((_, word) => ({ word, retry: false })), answers: [], picked: '', correct: false, typed: '', writtenAt: Date.now() };
+      persist();
+    } catch (e) { if (active && serial === sequence) error.value = errorMessage(e); }
+    finally { if (serial === sequence) loading.value = false; }
+  }
+
+  function choose(value: string) {
+    if (!checkProfile()) return;
+    const state = draft.value, step = currentStep.value, item = word.value;
+    const answer = value.trim();
+    if (!state || !step || !item || state.picked || !answer || !expected.value || !listeningReady.value) return;
+    const correct = exercise.value === 'spell' || typedExercise.value
+      ? matchesPracticeSpelling(answer, expected.value)
+      : answer === expected.value.trim();
+    state.picked = answer;
+    state.correct = correct;
+    if (!step.retry) {
+      state.answers[step.word] = { wordId: item.id, answer, ...(item.exercise === 'listen' && listeningFallback.value ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
+      if (!correct && !assessment.value) state.steps.splice(Math.min(state.cursor + 3, state.steps.length), 0, { word: step.word, retry: true });
+    } else if (correct && !assessment.value) {
+      (state.corrections ??= []).push({wordId:item.id,support:support(state)});
+    }
+    persist();
+  }
+
+  async function finish() {
+    const state = draft.value;
+    if (!state || saving.value || state.answers.length !== state.words.length) return;
+    const started = loadedProfile;
+    const serial = sequence;
+    if (!checkProfile()) return;
+    if (checkSettled()) return;
+    if (state.settlementUnconfirmed && !state.syncedResult) { error.value = unconfirmedMessage(!storageFailed.value); return; }
+    const savedTrack = track;
+    saving.value = true; error.value = ''; saveFailed.value = false;
+    state.waitingForSync = true;
+    state.finishedAt ??= Date.now();
+    persist();
+    try {
+      if (resolvedSession === state.sessionId) return;
+      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers);
+      if (!learningSessionIsCurrent(started.session)) return;
+      if (serial === sequence && checkSettled()) return;
+      const recap = practiceRecap(state, result);
+      const stored = rememberPracticeRecap(recap);
+      if (stored) {
+        forgetPractice(savedTrack, state.childId, state.sessionId);
+        if (state.preparedLesson) forgetPreparedLesson(state.preparedLesson, state);
+      } else {
+        state.syncedResult = result;
+        writePractice(savedTrack, state);
+      }
+      if (active && serial === sequence && practiceProfileIsCurrent(started)) {
+        resolvedSession = state.sessionId;
+        if (!stored) holdResultForPage(recap);
+        onResult(result, readPracticeRecap(state.sessionId) ?? recap);
+      }
+    } catch (e) {
+      if (!active || serial !== sequence || !practiceProfileIsCurrent(started) || checkSettled()) return;
+      saveFailed.value = true;
+      if (isSettlementConflict(e)) {
+        state.settlementUnconfirmed = true;
+        persist();
+        error.value = unconfirmedMessage(!storageFailed.value);
+      } else error.value = errorMessage(e);
+    } finally { saving.value = false; }
+  }
+
+  function next() {
+    const state = draft.value;
+    if (!state?.picked || saving.value || !checkProfile()) return;
+    if (checkSettled()) return;
+    resetPracticeAudio();
+    if (state.cursor + 1 === state.steps.length) { void finish(); return; }
+    state.cursor++;
+    state.picked = ''; state.correct = false;
+    state.assisted = false; state.audioStarted = false; state.readingFallbackNow = false;
+    typed.value = ''; listeningFallback.value = false;
+    persist();
+  }
+
+  function resetPracticeAudio() {
+    ++audioAttempt;
+    audioNotice.value = '';
+    const cancel = cancelPlayback;
+    cancelPlayback = undefined;
+    cancel?.();
+  }
+
+  // Keep unsaved answers in this page only. Switching back does not silently
+  // resume a task or allow a stale request to navigate to a different child.
+  function checkProfile() {
+    if (!active) return false;
+    if (!paused.value && practiceProfileIsCurrent(loadedProfile)) return true;
+    if (!paused.value) {
+      paused.value = true;
+      ++sequence;
+      resetPracticeAudio();
+    }
+    const current = capturePracticeProfile();
+    canResume.value = !!loadedProfile.childId && current.childId === loadedProfile.childId &&
+      current.account === loadedProfile.account && learningSessionIsCurrent(loadedProfile.session);
+    return false;
+  }
+
+  function resumeProfile() {
+    checkProfile();
+    if (!active || !paused.value || !canResume.value || saving.value) return;
+    loadedProfile = capturePracticeProfile();
+    paused.value = canResume.value = false;
+    if (checkSettled()) return;
+    // Prefer the latest persisted cursor if another tab has continued this draft.
+    if (draft.value && (storageFailed.value || draft.value.syncedResult)) {
+      loading.value = false;
+      persist();
+      resumePending();
+    } else {
+      void load(originalRequest, lesson);
+    }
+  }
+
+  function playPracticeAudio(item: PracticeDraft['words'][number], example = false) {
+    const state = draft.value;
+    if (!state || !active || !checkProfile()) return;
+    resetPracticeAudio();
+    const profile = loadedProfile;
+    const cursor = state.cursor, attempt = audioAttempt;
+    const current = () => active && attempt === audioAttempt && draft.value === state &&
+      state.cursor === cursor && practiceProfileIsCurrent(profile);
+    const cancel = playWordAudio(example ? { ...item, spelling: item.example, audioUrl: item.exampleAudioUrl } : item, () => {
+      if (!current()) return;
+      if (!example && exercise.value === 'listen' && !state.picked) useReading();
+      else audioNotice.value = example
+        ? '例句暂时播不了，可以先读句子，稍后再听。'
+        : '暂时播不了，可以看词继续，稍后再听。';
+    }, () => {
+      if (!current()) return;
+      audioNotice.value = '';
+      if (!example && exercise.value === 'listen') {
+        state.audioStarted = true;
+        persist();
+      }
+    });
+    if (attempt === audioAttempt) cancelPlayback = cancel;
+    else cancel();
+  }
+
+  function replay() {
+    if (word.value) playPracticeAudio(word.value);
+  }
+
+  function replayExample() {
+    const item = word.value;
+    if (item?.exampleAudioUrl) playPracticeAudio(item, true);
+  }
+
+  function useReading() {
+    if (checkProfile() && exercise.value === 'listen' && draft.value && !draft.value.picked) {
+      resetPracticeAudio(); listeningFallback.value = true; draft.value.readingFallbackNow = true; persist();
+    }
+  }
+
+  function showHint() {
+    if (!checkProfile() || !canShowHint.value || !draft.value) return;
+    draft.value.assisted = true;
+    persist();
+  }
+
+  function resumePending() {
+    if (checkProfile() && !checkSettled() && draft.value?.waitingForSync && (!draft.value.settlementUnconfirmed || draft.value.syncedResult)) void finish();
+  }
+
+  function picture(choice: string) {
+    return (draft.value?.grade ?? 9) <= 2 && ['read', 'listen'].includes(exercise.value) ? pictures[choice] : undefined;
+  }
+
+  function dispose() { active = false; resetPracticeAudio(); }
+
+  return { draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+}

@@ -59,7 +59,7 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  }
  function connect(){mounted?.api?.setVisitInteractionTransport?.(interact,{role:'guest',selfPublicId:client.identity?.publicId});connected=true;refreshControls();}
  const close=async(leave=true,message='')=>{
-  if(closed)return;closed=true;renderGeneration++;cancelCheck();cancelAction();cancelRefresh();cancelFollow();ticker.dispose();win.removeEventListener('pagehide',hide);doc.removeEventListener('keydown',visitKeydown);signal?.removeEventListener('abort',abortVisit);clearActors();void presence(false,{keepalive:true}).catch(()=>{});mounted?.dispose();overlay.remove();onClose(message);
+  if(closed)return;closed=true;renderGeneration++;cancelCheck();cancelAction();cancelRefresh();cancelFollow();unsubscribe?.();ticker.dispose();win.removeEventListener('pagehide',hide);doc.removeEventListener('keydown',visitKeydown);signal?.removeEventListener('abort',abortVisit);clearActors();void presence(false,{keepalive:true}).catch(()=>{});mounted?.dispose();overlay.remove();onClose(message);
   if(returnFocus?.isConnected&&!returnFocus.closest('[hidden], [inert]'))returnFocus.focus({preventScroll:true});
   if(leave)try{await client.post('invitation',{id,action:'leave'});}catch{}
  };
@@ -175,6 +175,7 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
   catch(error){if(!valid())return;if([401,403,404,409].includes(error.status))await closeUnavailable();else if(Date.now()-lastGood>20000)await close(false,'参观连接中断，已回到自己的小屋。');else{clearActors();announce('连接稍慢，正在重新同步来访状态…',true);}}
   finally{win.clearTimeout(attempt.timeout);if(checking===attempt)checking=null;}
  }
+ const unsubscribe=client.subscribe?.(doc,()=>void check());
  const ticker=createVisibleTicker({doc,interval:3000,onTick:()=>void check(),onHidden:hide,onVisible:()=>void check()});
  await render(data.floors[0]);return {close};
 }

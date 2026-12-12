@@ -40,6 +40,7 @@ const setup = async project => {
       const session = useSessionStore();
       window.fixture = { api, token:()=>session.token, logIn:value=>session.setToken(value), logOut:()=>session.logout() };
     `,resolveDir:project,sourcefile:'session-selection-qa.ts'},
+    alias:{'@client':resolve(project,'src')},
     bundle:true,format:'esm',write:false,platform:'browser',
     define:{'import.meta.env':JSON.stringify({VITE_API_BASE:'/api',DEV:false,PROD:true})},
   });
@@ -123,6 +124,44 @@ const finish = async (page,gate) => {
 };
 
 const scenarios = [
+  ['no selection POST when device storage is full, resume after freeing space', async (page,service) => {
+    await account(page,families.a,'a1');
+    const full = await page.evaluate(() => {
+      let chunk = 'x'.repeat(4194304), number = 0;
+      while (chunk.length) {
+        try { localStorage.setItem('qa-fill-' + number++,chunk); }
+        catch { chunk=chunk.slice(0,chunk.length >> 1); }
+      }
+      try { localStorage.setItem('qa-confirm-full','x'.repeat(64)); }
+      catch (error) { return error.name; }
+    });
+    assert.equal(full,'QuotaExceededError');
+    await assert.rejects(choose(page,'a2'),/本机无法保存档案选择/);
+    assert.equal(await selected(page,families.a),'a1');
+    assert.equal(service.requests.filter(r=>r.method==='POST').length,0);
+    await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('qa-fill-')).forEach(k=>localStorage.removeItem(k)));
+    await choose(page,'a2');
+    assert.equal(await selected(page,families.a),'a2');
+  }],
+  ['child ID write fails after selection POST and rolls back local generation', async (page,service) => {
+    await account(page,families.a,'a1');
+    const delay=service.hold('/api/children/a2/current');
+    await postpone(page,delay,'selectChild','a2');
+    try {
+      await page.evaluate(()=>{
+        const set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value) {
+          if (key==='wq-practice-child:family-a') throw new DOMException('No space','QuotaExceededError');
+          return set.call(this,key,value);
+        };
+      });
+      assert.equal(await finish(page,delay),'rejected');
+      assert.equal(await selected(page,families.a),'a1');
+      assert.equal(await page.evaluate(()=>localStorage.getItem('wq-child-selection-generation:family-a')),null);
+      const today=await page.evaluate(()=>window.fixture.api.fetchToday());
+      assert.equal(today.child.id,'a1');
+    } finally { delay.release(); }
+  }],
   ['A to B late select', async (page,service) => {
     await account(page,families.a,'a1');
     const delay=service.hold('/api/children/a2/current');

@@ -94,16 +94,17 @@
     }
   ],
   "globalStyle": {
+    "app-plus": { "scrollIndicator": "none" },
     "pageOrientation": "portrait",
     "navigationStyle": "custom",
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "",
-    "navigationBarBackgroundColor": "#F7F4EE",
-    "backgroundColor": "#F7F4EE"
+    "navigationBarBackgroundColor": "#F2F8F5",
+    "backgroundColor": "#F2F8F5"
   },
   "tabBar": {
-    "color": "#8A94A6",
-    "selectedColor": "#2EB086",
+    "color": "#526675",
+    "selectedColor": "#067761",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "black",
     "list": [

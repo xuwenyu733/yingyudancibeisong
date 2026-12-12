@@ -3,6 +3,8 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { chromium, devices, webkit } from 'playwright';
+import { registerSwipeChecks } from './swipe-cases.mjs';
+import { registerInterfaceChecks } from './interface-cases.mjs';
 import { registerPocketRecovery } from './pocket-recovery-cases.mjs';
 import { registerRoomOutbox } from './room-outbox-cases.mjs';
 import { registerFamilySessions } from './family-session-cases.mjs';
@@ -16,7 +18,9 @@ const recoveryOnly = process.argv.includes('--recovery');
 const familyOnly = process.argv.includes('--family-sessions');
 const outboxOnly = process.argv.includes('--room-outbox');
 const closeoutOnly = process.argv.includes('--learning-closeout');
-const desktopOutbox = outboxOnly && process.argv.includes('--desktop');
+const interfaceOnly = process.argv.includes('--interface');
+const swipeOnly = process.argv.includes('--swipe');
+const desktopPreview = (outboxOnly || interfaceOnly || swipeOnly) && process.argv.includes('--desktop');
 const mime = {
   '.html':'text/html', '.js':'text/javascript', '.css':'text/css',
   '.json':'application/json', '.png':'image/png', '.webp':'image/webp',
@@ -24,7 +28,7 @@ const mime = {
 };
 const child = { id:'fixture-child', nickname:'小小单词探险家', grade:2, newWordsPerDay:8, textbookId:'original-g2-home-v1' };
 const older = { ...child, id:'fixture-older', nickname:'初中探险家', grade:7, textbookId:'original-g7-science-v1' };
-const manifest = JSON.parse(await readFile(resolve(directory, desktopOutbox ? 'course-packs/manifest.json' : 'static/course-packs/manifest.json'),'utf8'));
+const manifest = JSON.parse(await readFile(resolve(directory, desktopPreview ? 'course-packs/manifest.json' : 'static/course-packs/manifest.json'),'utf8'));
 const lesson = manifest.lessons[0];
 const unit = { id:lesson.unitId, title:'在花园里', order:1, free:true, locked:false, wordCount:8 };
 const book = { id:child.textbookId, name:'小小花园英语词书', publisher:'测试出版社', grade:2, volume:'上册', units:[unit] };
@@ -92,7 +96,7 @@ async function createPreview() {
       let path = resolve(directory,'.' + decodeURIComponent(url.pathname));
       const local = relative(directory,path);
       if (local === '..' || local.startsWith('..' + sep)) return response.writeHead(403).end();
-      if (url.pathname === '/' || (desktopOutbox && !extname(url.pathname))) path = resolve(directory,'index.html');
+      if (url.pathname === '/' || (desktopPreview && !extname(url.pathname))) path = resolve(directory,'index.html');
       if (!(await stat(path)).isFile()) return response.writeHead(404).end();
       return response.writeHead(200, {'Content-Type':mime[extname(path)] || 'application/octet-stream'}).end(await readFile(path));
     } catch {
@@ -111,7 +115,7 @@ const only = process.env.QA_H5_VIEWPORT_CASE ? new RegExp(process.env.QA_H5_VIEW
 async function check(name, run, { width=390,height=844, signedIn=true, intercept } = {}) {
   if (only && !only.test(name)) return;
   const context = await browser.newContext({
-    ...(desktopOutbox ? {} : devices[useWebKit ? 'iPhone 13' : 'Pixel 7']),
+    ...(desktopPreview ? {} : devices[useWebKit ? 'iPhone 13' : 'Pixel 7']),
     viewport:{width,height}, screen:{width,height}, serviceWorkers:'block',
   });
   const unknown = [];
@@ -157,7 +161,7 @@ async function check(name, run, { width=390,height=844, signedIn=true, intercept
     const page = await context.newPage();
     page.setDefaultTimeout(6500);
     page.on('pageerror', error => errors.push(error.message));
-    const go = path => page.goto(preview.origin + (desktopOutbox ? '/home' : '/#/pages/' + path), {waitUntil:'domcontentloaded'});
+    const go = path => page.goto(preview.origin + (desktopPreview ? (interfaceOnly || swipeOnly ? '/' + path : '/home') : '/#/pages/' + path), {waitUntil:'domcontentloaded'});
     await run(page,go);
     assert.deepEqual(unknown,[],'unhandled fixture calls');
     assert.deepEqual(errors,[],'unhandled application errors');
@@ -285,6 +289,55 @@ async function checkRecovery() {
   const youngerToday = api['/study/today'];
   const olderUnit = { ...unit, id:'fixture-junior-unit', title:'校园科学实验' };
   const olderToday = { ...youngerToday, child:older, textbook:junior, unit:olderUnit };
+  async function openReviewUnit(page, go) {
+    await go('wrong/index');
+    await page.locator('.review-picker .review-row').first().tap();
+    await page.getByText('返回词书',{exact:true}).waitFor();
+    await page.locator('.review-picker .review-row').first().tap();
+    await page.getByText('返回单元',{exact:true}).waitFor();
+  }
+
+  await check('review-remaining-count-without-weekly-report', async (page,go) => {
+    await openReviewUnit(page,go);
+    await page.getByText('开始复习本单元（2 词）',{exact:true}).waitFor();
+    assert.equal(await page.locator('.review-picker .word').count(),words.length);
+    assert.equal(await page.locator('.counters .star').count(),0);
+  }, {width:320,height:640, intercept:key => {
+    if (key === '/reports/weekly') return {status:503,json:{message:'周报暂不可用'}};
+    if (key === '/study/today') return {json:{...youngerToday,reviewRemaining:2}};
+  }});
+
+  await check('completed-review-keeps-the-list-readable', async (page,go) => {
+    await openReviewUnit(page,go);
+    await page.getByText('今天的复习计划已完成',{exact:true}).waitFor();
+    assert.equal(await page.locator('.review-picker .word').count(),words.length);
+    assert.equal(await page.getByText(/开始复习本单元/).count(),0);
+    await page.getByText('返回单元',{exact:true}).tap();
+    await page.getByText('返回词书',{exact:true}).tap();
+    assert.equal(await page.getByText(/复习今天到期/).count(),0);
+  }, {intercept:key => key === '/study/today' ? {json:{...youngerToday,reviewRemaining:0,reviewDue:0}} : undefined});
+
+  await check('review-reloads-on-sibling-switch-in-another-tab', async (page,go) => {
+    await openReviewUnit(page,go);
+    const second = await page.context().newPage();
+    try {
+      await second.goto(preview.origin + '/#/pages/parent/index');
+      await second.getByRole('button',{name:'切换孩子'}).tap();
+      await second.getByRole('dialog',{name:'选择孩子'}).getByText(older.nickname,{exact:true}).tap();
+      await second.locator('.profile-name').filter({hasText:older.nickname}).waitFor();
+      await page.bringToFront();
+      await page.getByText('暂时没有待复习的单词',{exact:true}).waitFor();
+      await page.locator('.brand-child').filter({hasText:older.nickname}).waitFor();
+      assert.equal(await page.locator('.review-picker').count(),0);
+      assert.equal(await page.getByText(words[0].spelling,{exact:true}).count(),0);
+    } finally { await second.close(); }
+  }, {intercept:(key,current) => {
+    if (current.id !== older.id) return;
+    if (key === '/study/today') return {json:{...olderToday,reviewDue:0}};
+    if (key === '/wrong-words') return {json:{items:[]}};
+    if (key === '/study/review') return {json:{words:[],totalWrong:0}};
+  }});
+
   try {
     await check('today-discards-late-data-after-child-switch', async (page,go) => {
       const firstRequest = page.waitForRequest(request => request.url().endsWith('/study/today') && request.method() === 'GET');
@@ -337,7 +390,9 @@ async function checkRecovery() {
 
 try {
   browser = useWebKit ? await webkit.launch() : await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined});
-  if (outboxOnly) await registerRoomOutbox(check,{child,older});
+  if (swipeOnly) await registerSwipeChecks(check,{desktop:desktopPreview, child, unit, useWebKit});
+  else if (interfaceOnly) await registerInterfaceChecks(check,{desktop:desktopPreview, api, book, unit, words});
+  else if (outboxOnly) await registerRoomOutbox(check,{child,older});
   else if (familyOnly) await registerFamilySessions(check,{child,older,normalToday:api['/study/today']});
   else if (closeoutOnly) await registerLearningCloseout(check,{child,older,normalToday:api['/study/today'],unit});
   else if (recoveryOnly) await checkRecovery();
@@ -348,7 +403,9 @@ try {
 }
 
 const passed = results.filter(result=>result.status === 'passed').length;
-const suite = outboxOnly ? (desktopOutbox ? 'desktop-room-outbox' : 'mobile-h5-room-outbox')
+const suite = swipeOnly ? (desktopPreview ? 'desktop-swipe' : 'mobile-h5-swipe')
+  : interfaceOnly ? (desktopPreview ? 'desktop-interface' : 'mobile-interface')
+  : outboxOnly ? (desktopPreview ? 'desktop-room-outbox' : 'mobile-h5-room-outbox')
   : familyOnly ? 'mobile-h5-family-sessions' : closeoutOnly ? 'mobile-h5-learning-closeout'
   : recoveryOnly ? 'mobile-h5-recovery' : 'mobile-h5-viewport';
 console.log(JSON.stringify({suite,engine:useWebKit ? 'webkit' : 'chromium',fixture:preview.origin,passed,total:results.length,results},null,2));

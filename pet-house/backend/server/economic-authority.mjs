@@ -52,15 +52,27 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
    await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,id,digest,JSON.stringify({result:compact,requestWindowUntil:input.issuedAt+5*60000})]);const updated=await repository.load(account,{connection:c});await c.commit();return {...compact,home:updated};
   }catch(error){await c.rollback();throw error;}finally{c.release();}
  }
- async function syncLearning(account,authorization,childId){
+ async function syncLearning(account,authorization,childId,{budgetMs=15000}={}){
+  // Never race a transaction against the room opening. Only interrupt upstream reads.
+  const deadline=performance.now()+Math.max(1,Math.min(15000,budgetMs));
   if(typeof authorization!=='string'||!/^Bearer [A-Za-z0-9_.-]{20,4096}$/.test(authorization))return {ok:false,code:'LEARNING_UNVERIFIED'};
   const headers={Authorization:authorization,...(childId?{'X-Learning-Child':childId}:{})};
   const fetchWallet=async after=>{
    const endpoint=new URL(learningApi.replace(/\/$/,'')+'/economy/wallet');
    if(persistentCursor)endpoint.searchParams.set('rewardCursor',String(after));
-   const response=await learningFetcher(endpoint.href,{headers,signal:AbortSignal.timeout(5000),redirect:'error'});
+   const remaining=Math.ceil(deadline-performance.now());
+   if(remaining<=0)return null;
+   const signal=AbortSignal.timeout(Math.min(5000,remaining));
+   let wallet;
+   try{
+    const response=await learningFetcher(endpoint.href,{headers,signal,redirect:'error'});
    if(!response.ok)throw fail('学习奖励暂时无法核验','LEARNING_UNAVAILABLE',503);
-   const wallet=await response.json();
+    wallet=await response.json();
+   }catch(error){
+    if(signal.aborted)return null;
+    throw error;
+   }
+   if(signal.aborted||performance.now()>=deadline)return null;
    if(typeof wallet?.childId!=='string'||roomLearningKey(learningIdentityNamespace,wallet.childId)!==account||!Array.isArray(wallet.ledger))throw fail('学习奖励身份不一致','LEARNING_UNVERIFIED');
    return wallet;
   };
@@ -71,6 +83,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
   let after=persistentCursor?await readCursor(pool):0,credited=0;
   for(let batch=0;batch<3;batch++){
    const wallet=await fetchWallet(after);
+   if(!wallet)return {ok:true,credited,pending:true};
    const validRow=row=>typeof row?.eventId==='string'&&row.eventId.startsWith('study:'+wallet.childId+':')&&row.eventId.length<=128&&Number.isSafeInteger(row.delta)&&row.delta>0&&row.delta<=100000;
    let next=after;
    if(persistentCursor){
@@ -117,7 +130,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
    if(!persistentCursor||!wallet.hasMore)return {ok:true,credited};
    after=next;
   }
-  return {ok:true,credited};
+  return {ok:true,credited,pending:true};
  }
  return {act,syncLearning};
 }

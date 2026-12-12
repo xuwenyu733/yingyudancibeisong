@@ -19,7 +19,7 @@
     "dev:quickapp-webview-huawei": "uni -p quickapp-webview-huawei",
     "dev:quickapp-webview-union": "uni -p quickapp-webview-union",
     "build:custom": "uni build -p",
-    "build:app": "uni build -p app",
+    "build:app": "uni build -p app && node scripts/sync-room.mjs --verify",
     "build:app:release": "node scripts/check-app-release.mjs && npm run build:app",
     "build:h5": "uni build && node scripts/build-offline-shell.mjs dist/build/h5",
     "build:h5:ssr": "uni build --ssr",

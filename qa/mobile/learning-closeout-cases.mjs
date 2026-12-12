@@ -63,7 +63,8 @@ export async function registerLearningCloseout(check, dependencies) {
     assert.deepEqual(payloads,[{sessionId:packet.sessionId,answers:[
       {wordId:wrongId,answer:firstWrong},{wordId:hintId,answer:'pond',assisted:true},
     ]}]);
-    assert(new URL(page.url()).hash.includes('receipt=' + packet.sessionId));
+    const params = new URLSearchParams(new URL(page.url()).hash.split('?').at(-1));
+    assert.deepEqual([...params],[['receipt',packet.sessionId]]);
     await page.reload();
     await page.getByText('再试时自己改对 1 词 · moon',{exact:true}).waitFor();
     followingDay = true;
@@ -148,10 +149,12 @@ export async function registerLearningCloseout(check, dependencies) {
     assert.equal(await page.evaluate(() => localStorage.getItem('wq_last_session_wrongs')),null);
     await go('study/play?mode=review&retestReceipt=' + privacyPacket.sessionId);
     await page.getByText('当前档案没有这组错词记录。',{exact:false}).waitFor();
-    await go('study/result?correct=1&total=2');
+    await go('study/result?correct=1&total=2&earned=1000&balance=911&assessment=1');
     // Exercise a separately opened legacy result URL with a fresh H5 page instance.
     await page.reload();
     await page.getByText('答对 1 / 2',{exact:true}).waitFor();
+    await page.getByText('旧版成绩预览',{exact:true}).waitFor();
+    assert(!/1000 积分|积分 911|已记到家长周报/.test(await page.locator('body').innerText()));
     assert(await page.getByText('重测这些错词',{exact:true}).isHidden());
     await go('study/play?mode=review&retest=1');
     await page.getByText('当前档案没有这组错词记录。',{exact:false}).waitFor();

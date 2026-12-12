@@ -7,25 +7,25 @@
 
     <view class="search">
       <text>🔍</text>
-      <input v-model="keyword" placeholder="搜索教材、出版社或单元" />
+      <input aria-label="搜索教材、出版社或单元" v-model="keyword" placeholder="搜索教材、出版社或单元" />
     </view>
 
     <view class="filters">
       <view class="stage-switch">
-        <view
+        <button
           class="stage-item"
           :class="{ active: stage === 'primary' }"
           @click="switchStage('primary')"
         >
           小学
-        </view>
-        <view
+        </button>
+        <button
           class="stage-item"
           :class="{ active: stage === 'junior' }"
           @click="switchStage('junior')"
         >
           初中
-        </view>
+        </button>
       </view>
 
       <picker mode="selector" :range="gradeLabels" :value="gradePickerIndex" @change="onGrade">
@@ -42,15 +42,16 @@
         </view>
       </picker>
 
-      <text class="all-link" @click="showAllBooks">本学段全部</text>
+      <text class="all-link" @click="showAllBooks">全部</text>
     </view>
 
-    <view v-if="errorText" class="card">{{ errorText }}</view>
-    <view v-else-if="!currentBook" class="card">当前筛选下暂无教材。</view>
+    <view v-if="loading" class="card" role="status">正在读取词书…</view>
+    <view v-else-if="errorText" class="card" role="alert">{{ errorText }}<button class="btn btn-line" @click="loadBooks">重新加载词书</button></view>
+    <view v-else-if="!currentBook" class="card">当前筛选下暂无教材。<button class="btn btn-line" @click="showAllBooks">清除筛选</button></view>
     <template v-else>
       <view class="card current">
         <view class="book-head">
-          <view class="cover">📘</view>
+          <image class="cover" src="/static/illustrations/story-book.svg" mode="aspectFit" aria-hidden="true" />
           <view>
             <view class="heading ellipsis">{{ currentBook.name }}</view>
             <text class="muted ellipsis book-sub">
@@ -65,9 +66,9 @@
 
 
         <view
-          v-for="(unit, index) in currentBook.units"
+          v-for="unit in currentBook.units"
           :key="unit.id"
-          class="unit"
+          class="unit" role="button"
           @click="openUnit(unit)"
         >
           <view>
@@ -75,23 +76,24 @@
             <text class="muted">{{ unit.wordCount }} 词</text>
           </view>
           <text :class="unit.locked ? 'lock' : 'go'">
-            {{ unit.locked ? "待解锁" : index === 0 ? "继续闯关 >" : "去闯关 >" }}
+            {{ unit.locked ? "待解锁" : unit.id === currentUnitId ? "继续闯关 >" : "去闯关 >" }}
           </text>
         </view>
       </view>
 
       <view class="card map">
         <view class="heading sm">冒险地图</view>
+        <image class="map-art" src="/static/illustrations/trail.svg" mode="aspectFit" aria-hidden="true" />
         <view
-          v-for="(unit, index) in currentBook.units.slice(0, 4)"
+          v-for="unit in mapUnits"
           :key="unit.id"
-          class="node" @click="openUnit(unit)"
-          :class="{ active: !unit.locked && index === 0, locked: unit.locked }"
+          class="node" role="button" @click="openUnit(unit)"
+          :class="{ active: !unit.locked && unit.id === currentUnitId, locked: unit.locked }"
         >
-          <text class="node-icon">{{ unit.locked ? "🔒" : index === 0 ? "🦊" : "📍" }}</text>
+          <text class="node-icon">{{ unit.locked ? "🔒" : unit.id === currentUnitId ? "🦊" : "📍" }}</text>
           <view>
             <text class="unit-title">{{ unit.title }}</text>
-            <text class="muted">{{ unit.locked ? "待解锁" : index === 0 ? "当前学习" : "可挑战" }}</text>
+            <text class="muted">{{ unit.locked ? "待解锁" : unit.id === currentUnitId ? "当前学习" : "可挑战" }}</text>
           </view>
         </view>
       </view>
@@ -100,7 +102,7 @@
         <view class="heading sm">🛤 下一段旅程</view>
         <view class="next-grid">
           <view v-for="book in nextBooks" :key="book.id" class="card next-card" @click="selectBook(book.id)">
-            <view class="cover small">📗</view>
+            <image class="cover small" src="/static/illustrations/story-book.svg" mode="aspectFit" aria-hidden="true" />
             <text class="unit-title">{{ book.name }}</text>
             <text class="muted">{{ book.publisher }} · {{ book.volume }}</text>
             <text class="go">查看 ></text>
@@ -130,6 +132,8 @@ import { errorMessage, gradeLabel } from "../../utils/format";
 const books = ref<Textbook[]>([]);
 const task = ref<TodayTask | null>(null);
 const errorText = ref("");
+const loading = ref(true);
+let refreshId = 0;
 const stage = ref<"primary" | "junior">(
   (uni.getStorageSync("wq_stage") as "primary" | "junior") || "primary",
 );
@@ -185,6 +189,16 @@ const currentBook = computed(() => {
   return filtered.value.find((item) => item.id === id) || filtered.value[0] || null;
 });
 
+// Keep the active lesson in view even when it is beyond the first four units.
+const currentUnitId = computed(() => currentBook.value && currentBook.value.id === task.value?.textbook?.id
+  ? task.value.unit?.id : undefined)
+const mapUnits = computed(() => {
+  const units = currentBook.value?.units || []
+  const current = units.findIndex(unit => unit.id === currentUnitId.value)
+  const start = Math.max(0, Math.min(current - 1, units.length - 4))
+  return units.slice(start, start + 4)
+})
+
 const totalWords = computed(
   () => currentBook.value?.units.reduce((sum, unit) => sum + unit.wordCount, 0) || 0,
 );
@@ -195,8 +209,8 @@ const nextBooks = computed(() =>
 
 function switchStage(next: "primary" | "junior") {
   stage.value = next;
-  uni.setStorageSync("wq_stage", next);
-  grade.value = next === "junior" ? 7 : 3;
+  try { uni.setStorageSync("wq_stage", next); } catch { /* The filter still works in this view. */ }
+  grade.value = 0;
   volume.value = "全部";
 }
 function onGrade(event: { detail: { value: string | number } }) {
@@ -219,7 +233,7 @@ function selectBook(id: string) {
 }
 function openUnit(unit: UnitView) {
   if (unit.locked) {
-    uni.navigateTo({ url: "/pages/member/index" });
+    goParent();
     return;
   }
   uni.navigateTo({ url: `/pages/study/play?unitId=${unit.id}` });
@@ -228,12 +242,16 @@ function goParent() {
   uni.switchTab({ url: "/pages/parent/index" });
 }
 
-onShow(() => {
+onShow(loadBooks);
+function loadBooks() {
   if (!ensureLogin()) return;
+  const request = ++refreshId;
+  loading.value = true;
   errorText.value = "";
   fetchChildren()
     .then(async (children) => {
       const [textbookResult, today] = await Promise.all([fetchTextbooks(), fetchToday()]);
+      if (request !== refreshId) return;
       books.value = textbookResult.items;
       task.value = today;
       const current =
@@ -245,9 +263,9 @@ onShow(() => {
       }
     })
     .catch((error: unknown) => {
-      errorText.value = errorMessage(error);
-    });
-});
+      if (request === refreshId) errorText.value = errorMessage(error);
+    }).finally(() => { if (request === refreshId) loading.value = false; });
+}
 </script>
 
 <style scoped>
@@ -492,4 +510,29 @@ onShow(() => {
   font-weight: 750;
   font-size: 24rpx;
 }
+.title {font-size:clamp(18px,5.2vw,28px);}
+.search {border-radius:15px;height:46px;}
+.search input {font-size:15px;}
+.filters {overflow:visible;gap:5px;margin-bottom:14px;}
+.filters > picker {max-width:none;flex:1 1 0;}
+.pill.select {height:42px;padding:0 6px;}
+.stage-item,.pill-text,.all-link {font-size:clamp(12px,3.1vw,16px);}
+.all-link {color:#086553;min-width:38px;min-height:42px;display:flex;justify-content:center;align-items:center;}
+.stage-item {height:40px;padding:0 8px;background:transparent;color:#455e65;}
+.stage-item.active {background:#067b67;}
+.cover {background:#e1f2ff;flex:none;border-radius:14px;}
+.book-head > view {min-width:0;}
+.book-head .heading {font-size:clamp(16px,4.5vw,25px);white-space:normal;}
+.unit {border-radius:13px;padding:12px;background:#f3f8f6;border:1px solid #e2efe8;gap:8px;}
+.go,.lock {flex:none;font-size:13px;}
+.go {color:#076151;}
+.lock {color:#586974;}
+.map {position:relative;overflow:hidden;background:#e2f6ee;}
+.map .heading {margin-top:0;line-height:38px;}
+.map-art {position:absolute;right:10px;top:2px;width:38%;height:56px;pointer-events:none;}
+.node {position:relative;margin-top:8px;background:rgba(255,255,255,.93);gap:10px;min-height:44px;}
+.node.active {border-color:#198469;background:rgba(250,255,250,.86);}
+.node.locked {opacity:1;}
+.node .muted {margin-left:8px;}
+@media(max-width:359px){.filters{display:grid;grid-template-columns:1fr 1fr;} .stage-item {flex:1;} .all-link {max-width:none;} }
 </style>

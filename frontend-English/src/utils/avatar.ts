@@ -6,10 +6,10 @@ export interface AvatarOption {
 }
 
 export const AVATAR_OPTIONS: AvatarOption[] = [
-  { id: 'mint', label: '薄荷绿', color: '#2eb086', bg: '#d9f3e8' },
-  { id: 'orange', label: '暖橙色', color: '#f59a3a', bg: '#ffe8cc' },
-  { id: 'sky', label: '天空蓝', color: '#3b82f6', bg: '#dbeafe' },
-  { id: 'violet', label: '葡萄紫', color: '#8b5cf6', bg: '#ede9fe' },
+  { id: 'mint', label: '薄荷绿', color: '#0b8061', bg: '#d9f3e8' },
+  { id: 'orange', label: '暖橙色', color: '#b25412', bg: '#ffe8cc' },
+  { id: 'sky', label: '天空蓝', color: '#2966ba', bg: '#dbeafe' },
+  { id: 'violet', label: '葡萄紫', color: '#7651c3', bg: '#ede9fe' },
 ]
 
 export function avatarDataUrl(option: AvatarOption, name = '词') {

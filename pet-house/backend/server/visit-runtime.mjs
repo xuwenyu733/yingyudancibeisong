@@ -2,11 +2,16 @@ import {randomBytes} from 'node:crypto';
 const fail=(code,message)=>Object.assign(new Error(message),{status:409,code});
 const nonce=()=>randomBytes(12).toString('hex');
 /** Process-local visual actions. Nothing in this store changes an estate or a bank. */
-export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxActors=10000}={}){
+export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxActors=10000,onChange=()=>{}}={}){
  const guests=new Map(),hosts=new Map(),retired=new Map(),receipts=new Map(),runtimeId=nonce();let revision=0;
  const touch=()=>++revision;
+ function changed(row){
+  if(!row?.hostKey)return;
+  onChange(row.hostKey);
+  for (const peer of guests.values()) if(peer.hostKey===row.hostKey&&peer.active)onChange(peer.guestKey);
+ }
  const differentPet=(a,b)=>a&&b&&JSON.stringify(a)!==JSON.stringify(b);
- function cancel(row){if(!row)return;const id=row.action?.id;if(id){delete row.action;touch();for(const owner of hosts.values())if(owner.action?.id===id){delete owner.action;touch();}for(const guest of guests.values())if(guest.action?.id===id){delete guest.action;touch();}}row.seatId=null;}
+ function cancel(row){if(!row)return;const id=row.action?.id;if(id){changed(row);delete row.action;touch();for(const owner of hosts.values())if(owner.action?.id===id){delete owner.action;touch();}for(const guest of guests.values())if(guest.action?.id===id){delete guest.action;touch();}}row.seatId=null;}
  function prune(){const at=now();for(const map of [guests,hosts])for(const [key,row]of map){if(at-row.at>=ttl&&row.active){row.active=false;cancel(row);touch();}if(at-row.at>retention)map.delete(key);if(row.action&&row.action.expiresAt<=at)cancel(row);}for(const [key,until]of retired)if(until<=at)retired.delete(key);for(const [key,row]of receipts)if(row.until<=at)receipts.delete(key);}
  function update(map,key,input){
   prune();let old=map.get(key);const retiredKey=key+':'+input.sessionId;
@@ -20,7 +25,13 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
   const changedPlace=old&&(old.roomId!==input.roomId||old.hostKey!==input.hostKey||old.id!==input.id);
   if(changedPlace||!input.active||differentPet(old?.pet,input.pet))cancel(old);
   const row={...old,...input,generation:!old||changedPlace?nonce():old.generation,at:now()};
-  delete row.join;map.set(key,row);touch();return row;
+  delete row.join;map.set(key,row);touch();
+  // Sequence numbers and lease extensions are silent to prevent a refresh loop.
+  if(!old||changedPlace||row.active!==old.active||row.busy!==old.busy||differentPet(old.pet,row.pet)){
+    if(old&&changedPlace)changed(old);
+    changed(row);
+  }
+  return row;
  }
  function currentGuest(key,sessionId,generation){prune();const row=guests.get(key);if(!row?.active||row.sessionId!==sessionId||row.generation!==generation)throw fail('VISIT_SESSION_REPLACED','参观连接已变化，请重新进入');return row;}
  function occupied(hostKey,roomId,targetId,except){return [...guests.values(),...hosts.values()].some(row=>row!==except&&row.active&&row.hostKey===hostKey&&row.roomId===roomId&&row.seatId===targetId);}
@@ -49,7 +60,7 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
     if(seatId&&occupied(row.hostKey,row.roomId,seatId,row))throw fail('VISIT_SEAT_OCCUPIED','这个座位已经有伙伴啦');
     action={id:nonce(),kind:target.kind,targetId:target.id,slotId:target.kind==='seat'?'main':undefined,variant:target.variant,startedAt:now(),expiresAt:now()+(target.kind==='seat'?60000:30000),targetFingerprint:target.fingerprint,...(seatId?{seatId,seatFingerprint:target.seatFingerprint||target.fingerprint}:{})};
    }
-   row.action=action;row.seatId=action.seatId||null;row.seatConfirmed=false;touch();
+   row.action=action;row.seatId=action.seatId||null;row.seatConfirmed=false;touch();changed(row);
   }
   if(receiptKey){if(receipts.size>=maxActors)receipts.delete(receipts.keys().next().value);receipts.set(receiptKey,{signature,until:now()+60000});}
  }
@@ -66,9 +77,9 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
   refreshPet(key,pet,petRevision){
    const row=guests.get(key);if(!row||!pet||petRevision<row.petRevision)return;
    row.petRevision=petRevision;
-   if(!row.pet||differentPet(row.pet,pet)){cancel(row);row.pet=pet;touch();}
+   if(!row.pet||differentPet(row.pet,pet)){cancel(row);row.pet=pet;touch();changed(row);}
   },
-  removeInvitation(id){for(const row of guests.values())if(row.id===id){row.active=false;cancel(row);touch();}},
+  removeInvitation(id){for(const row of guests.values())if(row.id===id&&row.active){onChange(row.guestKey);row.active=false;cancel(row);touch();changed(row);}},
   snapshot(hostKey,homeRevision){prune();const owner=hosts.get(hostKey);return {ok:true,runtimeId,revision,serverNow:now(),homeRevision,owner:owner?.active?{...publicRow(owner),position:owner.position,seatId:owner.seatId||null,busy:owner.busy||false}:null,visitors:this.list(hostKey).slice(0,12).map(publicRow)};},
  };
 }

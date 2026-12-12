@@ -102,10 +102,10 @@ onMounted(async () => {
                 />
               </div>
               <span>{{ shortDay(d.day) }}</span>
-              <em>{{ d.total }}</em>
+              <em>{{ d.total }} / {{ d.paid }}</em>
             </div>
           </div>
-          <p class="hint">蓝条=下单量，绿条=已支付</p>
+          <p class="hint">每日下单数（蓝） / 已支付数（绿）</p>
         </div>
 
         <div class="panel">

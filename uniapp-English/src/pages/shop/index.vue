@@ -5,54 +5,65 @@
       <text class="page-title">积分商城</text>
     </view>
 
-    <view class="card top">
-      <text class="muted">当前积分</text>
-      <view class="points">{{ player.points }}</view>
+    <view v-if="changed" class="card" role="status">
+      档案已切换，请确认当前档案后再操作。
+      <button class="btn btn-line" @click="load">重新加载当前档案</button>
     </view>
-
-    <view class="tabs">
-      <view
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="tab"
-        :class="{ on: category === tab.id }"
-        @click="category = tab.id"
-      >
-        {{ tab.label }}
+    <template v-else>
+      <view class="card top">
+        <image class="bag-art" src="/static/illustrations/cabin.svg" aria-hidden="true" mode="aspectFit" />
+        <text class="muted">当前积分</text>
+        <view class="points">{{ player.points }}</view>
       </view>
-    </view>
 
-    <view v-if="loading" class="card">商城加载中...</view>
-    <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载商品</button></view>
-    <view v-else-if="!list.length" class="card">这个分类暂时没有商品</view>
-    <view v-for="item in list" :key="item.id" class="card item">
-      <view class="row">
-        <view>
-          <view class="name">{{ item.name }}</view>
-          <text class="muted">{{ item.desc }}</text>
+      <view class="tabs">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="tab" :aria-pressed="category === tab.id"
+          :class="{ on: category === tab.id }"
+          @click="category = tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      </view>
+
+      <view v-if="loading" class="card">商城加载中...</view>
+      <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载商品</button></view>
+      <view v-else-if="!list.length" class="card">这个分类暂时没有商品</view>
+      <view v-for="item in list" :key="item.id" class="card item">
+        <view class="row product-row">
+          <image class="product-image" :src="shopArt(item.id)" mode="aspectFit" aria-hidden="true" />
+          <view class="product-copy">
+            <view class="name">{{ item.name }}</view>
+            <text class="muted">{{ shopDescription(item.id, item.desc) }}</text>
+          </view>
+          <view class="price">{{ item.price ? item.price + " 积分" : "免费" }}</view>
         </view>
-        <view class="price">{{ item.price ? item.price + " 积分" : "免费" }}</view>
+        <button
+          class="btn"
+          :disabled="buying || item.equipped || (item.owned && item.price > 0) || item.price > player.points"
+          @click="buy(item)"
+        >
+          {{ buttonText(item) }}
+        </button>
       </view>
-      <button
-        class="btn"
-        :disabled="buying || item.equipped || (item.owned && item.price > 0) || item.price > player.points"
-        @click="buy(item)"
-      >
-        {{ buttonText(item) }}
-      </button>
-    </view>
+    </template>
   </view>
 </template>
 
 <script setup lang="ts">
+import { shopArt, shopDescription } from "../../utils/shop-art";
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import { CATEGORY_LABEL, type ShopCategory } from "../../data/catalog";
 import type { ShopGoods } from "../../types/api";
 import { usePlayerStore } from "../../stores/player";
 import { ensureLogin } from "../../utils/auth";
+import { useCommerceProfile } from "../../utils/commerce-profile";
 import { errorMessage } from "../../utils/format";
 
+const { changed, bind, current, action, check } = useCommerceProfile();
 const player = usePlayerStore();
 const category = ref<ShopCategory>("furniture");
 const loading = ref(false);
@@ -64,7 +75,7 @@ const tabs = (Object.keys(CATEGORY_LABEL) as ShopCategory[]).map((id) => ({
 }));
 
 const list = computed(() =>
-  player.shopItems.filter((item) => item.category === category.value),
+  loading.value || errorText.value ? [] : player.shopItems.filter((item) => item.category === category.value),
 );
 
 function buttonText(item: ShopGoods) {
@@ -85,31 +96,37 @@ function goBack() {
 }
 
 async function buy(item: ShopGoods) {
-  if (buying.value) return;
+  const profile = action();
+  if (!profile || loading.value || errorText.value || buying.value) return;
   buying.value = true;
   try {
     const result = await player.redeem(item);
-    uni.showToast({ title: result.message, icon: "none" });
+    if (current(profile)) uni.showToast({ title: result.message, icon: "none" });
   } finally {
-    buying.value = false;
+    if (current(profile)) buying.value = false;
   }
 }
 
 function load() {
   if (!ensureLogin()) return;
+  const profile = bind();
+  buying.value = false;
   errorText.value = "";
   player.hydrate();
   loading.value = true;
   player
     .refreshShop()
     .catch((error: unknown) => {
-      errorText.value = errorMessage(error);
+      if (current(profile)) errorText.value = errorMessage(error);
     })
     .finally(() => {
-      loading.value = false;
+      if (current(profile)) loading.value = false;
     });
 }
-onShow(load);
+onShow(() => {
+  check();
+  if (!changed.value) load();
+});
 </script>
 
 <style scoped>
@@ -170,5 +187,26 @@ onShow(load);
 
 .muted {
   display: block;
+}
+.top {display:flex;align-items:center;justify-content:flex-start;gap:11px;background:linear-gradient(116deg,#fff4d7,#e2f6e8);border-color:#d4e4ce;}
+.top .bag-art {width:52px;height:52px;flex:none;padding:4px;background:#fffc;border-radius:15px;box-sizing:border-box;}
+.top .points {margin-left:auto;font-size:clamp(25px,7vw,38px);font-weight:800;color:#076653;}
+.item {border-left:4px solid #83cbbb;}
+.item .name {font-size:clamp(17px,4.4vw,22px);color:#153f47;}
+
+.tabs .tab {background:#fff;border:1px solid #cadedb;color:#335952;min-height:44px;display:flex;align-items:center;justify-content:center;padding:8px 2px;font-size:clamp(13px,3.3vw,17px);}
+.tabs .tab.on {background:#097764;color:white;}
+.item .price {color:#0a684f;}
+.item .product-image {width:clamp(54px,15vw,86px);height:clamp(54px,15vw,86px);flex:none;}
+.item .product-copy {flex:1;min-width:0;overflow-wrap:anywhere;}
+.item .product-row {display:flex;gap:12px;align-items:center;}
+.item .muted {line-height:1.45;}
+@media(max-width:360px) {.item .product-row {gap:8px;}}
+.item .price {font-weight:700;font-size:15px;max-width:42%;white-space:normal;overflow-wrap:anywhere;text-align:right;}
+.item .row {margin-bottom:14px;}
+@media(max-width:360px) {
+  .item .row {display:grid;grid-template-columns:auto 1fr;row-gap:4px;}
+  .item .product-image {grid-row:1 / 3;}
+  .item .price {grid-column:2;max-width:none;text-align:left;}
 }
 </style>

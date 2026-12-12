@@ -4,3 +4,4 @@ mysql.password.dpapi
 .admin-init-*.json
 node_modules/
 ../database-backups/
+/server/rules/

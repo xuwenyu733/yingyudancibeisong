@@ -64,8 +64,10 @@ async function submit() {
       textbookId: textbookId.value || undefined,
       newWordsPerDay: dailyGoal.value,
     })
-    localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
-    localStorage.setItem('wq_stage', stage.value)
+    try {
+      localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
+      localStorage.setItem('wq_stage', stage.value)
+    } catch { /* Optional preferences must not trigger a second creation. */ }
     const design = route.query.design
     await router.push(typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)
       ? { path: '/partner', query: { design } } : '/home')
@@ -120,8 +122,8 @@ onMounted(() => {
             :style="{ background: item.bg, borderColor: item.color }"
             @click="avatarId = item.id"
           >
-            <span class="letter" :style="{ background: item.color }">
-              {{ (nickname.trim()[0] || '词').toUpperCase() }}
+            <span class="letter" :class="{ swatch: !nickname.trim() }" :style="{ background: item.color }">
+              {{ Array.from(nickname.trim())[0]?.toUpperCase() || item.label.slice(0,2) }}
             </span>
             <span v-if="avatarId === item.id" class="tick">✓</span>
           </button>
@@ -392,4 +394,20 @@ onMounted(() => {
   }
 }
 
+.layout {grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);}
+.intro h1 {font-size:clamp(24px,2.6vw,34px);}
+.form .label {margin-top:14px;font-size:15px;}
+.form .field {margin-top:6px;}
+.form .hint {margin-top:4px;}
+.form .pill {min-height:42px;border-radius:14px;}
+.pill.active {background:var(--brand);color:white;}
+.avatar.active {box-shadow:0 0 0 3px #fff,0 0 0 5px #13876d;}
+.pass {background:radial-gradient(ellipse at 85% 22%,#fff7d4,transparent 56%),#e0f7ed;border-color:#b5e1d0;min-width:0;}
+.pass .mascot {mix-blend-mode:multiply;object-fit:contain;max-width:95%;border-radius:0;}
+.pass-card {width:100%;max-width:335px;background:#fffaf0;border:2px dashed #e4ac53;box-shadow:0 6px 0 #f4deb5;}
+.pass-meta {flex-wrap:wrap;}
+@media(min-width:961px){.pass{position:sticky;top:24px;}}
+@media(max-width:960px){.layout{grid-template-columns:1fr;}}
+@media(max-width:430px){.avatars{gap:8px;}.avatar{width:52px;height:52px;}.avatar .letter{width:40px;height:40px;display:grid;place-items:center;line-height:1;}}
+.avatar .letter.swatch {font-size:14px;white-space:nowrap;line-height:1.2;}
 </style>

@@ -2,16 +2,23 @@
   <view class="room-page">
     <view class="bar" :style="barStyle">
       <button class="page-back" :aria-label="fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
-      <text class="title">学习小屋</text>
+      <text class="title" role="status">{{ slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
         <!-- #ifdef APP-PLUS -->
         <button class="back ghost" @click="toggleOrientation">横竖切换</button>
         <!-- #endif -->
-        <button class="back ghost" @click="reload">刷新</button>
+        <!-- #ifdef H5 -->
+        <button v-if="!profileChanged && slowEntry" class="back ghost" :disabled="connecting" @click="reload">重新连接</button>
+        <!-- #endif -->
+        <button v-if="!profileChanged && !slowEntry" class="back ghost" :disabled="connecting" @click="reload">刷新</button>
       </view>
     </view>
 
     <view class="stage">
+      <view v-if="profileChanged" class="profile-change">
+        <text role="status">{{ signedOut ? "账号已退出，之前的小屋已关闭。" : "档案已切换，之前的小屋已关闭。" }}</text>
+        <button class="btn" @click="reload">{{ signedOut ? "返回登录" : "进入我的小屋" }}</button>
+      </view>
       <!-- #ifdef H5 -->
       <iframe
         v-if="roomSrc"
@@ -41,7 +48,7 @@ import { onHide, onLoad, onReady, onShow } from "@dcloudio/uni-app";
 import { usePlayerStore } from "../../stores/player";
 import { roomActivity, recordRoomEvidence, syncRoomEvidence, type RoomActivity } from "../../utils/room-lesson";
 import { buildAuthenticatedRoomUrl, createNativeRoomOrientation } from "../../utils/room-bridge";
-import { practiceProfileIsCurrent } from "../../utils/practice-storage";
+import { capturePracticeProfile, practiceProfileIsCurrent, type PracticeProfile } from "../../utils/practice-storage";
 import { acknowledgedRoomRewards, readRoomHostMessage } from "../../utils/room-entry-contract";
 import { chromePadStyle, hydrateSafeArea, statusBarPx } from "../../utils/safe-area";
 
@@ -51,6 +58,17 @@ const barStyle = computed(() => chromePadStyle(BAR_CONTENT));
 const player = usePlayerStore();
 const roomOrientation = createNativeRoomOrientation();
 const roomSrc = ref("");
+const connecting = ref(false);
+const slowEntry = ref(false);
+let entryTimer: ReturnType<typeof setTimeout> | undefined;
+function clearEntryHint() {
+  if (entryTimer !== undefined) clearTimeout(entryTimer);
+  entryTimer = undefined;
+  slowEntry.value = false;
+}
+const profileChanged = ref(false);
+const signedOut = ref(false);
+let openingProfile: PracticeProfile | undefined;
 const tip = ref("");
 const tipFading = ref(false);
 let activity: RoomActivity | undefined;
@@ -150,10 +168,31 @@ function clearLayoutTimer() {
   layoutTimer = null;
 }
 
+function checkRoomProfile() {
+  const profile = handoff?.profile ?? openingProfile;
+  if (profile && practiceProfileIsCurrent(profile)) return;
+  if (!profile && !profileChanged.value) return;
+  ++roomGeneration;
+  clearEntryHint();
+  connecting.value = false;
+  handoff = undefined;
+  openingProfile = undefined;
+  roomSrc.value = "";
+  activity = undefined;
+  fromPracticeResult.value = false;
+  clearLayoutTimer();
+  dismissTip();
+  signedOut.value = !capturePracticeProfile().session.token;
+  profileChanged.value = true;
+}
+
 async function refresh() {
   if (!pageActive) return;
   const serial = ++roomGeneration;
+  clearEntryHint();
+  connecting.value = true;
   handoff = undefined;
+  openingProfile = capturePracticeProfile();
   player.hydrate(); hydrateSafeArea(); roomSrc.value = "";
   showTip("正在连接你的小屋…", true);
   try {
@@ -162,20 +201,38 @@ async function refresh() {
     if (!practiceProfileIsCurrent(entry.profile)) throw new Error("档案刚发生切换，请重新打开小屋。");
     handoff = entry;
     roomSrc.value = entry.url;
+    // #ifdef H5
+    // Unreachable iframes can still fire load. Never reload a slow or lightweight room automatically.
+    entryTimer = setTimeout(() => { slowEntry.value = true; }, 12000);
+    // #endif
     dismissTip();
     await nextTick();
     if (serial === roomGeneration) scheduleLayout();
   } catch (error) {
+    if (serial === roomGeneration) checkRoomProfile();
     if (serial === roomGeneration) showTip(error instanceof Error ? error.message : "小屋连接未完成，请点击刷新重试", true);
+  } finally {
+    if (serial === roomGeneration) connecting.value = false;
   }
 }
 
 function reload() {
+  if (connecting.value) return;
+  if (!profileChanged.value) {
+    checkRoomProfile();
+    if (profileChanged.value) return;
+  }
+  if (profileChanged.value && !capturePracticeProfile().session.token) {
+    uni.reLaunch({ url: "/pages/auth/login" });
+    return;
+  }
+  profileChanged.value = false;
+  signedOut.value = false;
   void refresh();
 }
 
 function roomLoadFailed() {
-  if (!pageActive) return;
+  if (!pageActive || !roomSrc.value) return;
   roomSrc.value = "";
   showTip("小屋网页未能打开，请检查网络后点刷新。", true);
 }
@@ -190,13 +247,15 @@ function toggleOrientation() {
 // #endif
 
 function back() {
+  checkRoomProfile();
+  clearEntryHint();
   pageActive = false;
   clearLayoutTimer();
   ++roomGeneration;
   roomOrientation.leave();
   let returnToPreviousPage = fromPracticeResult.value;
   // #ifdef APP-PLUS
-  returnToPreviousPage = getCurrentPages().length > 1;
+  returnToPreviousPage = !profileChanged.value && getCurrentPages().length > 1;
   // #endif
   if (returnToPreviousPage) {
     uni.navigateBack({ fail: () => uni.switchTab({ url: "/pages/pet/index" }) });
@@ -207,10 +266,12 @@ function back() {
 
 function acceptRoomMessage(value: unknown) {
   // Mini Program WebViews can deliver a final batch while the room page is closing.
+  checkRoomProfile();
   const room = handoff;
   if (!room || !practiceProfileIsCurrent(room.profile)) return false;
   const message = readRoomHostMessage(room.hostId, value);
   if (!message) return false;
+  clearEntryHint();
   if (message.event === "room-lesson-completed") {
     const recorded = recordRoomEvidence(message.detail, room.childId, activity);
     if (pageActive) showTip(recorded ? "任务记录已保存，联网后会同步。" : "暂时无法保存任务记录。");
@@ -247,22 +308,32 @@ onMounted(() => {
   uni.onNetworkStatusChange?.(onRoomNetworkChange);
   // #ifdef H5
   window.addEventListener("message", onWindowMessage);
+  window.addEventListener("storage", checkRoomProfile);
+  window.addEventListener("focus", checkRoomProfile);
+  window.addEventListener("pageshow", checkRoomProfile);
+  document.addEventListener("visibilitychange", checkRoomProfile);
   // #endif
 });
 
 function onRoomNetworkChange(event: { isConnected: boolean }) { if (event.isConnected) void syncRoomEvidence(); }
 
 onUnmounted(() => {
+  clearEntryHint();
   uni.offNetworkStatusChange?.(onRoomNetworkChange);
   pageActive = false;
   uni.offWindowResize(scheduleLayout);
   clearLayoutTimer();
   ++roomGeneration;
   handoff = undefined;
+  openingProfile = undefined;
   clearTipTimer();
   roomOrientation.leave();
   // #ifdef H5
   window.removeEventListener("message", onWindowMessage);
+  window.removeEventListener("storage", checkRoomProfile);
+  window.removeEventListener("focus", checkRoomProfile);
+  window.removeEventListener("pageshow", checkRoomProfile);
+  document.removeEventListener("visibilitychange", checkRoomProfile);
   // #endif
 });
 
@@ -273,9 +344,21 @@ onShow(() => {
   roomOrientation.enter();
   void syncRoomEvidence();
   pageActive = true;
+  const previous = handoff?.profile ?? openingProfile;
+  if (previous && !practiceProfileIsCurrent(previous)) {
+    // A restored selection still needs a fresh ticket. Never carry the previous task across profiles.
+    const current = capturePracticeProfile();
+    if (previous.childId === current.childId && previous.session.token === current.session.token &&
+        previous.session.generation === current.session.generation) {
+      activity = undefined;
+      fromPracticeResult.value = false;
+    } else checkRoomProfile();
+  }
+  if (profileChanged.value) return;
   void refresh();
 });
 onHide(() => {
+  clearEntryHint();
   // #ifdef H5
   setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
   // #endif
@@ -352,6 +435,17 @@ onHide(() => {
   width: 100%;
 }
 
+.profile-change {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  height: 100%;
+  gap: 16px;
+  padding: 0 20px;
+  text-align: center;
+  color: #465341;
+}
+
 .frame {
   position: absolute;
   inset: 0;
@@ -388,4 +482,8 @@ onHide(() => {
   .title { font-size: 13px; }
   .tip { left: max(10px, env(safe-area-inset-left)); right: calc(86px + env(safe-area-inset-right)); padding: 5px 9px; font-size: 11px; pointer-events: none; }
 }
+.bar {background:#f9faf1; border-bottom-color:#d5e5d8;}
+.bar .title {color:#245343;}
+.bar .back {height:40px;line-height:38px;font-size:13px;border-radius:14px;}
+.room-page .page-back {background:#fff;border-color:#d1e0d3;}
 </style>

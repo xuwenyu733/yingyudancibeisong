@@ -278,7 +278,7 @@ async function checkLearningExperience(browser, includePc) {
           const history=page.url();
           await page.reload({waitUntil:'domcontentloaded'});
           await page.getByText(/再试时自己改对 1 词/).waitFor();
-          if(mobile&&!useWebKit) {
+          if(!useWebKit) {
             await byText('去小屋给小苗浇水').click();
             const frame=page.frameLocator('iframe');
             await frame.getByText('给小屋的植物浇水',{exact:true}).first().waitFor({timeout:30_000});
@@ -288,6 +288,11 @@ async function checkLearningExperience(browser, includePc) {
             await frame.getByRole('button',{name:'看任务小结',exact:true}).click();
             await frame.getByRole('button',{name:'做一张双语明信片',exact:true}).waitFor();
             await reported;
+            if (!mobile) {
+              await byText('‹ 返回练习结果').click();
+              await byText('答对 2 / 3').waitFor();
+              assert.equal(page.url(),history);
+            }
           }
           await page.goto(origin+(mobile?'/?sample=1#/pages/home/index':'/home'));
           await byText('回看上次练习').click();
@@ -458,7 +463,11 @@ async function checkOffline(browser, mobile) {
     assert.deepEqual(failures,[]);
     if (!mobile) {
       await byText('去小屋做花园英语任务').click();
-      await page.getByRole('button', { name:'去小屋做花园英语任务', exact:true }).click();
+      // An explicit receipt opens the requested room directly, exactly once.
+      await page.waitForURL(url => url.pathname === '/partner' && url.searchParams.get('activity') === 'garden'
+        && url.searchParams.get('returnReceipt') === packet.sessionId);
+      await page.locator('iframe').waitFor({state:'visible',timeout:30_000});
+      assert.equal(await page.locator('iframe').count(),1);
       const frame = page.frameLocator('iframe');
       await frame.getByText('给伙伴做草莓点心', { exact:true }).first().waitFor({timeout:30_000});
       const lightweight = frame.getByRole('button', { name:'轻量场景', exact:true });
@@ -529,7 +538,7 @@ async function checkFirstProfileAfterLostResponse(browser) {
     await page.locator('#child-nickname input').fill('科学新档案');
     const create = page.getByRole('button',{name:/创建档案，开始冒险/});
     await create.click();
-    await page.getByRole('alert').getByText('网络连接失败，请检查网络后重试',{exact:true}).waitFor();
+    await page.getByRole('alert').filter({hasText:/^网络连接失败，请检查网络后重试。?$/}).waitFor();
     await create.click();
     await page.getByText('学习路线',{exact:true}).waitFor();
     assert.equal(requests.length,2);

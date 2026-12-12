@@ -67,3 +67,25 @@
  .room-language-heading{padding:8px 12px}
  .room-language-stage,.room-language-task{padding:8px;gap:6px}
 }
+
+/* Keep the listening controls, toys and reachable choices together on phones. */
+@container room-life (max-width:620px){
+ .room-life-panel[data-life-page="lesson"] .life-tabs{display:flex;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+ .room-life-panel[data-life-page="lesson"] .life-tabs button{flex:none;min-width:76px;padding:6px 10px}
+ .room-life-panel[data-life-page="lesson"] .life-header{padding:6px 12px}
+ .room-life-panel[data-life-page="lesson"] .life-header h2{font-size:18px}
+ .room-life-panel[data-life-page="lesson"] .life-body{padding:0 9px 10px}
+ .room-language{gap:7px}
+ .room-language-heading{padding:7px 12px;gap:6px}
+ .room-language-heading h3{font-size:18px}
+ .room-language-stage,.room-language-task{padding:8px;gap:6px}
+ .room-language-task h4,.room-language-feedback:empty{display:none}
+ .room-language-help{display:grid;grid-template-columns:1fr 1fr}
+ .room-life-panel .room-language button{padding:5px 7px;line-height:1.3}
+ .room-language-viewport{height:clamp(118px,20cqh,170px)}
+ .room-language-stage-head{gap:4px}
+ .room-language-stage-head strong{font-size:12px}
+ .room-language-task:has(.room-language-next:not([hidden])) .room-language-help{display:none}
+ .room-language-prompt,.room-language-feedback{font-size:13px}
+ .room-language-feedback{min-height:0}
+}

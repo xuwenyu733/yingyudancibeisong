@@ -2,9 +2,18 @@
   <view ref="studyForm" class="study">
     <view class="bar">
       <button class="exit" :disabled="saving" @click="back">← 返回</button>
-      <text v-if="draft" class="muted">第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</text>
-      <text class="tag">{{ title }}</text>
+      <text v-if="!paused && draft" class="muted">第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</text>
+      <text v-if="!paused" class="tag">{{ title }}</text>
     </view>
+    <view v-if="!paused && draft && draft.steps.length" class="progress lesson-meter" aria-hidden="true">
+      <view class="progress-fill" :style="{ width: Math.min(100, (draft.cursor + (draft.picked ? 1 : 0)) * 100 / draft.steps.length) + '%' }" />
+    </view>
+    <view v-if="paused" class="card" role="status">
+      <view class="prompt">学习档案已切换</view>
+      <text v-if="!canResume">练习已暂停。请切回原来的档案再继续。</text>
+      <button v-else class="btn" :disabled="saving" @click="practice.resumeProfile">继续这组练习</button>
+    </view>
+    <template v-else>
     <view v-if="draft && storageFailed" class="card unsaved-note" role="alert">
       <text>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</text>
       <button class="btn btn-line" @click="persist">重新保存进度</button>
@@ -14,7 +23,7 @@
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
       <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="'第 ' + (draft.cursor + 1) + ' 题。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
-      <view class="card quiz">
+      <view class="card quiz" :class="{ expanded: draft.picked || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
           <view v-if="(draft.picked && !assessment) || exercise === 'read'" class="spell">{{ word.spelling }}</view>
           <view v-else-if="exercise === 'listen'" class="spell ghost">🔊</view>
@@ -29,24 +38,25 @@
           <button v-if="exercise === 'listen' && !draft.picked" class="play" @click="useReading">音频播不了？看词作答</button>
           <view class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
         </view>
-        <image class="quiz-art" src="/static/illustrations/study-card.png" mode="aspectFill" />
+        <image class="quiz-art" src="/static/illustrations/study-card.png" mode="aspectFit" aria-hidden="true" />
       </view>
       <view v-if="typedExercise && !draft.picked" class="write-box">
-        <input id="study-spelling" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" placeholder="输入英文单词" @confirm="confirmSpelling" />
+        <input id="study-spelling" autocapitalize="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" placeholder="输入英文单词" @confirm="confirmSpelling" />
         <button class="btn submit" :disabled="!typed.trim()" @click="choose(typed)">提交</button>
         <button class="btn btn-line" @click="choose('—')">我想不起来</button>
       </view>
       <view v-else-if="options.length" class="choices">
-        <button v-for="(option, i) in options" :key="option" class="choice" :class="draft.picked && !assessment ? (option === expected ? 'right' : option === draft.picked ? 'wrong' : '') : ''"  :disabled="!!draft.picked || !listeningReady" @click="choose(option)">
-          <text class="letter">{{ letters[i] }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text>{{ pictureStyle(option) ? '' : picture(option) ? picture(option) + ' ' : '' }}{{ option }}</text>
+        <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="choose(option)">
+          <text class="letter">{{ choiceMark(option, i) }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text>{{ pictureStyle(option) ? '' : picture(option) ? picture(option) + ' ' : '' }}{{ option }}</text>
         </button>
       </view>
-      <view v-if="draft.picked" class="rate-card card" aria-live="polite">
+      <view v-if="draft.picked" class="rate-card card" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }" aria-live="polite">
         <text class="rate-title">{{ answerFeedback }}</text>
         <button class="btn" tabindex="0" :disabled="saving" @click="next">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? '完成练习' : '下一题' }}</button>
       </view>
       <view v-if="error" class="card" role="status">{{ error }}</view>
     </view>
+    </template>
   </view>
 </template>
 
@@ -57,7 +67,7 @@ import { onBackPress } from '@dcloudio/uni-app';
 // #endif
 import { ref } from 'vue';
 import { usePlayerStore } from '../../stores/player';
-import { courseRoomActivity, isCourseId, type CourseId } from '../../utils/course-packs';
+import { isCourseId, type CourseId } from '../../utils/course-packs';
 import { readPracticeRecap } from '../../utils/practice-storage';
 import { usePractice } from '../../utils/use-practice';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
@@ -76,6 +86,17 @@ let unitId = '';
 let courseId: CourseId | undefined;
 const player = usePlayerStore();
 const letters = ['A', 'B', 'C', 'D'];
+function choiceState(option: string) {
+  const picked = draft.value?.picked
+  if (!picked || assessment.value) return ''
+  if (option === expected.value) return 'right'
+  return option === picked ? 'wrong' : ''
+}
+function choiceMark(option: string, index: number) {
+  const state = choiceState(option)
+  return state === 'right' ? '✓' : state === 'wrong' ? '×' : letters[index]
+}
+
 const retestUnavailable = ref(false);
 let completed = false;
 let permittedExit = false;
@@ -84,10 +105,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   completed = true;
   if (alreadyCompleted) void player.refreshWallet().catch(() => undefined);
   else player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, childId: draft.value?.childId });
-  const days = result.assessmentDays ?? (result.assessment ? 7 : undefined)
-  const activity = recap ? recap.roomActivity : courseRoomActivity(draft.value?.words ?? [], days, courseId);
-  const fields = { ...(recap ? {receipt:recap.sessionId} : {}), ...(alreadyCompleted ? {alreadyCompleted:'1'} : {}), unitId, activity: activity || '', days: days ?? '', independent: result.independentCorrect ?? '', outside: result.outsideWindow ?? '', uncredited: result.uncreditedAnswers ?? '', mode: result.mode, assessment: result.assessment ? "1" : "", correct: result.correct, total: result.total, earned: result.earnedPoints ?? 0, balance: result.balance ?? player.points, learned: result.learned ?? 0, reviewed: result.reviewed ?? 0, retryWords: result.retryWords };
-  const query = Object.entries(fields).map(([key, value]) => key + '=' + encodeURIComponent(String(value))).join('&');
+  const query = 'receipt=' + encodeURIComponent(recap.sessionId) + (alreadyCompleted ? '&alreadyCompleted=1' : '');
   // #ifdef H5
   if (keyboardFinishSession && draft.value?.sessionId === keyboardFinishSession && document.activeElement?.matches('.rate-card .btn')) {
     rememberPracticeResultFocus(recap?.sessionId);
@@ -96,7 +114,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   uni.redirectTo({ url: '/pages/study/result?' + query });
 });
-const { draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
+const { paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -207,6 +225,9 @@ onLoad((query) => {
   // #ifdef H5
   watchBrowserExit();
   window.addEventListener('storage',onStudyStorage);
+  window.addEventListener('focus',practice.checkProfile);
+  window.addEventListener('pageshow',practice.checkProfile);
+  document.addEventListener('visibilitychange',practice.checkProfile);
   // #endif
   discardUnscopedWrongDetails();
   mode = query?.mode === 'review' ? 'review' : 'normal';
@@ -221,11 +242,11 @@ onLoad((query) => {
   void practice.load({ mode, unitId: unitId || undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' ? focus : undefined, wordIds }, courseId);
   uni.onNetworkStatusChange?.(networkChanged);
 });
-onShow(practice.checkAudioProfile);
+onShow(practice.checkProfile);
 function networkChanged(event: { isConnected: boolean }) { if (event.isConnected) practice.resumePending(); }
 // #ifdef H5
 function onStudyStorage(event: StorageEvent) {
-  practice.checkAudioProfile();
+  practice.checkProfile();
   if (event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled();
 }
 // #endif
@@ -235,6 +256,9 @@ onUnload(() => {
   removePracticeFocus?.();
   window.removeEventListener('beforeunload',beforeUnload);
   window.removeEventListener('storage',onStudyStorage);
+  window.removeEventListener('focus',practice.checkProfile);
+  window.removeEventListener('pageshow',practice.checkProfile);
+  document.removeEventListener('visibilitychange',practice.checkProfile);
   // #endif
   uni.offNetworkStatusChange?.(networkChanged);
   practice.dispose();
@@ -600,4 +624,46 @@ function back() {
 }
 .audio-notice { margin: 0; }
 .audio-notice:not(:empty) { margin-top: 8px; }
+.study {background:radial-gradient(ellipse at 100% 0%,#fff6db,transparent 46%),linear-gradient(140deg,#e1f6ef,#f4faf8 70%);}
+.exit {min-height:44px;border-radius:14px;color:#194942;}
+.quiz {background:linear-gradient(117deg,white 33%,#fcffef 100%);border-color:#cce7df;}
+.play {color:#066752;background:#ebf9f2;min-height:44px;height:auto;width:auto;max-width:100%;padding:9px 14px;line-height:1.35;margin:12px 8px 0 0;border:1px solid #a6d9c9;border-radius:14px;}
+.choices {grid-template-columns:repeat(2,minmax(0,1fr));}
+.choice {min-width:0;border:1px solid #ccdfdd;box-shadow:0 4px 0 #dae9e4;overflow-wrap:anywhere;}
+.letter {flex:none;background:#e9f3f3;color:#265762;}
+.choice.right {background:#dbf7e9;border-color:#55ad87;box-shadow:0 3px 0 #84cfad;color:#105840;}
+.choice.wrong {background:#fff0ec;border-color:#e49584;box-shadow:0 3px 0 #f1bcb1;color:#922f24;}
+.right .letter,.wrong .letter {color:white;background:#087856;display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1;}
+.wrong .letter {background:#b64131;}
+.corrected {background:#e1f8e9;border-color:#a4d9bd;}
+.retry {background:#fff5e8;border-color:#f0d2ae;}
+.write-input {box-sizing:border-box;width:100%;min-width:0;border-color:#a1cabb;color:#163544;}
+.example {color:#395767;}
+.audio-notice:not(:empty) {background:#fff3d6;color:#7c4a14;border-radius:10px;padding:8px 10px;}
+
+.study {max-width:820px;margin:0 auto;}
+.bar .muted {color:#385d5b;font-size:13px;flex:none;}
+.bar .tag {height:auto;max-width:38%;padding-block:5px;font-size:12px;}
+.lesson-meter {margin:14px 0 22px;height:8px;background:#cfe6de;}
+.prompt {font-size:clamp(21px,5.8vw,33px);margin:12px 0 16px;}
+.quiz {min-height:clamp(155px,23vh,255px);padding:18px 15px;display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);}
+.quiz-copy {max-width:none;overflow-wrap:anywhere;}
+.spell {font-size:clamp(27px,7.5vw,54px);letter-spacing:-.02em;}
+.meaning {font-size:clamp(23px,6.8vw,42px);}
+.blank {color:#065f4c;font-size:17px;}
+.quiz .play {display:inline-flex;align-items:center;font-size:14px;}
+.quiz-art {position:static;width:139%;height:clamp(108px,16vh,180px);margin-left:-22%;mix-blend-mode:multiply;}
+.quiz.expanded {grid-template-columns:1fr;min-height:0;}
+.quiz.expanded .quiz-art {display:none;}
+.choices {gap:13px 10px;margin-top:16px;}
+.choice {color:#173942;font-size:clamp(16px,4vw,23px);min-height:clamp(62px,8vh,85px);gap:6px;padding:10px;border-radius:16px;}
+.choice-illustration {margin-right:0;}
+.letter {width:25px;height:25px;line-height:25px;font-size:13px;}
+.choice[disabled]:not(.right):not(.wrong) {color:#51666c;}
+.rate-card {margin-top:18px;padding:14px;}
+.rate-title {line-height:1.6;font-size:16px;}
+.rate-card.retry {color:#84351e;}
+.rate-card.corrected {color:#075546;}
+@media (max-width:360px){.choice {font-size:15px;padding:8px 6px;gap:4px;} .quiz-art{width:128%;margin-left:-15%;} .spell{font-size:25px;} }
+@media (max-height:700px){.lesson-meter{margin:10px 0;} .quiz{min-height:0;padding:13px;} .prompt{margin:10px 0;} .choice {min-height:53px;} }
 </style>

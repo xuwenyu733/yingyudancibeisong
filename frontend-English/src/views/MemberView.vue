@@ -1,14 +1,32 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { createOrder, fetchMembership, fetchPlans, mockPay } from '../api'
 import type { MembershipStatus, Plan } from '../types/api'
 import { errorMessage, yuan } from '../utils/format'
+import { capturePracticeProfile, practiceProfileIsCurrent, type PracticeProfile } from '../utils/practice-storage'
 
 const plans = ref<Plan[]>([])
 const status = ref<MembershipStatus | null>(null)
 const buying = ref('')
 const message = ref('')
 const errorText = ref('')
+const changed = ref(false)
+let shown: PracticeProfile | undefined
+
+function checkProfile() {
+  if (shown && !practiceProfileIsCurrent(shown)) {
+    shown = undefined
+    plans.value = []
+    status.value = null
+    message.value = errorText.value = ''
+    changed.value = true
+  }
+}
+
+function current(profile: PracticeProfile) {
+  checkProfile()
+  return profile === shown
+}
 
 const statusText = computed(() => {
   if (!status.value?.active) return '当前是免费体验'
@@ -17,24 +35,45 @@ const statusText = computed(() => {
 })
 
 async function load() {
-  const [planResult, membership] = await Promise.all([fetchPlans(), fetchMembership()])
-  plans.value = planResult.items
-  status.value = membership
+  changed.value = false
+  buying.value = ''
+  const profile = capturePracticeProfile()
+  shown = profile
+  try {
+    const [planResult, membership] = await Promise.all([fetchPlans(), fetchMembership()])
+    if (!current(profile)) return
+    plans.value = planResult.items
+    status.value = membership
+  } catch (error) {
+    if (current(profile)) errorText.value = errorMessage(error)
+  }
 }
 
 onMounted(() => {
-  load().catch((error: unknown) => {
-    errorText.value = errorMessage(error)
-  })
+  window.addEventListener('storage', checkProfile)
+  window.addEventListener('focus', checkProfile)
+  window.addEventListener('pageshow', checkProfile)
+  document.addEventListener('visibilitychange', checkProfile)
+  void load()
+})
+
+onUnmounted(() => {
+  shown = undefined
+  window.removeEventListener('storage', checkProfile)
+  window.removeEventListener('focus', checkProfile)
+  window.removeEventListener('pageshow', checkProfile)
+  document.removeEventListener('visibilitychange', checkProfile)
 })
 
 async function buy(planId: string) {
-  if (buying.value) return
+  const profile = shown
+  if (!profile || !current(profile) || buying.value || !plans.value.some(item => item.id === planId)) return
   buying.value = planId
   errorText.value = ''
   message.value = ''
   try {
     const order = await createOrder(planId)
+    if (!current(profile)) return
     const canMock =
       order.allowMock === true ||
       order.payMode === 'mock' ||
@@ -44,12 +83,14 @@ async function buy(planId: string) {
       errorText.value = '当前环境未开启模拟支付，请接入微信支付或联系开发配置'
       return
     }
-    status.value = await mockPay(order.orderId)
+    const membership = await mockPay(order.orderId)
+    if (!current(profile)) return
+    status.value = membership
     message.value = '开发环境已模拟支付成功，会员已开通，可直接测试完整词库。'
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (current(profile)) errorText.value = errorMessage(error)
   } finally {
-    buying.value = ''
+    if (current(profile)) buying.value = ''
   }
 }
 </script>
@@ -57,7 +98,11 @@ async function buy(planId: string) {
 <template>
   <section class="page plans">
     <router-link to="/parent" class="pill back">‹ 返回家长中心</router-link>
-    <div class="card">
+    <div v-if="changed" class="card" role="status">
+      档案已切换，请确认当前档案后再操作。
+      <button class="btn line" @click="load">重新加载当前档案</button>
+    </div>
+    <div v-else class="card plan-summary">
       <div class="kicker">家长中心 · 学习计划</div>
       <h1>{{ statusText }}</h1>
       <p class="muted">
@@ -70,6 +115,7 @@ async function buy(planId: string) {
       <div class="row">
         <div>
           <h2>{{ plan.name }}</h2>
+          <span v-if="plan.days" class="duration">有效期 {{ plan.days }} 天</span>
           <p class="muted">{{ plan.desc }}</p>
         </div>
         <div class="price">{{ yuan(plan.price) }}</div>
@@ -78,9 +124,7 @@ async function buy(planId: string) {
         {{
           buying === plan.id
             ? '开通中...'
-            : plan.highlight
-              ? '模拟开通学期计划'
-              : '模拟开通月度计划'
+            : '模拟开通' + plan.name
         }}
       </button>
     </article>
@@ -111,4 +155,13 @@ async function buy(planId: string) {
 .plans > .back, .plans > div { grid-column:1/-1; }.back {justify-self:start;}
 .plans .card { margin:0; }
 
+.plan-summary {background:linear-gradient(120deg,#dff7ed,#fffbee);border-color:#c2e0d6;}
+.price {color:#964709;white-space:nowrap;flex:none;}
+.hot {border-color:#e3b167;}
+.duration {display:block;color:#165e52;font-size:14px;font-weight:650;margin:6px 0;}
+
+.plans {max-width:1000px;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:16px;}
+article.card {display:flex;flex-direction:column;justify-content:space-between;gap:16px;}
+article .row {flex-wrap:wrap;}
+article .btn {width:100%;}
 </style>

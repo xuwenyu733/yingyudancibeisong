@@ -1,0 +1,20 @@
+.wq-sprout {
+  --wq-ink:#164a39; --wq-accent:#087253; --wq-edge:#b2dfc3; --wq-glow:#fff1a8;
+  --wq-paper:#e0f8e1; --wq-end:#fff9e0; --wq-rail:#c5e5cf; --wq-curve:24px;
+}
+.wq-trail {
+  --wq-ink:#12463c; --wq-accent:#086957; --wq-edge:#bce6d3; --wq-glow:#fffad8;
+  --wq-paper:#dcf7ed; --wq-end:#edfaed; --wq-rail:#c4e3d9; --wq-curve:20px;
+}
+.wq-junior {
+  --wq-ink:#172f56; --wq-accent:#245187; --wq-edge:#b8cee8; --wq-glow:#e5dcff;
+  --wq-paper:#e0f1ff; --wq-end:#edf1fb; --wq-rail:#c7dbef; --wq-curve:15px;
+}
+.wq-lesson-hero {
+  --wq-hero:radial-gradient(circle at 87% 34%,var(--wq-glow),transparent 41%),linear-gradient(125deg,var(--wq-paper),var(--wq-end));
+}
+.wq-lesson-hero .wq-start.btn {background:var(--wq-accent);color:white;}
+.wq-lesson-hero .progress .wq-fill {background:var(--wq-accent);}
+@media (prefers-reduced-motion: reduce) {
+  .wq-lesson-hero .btn, .wq-lesson-hero .progress .wq-fill {transition:none;animation:none;}
+}

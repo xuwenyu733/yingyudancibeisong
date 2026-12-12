@@ -15,7 +15,7 @@ import type {
   WrongWord,
 } from '../types/api'
 import { request } from './http'
-import { capturePracticeProfile, practiceProfileIsCurrent, rememberPracticeChild } from '../utils/practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, rememberPracticeChild, checkSelectionStorage } from '../utils/practice-storage';
 import { requireLearningSession } from '../utils/learning-session';
 import { createChildRequestTracker } from '../utils/child-creation-request';
 
@@ -25,18 +25,10 @@ const childCreation = createChildRequestTracker({
   remove: key => localStorage.removeItem(key),
 })
 
-export function browserLogin() {
-  const enter = async () => {
-    const deviceKey = localStorage.getItem('wq_browser_device_key')
-    const session = await request<{ token: string; user: PublicUser; deviceKey: string }>('/auth/browser', {
-      method: 'POST',
-      data: deviceKey ? { deviceKey } : {},
-      auth: false,
-    })
-    localStorage.setItem('wq_browser_device_key', session.deviceKey)
-    return session
-  }
-  return navigator.locks ? navigator.locks.request('wq-browser-session', enter) : enter()
+export function browserLogin(deviceKey?: string) {
+  return request<{ token: string; user: PublicUser; deviceKey: string }>('/auth/browser', {
+    method: 'POST', data: deviceKey ? { deviceKey } : {}, auth: false,
+  })
 }
 
 export function fetchLoginOptions() {
@@ -76,11 +68,12 @@ export async function createChild(data: {
   newWordsPerDay?: number
 }) {
   const profile = capturePracticeProfile()
+  checkSelectionStorage()
   const requestId = childCreation.start(profile.account,data)
   const child = await request<Child>('/children', { method: 'POST', data:{ ...data, requestId } })
-  childCreation.confirmed(profile.account,requestId)
   requireLearningSession(profile.session)
   if (practiceProfileIsCurrent(profile)) rememberPracticeChild(child.id)
+  childCreation.confirmed(profile.account,requestId)
   return child
 }
 
@@ -157,12 +150,4 @@ export function setReminderEnabled(enabled: boolean) {
 
 export function mockSendReminder() {
   return request<ReminderSendResult>('/reminders/mock-send', { method: 'POST' })
-}
-
-/** Due words can include terms already removed from the list of mistakes. */
-export async function fetchReviewQueue() {
-  const [due, wrong] = await Promise.all([fetchReview(), fetchWrongWords()])
-  const unique = new Map<string, Word>()
-  for (const word of [...due.words, ...wrong.items]) unique.set(word.id, word)
-  return [...unique.values()]
 }

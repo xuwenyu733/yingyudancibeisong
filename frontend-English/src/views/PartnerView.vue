@@ -29,28 +29,60 @@ const enterLabel = computed(() => {
   return roomTaskCompleted(requestedActivity.value) ? '回看小屋任务' : activityLabel(requestedActivity.value)
 })
 const reportStatus = ref('')
+const slowEntry = ref(false)
+let entryTimer: number | undefined
+
+function clearEntryHint() {
+  if (entryTimer !== undefined) window.clearTimeout(entryTimer)
+  entryTimer = undefined
+  slowEntry.value = false
+}
+
+function detachRoom() {
+  clearEntryHint()
+  pending?.abort()
+  pending = undefined
+  loading.value = false
+  roomUrl.value = ''
+  boundChild = ''
+  boundActivity = undefined
+  boundProfile = undefined
+  reportStatus.value = ''
+}
+
+function checkRoomProfile() {
+  if (!boundProfile || practiceProfileIsCurrent(boundProfile)) return
+  detachRoom()
+  errorText.value = '档案已切换，之前的小屋已关闭。请重新进入自己的小屋。'
+  if (!capturePracticeProfile().session.token) void router.replace('/login')
+  else if (requestedActivity.value || sharedDesign.value) void router.replace('/partner')
+  void nextTick(() => enter.value?.focus())
+}
 
 async function openRoom() {
   if (loading.value) return
   loading.value = true
   errorText.value = ''
-  pending = new AbortController()
-  const timeout = window.setTimeout(() => pending?.abort(), 12000)
+  const controller = new AbortController()
+  pending = controller
+  const timeout = window.setTimeout(() => controller.abort(), 12000)
   try {
     const base = new URL(import.meta.env.VITE_ROOM_URL || location.origin)
     if (!import.meta.env.VITE_ROOM_URL) { base.port = '8899'; base.pathname = '/' }
     if (!/^https?:$/.test(base.protocol) || base.username || base.password) throw new Error('小屋地址设置有误')
     roomOrigin = base.origin
     const profile = capturePracticeProfile()
+    boundProfile = profile
     const { token } = profile.session
     if (!token) throw new Error('请先登录学习账号，再进入仓鼠屋')
     const selected = profile.childId
     const activity = requestedActivity.value
     const response = await fetch(new URL('/api/v1/room-access/ticket', base), {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ childId: selected || undefined }), signal: pending.signal,
+      body: JSON.stringify({ childId: selected || undefined }), signal: controller.signal,
     })
     const data = await response.json().catch(() => null)
+    if (pending !== controller) return
     if (!practiceProfileIsCurrent(profile)) throw new Error('档案刚发生切换，请重新打开小屋。')
     if (response.status !== 200 || typeof data?.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(data.ticket) ||
         typeof data.childId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(data.childId)) {
@@ -64,20 +96,33 @@ async function openRoom() {
     if (selected && selected !== data.childId) throw new Error('档案刚发生切换，请重新打开小屋。')
     boundChild = data.childId
     boundActivity = sharedDesign.value ? undefined : activity
-    boundProfile = profile
-    base.hash = new URLSearchParams({ roomTicket: data.ticket, roomChild: boundChild }).toString()
+    base.hash = new URLSearchParams({ roomTicket: data.ticket, roomChild: boundChild, ...(data.rewardPending === true ? { roomPending: "1" } : {}) }).toString()
     roomUrl.value = base.href
+    // An iframe load event also fires for network errors. Wait for the room's own startup message.
+    entryTimer = window.setTimeout(() => { slowEntry.value = true }, 12000)
     await nextTick()
     closeButton.value?.focus()
   } catch (error) {
+    if (pending !== controller) return
     errorText.value = error instanceof Error && error.name !== 'AbortError' && !(error instanceof TypeError)
       ? error.message : '暂时连不上小屋。请检查网络，再点一次进入。'
-  } finally { window.clearTimeout(timeout); loading.value = false }
+  } finally {
+    window.clearTimeout(timeout)
+    if (pending === controller) { pending = undefined; loading.value = false }
+  }
+}
+
+function reconnectRoom() {
+  checkRoomProfile()
+  if (!boundProfile || !slowEntry.value) return
+  detachRoom()
+  void openRoom()
 }
 
 async function closeRoom() {
-  roomUrl.value = ''
-  boundChild = ''; boundActivity = undefined; boundProfile = undefined; reportStatus.value = ''
+  checkRoomProfile()
+  if (!boundProfile) return
+  detachRoom()
   const receipt = returnReceipt.value
   if (receipt && readPracticeRecap(receipt)) {
     const back = router.options.history.state.back
@@ -94,6 +139,7 @@ function receive(event: MessageEvent) {
       event.origin !== roomOrigin || event.source !== frame.value?.contentWindow ||
       event.data?.protocolVersion !== 1 || event.data?.type !== 'event') return
   if (event.data.event === 'room-access-exit') { void closeRoom(); return }
+  if (event.data.event === 'host-credits-applied' || event.data.event === 'room-lesson-completed') clearEntryHint()
   if (event.data.event === 'room-lesson-completed') {
     reportStatus.value = recordRoomEvidence(event.data.detail, boundChild, boundActivity)
       ? '任务记录已保存，联网后会同步到家长周报。' : '任务记录暂时无法保存。'
@@ -102,12 +148,30 @@ function receive(event: MessageEvent) {
 onMounted(() => {
   window.addEventListener('message', receive)
   window.addEventListener('online', syncRoomEvidence)
+  window.addEventListener('storage', checkRoomProfile)
+  window.addEventListener('focus', checkRoomProfile)
+  window.addEventListener('pageshow', checkRoomProfile)
+  document.addEventListener('visibilitychange', checkRoomProfile)
   void syncRoomEvidence()
+  // Only consume an explicit result-page action once. Reloads and shared URLs stay on the lobby.
+  const state = window.history.state
+  if (state?.openRoomForReceipt) {
+    window.history.replaceState({ ...state, openRoomForReceipt: null }, '')
+    const receipt = returnReceipt.value
+    if (receipt && state.openRoomForReceipt === receipt &&
+        readPracticeRecap(receipt)?.roomActivity === requestedActivity.value) {
+      void openRoom()
+    }
+  }
 })
 onUnmounted(() => {
-  pending?.abort()
+  detachRoom()
   window.removeEventListener('message', receive)
   window.removeEventListener('online', syncRoomEvidence)
+  window.removeEventListener('storage', checkRoomProfile)
+  window.removeEventListener('focus', checkRoomProfile)
+  window.removeEventListener('pageshow', checkRoomProfile)
+  document.removeEventListener('visibilitychange', checkRoomProfile)
 })
 </script>
 
@@ -124,11 +188,24 @@ onUnmounted(() => {
         </div>
         <p v-if="errorText" role="alert" class="muted">{{ errorText }}</p>
       </div>
-      <img src="/illustrations/home-primary.webp" alt="" />
+      <img src="/illustrations/forest-house.svg" alt="" />
+    </div>
+    <div class="paths" aria-label="小屋玩法">
+      <article><img alt="" src="/illustrations/cabin.svg" /><div><h3>布置房间</h3><p class="muted">进屋点「装修」，试着给沙发换个位置。</p></div></article>
+      <article><img alt="" src="/illustrations/story-book.svg" /><div><h3>陪伴伙伴</h3><p class="muted">点「找互动」，看看这层楼有哪些家具能用。</p></div></article>
+      <article><img alt="" src="/illustrations/trail.svg" /><div><h3>邀请朋友</h3><p class="muted">点「邀好友」，邀请已经添加的朋友来参观。</p></div></article>
     </div>
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">
-    <header><button ref="closeButton" class="pill" @click="closeRoom">{{ returnReceipt ? '‹ 返回练习结果' : '‹ 返回伙伴页' }}</button><strong>我的伙伴小屋</strong><span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span></header>
+    <header>
+      <button ref="closeButton" class="pill" @click="closeRoom">{{ returnReceipt ? '‹ 返回练习结果' : '‹ 返回伙伴页' }}</button>
+      <strong v-if="!slowEntry">我的伙伴小屋</strong>
+      <template v-else>
+        <span role="status" class="muted">小屋还没显示？</span>
+        <button class="pill" @click="reconnectRoom">重新连接</button>
+      </template>
+      <span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span>
+    </header>
     <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay; fullscreen" allowfullscreen />
   </section>
 </template>
@@ -171,6 +248,23 @@ onUnmounted(() => {
 }
 .hero img { mix-blend-mode: multiply; }
 .room-stage { position:fixed; inset:0; z-index:30; background:#f5f0e6; display:grid;grid-template-rows:auto minmax(0,1fr); }
-.room-stage header { display:flex;align-items:center;gap:12px;padding:6px 12px;background:#fffdfa; }
+.room-stage header { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 12px;background:#fffdfa; }
 .room-stage iframe { width:100%; height:100%; border:0; }
+.hero {position:relative;overflow:hidden;min-height:clamp(350px,46vh,520px);padding:clamp(24px,4vw,66px);
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;
+  background:radial-gradient(ellipse at 90% 90%,#d6efa7,transparent 46%),linear-gradient(125deg,#fffbea,#d9f7eb);border-color:#cbe5d6;}
+.hero img {width:100%;max-width:510px;justify-self:center;mix-blend-mode:normal;}
+.hero h2 {font-size:clamp(26px,3vw,46px);line-height:1.28;color:#15493f;margin-top:16px;}
+.hero .muted {font-size:17px;max-width:390px;}
+.hero .btn {min-height:50px;font-size:18px;padding-inline:30px;}
+.paths {display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr));}
+.paths article {display:flex;align-items:center;gap:14px;padding:19px;background:#fff;border-radius:19px;border:1px solid var(--line);box-shadow:var(--shadow);}
+.paths img {width:62px;height:62px;object-fit:contain;border-radius:17px;background:#fff2d8;padding:6px;}
+.paths article:nth-child(2) img {background:#e6f2fc;}
+.paths article:last-child img {background:#e6faf3;padding:0;object-fit:cover;object-position:right;}
+.paths p,.paths h3 {margin:4px 0;}
+.room-stage header {background:#f9faf1;border-bottom:1px solid #dbdfc9;color:#285344;}
+.room-stage .pill {color:#205e4b;}
+@media(max-width:1040px){.paths{grid-template-columns:1fr;gap:9px;}.paths article{padding:12px 16px;}.paths img{width:46px;height:46px;}}
+@media(max-width:700px){.hero{grid-template-columns:1fr;text-align:center;padding:18px;}.hero img{grid-row:1;max-width:225px;}.actions{justify-content:center;}.hero .muted{font-size:15px;margin:8px auto;}}
 </style>

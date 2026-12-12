@@ -101,7 +101,7 @@ export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
   const roomApi = roomApiBase();
   const selected = profile.childId;
   const changed = () => new Error("档案刚发生切换，请重新打开小屋。");
-  const entry = await new Promise<{ ticket:string; childId:string }>((resolve, reject) => {
+  const entry = await new Promise<{ ticket:string; childId:string; rewardPending?:boolean }>((resolve, reject) => {
     uni.request({
       url: roomApi + "/api/v1/room-access/ticket",
       method: "POST", timeout: 10000, data: { childId: selected || undefined },
@@ -109,7 +109,7 @@ export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
       success(response) {
         if (!practiceProfileIsCurrent(profile)) { reject(changed()); return; }
         const entry = readRoomTicket(response.statusCode, response.data);
-        if (entry) resolve(entry);
+        if (entry) resolve({ ...entry, rewardPending: (response.data as { rewardPending?: unknown })?.rewardPending === true });
         else reject(new Error(roomResponseMessage(response.data, "暂时无法核验小屋身份，请稍后再试")));
       },
       fail() { reject(practiceProfileIsCurrent(profile) ? new Error("无法连接仓鼠屋服务器，请检查网络后重试") : changed()); },
@@ -125,7 +125,7 @@ export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
   // #ifdef MP-WEIXIN
   platform = "&mobileHost=wechat";
   // #endif
-  const url = handoff.url + platform + "&roomHostId=" + hostId + (activity ? "&activity=" + encodeURIComponent(activity) : "") + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + entry.ticket + "&roomChild=" + encodeURIComponent(entry.childId);
+  const url = handoff.url + platform + "&roomHostId=" + hostId + (activity ? "&activity=" + encodeURIComponent(activity) : "") + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + entry.ticket + "&roomChild=" + encodeURIComponent(entry.childId) + (entry.rewardPending ? "&roomPending=1" : "");
   return { url, childId: entry.childId, profile, hostId, pendingIds: handoff.pendingIds };
 }
 

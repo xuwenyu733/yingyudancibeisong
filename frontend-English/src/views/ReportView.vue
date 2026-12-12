@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import LearningEvidence from '../components/LearningEvidence.vue';
-import { computed, onMounted, ref } from 'vue'
-import { fetchChildren, fetchWeekly } from '../api'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { fetchWeekly } from '../api'
 import type { WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 import { createWeeklyPosterDataUrl } from '../utils/poster'
-import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
+import { useGuardianPage } from '../utils/use-guardian-page'
 
 const report = ref<WeeklyReport | null>(null)
 const errorText = ref('')
@@ -21,7 +21,7 @@ function barHeight(count: number) {
 }
 
 function makePoster() {
-  if (!report.value) return
+  if (!scope.start() || !report.value) return
   making.value = true
   errorText.value = ''
   try {
@@ -37,32 +37,35 @@ function makePoster() {
 }
 
 function downloadPoster() {
-  if (!posterUrl.value) return
+  if (!scope.start() || !posterUrl.value) return
   const link = document.createElement('a')
   link.href = posterUrl.value
   link.download = `${title.value}.png`
   link.click()
 }
 
-onMounted(async () => {
-  try {
-    await fetchChildren()
-    const profile = capturePracticeProfile()
-    const result = await fetchWeekly()
-    requirePracticeProfile(profile)
-    report.value = result
-  } catch (error) {
-    errorText.value = errorMessage(error)
-  }
+const scope = useGuardianPage(() => {
+  report.value = null
+  posterUrl.value = ''
+  errorText.value = ''
+}, async (_, profile) => {
+  const result = await fetchWeekly()
+  if (!scope.current(profile)) return
+  if ((result.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。')
+  report.value = result
 })
+const { loading, loadError, load } = scope
+onMounted(scope.show)
+onUnmounted(scope.hide)
 </script>
 
 <template>
   <section class="page">
     <router-link class="pill" to="/parent">‹ 返回家长中心</router-link>
     <p v-if="errorText" class="card" role="alert">{{ errorText }}</p>
-    <p v-if="!report && !errorText" role="status" class="card">正在读取周报…</p>
-    <div v-if="report" class="card">
+    <p v-if="loadError" class="card" role="alert">{{ loadError }} <button class="btn line" @click="load">重新加载周报</button></p>
+    <p v-if="loading" role="status" class="card">正在读取周报…</p>
+    <div v-if="report" class="card weekly">
       <div class="kicker">近 7 天</div>
       <h1>{{ title }}</h1>
       <div class="stats">
@@ -141,4 +144,13 @@ onMounted(async () => {
   border-radius: 16px;
   background: #eef2f7;
 }
+.bar {width:clamp(18px,3vw,34px);background:linear-gradient(#41ba95,#0b826c);border-radius:9px 9px 3px 3px;}
+.bar-col{min-width:0;}
+.weekly {background:linear-gradient(145deg,#e4f7f1,white 60%);border-color:#c9e4da;}
+.stats .num {color:#095c50;font-size:clamp(21px,5.5vw,32px);}
+
+.page > .pill {margin-bottom:16px;}
+.stats > div {background:#ffffffcf;padding:16px 18px;border:1px solid #d7e8e1;border-radius:16px;}
+.bars {margin:28px auto 22px;}
+@media(max-width:640px){.stats>div{padding:12px 4px;text-align:center;}.stats .num{font-size:22px;}.stats .muted{font-size:12px;}.bar-col {min-width:0;font-size:10px;}.bars{gap:2px;}}
 </style>

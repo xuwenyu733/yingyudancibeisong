@@ -13,7 +13,15 @@
       <view class="home-pill" @click="goHome">‹ 返回孩子的学习页</view>
     </view>
 
-    <view v-if="loadError" class="card">{{ loadError }}<button class="btn btn-line" @click="load">重新加载</button></view>
+    <view v-if="notice" class="card" role="status">{{ notice }}</view>
+    <view v-if="loading" class="card" role="status">正在读取孩子的档案…</view>
+    <view v-else-if="loadError" class="card" role="alert">
+      <view v-if="current" class="profile-name">{{ current.nickname }}</view>
+      {{ loadError }}
+      <button class="btn btn-line" @click="load">重新加载</button>
+      <button class="btn btn-line" @click="logout">退出登录</button>
+    </view>
+    <template v-else>
     <view class="card child-card">
       <view class="profile-name">{{ current ? current.nickname : "孩子档案" }}</view>
       <text class="muted">{{ current ? gradeLabel(current.grade) + " · 当前学习档案" : "添加孩子后就能查看学习记录" }}</text>
@@ -22,7 +30,7 @@
           <picker
             v-if="volumeLabels.length"
             mode="selector"
-            :range="volumeLabels"
+            :range="volumeLabels" :disabled="updating"
             :value="volumeIndex"
             @change="onTextbook"
           >
@@ -51,6 +59,7 @@
           <text class="sheet-title">选择孩子</text>
           <button class="sheet-close" tabindex="0" @click="closeChildSheet">关闭</button>
         </view>
+        <view v-if="selectionError" role="alert" class="sheet-empty">{{ selectionError }}</view>
         <button
           :disabled="switching"
           v-for="child in children"
@@ -126,7 +135,7 @@
       <text class="section-title">学习提醒</text>
       <view class="switch-row">
         <text class="switch-label">每日提醒</text>
-        <switch color="#2eb086" :checked="reminder?.enabled" @change="onToggle" />
+        <switch color="#2eb086" :checked="reminder?.enabled" :disabled="updating" @change="onToggle" />
       </view>
       <!-- 本机记录的时间用于家长自己查看 -->
       <view class="time-row">
@@ -203,6 +212,7 @@
       </view>
     </view>
     <BrandBar :child-text="childText" />
+    </template>
   </view>
 </template>
 
@@ -210,12 +220,11 @@
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { changeRoomChat } from '../../utils/room-bridge';
 import { computed, nextTick, ref } from "vue";
-import { onShow, onHide } from "@dcloudio/uni-app";
+import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import {
   acceptReminder,
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchChildren,
   fetchMembership,
   fetchReminder,
   fetchTextbooks,
@@ -236,13 +245,14 @@ import type {
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
-import { captureLearningSession, learningSessionIsCurrent } from "../../utils/learning-session";
-import { capturePracticeProfile, requirePracticeProfile } from "../../utils/practice-storage";
+import { learningSessionIsCurrent } from "../../utils/learning-session";
+import { useGuardianPage } from "../../utils/use-guardian-page";
 
 const children = ref<Child[]>([]);
 const switching = ref(false);
-const loadError = ref("");
-let loadVersion = 0;
+const selectionError = ref('');
+const notice = ref("");
+const updating = ref(false);
 const currentId = ref<string | null>(null);
 const report = ref<WeeklyReport | null>(null);
 const status = ref<MembershipStatus | null>(null);
@@ -257,39 +267,56 @@ const loginPassword = ref("");
 const binding = ref(false);
 const bindingMessage = ref("");
 async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
-  if (binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
+  const profile = scope.start();
+  if (!profile || binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
   const childId = currentId.value;
   binding.value = true;
   bindingMessage.value = '';
   try {
     const result = await changeRoomChat({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled });
-    if (currentId.value === childId) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
-  } catch (error) { bindingMessage.value = errorMessage(error); }
-  finally { loginPassword.value = ''; binding.value = false; }
+    if (scope.current(profile)) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
 
 async function getRecoveryCode() {
-  if (binding.value || !loginName.value || loginPassword.value.length < 10) return;
+  const profile = scope.start();
+  if (!profile || binding.value || !loginName.value || loginPassword.value.length < 10) return;
   binding.value = true;
   bindingMessage.value = '';
   try {
     const result = await issueFamilyRecoveryCode(loginName.value.trim(), loginPassword.value);
-    loginPassword.value = '';
-    bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
-  } catch (error) { bindingMessage.value = errorMessage(error); }
-  finally { binding.value = false; }
+    if (scope.current(profile)) bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
 
 async function connectFamily() {
-  if (binding.value) return;
+  const profile = scope.start();
+  if (!profile || binding.value) return;
   binding.value = true;
+  bindingMessage.value = '';
   try {
-    await bindFamily(loginName.value.trim(), loginPassword.value);
-    loginPassword.value = "";
-    bindingMessage.value = "绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。";
-  } catch (error) { bindingMessage.value = errorMessage(error); }
-  finally { binding.value = false; }
+    const result = await bindFamily(loginName.value.trim(), loginPassword.value);
+    if (!learningSessionIsCurrent(profile.session)) return;
+    if (!result.token || !profile.account || result.user?.id !== profile.account) throw new Error('无法确认家庭账号，请重新登录。');
+    const wasShown = scope.current(profile);
+    session.setToken(result.token);
+    scope.refresh();
+    if (wasShown) notice.value = '绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。';
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
+
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const timeOptions = ["19:00", "19:30", "20:00", "20:30", "21:00"];
 const reminderTime = ref((uni.getStorageSync("wq_reminder_time") as string) || "20:00");
@@ -333,30 +360,33 @@ function barHeight(count: number) {
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
-async function load() {
-  const version = ++loadVersion;
-  loadError.value = "";
-  try {
-    const list = await fetchChildren();
-    if (version !== loadVersion) return;
-    const profile = capturePracticeProfile();
-    children.value = list.items;
-    currentId.value = list.currentChildId;
-    const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
-      fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
-    ]);
-    if (version !== loadVersion) return;
-    requirePracticeProfile(profile);
-    report.value = weekly;
-    status.value = membership;
-    reminder.value = reminderStatus;
-    books.value = textbookResult.items;
-  } catch (error) {
-    if (version === loadVersion) loadError.value = errorMessage(error);
-  }
-}
+const scope = useGuardianPage(() => {
+  hideChildSheet(false);
+  switching.value = binding.value = testing.value = updating.value = false;
+  showBind.value = false;
+  loginName.value = loginPassword.value = bindingMessage.value = notice.value = '';
+  children.value = [];
+  currentId.value = null;
+  books.value = [];
+  report.value = reminder.value = status.value = null;
+}, async (family, profile) => {
+  children.value = family.items;
+  currentId.value = family.currentChildId;
+  const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
+    fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
+  ]);
+  if (!scope.current(profile)) return;
+  if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。');
+  report.value = weekly;
+  status.value = membership;
+  reminder.value = reminderStatus;
+  books.value = textbookResult.items;
+});
+const { loading, loadError, load } = scope;
 
 function openChildSheet() {
+  if (!scope.start()) return;
+  selectionError.value = '';
   childSheetOpen.value = true;
   uni.hideTabBar({ animation:false });
   // #ifdef H5
@@ -372,7 +402,7 @@ function hideChildSheet(restoreFocus: boolean) {
   // #endif
 }
 function closeChildSheet() { hideChildSheet(true); }
-onHide(() => hideChildSheet(false));
+
 
 function onChildSheetKey(event: KeyboardEvent) {
   // #ifdef H5
@@ -393,49 +423,64 @@ function onChildSheetKey(event: KeyboardEvent) {
 }
 
 async function pickChild(id: string) {
-  if (switching.value) return;
+  const profile = scope.start();
+  if (!profile || switching.value) return;
   if (id === currentId.value) { closeChildSheet(); return; }
+  selectionError.value = '';
   switching.value = true;
   try {
     const result = await selectChild(id);
     currentId.value = result.currentChildId;
     report.value = null;
-    uni.setStorageSync("wq_nickname",result.child.nickname);
-    uni.setStorageSync("wq_avatar_id",uni.getStorageSync("wq_avatar_"+id) || "mint");
-    uni.setStorageSync("wq_stage",result.child.grade >= 7 ? "junior":"primary");
+    try {
+      uni.setStorageSync("wq_nickname",result.child.nickname);
+      uni.setStorageSync("wq_avatar_id",uni.getStorageSync("wq_avatar_"+id) || "mint");
+      uni.setStorageSync("wq_stage",result.child.grade >= 7 ? "junior":"primary");
+    } catch { /* Display preferences are not the selected identity. */ }
     closeChildSheet();
     await load();
-    if (!loadError.value) uni.showToast({ title: "已切换孩子", icon: "none" });
+    if (scope.start()?.childId === id) uni.showToast({ title: "已切换孩子", icon: "none" });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-  } finally { switching.value = false; }
+    if (scope.current(profile)) {
+      if (childSheetOpen.value) selectionError.value = errorMessage(error);
+      else notice.value = errorMessage(error);
+    }
+  } finally { if (scope.current(profile)) switching.value = false; }
 }
 
 async function onTextbook(event: { detail: { value: string | number } }) {
+  const profile = scope.start();
   const child = current.value;
   const book = gradeBooks.value[Number(event.detail.value)];
-  if (!child || !book) return;
+  if (!profile || !child || !book || updating.value) return;
+  updating.value = true;
   try {
     await updateChildTextbook(child.id, book.id);
+    if (!scope.current(profile)) return;
     await load();
-    uni.showToast({ title: "教材已更新", icon: "success" });
+    if (scope.start()?.childId === child.id) uni.showToast({ title: "教材已更新", icon: "success" });
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-  }
+    if (scope.current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
+  } finally { if (scope.current(profile)) updating.value = false; }
 }
 
 async function onToggle(event: Event | {detail:{value:boolean}}) {
   const detail = (event as {detail?:{value?:boolean}}).detail;
-  if (typeof detail?.value !== "boolean") return;
+  const profile = scope.start();
+  if (!profile || updating.value || typeof detail?.value !== "boolean") return;
+  updating.value = true;
   try {
-    reminder.value = await setReminderEnabled(detail.value);
+    const result = await setReminderEnabled(detail.value);
+    if (scope.current(profile)) reminder.value = result;
   } catch (error) {
+    if (!scope.current(profile)) return;
     uni.showToast({ title: errorMessage(error), icon: "none" });
     await load();
-  }
+  } finally { if (scope.current(profile)) updating.value = false; }
 }
 
 function onTime(event: { detail: { value: string | number } }) {
+  if (!scope.start()) return;
   reminderTime.value = timeOptions[Number(event.detail.value)] || "20:00";
   uni.setStorageSync("wq_reminder_time", reminderTime.value);
 }
@@ -450,7 +495,8 @@ async function subscribe() {
     });
     return;
   }
-  const startedFor = captureLearningSession();
+  const startedFor = scope.start();
+  if (!startedFor) return;
   try {
     const result = await new Promise<Record<string, string>>((resolve, reject) => {
       uni.requestSubscribeMessage({
@@ -459,23 +505,24 @@ async function subscribe() {
         fail: reject,
       });
     });
-    if (!learningSessionIsCurrent(startedFor)) return;
+    if (!scope.current(startedFor)) return;
     if (result[templateId] !== "accept") {
       uni.showToast({ title: "未授权订阅", icon: "none" });
       return;
     }
     const updated = await acceptReminder();
-    if (!learningSessionIsCurrent(startedFor)) return;
+    if (!scope.current(startedFor)) return;
     reminder.value = updated;
     uni.showToast({ title: "授权成功", icon: "success" });
   } catch (error) {
-    if (learningSessionIsCurrent(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
   }
 }
 
 async function testSend() {
   if (testing.value) return;
-  const startedFor = captureLearningSession();
+  const startedFor = scope.start();
+  if (!startedFor) return;
   testing.value = true;
   try {
     // #ifdef MP-WEIXIN
@@ -483,20 +530,20 @@ async function testSend() {
       await subscribe();
     }
     // #endif
-    if (!learningSessionIsCurrent(startedFor)) return;
+    if (!scope.current(startedFor)) return;
     const result = await mockSendReminder();
-    if (!learningSessionIsCurrent(startedFor)) return;
+    if (!scope.current(startedFor)) return;
     uni.showModal({
       title: result.status === "mock" || result.status === "sent" ? "提醒已触发" : "未发送",
       content: `${result.reason}\n提醒时间：${reminderTime.value}`,
       showCancel: false,
     });
     const updated = await fetchReminder();
-    if (learningSessionIsCurrent(startedFor)) reminder.value = updated;
+    if (scope.current(startedFor)) reminder.value = updated;
   } catch (error) {
-    if (learningSessionIsCurrent(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
-    testing.value = false;
+    if (scope.current(startedFor)) testing.value = false;
   }
 }
 
@@ -505,7 +552,7 @@ function goCreate() {
   uni.navigateTo({ url: "/pages/child/create?from=parent" });
 }
 function goReport() {
-  uni.navigateTo({ url: "/pages/report/index" });
+  if (scope.start()) uni.navigateTo({ url: "/pages/report/index" });
 }
 function goMember() {
   uni.navigateTo({ url: "/pages/member/index" });
@@ -519,8 +566,10 @@ function logout() {
 
 onShow(() => {
   if (!ensureLogin()) return;
-  void load();
+  scope.show();
 });
+onHide(scope.hide);
+onUnload(scope.hide);
 </script>
 
 <style scoped>
@@ -692,6 +741,8 @@ onShow(() => {
   top: 0;
   bottom: 0;
   z-index: 1000;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   background: rgba(29, 53, 87, 0.36);
   display: flex;
   align-items: flex-end;
@@ -706,6 +757,8 @@ onShow(() => {
   padding: 24rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .sheet-head {
@@ -1057,4 +1110,17 @@ onShow(() => {
   margin-bottom: 24rpx;
 }
 .family-practice { display: flex; flex-direction: column; gap: 12rpx; }
+.hero-row {flex-wrap:wrap;gap:8px;}
+.home-pill {min-height:38px;display:flex;align-items:center;font-size:13px;color:#075e4e;}
+.child-card {background:linear-gradient(118deg,#dcf8ec,#fffdf4);border-color:#bddfd3;}
+.child-card .profile-name {font-size:clamp(22px,5.8vw,31px);color:#124a42;}
+.child-grid .action-chip,.child-grid .select-field {border-radius:13px;min-height:44px;color:#164b45;background:#fff;}
+.child-grid .action-chip:not([disabled]):not(.add-chip) {background:#077761;color:white;}
+.section-title {font-size:clamp(14px,3.65vw,19px);}
+.overview .green {color:#076d58;}
+.overview .orange {color:#a9580e;}
+.stat-label {color:#485e69;font-size:clamp(12px,3.1vw,16px);}
+.child-sheet .child-option {min-height:52px;}
+.child-sheet .child-current {color:#075a47;}
+.chart-bar {width:clamp(16px,4.5vw,30px);background:linear-gradient(#38b895,#087d66);border-radius:7px 7px 2px 2px;}
 </style>

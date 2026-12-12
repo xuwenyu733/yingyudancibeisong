@@ -8,6 +8,7 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
  const win=doc.defaultView,base=new URL(apiBase);if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw new Error('小屋服务地址无效');
  const origin=base.origin,key='room-private-session:'+origin;
  const hash=new URLSearchParams(win.location.hash.slice(1)),ticket=hash.get('roomTicket');
+ const rewardPending=!!ticket&&hash.get('roomPending')==='1';
  const childKey=key+':verified-child';
  const validChild=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(value);
  let token='',childBinding=null;
@@ -17,7 +18,7 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
   try{win.sessionStorage.removeItem(key);win.sessionStorage.removeItem(childKey);}catch{}
  }
  function clearTicketFragment(){
-  hash.delete('roomTicket');hash.delete('roomChild');
+  hash.delete('roomPending');hash.delete('roomTicket');hash.delete('roomChild');
   const remaining=hash.toString();
   const suffix=remaining?'#'+remaining:'';
   try{win.history.replaceState(null,'',win.location.pathname+win.location.search+suffix);}
@@ -72,7 +73,7 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
  const hide=()=>{try{void raw('/api/v1/room-access/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId,sequence:++sequence,active:false}),keepalive:true}).catch(()=>{});}catch{}};win.addEventListener('pagehide',hide);
  const ticker=createVisibleTicker({doc,interval:5000,onTick:()=>void beat(),onHidden:visible,onVisible:visible});await beat();
  const childId=childBinding?.token===token&&childBinding.accountKey===accountKey&&validChild(childBinding.childId)?childBinding.childId:null;
- return {identity:me.identity,childId,get allowed(){return !disposed;},get status(){return current;},
+ return {identity:me.identity,childId,rewardPending,get allowed(){return !disposed;},get status(){return current;},
   fetcher(input,options={}){const path=new URL(input,origin);if(path.origin!==origin||!path.pathname.startsWith('/api/v1/'))throw new Error('小屋凭据不能发送给其他服务');return raw(path.pathname+path.search,options);},
   attach(value){room=value;pause();},check:beat,async refreshActivity(){pause();if(pending)await pending;if(!disposed)return beat();},
   dispose(){if(disposed)return;hide();disposed=true;ticker.dispose();win.removeEventListener('pagehide',hide);setRoomInteractivity(doc,room?.api,'availability',false);},

@@ -5,7 +5,7 @@
  */
 const ROOM_PATH = new URL(self.registration.scope).pathname;
 const ROOM_SCOPE = ROOM_PATH === '/' ? '' : '@' + ROOM_PATH;
-const CACHE = 'pet-room-v2420-quality-9' + ROOM_SCOPE;
+const CACHE = 'pet-room-v2420-quality-11' + ROOM_SCOPE;
 const ownRoomCache = name => name.startsWith('pet-room-v') &&
   (ROOM_SCOPE ? name.endsWith(ROOM_SCOPE) : !name.includes('@'));
 const ROOM_AUDIO = ['water','pick','put','share','dry','compare','record','explain','transfer-water','transfer-put']
@@ -17,6 +17,10 @@ const SHELL = [
   './register-worker.js',
   './economy-client.mjs',
   './visible-ticker.mjs',
+  './visit-notices.mjs',
+  './room-backups.mjs',
+  './pet-actor.mjs',
+  './frame-systems.mjs',
   './request-id.mjs',
   './recovery-preview.mjs',
   './furniture-groups.mjs',
@@ -43,12 +47,30 @@ const SHELL = [
   './database-recovery-ui.js',
   './database-sync.mjs',
   './demo-app.js',
+  './drag-scroll.mjs',
+  './room.js',
   './room-landscape.mjs?v=2.42.0',
   './room-landscape.css?v=2.42.0',
   './life-ui.css?v=2.30.8',
   './life-ui.js',
   './room-language-lesson.mjs',
   './room-language-ui.js',
+  './assets/course-audio/room-sit-down.mp3',
+  './assets/course-audio/room-light-up.mp3',
+  './assets/course-audio/room-bed-time.mp3',
+  './assets/course-audio/room-soft-pillow.mp3',
+  './assets/course-audio/room-wear-hat.mp3',
+  './assets/course-audio/room-wear-shoes.mp3',
+  './assets/course-audio/room-find-book.mp3',
+  './assets/course-audio/room-shelf-book.mp3',
+  './assets/course-audio/room-take-basket.mp3',
+  './assets/course-audio/room-choose-apple.mp3',
+  './assets/course-audio/room-say-hello.mp3',
+  './assets/course-audio/room-serve-plate.mp3',
+  './assets/course-audio/room-rain-ready.mp3',
+  './assets/course-audio/room-sun-ready.mp3',
+  './assets/course-audio/room-birthday-cake.mp3',
+  './assets/course-audio/room-birthday-gift.mp3',
   './room-language-scene.js',
   './garden-scenery.js',
   './studio.css?v=2.42.0-ui4',

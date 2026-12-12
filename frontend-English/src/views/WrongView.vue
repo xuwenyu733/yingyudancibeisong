@@ -1,19 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchChildren, fetchReviewQueue, fetchTextbooks, fetchToday } from '../api'
-import type { Word, Textbook } from '../types/api'
-import { errorMessage } from '../utils/format'
-import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
+import type { Word } from '../types/api'
+import { useReviewQueue } from '../utils/use-review-queue'
 
 const router = useRouter()
-const words = ref<Word[]>([])
-const books = ref<Textbook[]>([])
-const loading = ref(true)
-const due = ref(0)
-const errorText = ref('')
 const selectedBookId = ref('')
 const selectedUnitId = ref('')
+const { words, books, due, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
+  selectedBookId.value = selectedUnitId.value = ''
+})
 const groups = computed(() => {
   const byUnit = new Map<string, Word[]>()
   for (const word of words.value) {
@@ -37,21 +33,24 @@ const groups = computed(() => {
 })
 const book = computed(() => groups.value.find(item => item.id === selectedBookId.value) || groups.value[0])
 const unit = computed(() => book.value?.units.find(item => item.id === selectedUnitId.value) || book.value?.units[0])
-async function load() {
-  loading.value = true
-  errorText.value = ''
-  try {
-    await fetchChildren()
-    const profile = capturePracticeProfile()
-    const [queue, catalog, today] = await Promise.all([fetchReviewQueue(), fetchTextbooks(), fetchToday()])
-    requirePracticeProfile(profile)
-    due.value = today.reviewDue ?? 0
-    words.value = queue
-    books.value = catalog.items
-  } catch (error) { errorText.value = errorMessage(error) }
-  finally { loading.value = false }
+const coverMeanings = ref(false)
+const revealed = ref<string[]>([])
+function flipWord(id: string) {
+  if (!coverMeanings.value) return
+  revealed.value = revealed.value.includes(id)
+    ? revealed.value.filter(item => item !== id)
+    : [...revealed.value, id]
 }
-onMounted(load)
+watch([unit, coverMeanings], () => { revealed.value = [] })
+watch(unit, () => { coverMeanings.value = false })
+
+const count = computed(() => Math.min(unit.value?.items.length ?? 0, remaining.value))
+function startReview(unitId?: string) {
+  if (!canStart()) return
+  void router.push({ path: '/study', query: { mode: 'review', unitId } })
+}
+onMounted(show)
+onUnmounted(hide)
 </script>
 <template>
   <section class="page page-wide">
@@ -60,7 +59,8 @@ onMounted(load)
         <h1>复习小站 ✨</h1>
         <p class="muted">把还不熟悉的单词，慢慢变成老朋友</p>
       </div>
-      <div class="meta">
+      <div v-if="!loading && !errorText" class="meta">
+        <img v-if="words.length" class="review-mark" alt="" src="/illustrations/wrong-review.webp" />
         <span class="chip">📗 待复习 {{ words.length }} 词</span>
 
       </div>
@@ -82,8 +82,9 @@ onMounted(load)
     </div>
 
     <section v-else-if="book && unit" class="card">
-      <h2>选一组单词复习</h2>
-      <button v-if="due" class="btn line" @click="router.push({ path: '/study', query: { mode: 'review' } })">复习今天到期的 {{ due }} 词</button>
+      <h2>{{ remaining ? '选一组单词复习' : '今天的复习计划已完成' }}</h2>
+      <p v-if="!remaining" class="muted" role="status">明天再来练习吧。现在可以翻翻词书，看看单词和意思。</p>
+      <button v-if="due" class="btn line" @click="startReview()">复习今天到期的 {{ due }} 词</button>
       <div class="review-picker">
         <label>词书
           <select aria-label="词书" class="field" :value="book.id" @change="selectedBookId = ($event.target as HTMLSelectElement).value; selectedUnitId = ''">
@@ -96,14 +97,20 @@ onMounted(load)
           </select>
         </label>
       </div>
+      <button class="cover-toggle pill" type="button" :aria-pressed="coverMeanings" @click="coverMeanings=!coverMeanings">{{ coverMeanings ? '显示全部释义' : '遮住中文，试试自己想' }}</button>
       <ul class="word-list">
         <li v-for="word in unit.items" :key="word.id">
-          <strong lang="en">{{ word.spelling }}</strong>
-          <span class="muted">{{ word.meaning }}</span>
+          <button v-if="coverMeanings" type="button" class="flip" :aria-pressed="revealed.includes(word.id)" @click="flipWord(word.id)">
+            <strong lang="en">{{ word.spelling }}</strong>
+            <span v-if="revealed.includes(word.id)" class="muted">{{ word.meaning }}</span>
+            <span v-else class="reveal">点一下看中文</span>
+          </button>
+          <template v-else><strong lang="en">{{ word.spelling }}</strong><span class="muted">{{ word.meaning }}</span></template>
         </li>
       </ul>
-      <button class="btn" @click="router.push({ path: '/study', query: { mode: 'review', unitId: unit.id } })">
-        开始复习这 {{ unit.items.length }} 个词
+      <p v-if="count && count < unit.items.length" class="muted">今天先练前 {{ count }} 个词，其他的留到下次。</p>
+      <button v-if="count" class="btn" @click="startReview(unit.id)">
+        开始复习这 {{ count }} 个词
       </button>
     </section>
 
@@ -218,4 +225,17 @@ onMounted(load)
   }
 }
 
+.meta {align-items:center;}
+.review-mark {width:170px;max-height:85px;mix-blend-mode:multiply;object-fit:contain;}
+.cover-toggle {margin-top:16px;color:var(--brand-dark);background:#f0faf6;}
+.cover-toggle[aria-pressed="true"] {background:var(--brand);color:#fff;}
+.word-list li {border:1px solid #d7ebe4;min-width:0;background:#f4faf7;}
+.word-list strong {font-size:19px;}
+.flip {display:grid;gap:6px;background:transparent;border:0;padding:0;width:100%;min-height:46px;text-align:left;color:var(--ink);}
+.reveal {font-size:14px;color:#066c5a;font-weight:650;}
+.tip-grid > div {padding:16px;border-radius:16px;background:#edf7ff;}
+.tip-grid > div:nth-child(2) {background:#fff5e4;}
+.tip-grid > div:nth-child(3) {background:#ebf9ef;}
+.tip-grid p {margin:5px 0 0;}
+@media(max-width:690px){.review-mark{display:none;}}
 </style>

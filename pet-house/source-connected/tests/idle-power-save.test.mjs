@@ -1,3 +1,4 @@
+import {frameTime,waterAnimation} from '../frame-systems.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ test('frame saves power and defers old companion writes during a server command'
   assert.ok(start >= 0 && end > start);
 
   const now = performance.now();
-  const context = {options:{},visitorActors:{frame(){}},adaptive:{sample(){}},win:{performance:{now:()=>0}},activities:{active:false,frame(){}},studio:{frame(){}},
+  const context={frameTime,waterAnimation,wetDisc:null,furniture:new Map(),options:{},visitorActors:{frame(){}},adaptive:{sample(){}},win:{performance:{now:()=>0}},activities:{active:false,frame(){}},studio:{frame(){}},
     frameId: 0, shouldRender: () => true, quality: { maxFPS: 60, autoDowngraded: false, profile: 'high' },
     lastRender: 0, previous: 0,
     actor: { state: 'idle', update() {} }, feel: { active: false, frame() {} }, ceremony: { active: false, frame() {} },
@@ -30,6 +31,17 @@ test('frame saves power and defers old companion writes during a server command'
   };
   const frame = new Function('context', `with(context){${source.slice(start, end)};return frame;}`)(context);
 
+  // A 90 Hz panel should present 60 frames/s, not lose every other refresh.
+  let draws=0;
+  context.presentationPaused=false;
+  context.renderScene=()=>{draws++;};
+  for(let n=1;n<=180;n++)frame(n*1000/90);
+  assert.ok(draws>=119&&draws<=121,'draw count '+draws);
+  const prior=draws;
+  frame(5500);frame(5501);
+  assert.equal(draws-prior,1,'no burst of catch-up frames after a stall');
+  context.previous=context.lastRender=0;
+  context.presentationPaused=true;
   // 1) 刚有活动：未超 60s → 不降帧
   frame(now);
   assert.equal(context.idleFps, false, '活跃后不应降帧');

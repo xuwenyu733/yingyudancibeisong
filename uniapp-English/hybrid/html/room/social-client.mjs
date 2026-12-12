@@ -1,4 +1,5 @@
-export function createSocialClient({fetcher=globalThis.fetch}={}){
+import {watchVisitChanges} from './visit-notices.mjs';
+export function createSocialClient({fetcher=globalThis.fetch,apiBase=globalThis.location?.origin}={}){
  let identity=null;
  async function request(path,{method='GET',data,signal,keepalive=false}={}){
   let response;try{response=await fetcher('/api/v1/social/'+path,{method,credentials:'same-origin',cache:'no-store',keepalive,signal:signal||AbortSignal.timeout(10000),headers:{Accept:'application/json',...(data!==undefined?{'Content-Type':'application/json'}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})});}catch{throw new Error('朋友连接暂时不可用，请稍后重试');}
@@ -8,5 +9,11 @@ export function createSocialClient({fetcher=globalThis.fetch}={}){
   if(value.identity)identity=value.identity;return value;
  }
  const post=(path,data)=>request(path,{method:'POST',data});
- return {request,post,get identity(){return identity;},enter:options=>request('enter',{...options,method:'POST',data:{}}),overview:()=>request('overview'),search:id=>request('search?'+new URLSearchParams({id})),messages:(peerId,after)=>request('messages?'+new URLSearchParams({peerId,...(after?{after}:{})})),send:(peerId,text,clientId)=>post('messages',{peerId,text,clientId}),visit:(id,options)=>request('visit?'+new URLSearchParams({id}),options)};
+ const listeners=new Set();let stop;
+ function subscribe(doc,callback){
+  listeners.add(callback);
+  stop??=watchVisitChanges({doc,base:apiBase,issue:()=>post('updates-ticket',{}),onUpdate(){for(const cb of listeners)cb();}});
+  return ()=>{listeners.delete(callback);if(!listeners.size){stop?.();stop=null;}};
+ }
+ return {request,post,subscribe,get identity(){return identity;},enter:options=>request('enter',{...options,method:'POST',data:{}}),overview:()=>request('overview'),search:id=>request('search?'+new URLSearchParams({id})),messages:(peerId,after)=>request('messages?'+new URLSearchParams({peerId,...(after?{after}:{})})),send:(peerId,text,clientId)=>post('messages',{peerId,text,clientId}),visit:(id,options)=>request('visit?'+new URLSearchParams({id}),options)};
 }

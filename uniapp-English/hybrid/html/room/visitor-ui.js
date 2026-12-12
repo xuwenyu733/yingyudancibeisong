@@ -71,9 +71,10 @@ export function createVisitorPanel({client,getApi,doc=document}){
   try{const result=hasPresence()?await hostPresence(true,undefined,{signal:attempt.controller.signal}):await client.request('visitors',{signal:attempt.controller.signal});if(!current(attempt.serial)||pending!==attempt)return;receive(result,attempt.request);}catch(error){if(current(attempt.serial)){if(error.code==='VISIT_SEAT_OCCUPIED'){getApi()?.releaseVisitSeat?.();notice.textContent='这个座位已有来访伙伴，先站起来等一会儿吧';}paint();}}finally{win.clearTimeout(attempt.timeout);if(pending===attempt)pending=null;}
  }
  const tick=()=>{paint();void poll();},visible=()=>{latestPoll=-Infinity;tick();},hidden=()=>{epoch++;inactive();};
+ const unsubscribe=client.subscribe?.(doc,visible);
  const ticker=createVisibleTicker({doc,interval:1000,onTick:tick,onVisible:visible,onHidden:hidden});win.addEventListener('pagehide',hidden);void poll();
  return {
   setAway(value){const next=!!value;if(next===away)return;away=next;epoch++;if(away)inactive();else{latestPoll=-Infinity;void poll();}paint();},
-  dispose(){if(disposed)return;disposed=true;epoch++;ticker.dispose();win.removeEventListener('pagehide',hidden);inactive();box.remove();}
+  dispose(){if(disposed)return;disposed=true;epoch++;unsubscribe?.();ticker.dispose();win.removeEventListener('pagehide',hidden);inactive();box.remove();}
  };
 }

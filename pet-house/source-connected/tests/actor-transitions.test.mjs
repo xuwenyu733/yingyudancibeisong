@@ -11,13 +11,7 @@ import {createFurnitureCollider,toPathObstacles} from '../colliders.mjs';
 import {createOriginalFox} from '../characters/original-fox.js';
 import {createFurnitureActivities,planFurnitureActivity} from '../furniture-activity.mjs';
 
-// 直接提取正在交付的内部 Actor 与连续碰撞函数，避免测试另写一份相似的状态机。
-// 使用真实 movement/path/seat/角色动作；只替代 DOM 画布软影，不创建 WebGL。
-const source=readFileSync(new URL('../room.js',import.meta.url),'utf8');
-const actorStart=source.indexOf('class PetActor {'),actorEnd=source.indexOf('\nfunction resize(',actorStart);
-const collisionStart=source.indexOf('function insideObstacle('),collisionEnd=source.indexOf('\nfunction resolveSeat()',collisionStart);
-assert.ok(actorStart>=0&&actorEnd>actorStart&&collisionStart>=0&&collisionEnd>collisionStart,'room Actor source boundaries changed');
-const actorSource=source.slice(actorStart,actorEnd),collisionSource=source.slice(collisionStart,collisionEnd);
+import {createPetActorClass} from '../pet-actor.mjs';
 const STEP=1/60,zeroAxis={x:0,z:0};
 const close=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)<1e-5;
 
@@ -39,7 +33,7 @@ function fixture(t,{angle=0,scale=1}={}) {
     doc:{createElement(){return {getContext(){return {createRadialGradient(){return {addColorStop(){}};},fillRect(){}};}};}},
     smooth:x=>x*x*(3-2*x),angleLerp:(a,b,x)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*x,
   };
-  const Actor=vm.runInNewContext(`${collisionSource}\n(${actorSource})`,context);
+  const Actor=createPetActorClass(context);
   const character=createOriginalFox();actor=new Actor(character);
   t.after(()=>{character.dispose();actor.shadow.geometry.dispose();actor.shadow.material.map.dispose();actor.shadow.material.dispose();scene.clear();});
   const tick=()=>{
@@ -200,4 +194,45 @@ test('automatic bedtime seating does not award a user interaction; a real seat r
 test('canceling a requested seat before arrival never completes the guide',t=>{
  const f=fixture(t);f.actor.toggleSeat('sofa');f.actor.walkTo({x:3.6,z:2.6});f.until(()=>f.actor.state==='idle');assert(!f.history.some(e=>e.type==='studio-step'));
  f.actor.toggleSeat('sofa',{guided:false});f.until(()=>f.actor.state==='seated');assert(!f.history.some(e=>e.type==='studio-step'));
+});
+
+test('dragging a moving pet updates its destination without repeatedly starting over', t => {
+  const {actor,history,advance,until} = fixture(t);
+  const z = actor.ctrl.z;
+  // One retarget every five 60 Hz frames, like a finger leading the pet.
+  for (let i=0; i<20; i++) {
+    assert.equal(actor.walkTo({x:1.65+i*.1,z}),true);
+    advance(5*STEP);
+  }
+  assert.ok(actor.ctrl.currentSpeed > actor.ctrl.speed*.9, 'speed ' + actor.ctrl.currentSpeed);
+  assert.ok(actor.ctrl.x>1.95, 'x ' + actor.ctrl.x);
+  assert.equal(history.filter(e=>e.type==='pet-state' && e.state==='walking').length,1);
+  assert.equal(actor.walkTo({x:0,z}),true);
+  until(()=>actor.state==='idle' && close(actor.root.position,{x:0,z}));
+  actor.toggleSeat('sofa');
+  until(()=>actor.state==='seated');
+});
+
+test('retargeting behind an obstacle still takes a safe route', t => {
+  const {actor,advance,until,obstacles} = fixture(t);
+  actor.walkTo({x:3.4,z:actor.ctrl.z});
+  advance(.8);
+  const goal={x:1.6,z:-3.8};
+  assert.equal(actor.walkTo(goal),true);
+  until(()=>{
+    const {x,z}=actor.ctrl;
+    assert.ok(!obstacles.some(o=>x>=o.minX&&x<=o.maxX&&z>=o.minZ&&z<=o.maxZ));
+    return actor.state==='idle' && close(actor.root.position,goal);
+  });
+});
+
+test('retargeting the feet clears the old destination and stops the pet', t => {
+  const {actor,advance}=fixture(t);
+  actor.walkTo({x:3.5,z:actor.ctrl.z});
+  advance(.6);
+  const target={x:actor.ctrl.x,z:actor.ctrl.z};
+  assert.equal(actor.walkTo(target),true);
+  advance(.5);
+  assert.equal(actor.state,'idle');
+  assert.ok(close(target,actor.root.position));
 });

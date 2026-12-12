@@ -1,5 +1,13 @@
 export const ROOM_LESSON_VERSION = 1;
 export const ROOM_LESSONS = Object.freeze({
+  'home-lounge': {"title":"给阅读角开盏灯","area":"客厅","steps":["sit-down","light-up"]},
+  'home-bedroom': {"title":"和伙伴说晚安","area":"卧室","steps":["bed-time","soft-pillow"]},
+  'home-closet': {"title":"出门前穿戴好","area":"衣帽间","steps":["wear-hat","wear-shoes"]},
+  'home-study': {"title":"给新书找个家","area":"书房","steps":["find-book","shelf-book"]},
+  'home-market': {"title":"帮伙伴买水果","area":"商店","steps":["take-basket","choose-apple"]},
+  'home-visit': {"title":"给朋友准备惊喜","area":"做客","steps":["say-hello","serve-plate"]},
+  'home-weather': {"title":"看天气准备出门","area":"天气","steps":["rain-ready","sun-ready"]},
+  'home-party': {"title":"筹备生日小聚会","area":"庆祝日","steps":["birthday-cake","birthday-gift"]},
   garden: { title: '给伙伴做草莓点心', steps: ['water', 'pick', 'put', 'share'], household: 'share', photoPhrase: 'share' },
   'garden-junior': { title: '校园科学小组', steps: ['dry', 'compare', 'record', 'explain'] },
   'garden-transfer': { title: '换个地方试一试 · 小阳台', steps: ['transfer-water', 'transfer-put'] },
@@ -23,7 +31,38 @@ const notebook = option('notebook', '记录本', '📓', '#8aa7bb');
 const ruler = option('ruler', '尺子', '📏', '#f3ce76');
 const jar = option('jar', '标本瓶', '▣', '#87bac0');
 
+const mat = option('mat', '餐垫', '🐾', '#d89596');
+const everyday = {
+  sofa: option("sofa", "沙发", "🛋️", "#e5a148"),
+  lamp: option("lamp", "台灯", "💡", "#f4bf65"),
+  book: option("book", "书本", "📗", "#438979"),
+  pillow: option("pillow", "枕头", "☁️", "#a8c7db"),
+  bed: option("bed", "小床", "🛏️", "#8da1d1"),
+  shoes: option("shoes", "鞋子", "👟", "#c56651"),
+  hat: option("hat", "帽子", "👒", "#eda748"),
+  apple: option("apple", "苹果", "🍎", "#d84243"),
+  gift: option("gift", "礼物盒", "🎁", "#8b76b7"),
+  umbrella: option("umbrella", "雨伞", "☂️", "#6b96c8"),
+  cake: option("cake", "生日蛋糕", "🎂", "#d9788e"),
+};
+
 export const ROOM_LESSON_STEPS = Object.freeze({
+  'sit-down': step("Find the sofa.", "找一张有靠背、可以坐下的沙发。", "客厅", [select([everyday.book, everyday.sofa, everyday.lamp], 'sofa')]),
+  'light-up': step("Turn on the lamp.", "lamp 是灯。找能照亮阅读角的物品。", "客厅", [select([everyday.lamp, shelf, everyday.sofa], 'lamp')]),
+  'bed-time': step("Where can I sleep?", "sleep 是睡觉。找一张可以躺下休息的床。", "卧室", [select([shelf, everyday.lamp, everyday.bed], 'bed')]),
+  'soft-pillow': step("I need a soft pillow.", "pillow 是枕头，躺下时可以把头放在上面。", "卧室", [select([everyday.hat, everyday.pillow, everyday.book], 'pillow')]),
+  'wear-hat': step("Put on your hat.", "hat 戴在头上，有宽宽的帽檐。", "衣帽间", [select([everyday.hat, everyday.shoes, everyday.book], 'hat')]),
+  'wear-shoes': step("Put your shoes on before you go out.", "shoes 是鞋子。出门前把它们穿在脚上。", "衣帽间", [select([everyday.pillow, everyday.hat, everyday.shoes], 'shoes')]),
+  'find-book': step("Pick a book to read.", "read 是阅读。找一本有封面和书页的书。", "书房", [select([bowl, everyday.book, plant], 'book')]),
+  'shelf-book': step("Put it on the shelf.", "shelf 是置物架。找能分层放书的家具。", "书房", [select([shelf, mat, everyday.bed], 'shelf')]),
+  'take-basket': step("Take a basket for your shopping.", "basket 是提篮，可以装买好的东西。", "商店", [select([plate, ruler, basket], 'basket')]),
+  'choose-apple': step("Buy a red apple.", "apple 是苹果。找一个红色的水果。", "商店", [select([everyday.apple, everyday.book, everyday.gift], 'apple')]),
+  'say-hello': step("Choose a gift for your friend.", "gift 是礼物。找扎着丝带的盒子。", "做客", [select([everyday.bed, everyday.lamp, everyday.gift], 'gift')]),
+  'serve-plate': step("Serve the fruit on a plate.", "plate 是盘子。选一个扁平的餐具装水果。", "做客", [select([basket, plate, notebook], 'plate')]),
+  'rain-ready': step("It is raining. Take an umbrella.", "raining 是正在下雨。找一件可以挡雨的东西。", "天气", [select([everyday.umbrella, everyday.book, everyday.lamp], 'umbrella')]),
+  'sun-ready': step("Now it is sunny. Wear a hat.", "sunny 是晴朗的。找一顶遮阳帽。", "天气", [select([everyday.apple, everyday.hat, mat], 'hat')]),
+  'birthday-cake': step("Find the birthday cake.", "birthday cake 是生日蛋糕，上面有奶油和蜡烛。", "庆祝日", [select([everyday.apple, basket, everyday.cake], 'cake')]),
+  'birthday-gift': step("Which box has a ribbon on it?", "ribbon 是丝带。找有蝴蝶结的礼物盒。", "庆祝日", [select([everyday.gift, everyday.pillow, everyday.cake], 'gift')]),
   water: step('Water the plant.', '用水壶给小苗浇水。先找到工具，再选长着小苗的花坛。', 'garden', [
     select([basket, can, ruler], 'can'),
     select([bare, plant, option('stones', '石头花坛', '◉', '#a5b6bf', 'rock')], 'plant'),

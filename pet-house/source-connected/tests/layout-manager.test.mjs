@@ -499,7 +499,7 @@ test('idle room breeze keeps the real layout editable and snapshots valid after 
   const room=readFileSync(new URL('../room.js',import.meta.url),'utf8');
   const start=room.indexOf("  const swayable="),end=room.indexOf('  function schedule()',start);
   assert.ok(start>=0&&end>start);
-  const context={THREE,furniture,commerceBusy:false,decoration:{active:false,pending:false},actor:{state:'idle'}};
+  const context={reducedMotion:false,THREE,furniture,commerceBusy:false,decoration:{active:false,pending:false},actor:{state:'idle'}};
   const ambient=new Function('context',`with(context){${room.slice(start,end)};return {swayDecor,resetSway};}`)(context);
   for(const now of [120,440,880,1300,2600])ambient.swayDecor(now);
   assert.deepEqual(manager.snapshot(),before,'ambient motion must never mutate account transforms');

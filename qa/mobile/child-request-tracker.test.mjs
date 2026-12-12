@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createChildRequestTracker } from '../../uniapp-English/src/utils/child-creation-request.ts';
+import { createChildRequestTracker } from '../../packages/learning-core/child-creation-request.ts';
 
 const form = { nickname:'待保存的孩子', grade:2, textbookId:'garden', newWordsPerDay:10 };
 function fixture() {

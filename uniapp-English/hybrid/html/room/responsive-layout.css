@@ -73,7 +73,7 @@ html[data-room-page-layout="desktop"] .room-life-panel{width:min(calc(1100px * v
 .room-shop__quantity{color:#62715b;font-size:12px;padding:0 12px}.room-shop__copy{margin:8px 12px 12px;padding:9px;border:1px solid #cad7bc;border-radius:12px;background:#eef4e5;color:#4f6c46;cursor:pointer}.room-shop__copy:disabled{opacity:.5;cursor:default}
 [data-room-control="collider-settings"][hidden]{display:none!important}
 @media(max-width:560px){.recovery-versions{grid-template-columns:1fr}.pet-live-preview canvas{height:180px}}
-@media(max-height:500px){.pet-room-view .room-camera-tools{top:66px;gap:4px}.pet-room-view .room-camera-tools button{min-height:32px;padding:5px 9px}.pet-live-preview canvas{height:150px}}
+@media(max-height:500px){.pet-room-view .room-camera-tools{top:83px;gap:4px}.pet-room-view .room-camera-tools button{min-height:32px;padding:5px 9px}.pet-live-preview canvas{height:150px}}
 
 body:has(.room-shop[data-open="true"]) > .pet-room-nameplate{visibility:hidden}
 .pet-room-view:has(.room-shop[data-open="true"]) .room-camera-tools{visibility:hidden}
@@ -123,4 +123,122 @@ body:has(.room-shop[data-open="true"]) > .pet-room-nameplate{visibility:hidden}
     margin-bottom: 5px;
   }
   .pet-room-view[data-room-adaptive] .room-shop__product-name { font-size: 14px; }
+}
+
+/* Keep the stage and the other two theme palettes independent of the controls. */
+.pet-room-view[data-ui-theme="light"] .room-mobile-dock {
+  box-shadow: inset 0 1px #fff, 0 6px 20px var(--ui-shadow);
+  background: linear-gradient(155deg,#fffefa,#f7fcf8);
+}
+.pet-room-view[data-ui-theme="light"] .room-mobile-icon {
+  box-shadow: inset 0 0 0 1px #183d3610, inset 0 2px #ffffff5e;
+}
+.pet-room-view[data-ui-theme="light"] .room-mobile-label {font-weight:700;}
+.pet-room-view[data-ui-theme="light"] [data-room-action="life"] {--action-bg:#cff0e3;--action-ink:#096349;}
+.pet-room-view[data-ui-theme="light"] [data-room-action="storage"] {--action-bg:#e1eef9;--action-ink:#305d85;}
+.pet-room-view[data-ui-theme="light"] .room-camera-tools button {
+  background:var(--room-card);color:var(--room-text);border-color:var(--room-line);
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__sheet {
+  background:linear-gradient(160deg,#effbf4,#fffefa 230px);
+  box-shadow:0 14px 44px #13393129;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop .room-shop__tab[aria-selected="true"] {
+  box-shadow:inset 0 -2px #0756434f,0 2px 5px #0b685922;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__card {
+  box-shadow:0 4px 12px #2742380d;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__card:nth-child(n) .room-shop__product-art {
+  background:radial-gradient(ellipse at 50% 12%,#fffdf7,#f7ebd4 98%);
+  border-color:#ecdfc6;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__card:nth-child(even) .room-shop__product-art {
+  background:radial-gradient(ellipse at 50% 12%,#fffef9,#dfeee8 98%);
+  border-color:#d2e3d9;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__collection-label {
+  background:#fffffff2;color:#425e55;font-size:11px;line-height:1.3;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__price {
+  color:#895310;font-weight:700;font-variant-numeric:tabular-nums;font-size:13px;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__trial {
+  box-shadow:inset 0 -2px #00352532;
+}
+.pet-room-view[data-ui-theme="light"] .room-shop__view-search {background:white;border-color:#aecbc0;}
+.pet-room-view[data-ui-theme="light"] .room-shop__buy:enabled {color:#075845;}
+.pet-room-view[data-ui-theme] :is(.room-mobile-action,.room-shop button,.room-camera-tools button):focus-visible {
+  outline:2px solid var(--room-accent);outline-offset:1px;
+}
+@media(hover:hover){
+  .pet-room-view[data-ui-theme="light"] .room-shop__card:hover {border-color:#72b6a1;}
+  .pet-room-view[data-ui-theme="light"] .room-shop__trial:enabled:hover {background:#075f50;}
+}
+
+/* Temporary trial controls must not share the guide or nameplate's hit area. */
+.pet-room-view[data-studio-trial-open] :is(.studio-guide-nudge,.room-area),
+body:has(.pet-room-view[data-studio-trial-open]) > .pet-room-nameplate {visibility:hidden;}
+.social-sync-status button {pointer-events:auto;min-height:40px;font:600 13px system-ui;}
+.pet-room-view .studio-trial .studio-primary {background:var(--ui-button);border-color:var(--ui-button);color:var(--ui-on-button);}
+html[data-room-landscape-layout] .pet-room-view .studio-guide-nudge {
+  bottom:calc(38px + env(safe-area-inset-bottom,0px));
+}
+@media(max-height:540px) and (orientation:landscape) {
+  .pet-room-view .studio-trial {
+    width:min(650px,calc(100% - 20px));left:50%;
+    bottom:max(8px,env(safe-area-inset-bottom));padding:8px 12px;
+  }
+  .pet-room-view .studio-trial>strong {display:inline;font-size:14px;}
+  .pet-room-view .studio-trial>output {display:inline;margin-left:10px;}
+  .pet-room-view .studio-trial-controls {margin-top:6px;gap:5px;}
+  .pet-room-view .studio-trial-controls button {min-width:40px;min-height:40px;padding:6px 9px;}
+}
+
+/* The camera row ends at 115px on short landscape screens. Keep the same scroll space. */
+@media(max-height:500px) and (orientation:landscape) {
+  body > .room-visitors {
+    --visitor-top:120px;
+    max-height:calc(100dvh - var(--visitor-top) - 76px - env(safe-area-inset-bottom));
+  }
+}
+
+/* Only hide vertical panel tracks. Keep the horizontal furniture tray and canvas gestures. */
+@media (max-width:960px), (pointer:coarse) {
+  :root :is(
+    .room-shop__body,.room-shop__status,.decoration-panel__body,.companion-body,
+    .creative-panel,.creative-panel>div,.design-box,.estate-body,.life-body,.life-photo-controls,
+    [data-group-list],.room-graphics-panel,.room-sync-backup-list,.room-profile-body,.room-mobile-more,
+    .social-panel,.social-scroll,.social-messages,.social-visit-floors,.studio-panel,.studio-guide,
+    .studio-selection-list,.life-stage-controls,.furniture-play-grid,.room-visitors>div
+  ) {
+    scrollbar-width:none;
+    -webkit-overflow-scrolling:touch;
+  }
+  :root[data-room-viewport] ::-webkit-scrollbar {width:0}
+}
+
+/* The move-in action takes priority over the short welcome bubble. */
+.pet-room-view:has(> .moving-ceremony) .companion-bubble {opacity:0}
+@media (orientation:portrait) {
+  .pet-room-view[data-room-layout="phone"]:not([data-room-decorating="true"]) :is(.companion-bubble,.moving-ceremony) {
+    width:min(350px,calc(100% - 24px));
+    max-width:calc(100% - 24px);
+    bottom:calc(var(--room-mobile-bottom,79px) + 54px);
+  }
+  .pet-room-view[data-room-layout="phone"] .moving-ceremony {
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:3px 8px;
+    padding:8px 12px;
+    z-index:44;
+    background:#fffaf2;
+  }
+  .pet-room-view[data-room-layout="phone"] .moving-ceremony strong {font-size:15px}
+  .pet-room-view[data-room-layout="phone"] .moving-ceremony button {
+    grid-column:2;
+    grid-row:1 / 3;
+    align-self:center;
+    max-width:7.5em;
+    min-height:44px;
+  }
 }

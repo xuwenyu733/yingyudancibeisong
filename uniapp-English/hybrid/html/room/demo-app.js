@@ -1,3 +1,4 @@
+import {installDragScroll} from './drag-scroll.mjs';
 import {mountPetHouse} from './pet-house.js';
 import {mountPetEstate} from './estate-house.js';
 import {grantDemoTestPoints} from './demo-points.mjs';
@@ -75,8 +76,10 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
       box.append(title,message,retry);app.append(box);retry.focus({preventScroll:true});
     }
   }
+  const stopPanelDrag=installDragScroll(document,{panelsOnly:true});
   window.addEventListener('pagehide',event=>{
     if(event.persisted)return;
+    stopPanelDrag();
     ++generation;disposeRoom();const previous=transport;transport=null;
     if(previous)void previous.flush({keepalive:true}).finally(()=>previous.dispose());
   });

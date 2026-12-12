@@ -17,7 +17,7 @@ import type {
   WrongWord,
 } from "../types/api";
 import { request } from "./http";
-import { capturePracticeProfile, practiceProfileIsCurrent, rememberPracticeChild } from '../utils/practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, rememberPracticeChild, checkSelectionStorage } from '../utils/practice-storage';
 import { requireLearningSession } from '../utils/learning-session';
 import { createChildRequestTracker } from '../utils/child-creation-request';
 
@@ -78,11 +78,12 @@ export async function createChild(data: {
   newWordsPerDay?: number;
 }) {
   const profile = capturePracticeProfile();
+  checkSelectionStorage();
   const requestId = childCreation.start(profile.account,data);
   const child = await request<Child>("/children", { method: "POST", data:{ ...data, requestId } });
-  childCreation.confirmed(profile.account,requestId);
   requireLearningSession(profile.session);
   if (practiceProfileIsCurrent(profile)) rememberPracticeChild(child.id);
+  childCreation.confirmed(profile.account,requestId);
   return child;
 }
 

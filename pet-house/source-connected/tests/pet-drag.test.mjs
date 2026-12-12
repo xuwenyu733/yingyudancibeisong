@@ -14,8 +14,8 @@ function fixture(){
   const handlers=new Map(),calls={primary:[],clicks:0,frames:0,capture:[],release:[]};
   const canvas={style:{},addEventListener(type,handler){handlers.set(type,handler);},focus(){},setPointerCapture(id){calls.capture.push(id);},releasePointerCapture(id){calls.release.push(id);}};
   let current=null,clock=1000;
-  const actor={state:'idle',ctrl:{},walkTo:point=>calls.primary.push({...point})};
-  const context={options:{},lifecycle:'ready',presentationPaused:false,hoveredFurniture:()=>null,visitInteractions:null,canvas,actor,play:{pickAnimal:()=>'primary',hasHit:()=>false},raycaster:{ray:{intersectPlane(_plane,target){if(current?.plane===false)return null;Object.assign(target,current?.ground||{x:0,z:0});return target;}},intersectObject:()=>[]},bounds:{minX:-3,maxX:3,minZ:-2,maxZ:2},pointerTarget:{x:0,z:0},plane:{},commerceBusy:false,decoration:{active:false,pending:false},aim:e=>{current=e;},pickedFurniture:()=>null,triggerInteraction(){calls.clicks++;},schedule(){calls.frames++;},eventOptions:{},win:{addEventListener(){}},keys:new Set(),lastLeash:0,Date:{now:()=>clock},hintTarget:null,hintX:0,hintY:0,renderHint(){}};
+  const actor={state:'idle',root:{visible:true,position:{x:0,z:0}},ctrl:{},walkTo:point=>calls.primary.push({...point})};
+  const context={options:{},lifecycle:'ready',presentationPaused:false,hoveredFurniture:()=>null,visitInteractions:null,canvas,actor,play:{pickAnimal:()=>'primary',hasHit:()=>false},raycaster:{ray:{intersectPlane(_plane,target){if(current?.plane===false)return null;Object.assign(target,current?.ground||{x:0,z:0});return target;}},intersectObject:()=>[]},bounds:{minX:-3,maxX:3,minZ:-2,maxZ:2},pointerTarget:{x:0,z:0},plane:{},commerceBusy:false,decoration:{active:false,pending:false},aim:e=>{current=e;},pickedFurniture:()=>null,triggerInteraction(){calls.clicks++;},schedule(){calls.frames++;},eventOptions:{},win:{addEventListener(){},performance:{now:()=>clock}},keys:new Set(),hintTarget:null,hintX:0,hintY:0,renderHint(){}};
   const control=new Function('context',`with(context){let down=null;${source.slice(start,end)}\n${source.slice(cancelStart,cancelEnd)};return {get down(){return down;},releaseKeys};}`)(context);
   function fire(type,event={}){clock+=100;handlers.get(type)?.({button:0,pointerId:1,clientX:0,clientY:0,preventDefault(){},...event});}
   return {calls,context,canvas,control,fire};
@@ -61,7 +61,31 @@ test('commerce and decoration block starting an animal drag',()=>{
 });
 
 test('the visible primary pet is picked through its root even when no play-scene picker handles it',()=>{
- const f=fixture();f.context.play.pickAnimal=()=>null;f.context.actor.root={visible:true};f.context.raycaster.intersectObject=root=>root===f.context.actor.root?[{}]:[];
+ const f=fixture();f.context.play.pickAnimal=()=>null;f.context.actor.root.visible=true;f.context.raycaster.intersectObject=root=>root===f.context.actor.root?[{}]:[];
  f.fire('pointerdown');assert.deepEqual(f.calls.capture,[1]);f.fire('pointerup');assert.equal(f.calls.clicks,1);
  f.context.actor.root.visible=false;f.fire('pointerdown');assert.equal(f.calls.capture.length,1,'a hidden owner on another floor cannot intercept gestures');
+});
+
+test('grabbing above the feet retains the offset and avoids repeated furniture picking',()=>{
+ const f=fixture();
+ f.context.actor.root.position={x:.5,z:1};
+ let picks=0;
+ f.context.pickedFurniture=()=>{picks++;return null;};
+ // The projected head is behind the feet. A horizontal drag should stay horizontal.
+ f.fire('pointerdown',{ground:{x:.25,z:.5}});
+ f.fire('pointermove',{clientX:19,ground:{x:1.25,z:.5}});
+ f.fire('pointerup',{clientX:25,ground:{x:1.75,z:.5}});
+ assert.deepEqual(f.calls.primary,[{x:1.5,z:1},{x:2,z:1}]);
+ assert.equal(picks,0);
+ assert.equal(f.calls.clicks,0);
+});
+test('a visitor dragging on an owner pet cannot move it or send a tap',()=>{
+ const f=fixture();
+ f.context.options.visitMode={role:'guest'};
+ f.fire('pointerdown',{ground:{x:.25,z:.5}});
+ f.fire('pointermove',{clientX:20,ground:{x:2,z:1}});
+ f.fire('pointerup',{clientX:22,ground:{x:2,z:1}});
+ assert.deepEqual(f.calls.primary,[]);
+ assert.deepEqual(f.calls.capture,[]);
+ assert.equal(f.calls.clicks,0);
 });

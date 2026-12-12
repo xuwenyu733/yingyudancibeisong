@@ -39,7 +39,7 @@ for (const lesson of manifest.lessons) {
   }
   for (const file of files) await verifyPair(desktop, mobile, file);
 }
-const prompts = ['water', 'pick', 'put', 'share', 'dry', 'compare', 'record', 'explain', 'transfer-water', 'transfer-put'];
+const prompts = ["sit-down","light-up","bed-time","soft-pillow","wear-hat","wear-shoes","find-book","shelf-book","take-basket","choose-apple","say-hello","serve-plate","rain-ready","sun-ready","birthday-cake","birthday-gift", 'water', 'pick', 'put', 'share', 'dry', 'compare', 'record', 'explain', 'transfer-water', 'transfer-put'];
 for (const key of prompts) await verifyPair(roomAudio, appRoomAudio, 'room-' + key + '.mp3');
 assert.equal((await readdir(roomAudio)).filter(name => /^room-.*\.mp3$/.test(name)).length, prompts.length);
 console.log('Validated two versioned course packs, ' + hashes.size + ' mirrored media files, and stable seed IDs.');

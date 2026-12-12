@@ -72,7 +72,7 @@ export async function registerPocketRecovery(check, { child, older, wallet, norm
     await page.locator('#child-nickname input').fill('测试新档案');
     const create = page.getByRole('button',{name:/创建档案，开始冒险/});
     await create.tap();
-    await page.getByRole('alert').getByText('网络连接失败，请检查网络后重试',{exact:true}).waitFor();
+    await page.getByRole('alert').getByText('网络连接失败，请检查网络后重试。',{exact:true}).waitFor();
     await create.tap();
     await page.waitForURL(/\/pages\/home\/index|#\/$/);
     await page.getByText('学习路线',{exact:true}).waitFor();

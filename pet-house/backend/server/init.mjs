@@ -1,3 +1,4 @@
+import {resolveRuleRoot} from './rule-package.mjs';
 import {readFile,writeFile,access} from 'node:fs/promises';
 import {resolve,dirname,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -15,7 +16,7 @@ export async function initializeDatabase({env=process.env,connect=mysql.createCo
   const conn=await connect({...options,multipleStatements:true});
   try{
     await conn.query(await readFile(new URL('../schema.sql',import.meta.url),'utf8'));
-    await seedCatalog(conn,{sourceRoot:config.sourceRoot});
+    await seedCatalog(conn,{sourceRoot:await resolveRuleRoot()});
     if(!app){
       let user='pet_room_app';const [exists]=await conn.query("SELECT User FROM mysql.user WHERE User=? AND Host='localhost'",[user]);if(exists.length)user+='_'+randomBytes(6).toString('hex');
       let password=randomBytes(30).toString('base64url');

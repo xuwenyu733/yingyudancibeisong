@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 
+const loadCore = name => readFileSync(new URL('../../packages/learning-core/'+name+'.ts', import.meta.url),'utf8');
 const app = new URL('../../uniapp-English/', import.meta.url);
 const { transformSync } = createRequire(new URL('package.json', app))('esbuild');
 const loadApp = path => readFileSync(new URL('src/' + path, app), 'utf8');
@@ -92,10 +93,11 @@ function fixture(platform = 'APP-PLUS') {
   };
   const globals = { uni, getCurrentPages:() => [], setTimeout:() => 1, clearTimeout:() => {} };
   const run = (script, modules = {}) => component(script,platform,modules,globals);
-  const session = run(loadApp('utils/learning-session.ts'));
-  const courses = run(loadApp('utils/course-samples.ts'));
-  const recap = run(loadApp('utils/practice-recap.ts'), {'./course-samples':courses});
-  const practice = run(loadApp('utils/practice-storage.ts'), {'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
+  const storageAdapter = run(loadApp('utils/platform-storage.ts'));
+  const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
+  const courses = run(loadCore('course-samples'));
+  const recap = run(loadCore('practice-recap'), {'./course-samples':courses});
+  const practice = run(loadCore('practice-storage'), {'@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const contracts = run(contract);
   const player = {
     hydrate() {},
@@ -263,10 +265,11 @@ function desktopFixture() {
     fetch:() => new Promise(resolve => responses.push(resolve)),
   };
   const run = (script, modules = {}) => component(script,'H5',modules,globals);
-  const session = run(loadDesktop('utils/learning-session.ts'));
-  const courses = run(loadDesktop('utils/course-samples.ts'));
-  const recap = run(loadDesktop('utils/practice-recap.ts'), {'./course-samples':courses});
-  const practice = run(loadDesktop('utils/practice-storage.ts'), {'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
+  const storageAdapter = run(loadDesktop('utils/platform-storage.ts'));
+  const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
+  const courses = run(loadCore('course-samples'));
+  const recap = run(loadCore('practice-recap'), {'./course-samples':courses});
+  const practice = run(loadCore('practice-storage'), {'@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const componentExports = '\nexport { openRoom, receive, roomUrl, frame, errorText };';
   const page = run(partnerPage + componentExports, {
     vue:{ computed:callback => ({get value() { return callback(); }}), nextTick:() => Promise.resolve(),

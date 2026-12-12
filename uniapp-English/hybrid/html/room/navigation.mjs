@@ -1,3 +1,22 @@
+// A layout can reuse its obstacle array after an in-place edit. Match
+// coordinates as well as array identity. Only cache small, reusable grids.
+const grids = new WeakMap();
+function gridFor(obstacles, bounds, columns, rows, blocked) {
+  const count = columns * rows;
+  const key = [columns, rows, bounds.minX, bounds.minZ, bounds.maxX, bounds.maxZ];
+  for (const box of obstacles) key.push(box.minX, box.minZ, box.maxX, box.maxZ);
+  const last = grids.get(obstacles);
+  if (last && last.key.length===key.length && key.every((v,i)=>v===last.key[i])) return last;
+  const axis = (min,max,n) => Array.from({length:n},(_,i)=>i===n-1 ? max : min+(max-min)*i/(n-1));
+  const xs=axis(bounds.minX,bounds.maxX,columns), zs=axis(bounds.minZ,bounds.maxZ,rows);
+  const pointAt = id => ({x:xs[id%columns],z:zs[Math.floor(id/columns)]});
+  const passable = new Uint8Array(count);
+  for (let i=0;i<count;i++) passable[i]=Number(!blocked(pointAt(i)));
+  const result={key,pointAt,passable};
+  if (count<=65536) grids.set(obstacles,result);
+  return result;
+}
+
 /**
  * Plan an XZ-plane path around already-inflated, closed AABB obstacles.
  * Returns waypoints excluding start and preserving the exact end, or null.
@@ -30,13 +49,7 @@ export function createPath(start, end, {
   // Protect the UI thread from accidental unbounded search configurations.
   if (!Number.isSafeInteger(count) || count > 1_000_000) return null;
 
-  const xs = Array.from({ length: columns }, (_, x) => x === xSteps ? bounds.maxX
-    : bounds.minX + (bounds.maxX - bounds.minX) * x / xSteps);
-  const zs = Array.from({ length: rows }, (_, z) => z === zSteps ? bounds.maxZ
-    : bounds.minZ + (bounds.maxZ - bounds.minZ) * z / zSteps);
-  const pointAt = (id) => ({ x: xs[id % columns], z: zs[Math.floor(id / columns)] });
-  const passable = new Uint8Array(count);
-  const seesEnd = new Uint8Array(count);
+  const {pointAt,passable} = gridFor(obstacles,bounds,columns,rows,blocked);
   const closed = new Uint8Array(count);
   const costs = new Float64Array(count).fill(Infinity);
   const parents = new Int32Array(count).fill(-1);
@@ -45,10 +58,8 @@ export function createPath(start, end, {
   // Exact endpoints are virtual graph nodes. Visibility links avoid snapping
   // them through a wall, or stranding a valid endpoint beside a blocked cell.
   for (let id = 0; id < count; id++) {
+    if (!passable[id]) continue;
     const point = pointAt(id);
-    if (blocked(point)) continue;
-    passable[id] = 1;
-    seesEnd[id] = Number(clear(point, end));
     if (!clear(start, point)) continue;
     const cost = distance(start, point);
     costs[id] = cost;
@@ -66,7 +77,7 @@ export function createPath(start, end, {
     closed[id] = 1;
     const point = pointAt(id);
 
-    if (seesEnd[id]) {
+    if (clear(point,end)) {
       const route = [];
       for (let cursor = id; cursor !== -1; cursor = parents[cursor]) route.push(pointAt(cursor));
       route.reverse();

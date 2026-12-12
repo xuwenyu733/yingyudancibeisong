@@ -13,25 +13,13 @@
       <!-- #endif -->
     </view>
 
-    <view class="headline">让每一个单词成为一次小冒险</view>
-    <text class="muted lead">从小学同步到初中进阶，陪你一点点成长</text>
-    <view class="features">
-      <text class="chip">📚 同步教材</text>
-      <text class="chip">🏔 闯关记单词</text>
-      <text class="chip">🦊 伙伴陪伴</text>
+    <view class="intro">
+      <view class="headline">让每一个单词<text class="accent">成为一次小冒险</text></view>
+      <image class="hero-art" src="/static/illustrations/login-hero.png" mode="aspectFit" aria-hidden="true" />
     </view>
-
-    <view class="hero">
-      <image
-        class="hero-art"
-        src="/static/illustrations/login-hero.png?v=20261110w3"
-        mode="aspectFit"
-      />
-    </view>
-
     <view class="card box">
       <view class="box-head">
-        <MascotPlace size="sm" round />
+        <image class="head-img" src="/static/illustrations/parent-tip.png" mode="aspectFit" aria-hidden="true" />
         <view>
           <view class="box-title">准备好出发了吗？</view>
           <text class="muted">选择你的学段，开启学习之旅</text>
@@ -39,8 +27,8 @@
       </view>
 
       <view class="stages">
-        <view
-          class="stage"
+        <button
+          class="stage" :aria-pressed="stage === 'primary'"
           :class="{ active: stage === 'primary' }"
           @click="chooseStage('primary')"
         >
@@ -48,9 +36,9 @@
           <text class="stage-icon">🌱</text>
           <text class="stage-name">小学</text>
           <text class="muted">1—6年级</text>
-        </view>
-        <view
-          class="stage"
+        </button>
+        <button
+          class="stage" :aria-pressed="stage === 'junior'"
           :class="{ active: stage === 'junior' }"
           @click="chooseStage('junior')"
         >
@@ -58,7 +46,7 @@
           <text class="stage-icon">🧭</text>
           <text class="stage-name">初中</text>
           <text class="muted">7—9年级</text>
-        </view>
+        </button>
       </view>
 
       <!-- #ifdef MP-WEIXIN -->
@@ -72,13 +60,14 @@
         <input v-if="recovering" id="family-recovery" class="field" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
         <label for="family-password" data-native-input-label="family-password">{{ recovering ? '新密码' : '密码' }}</label>
         <input id="family-password" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" />
-        <button class="btn" :disabled="loading || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+        <button class="btn" :class="{ full: creating || recovering }" :disabled="loading || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
         <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
-        <button v-if="!recovering" class="btn btn-line" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
-        <button v-if="!creating" class="btn btn-line" :disabled="loading" @click="recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
-        <button v-if="browserEnabled && !recovering" class="btn btn-line" :disabled="loading" @click="login(false, true)">本机体验</button>
+        <button v-if="!recovering" class="account-link" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
+        <button v-if="!creating" class="account-link" :disabled="loading" @click="recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
+        <button v-if="browserEnabled && !recovering" class="btn btn-line trial" :disabled="loading" @click="login(false, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
       </view>
       <!-- #endif -->
+      <view v-if="errorText" class="login-error" role="alert">{{ errorText }}</view>
       <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
 
     </view>
@@ -86,10 +75,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import MascotPlace from "../../components/MascotPlace.vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
+import { captureLearningSession, requireLearningSession } from '../../utils/learning-session'
+import { ApiResponseError } from '../../api/http'
 import { errorMessage } from "../../utils/format";
 // #ifdef H5
 import { useH5InputLabels } from "../../utils/h5-input-labels";
@@ -120,9 +110,44 @@ onMounted(async () => {
 });
 // #endif
 
+const errorText = ref('')
+const boundDevice = ref('')
+let active = true
+onUnmounted(() => { active = false })
+
+async function startPreview(check: () => void) {
+  const key = 'wq_browser_device_key'
+  const device = () => (uni.getStorageSync(key) as string) || ''
+  const enter = async () => {
+    check()
+    const previous = device()
+    // Only replace a device key after the server confirms it is bound and
+    // the user explicitly chooses to start a separate trial.
+    const fresh = previous && previous === boundDevice.value
+    try {
+      const result = await browserLogin(fresh ? undefined : previous || undefined)
+      check()
+      if (previous !== device()) throw new Error('体验档案已更新，请重新进入。')
+      uni.setStorageSync(key, result.deviceKey)
+      return result
+    } catch (error) {
+      check()
+      if (previous && error instanceof ApiResponseError && error.status === 403) boundDevice.value = previous
+      throw error
+    }
+  }
+  // #ifdef H5
+  if (navigator.locks) return navigator.locks.request('wq-browser-session', enter)
+  // #endif
+  return enter()
+}
+
 async function enter(parent: boolean) {
+  const entered = captureLearningSession();
   uni.setStorageSync("wq_stage", stage.value);
   const children = await fetchChildren();
+  if (!active) return;
+  requireLearningSession(entered);
   if (parent) { uni.switchTab({ url: "/pages/parent/index" }); return; }
   if (children.items.length === 0) {
     uni.redirectTo({ url: "/pages/child/create" });
@@ -134,6 +159,12 @@ async function enter(parent: boolean) {
 async function login(parent = false, preview = false) {
   if (loading.value) return;
   loading.value = true;
+  errorText.value = '';
+  const started = captureLearningSession()
+  const check = () => {
+    if (!active) throw new Error('已离开登录页面。')
+    requireLearningSession(started)
+  }
   try {
     {
       // #ifdef MP-WEIXIN
@@ -145,18 +176,21 @@ async function login(parent = false, preview = false) {
         });
       });
       if (!loginResult.code) throw new Error("获取微信登录码失败");
-      session.setToken((await wechatLogin(loginResult.code)).token);
+      check();
+      const response = await wechatLogin(loginResult.code);
+      check();
+      session.setToken(response.token);
       // #endif
       // #ifndef MP-WEIXIN
       if (preview) {
-        const key = uni.getStorageSync("wq_browser_device_key");
-        const result = await browserLogin(typeof key === "string" ? key : undefined);
-        if (result.deviceKey) uni.setStorageSync("wq_browser_device_key", result.deviceKey);
+        const result = await startPreview(check);
+        check();
         session.setToken(result.token);
       } else {
         const result = recovering.value
           ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value)
           : await familyLogin(username.value.trim(), password.value, creating.value);
+        check();
         recoveryCode.value = "";
         session.setToken(result.token);
         password.value = "";
@@ -165,7 +199,7 @@ async function login(parent = false, preview = false) {
     }
     await enter(parent);
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (active) errorText.value = errorMessage(error);
   } finally {
     loading.value = false;
   }
@@ -173,171 +207,39 @@ async function login(parent = false, preview = false) {
 </script>
 
 <style scoped>
-.login {
-  padding-top: calc(48rpx + env(safe-area-inset-top));
-  padding-bottom: 40rpx;
-}
-
-.top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 28rpx;
-}
-
-.brand-row {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-
-.brand-logo {
-  width: 72rpx;
-  height: 72rpx;
-  border-radius: 50%;
-  background: #ffffff;
-  flex-shrink: 0;
-}
-
-.brand-title {
-  display: block;
-  font-size: 32rpx;
-  font-weight: 800;
-}
-
-.brand-sub {
-  display: block;
-  color: #6b7c8f;
-  font-size: 22rpx;
-}
-
-.parent-link {
-  background:#f3f8ef; min-height:44px; padding:8px 16px; border-radius:16px; border:1px solid #d6e4d6; display:flex; align-items:center;
-  color: #249672;
-  font-weight: 700;
-  font-size: 26rpx;
-}
-
-.headline {
-  font-size: 48rpx;
-  font-weight: 850;
-  line-height: 1.35;
-  color: #1d3557;
-}
-
-.lead {
-  display: block;
-  margin-top: 12rpx;
-}
-
-.features {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  margin-top: 20rpx;
-}
-
-.hero {
-  position: relative;
-  margin: 28rpx 0;
-  height: clamp(100px,18vh,180px);
-  border-radius: 36rpx;
-  background: #fff9f0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.hero-art {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.box {
-  margin-bottom: 0;
-}
-
-.box-head {
-  display: flex;
-  gap: 16rpx;
-  align-items: center;
-  margin-bottom: 24rpx;
-}
-
-.box-title {
-  font-size: 34rpx;
-  font-weight: 800;
-}
-
-.stages {
-  display: flex;
-  gap: 16rpx;
-}
-
-.stage {
-  position: relative;
-  flex: 1;
-  padding: 24rpx 20rpx;
-  border-radius: 24rpx;
-  border: 3rpx solid #e6eee9;
-  background: #fcfdfc;
-}
-
-.stage.active {
-  border-color: #2eb086;
-  background: #e8f7f0;
-}
-
-.stage-icon {
-  display: block;
-  font-size: 40rpx;
-  margin-bottom: 8rpx;
-}
-
-.stage-name {
-  display: block;
-  font-size: 32rpx;
-  font-weight: 800;
-}
-
-.check {
-  position: absolute;
-  top: 12rpx;
-  right: 12rpx;
-  width: 36rpx;
-  height: 36rpx;
-  border-radius: 50%;
-  background: #2eb086;
-  color: #fff;
-  font-size: 20rpx;
-  text-align: center;
-  line-height: 36rpx;
-}
-
-.btn {
-  margin-top: 28rpx;
-}
-
-.tip {
-  display: block;
-  text-align: center;
-  margin-top: 18rpx;
-}
-
-.foot {
-  display: flex;
-  justify-content: center;
-  gap: 12rpx;
-  margin-top: 12rpx;
-  color: #249672;
-  font-size: 22rpx;
-  font-weight: 650;
-}
-
-.sep {
-  color: #c9e8da;
-}
-.family-form { display: flex; flex-direction: column; gap: 12rpx; margin-top: 22rpx; }
+.login {max-width:630px; padding-bottom:calc(22px + env(safe-area-inset-bottom));}
+.top,.brand-row,.intro,.box-head {display:flex;align-items:center;justify-content:space-between;gap:9px;}
+.brand-logo {width:40px;height:40px;border-radius:13px;background:white;}
+.brand-title {display:block;font-size:18px;font-weight:800;}
+.brand-sub {font-size:12px;color:#516a72;}
+.parent-link {min-height:44px;background:#fff;color:#075e51;font-size:14px;border-radius:14px;padding:8px 12px;}
+.intro {margin:10px 0 12px;position:relative;min-height:clamp(92px,14vh,160px);}
+.headline {font-size:clamp(20px,6vw,34px);font-weight:800;line-height:1.32;z-index:1;}
+.accent {display:block;color:#077764;}
+.hero-art {width:52%;height:100%;position:absolute;right:-3%;top:0;mix-blend-mode:multiply;}
+.box {padding:clamp(14px,4vw,28px);margin:0;border-radius:23px;}
+.box-head {flex-direction:row-reverse;margin-bottom:10px;}
+.head-img {width:62px;height:50px;flex-shrink:0;}
+.box-title {font-weight:800;font-size:clamp(18px,5vw,24px);}
+.stages,.family-form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;}
+.stage { display:grid;align-items:center;grid-template-columns:auto 1fr;gap:0 6px;position:relative;text-align:left;margin:0;
+  padding:9px 8px;border-radius:14px;border:1px solid #dce8e5;background:#fafcfb;color:#193644;}
+.stage.active {border-color:#077961;box-shadow:0 0 0 1px #077961;background:#e9faf1;}
+.stage-icon {font-size:22px;grid-row:span 2;}
+.stage-name {font-size:16px;font-weight:800;}
+.stage .muted {font-size:12px;}
+.check {position:absolute;top:6px;right:6px;background:#067b67;color:white;line-height:17px;font-size:11px;width:17px;height:17px;text-align:center;border-radius:50%;}
+.family-form {margin-top:12px;}
+.family-form label,.family-form .field,.family-form .trial,.family-form .full {grid-column:1/-1;}
+.family-form label {font-weight:650;font-size:14px;}
+.family-form .field {margin:0;height:46px;font-size:16px;}
+.family-form .btn {margin:5px 0 0;padding:10px 5px;}
+.box > .btn {margin-top:18px;}
+.family-form .trial {margin:0;background:#edf8f4;}
+.account-link {color:#086553;min-height:44px;background:transparent;font-weight:650;font-size:13px;}
+.tip {display:block;text-align:center;margin-top:10px;}
+.login-error {margin-top:10px;color:#9d3022;}
+@media(max-height:710px){.intro {min-height:74px;margin:4px 0 10px;} .box-head .muted,.head-img{display:none;} .box-head{justify-content:flex-end;} .headline{font-size:20px;} .tip{margin-top:5px;}}
+@media(max-width:355px){.account-link {font-size:12px;} .stage-icon{display:none;} .stage{grid-template-columns:1fr;} .hero-art{width:49%;} .head-img{width:46px;}}
+.hero-art {border-radius:45%;mask-image:radial-gradient(ellipse at center,black 58%, transparent 75%);}
 </style>

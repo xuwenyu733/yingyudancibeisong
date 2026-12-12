@@ -19,6 +19,8 @@ import {
   toPublicChild,
 } from '../domain/types';
 import { WalletService } from '../economy/wallet.service';
+import { StudyQueries } from './study-queries';
+import { chooseExercises } from './exercise-plan';
 import { DataStore } from '../store/data.store';
 import { SubmitSessionDto } from './dto/submit-session.dto';
 import { ContextEvidenceDto, ROOM_LESSON_STEPS } from './dto/context-evidence.dto';
@@ -26,8 +28,8 @@ import { endOfShanghaiDay, Rating } from './srs';
 
 import {
   ASSESSMENT_DAYS, AssessmentDays, DAY_MS, Exercise, LearningSkill,
-  chooseWeakSkill, dueAssessmentCohort, exposureGapSeconds, identifyError,
-  makeContextPrompt, openAssessmentWindow, skillFor, updateSkill,
+  dueAssessmentCohort, exposureGapSeconds, identifyError,
+  openAssessmentWindow, skillFor, updateSkill,
 } from './learning-evidence';
 
 type PracticeWord = PublicStudyWord & {
@@ -44,6 +46,7 @@ export class StudyService {
     private readonly store: DataStore,
     private readonly wallet: WalletService,
     private readonly prisma: PrismaService,
+    private readonly queries: StudyQueries,
   ) {}
 
   async today(parent: ParentUser, now = new Date()) {
@@ -99,39 +102,12 @@ export class StudyService {
     let unit = unlocked[0];
 
     const usedToday = await this.prisma.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
-    const dueStates = await this.store.listDueReviews(child.id, day, Math.max(0, reviewLimit - usedToday));
-    const knownIds = await this.store.listKnownWordIds(child.id);
-
-    const reviewWords: PublicStudyWord[] = [];
-    for (const state of dueStates) {
-      const word = await this.store.findWord(state.wordId);
-      if (!word) continue;
-      reviewWords.push({
-        ...toPublicWord(word),
-        queueKind: 'review',
-        box: state.box,
-        nextReviewAt: state.nextReviewAt,
-      });
-    }
-
-    const newWords: PublicStudyWord[] = [];
-    if (newRemaining > 0) {
-      let pool: Awaited<ReturnType<DataStore["listWords"]>> = [];
-      for (const candidate of unlocked) {
-        const unseen = (await this.store.listWords(candidate.id)).filter((word) => !knownIds.has(word.id));
-        if (unseen.length) { unit = candidate; pool = unseen; break; }
-      }
-      for (const word of pool) {
-        if (newWords.length >= newRemaining) break;
-        if (knownIds.has(word.id)) continue;
-        newWords.push({
-          ...toPublicWord(word),
-          queueKind: 'new',
-          box: 0,
-          nextReviewAt: null,
-        });
-      }
-    }
+    const [reviewWords, nextUnit] = await Promise.all([
+      this.queries.due(child.id, day, Math.max(0, reviewLimit - usedToday)),
+      this.queries.nextUnit(child.id, unlocked.map(item => item.id), newRemaining),
+    ]);
+    if (nextUnit) unit = unlocked.find(candidate => candidate.id === nextUnit.id)!;
+    const newWords = nextUnit?.words ?? [];
 
     // 复习优先，再补新词（芝士单词式）
     const words = [...reviewWords, ...newWords];
@@ -190,22 +166,11 @@ export class StudyService {
       };
     }
 
-    const due = await this.store.listDueReviews(child.id, day, 40);
-    const items: PublicStudyWord[] = [];
-    for (const state of due) {
-      const word = await this.store.findWord(state.wordId);
-      if (!word) continue;
-      items.push({
-        ...toPublicWord(word),
-        queueKind: 'review',
-        box: state.box,
-        nextReviewAt: state.nextReviewAt,
-      });
-    }
+    const items = await this.queries.due(child.id, day, 40);
 
     // 若没有到期词，回退弱词本
     if (items.length === 0) {
-      const wrongs = await this.buildWrongItems(child.id);
+      const wrongs = await this.queries.wrong(child.id);
       return {
         needChild: false,
         child: toPublicChild(child),
@@ -247,7 +212,7 @@ export class StudyService {
     const mode = dto.mode ?? 'normal';
     const today = await this.today(parent, now);
     const availableReviews = today.reviewRemaining;
-    let words = today.words;
+    let words: PublicStudyWord[] = today.words;
     let title = today.unit?.title ?? '今日练习';
     if (mode === 'review' && dto.focus === 'today') {
       words = words.filter(word => word.queueKind === 'review' && (!dto.unitId || word.unitId === dto.unitId) &&
@@ -264,7 +229,7 @@ export class StudyService {
       const unit = await this.store.findUnit(dto.unitId);
       if (!unit) throw new NotFoundException('单元不存在');
       if (!unit.free && !today.member) throw new ForbiddenException('该单元暂不可练习');
-      const known = await this.store.listKnownWordIds(child.id);
+      const known = await this.store.listKnownWordIds(child.id, unit.id);
       let remainingReview = availableReviews;
       let remainingNew = today.newRemaining;
       const selectedWordIds = dto.wordIds && new Set(dto.wordIds);
@@ -287,40 +252,7 @@ export class StudyService {
       where: { childId: child.id, wordId: { in: selected.map(word => word.id) } },
       select: { wordId: true, skill: true, independentStreak: true, dueAt: true, lastError: true },
     });
-    const byWord = new Map<string, typeof outcomes>();
-    for (const row of outcomes) {
-      const list = byWord.get(row.wordId) ?? [];
-      list.push(row);
-      byWord.set(row.wordId, list);
-    }
-    const todayEnd = endOfShanghaiDay(today.day);
-    return this.savePractice(child, mode, title, selected.map((word, index) => {
-      let exercise = this.exerciseFor(child.grade, word, index);
-      const contextPrompt = child.grade >= 3 ? makeContextPrompt(word.spelling, word.example) : undefined;
-      const outcomes = byWord.get(word.id) ?? [];
-      if (word.queueKind === 'review' && outcomes.length) {
-        const skills: LearningSkill[] = ['meaning', 'listening', 'spelling'];
-        if (contextPrompt) skills.push('context');
-        const selectedSkill = chooseWeakSkill(outcomes, skills, todayEnd);
-        if (selectedSkill === 'meaning') exercise = 'read';
-        if (selectedSkill === 'listening') exercise = 'listen';
-        if (selectedSkill === 'spelling') {
-          const retry = outcomes.find(state => state.skill === 'spelling');
-          // One assisted spelling round when a word is new to a younger child
-          // or was previously missed, followed by an independent written try.
-          const needsHint = retry?.lastError && retry.lastError !== 'guided';
-          exercise = needsHint || (!retry && child.grade <= 2) ? 'spell' : 'write';
-        }
-        if (selectedSkill === 'context') exercise = 'context';
-      } else if (contextPrompt && child.grade >= 7 && index % 4 === 3) {
-        exercise = 'context';
-      }
-      return {
-        ...word, exercise, skill: skillFor(exercise),
-        ...(exercise === 'context' ? { contextPrompt } : {}),
-        showSpellingHint: child.grade <= 2 && exercise === 'spell',
-      };
-    }));
+    return this.savePractice(child, mode, title, chooseExercises(child.grade, selected, outcomes, today.day));
   }
 
   private recallWords(childId: string, days: AssessmentDays, now: Date) {
@@ -346,17 +278,6 @@ export class StudyService {
       data: { id: randomUUID(), childId: child.id, mode, questions: JSON.stringify(questions), createdAt: new Date() },
     });
     return { sessionId: session.id, ...snapshot };
-  }
-
-  private exerciseFor(grade: number, word: PublicStudyWord, index: number): Exercise {
-    if (word.queueKind === 'review') {
-      if (grade <= 2 && word.box < 4) return word.box <= 1 ? 'listen' : 'spell';
-      if (word.box <= 1) return grade <= 2 ? 'listen' : 'spell';
-      return 'write';
-    }
-    if (grade <= 2) return (['listen', 'read', 'spell'] as const)[index % 3];
-    if (grade <= 6) return (['read', 'listen', 'spell', 'write'] as const)[index % 4];
-    return (['read', 'write', 'spell', 'write'] as const)[index % 4];
   }
 
   async submit(parent: ParentUser, dto: SubmitSessionDto) {
@@ -565,32 +486,7 @@ export class StudyService {
   async wrongWords(parent: ParentUser) {
     const child = await this.currentChild(parent);
     if (!child) return { items: [] };
-    const items = await this.buildWrongItems(child.id);
-    const withBox = [];
-    for (const item of items) {
-      const state = await this.store.getReviewState(child.id, item.id);
-      withBox.push({
-        ...item,
-        box: state?.box ?? 1,
-        nextReviewAt: state?.nextReviewAt ?? null,
-      });
-    }
-    return { items: withBox };
-  }
-
-  private async buildWrongItems(childId: string) {
-    const wrongs = await this.store.listWrong(childId);
-    const items: (ReturnType<typeof toPublicWord> & { wrongCount: number })[] = [];
-    for (const record of wrongs) {
-      const word = await this.store.findWord(record.wordId);
-      if (!word) continue;
-      const publicWord = toPublicWord(word);
-      items.push({
-        ...publicWord,
-        wrongCount: record.wrongCount,
-      });
-    }
-    return items;
+    return { items: await this.queries.wrong(child.id) };
   }
 
   private async currentChild(parent: ParentUser) {

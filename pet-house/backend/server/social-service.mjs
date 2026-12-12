@@ -13,8 +13,8 @@ const pair=(a,b)=>a<b?[a,b]:[b,a];
 const toMillis=value=>{if(value instanceof Date)return value.getTime();if(typeof value==='string'&&value)return Date.parse(value.includes('T')?value:value.replace(' ','T')+'Z');return 0;};
 const validPublic=value=>/^PET-[A-F0-9]{10}$/.test(value);
 function cleanName(value){const result=typeof value==='string'?value.trim():'';if(!result||[...result].length>20||/[\u0000-\u001f<>]/.test(result))throw fail(400,'INVALID_NAME','昵称需要1至20个字');return result;}
-export function createSocialService(pool,{repository,validate,sourceRoot,clock=Date.now,managedChat=false,requireChatPolicy=false,managedVisits=false,requireVisitPolicy=false}={}){
- const limits=new Map(),presence=createVisitRuntime({now:clock}),publicHome=createVisitPublicHomes(pool,{repository,validate,sourceRoot,now:clock});
+export function createSocialService(pool,{onVisitChange,repository,validate,sourceRoot,clock=Date.now,managedChat=false,requireChatPolicy=false,managedVisits=false,requireVisitPolicy=false}={}){
+ const limits=new Map(),presence=createVisitRuntime({now:clock,onChange:onVisitChange}),publicHome=createVisitPublicHomes(pool,{repository,validate,sourceRoot,now:clock});
  function limit(key,max,window=60000){const now=Date.now();if(limits.size>10000)for(const [key,value]of limits)if(value.until<now)limits.delete(key);let value=limits.get(key);if(!value||value.until<now){value={count:0,until:now+window};limits.set(key,value);}if(++value.count>max)throw fail(429,'RATE_LIMIT','操作太频繁，请稍后再试');}
  async function account(id){const normalized=publicId(id);if(!validPublic(normalized))throw fail(400,'INVALID_ID','请输入完整的好友ID，例如 PET-012345ABCD');const [rows]=await pool.execute('SELECT account_key,public_id,display_name FROM social_accounts WHERE public_id=?',[normalized]);if(!rows.length)throw fail(404,'NOT_FOUND','没有找到这个ID');return rows[0];}
  async function blocked(a,b,connection=pool){const [rows]=await connection.execute('SELECT owner_key FROM social_blocks WHERE (owner_key=? AND peer_key=?) OR (owner_key=? AND peer_key=?) LIMIT 1',[a,b,b,a]);return rows.length>0;}

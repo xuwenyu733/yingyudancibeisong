@@ -58,6 +58,17 @@ export class AuthService {
     const username = dto.username.toLowerCase();
     const secret = hashPassword(dto.password);
     try {
+      if (parent?.openid.startsWith('browser_')) {
+        // Only a successful trial conversion retires the old anonymous sessions.
+        const bound = await this.prisma.$transaction(async (db) => {
+          await db.familyCredential.create({ data: { username, secret, parentId: parent.id } });
+          return db.parent.update({
+            where: { id: parent.id },
+            data: { authRevision: { increment: 1 } },
+          });
+        });
+        return this.familySession(bound);
+      }
       const credential = await this.prisma.familyCredential.create({
         data: parent
           ? { username, secret, parentId: parent.id }
@@ -125,7 +136,7 @@ export class AuthService {
 
   async loginByWechatCode(code: string) {
     const { openid, mode } = await this.resolveOpenid(code);
-    return this.session(openid, mode);
+    return this.session(await this.store.getOrCreateParent(openid), mode);
   }
 
   async loginFromBrowser(previousKey?: string) {
@@ -134,11 +145,17 @@ export class AuthService {
     }
     const deviceKey = previousKey ?? randomBytes(32).toString('hex');
     const openid = 'browser_' + createHash('sha256').update(deviceKey).digest('hex');
-    return { ...await this.session(openid, 'dev'), deviceKey };
+    // Read the revision first. If binding races this login, a pre-bind revision is no longer valid.
+    const parent = await this.store.getOrCreateParent(openid);
+    const bound = await this.prisma.familyCredential.findUnique({
+      where: { parentId: parent.id },
+      select: { parentId: true },
+    });
+    if (bound) throw new ForbiddenException('此体验档案已绑定家庭账号，请使用家庭账号和密码登录。');
+    return { ...this.session(parent, 'dev'), deviceKey };
   }
 
-  private async session(openid: string, mode: string) {
-    const parent = await this.store.getOrCreateParent(openid);
+  private session(parent: ParentUser, mode: string) {
     return {
       token: this.sign(parent.id, parent.authRevision),
       mode,

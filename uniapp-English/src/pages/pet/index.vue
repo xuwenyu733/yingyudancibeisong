@@ -1,8 +1,8 @@
 <template>
   <view class="page">
     <view class="hero card">
-      <MascotPlace class="fox-img" size="lg" />
-      <text class="kicker">杏橘狐 · 我的伙伴</text>
+      <image class="house-art" src="/static/illustrations/forest-house.svg" mode="aspectFit" aria-hidden="true" />
+      <text class="kicker">我的伙伴</text>
       <view class="heading">学习赚积分，装扮伙伴小屋</view>
       <view class="points-row">
         <text class="num">{{ player.points }}</text>
@@ -12,8 +12,10 @@
         >🎁 有 {{ player.pendingCount }} 条奖励待同步进小屋</text
       >
       <button class="btn" @click="goRoom">🏠 进入学习小屋</button>
-      <button class="btn btn-line" @click="goShop">🛒 积分商城</button>
-      <button class="btn btn-line" @click="goBag">🎒 我的背包</button>
+      <view class="side-links">
+        <button class="btn btn-line" @click="goShop">🛒 积分商城</button>
+        <button class="btn btn-line" @click="goBag">🎒 我的背包</button>
+      </view>
       <button class="btn btn-line" @click="goStudy">📚 去背单词赚积分</button>
     </view>
 
@@ -21,14 +23,12 @@
       <view class="task checkin-row">
         <view class="task-main">
           <view class="task-title">每日签到</view>
-          <text class="muted"
-            >连续 {{ missions?.checkIn.streak || 0 }} 天 · 今日
-            +{{ missions?.checkIn.rewardPreview || 10 }}</text
-          >
+          <text v-if="missions" class="muted">连续 {{ missions.checkIn.streak }} 天 · 今日 +{{ missions.checkIn.rewardPreview }}</text>
+          <text v-else class="muted">{{ missionLoading ? "正在查询签到进度…" : "签到进度暂时不可用" }}</text>
         </view>
         <button
           class="btn mini"
-          :disabled="checking || missions?.checkIn.done"
+          :disabled="checking || missionLoading || !missions || missions.checkIn.done"
           @click="doCheckIn"
         >
           {{ missions?.checkIn.done ? "已签到" : "签到" }}
@@ -39,6 +39,11 @@
     <view class="card">
       <view class="heading">今日任务</view>
       <view v-if="missionLoading" class="muted">任务加载中...</view>
+      <view v-else-if="missionError" role="status" class="muted">
+        暂时没能加载签到和任务，请检查网络后重试。
+        <button class="btn btn-line" @click="loadMissions">重新加载任务</button>
+      </view>
+      <view v-else-if="missions && !missions.tasks.length" class="muted">今天没有其他任务，去小屋看看伙伴吧。</view>
       <view v-for="task in missions?.tasks || []" :key="task.id" class="task">
         <view class="task-main">
           <view class="task-title">{{ task.title }}</view>
@@ -76,7 +81,7 @@
 import { ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import BrandBar from "../../components/BrandBar.vue";
-import MascotPlace from "../../components/MascotPlace.vue";
+
 import {
   claimDailyTask,
   fetchMissions,
@@ -91,6 +96,7 @@ import { capturePracticeProfile, practiceProfileIsCurrent } from "../../utils/pr
 const player = usePlayerStore();
 const missions = ref<MissionStatus | null>(null);
 const missionLoading = ref(false);
+const missionError = ref(false);
 const checking = ref(false);
 const claiming = ref(false);
 let missionsScope = "";
@@ -106,20 +112,24 @@ async function loadMissions() {
     missions.value = null;
   }
   missionLoading.value = true;
+  missionError.value = false;
   try {
     const result = await fetchMissions();
     if (!current()) return;
     missions.value = result;
     player.setBalance(missions.value.balance);
-  } catch (error) {
-    if (current()) uni.showToast({ title: errorMessage(error), icon: "none" });
+  } catch {
+    if (current()) {
+      missions.value = null;
+      missionError.value = true;
+    }
   } finally {
     if (current()) missionLoading.value = false;
   }
 }
 
 async function doCheckIn() {
-  if (checking.value || missions.value?.checkIn.done) return;
+  if (checking.value || missionLoading.value || !missions.value || missions.value.checkIn.done) return;
   const profile = capturePracticeProfile();
   checking.value = true;
   try {
@@ -304,4 +314,17 @@ function goStudy() {
   color: #249672;
   box-shadow: none;
 }
+.hero {position:relative;padding:16px;overflow:hidden;background:linear-gradient(154deg,#dcf7ec,#fff5d9 53%,white);border-color:#bfdfd3;}
+.house-art {display:block;width:100%;height:clamp(120px,21vh,240px);margin:0 auto;}
+.hero .kicker {display:inline-block;color:#085744;background:#fffc;padding:4px 12px;border-radius:14px;font-size:13px;margin-top:4px;}
+.hero .heading {font-size:clamp(19px,5vw,30px);margin-bottom:6px;}
+.points-row {align-items:center;gap:8px;margin-bottom:0;}
+.num {color:#096453;font-size:clamp(28px,7vw,40px);}
+.hero .side-links {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 0;}
+.side-links .btn {width:100%;margin:0;padding:10px 4px;}
+.hero > .btn-line {background:transparent;border:none;margin-top:5px;}
+.checkin-card {background:linear-gradient(125deg,#fff1cc,#fffefa);border-color:#f2d99e;}
+.checkin-card .task {padding:0;}
+.btn.mini {width:auto;min-width:70px;line-height:1.3;}
+.pending {color:#794e0e;}
 </style>

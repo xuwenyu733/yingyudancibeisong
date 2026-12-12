@@ -7,25 +7,34 @@
     </view>
     <template v-else>
       <view class="card result">
-        <text class="kicker">{{ isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</text>
-        <view class="score">{{ accuracy }}%</view>
-        <view ref="resultHeading" class="heading" role="heading" aria-level="1" tabindex="-1">答对 {{ correct }} / {{ total }}</view>
+        <text v-if="!recap" class="kicker">旧版成绩预览</text>
+        <text v-else class="kicker">{{ isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</text>
+        <view v-if="highlight" id="practice-highlight" class="highlight">
+          <image class="progress-art" src="/static/illustrations/study-card.png" mode="aspectFit" aria-hidden="true" />
+          <view class="progress-copy">
+            <view class="progress-title">{{ highlight.title }}</view>
+            <view class="progress-tip">{{ highlight.tip }}</view>
+          </view>
+        </view>
+        <view v-else class="score" :style="{ '--accuracy': accuracy + '%' }"><text>{{ accuracy }}%</text></view>
+        <view ref="resultHeading" class="heading" role="heading" aria-level="1" tabindex="-1" :aria-describedby="highlight ? 'practice-highlight' : undefined">答对 {{ correct }} / {{ total }}</view>
         <text v-if="recap && route.alreadyCompleted === '1'" class="muted balance" role="status">这组练习已提交，以下是先前保存的结果。</text>
-        <text v-if="!isAssessment" class="muted">这是本组首答成绩。</text>
+        <text v-if="!recap" class="muted">这条旧链接只有分数。回到首页可查看当前档案的学习记录。</text>
+        <text v-if="temporary" class="muted balance" role="status">练习已经提交。本机空间不足，刷新后可能无法回看这份详情。</text>
+        <text v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</text>
         <view v-if="earned > 0" class="earn">+{{ earned }} 积分</view>
         <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
         <text v-if="isAssessment && independent !== null" class="muted balance">首答独立答对 {{ independent }} 词</text>
         <text v-if="isAssessment && outside" class="muted balance">其中 {{ outside }} 词在测验窗口结束后答完，周报单独记录。</text>
-        <text v-if="first" class="muted balance">首答独立答对 {{ first.independent }} 词<text v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</text><text v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</text><text v-if="first.reading"> · 看词补答对 {{ first.reading }} 词</text></text>
-        <text v-if="recap?.evidenceVersion === 2 && recap.corrected.length" class="muted balance">再试时自己改对 {{ recap.corrected.length }} 词 · {{ recap.corrected.slice(0, 3).join('、') }}</text>
+        <text v-if="first && correct > 0" class="muted balance">首答独立答对 {{ first.independent }} 词<text v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</text><text v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</text><text v-if="first.reading"> · 看词补答对 {{ first.reading }} 词</text></text>
         <text v-if="recap?.correctionCounts?.choice" class="muted balance">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</text>
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
         <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时看词补答对 {{ recap.correctionCounts.reading }} 词</text>
         <text v-if="uncredited" class="muted balance">其中 {{ uncredited }} 题已保存为巩固练习。</text>
-        <text v-if="!isAssessment" class="muted balance">新学 {{ learned }} 词 · 复习 {{ reviewed }} 词 · 待巩固 {{ retryWords }} 词</text>
-        <text v-if="nextReview" class="muted balance">{{ nextReview }}。</text>
+        <text v-if="recap && !isAssessment" class="muted balance">新学 {{ learned }} 词 · 复习 {{ reviewed }} 词 · 待巩固 {{ retryWords }} 词</text>
+        <text v-if="nextReview" class="muted balance next-review">{{ nextReview }}。</text>
         <text v-if="earned > 0" class="muted balance">积分可在伙伴小屋兑换家具。</text>
-        <text v-if="balance >= 0" class="muted balance">{{ route.alreadyCompleted === '1' ? '本组结算后积分' : '当前积分' }} {{ balance }}</text>
+        <text v-if="balance >= 0" class="muted balance">本组结算后积分 {{ balance }}</text>
         <text v-if="completedActivity" class="muted balance">小屋任务已完成。</text>
         <button class="btn action" @click="home">完成，回到首页</button>
       </view>
@@ -37,13 +46,13 @@
             <text class="spell">{{ item.spelling }}</text>
             <text class="muted">{{ item.meaning }}</text>
           </view>
-          <text class="muted small">{{ modeName(item.exercise) }} · 你的首答：{{ item.userAnswer || '（空）' }}</text>
+          <text class="muted small">{{ modeName(item.exercise) }} · {{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</text>
         </view>
         <button class="btn btn-line" @click="retestWrong">重测这些错词</button>
       </view>
 
       <button class="btn btn-line" @click="goPet">{{ completedActivity ? '回看小屋任务' : activity ? activityLabel(activity) : '去伙伴小屋' }}</button>
-      <button class="btn btn-line" @click="again">{{ isReview ? '再复习一次' : '再闯一关' }}</button>
+      <button class="btn btn-line" @click="again">{{ isReview ? '选择下一组单词' : '再闯一关' }}</button>
     </template>
   </view>
 </template>
@@ -52,8 +61,8 @@
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../../utils/room-lesson';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { readPracticeRecap } from '../../utils/practice-storage';
-import { checkedFirstEvidence, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
+import { readResultReceipt, resultOnlyOnPage } from '../../utils/practice-storage';
+import { checkedFirstEvidence, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
 import { takePracticeResultFocus } from '../../utils/practice-result-focus';
@@ -62,11 +71,13 @@ import { takePracticeResultFocus } from '../../utils/practice-result-focus';
 const route = ref<Record<string, unknown>>({});
 const resultHeading = ref<unknown>(null);
 const recap = ref<PracticeRecap | null>(null);
-const activity = computed(() => roomActivity(recap.value?.roomActivity) ?? roomActivity(route.value.activity));
+const activity = computed(() => roomActivity(recap.value?.roomActivity));
+const temporary = ref(false);
 const completedActivity = ref<RoomActivity>();
 function refreshReceipt() {
   const id = route.value.receipt;
-  recap.value = typeof id === 'string' ? readPracticeRecap(id) : null;
+  recap.value = typeof id === 'string' ? readResultReceipt(id) : null;
+  temporary.value = !!recap.value && resultOnlyOnPage(recap.value);
   completedActivity.value = activity.value && roomTaskCompleted(activity.value) ? activity.value : undefined;
 }
 
@@ -89,6 +100,7 @@ onMounted(async () => {
 onUnmounted(() => window.removeEventListener('storage', refreshReceipt));
 // #endif
 
+const highlight = computed(() => practiceHighlight(recap.value));
 const result = computed(() => recap.value?.result);
 function count(name: string) {
   const value = Number(route.value[name] ?? 0);
@@ -97,34 +109,31 @@ function count(name: string) {
 const correct = computed(() => result.value?.correct ?? count('correct'));
 const total = computed(() => result.value?.total ?? count('total'));
 const valid = computed(() => (!('receipt' in route.value) || !!recap.value) && total.value > 0 && correct.value <= total.value);
-const isReview = computed(() => (result.value?.mode ?? route.value.mode) === 'review');
-const isAssessment = computed(() => result.value?.assessment ?? (route.value.assessment === '1'));
-const assessmentDays = computed(() => result.value?.assessmentDays ?? (route.value.days === '30' ? 30 : 7));
-const independent = computed(() => result.value?.independentCorrect ??
-  (route.value.independent === '' || route.value.independent == null ? null : count('independent')));
-const outside = computed(() => result.value?.outsideWindow ?? count('outside'));
-const uncredited = computed(() => result.value?.uncreditedAnswers ?? count('uncredited'));
-const earned = computed(() => result.value?.earnedPoints ?? count('earned'));
-const balance = computed(() => result.value?.balance ??
-  (route.value.balance === '' || route.value.balance == null ? -1 : count('balance')));
-const learned = computed(() => result.value?.learned ?? count('learned'));
-const reviewed = computed(() => result.value?.reviewed ?? count('reviewed'));
-const retryWords = computed(() => result.value?.retryWords ?? count('retryWords'));
+const isReview = computed(() => result.value?.mode === 'review');
+const isAssessment = computed(() => !!result.value?.assessment);
+const assessmentDays = computed(() => result.value?.assessmentDays ?? 7);
+const independent = computed(() => result.value?.independentCorrect ?? null);
+const outside = computed(() => result.value?.outsideWindow ?? 0);
+const uncredited = computed(() => result.value?.uncreditedAnswers ?? 0);
+const earned = computed(() => result.value?.earnedPoints ?? 0);
+const balance = computed(() => result.value?.balance ?? -1);
+const learned = computed(() => result.value?.learned ?? 0);
+const reviewed = computed(() => result.value?.reviewed ?? 0);
+const retryWords = computed(() => result.value?.retryWords ?? 0);
 const accuracy = computed(() => total.value > 0 ? Math.round((correct.value / total.value) * 100) : 0);
 const nextReview = computed(() => reviewPreviewText(result.value?.nextReview));
 const first = computed(() => checkedFirstEvidence(recap.value,correct.value));
 
 function modeName(exercise: string) {
   const names: Record<string, string> = {
-    read: '看词选义', listen: '听音选义', spell: '选拼写', write: '听写', context: '情境拼写',
+    read: '看词选义', listen: '听音选义', spell: '选拼写', write: '看提示拼写', context: '情境拼写',
   };
   return names[exercise] || exercise;
 }
 
 function again() {
-  const unitId = typeof route.value.unitId === 'string' ? route.value.unitId : '';
-  const url = isReview.value ? '/pages/study/play?mode=review&unitId=' + encodeURIComponent(unitId) : '/pages/study/play';
-  uni.redirectTo({ url });
+  if (isReview.value) uni.switchTab({ url: '/pages/wrong/index' });
+  else uni.redirectTo({ url: '/pages/study/play' });
 }
 
 function retestWrong() {
@@ -162,6 +171,21 @@ function goPet() {
 }
 
 .result .heading:focus-visible { outline: 3px solid #176a51; outline-offset: 4px; }
+
+.highlight {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  background: linear-gradient(110deg, #fff4d8, #e9f8ed);
+  border-radius: 30rpx;
+  padding: 24rpx 26rpx 24rpx 0;
+  margin: 20rpx 0;
+}
+.progress-art { width: 30%; height: 138rpx; flex-shrink: 0; mix-blend-mode: multiply; }
+.progress-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.progress-title { text-wrap: balance; font-size: 32rpx; line-height: 1.4; font-weight: 800; color: #135840; }
+.progress-tip { margin-top: 8rpx; color: #465e51; font-size: 26rpx; line-height: 1.5; }
+.wrong-row { overflow-wrap: anywhere; }
 
 .score {
   margin: 16rpx 0;
@@ -223,4 +247,19 @@ function goPet() {
 .muted {
   display: block;
 }
+.result {background:linear-gradient(155deg,#fffae9,white 32%,white 77%,#effbf6);border:1px solid #cbe6dc;}
+.result .kicker {font-size:14px;display:inline-flex;padding:6px 14px;border-radius:24px;align-items:center;background:#e1f6ef;color:#0b6755;}
+.score {width:clamp(110px,24vw,142px);height:clamp(110px,24vw,142px);border-radius:50%;background:#dbf3eb;
+  background:conic-gradient(#087864, #39ae87 var(--accuracy), #e0eee9 var(--accuracy));position:relative;margin:18px auto;display:grid;place-items:center;
+  color:#075e52;font-size:clamp(30px,7vw,41px);letter-spacing:-.04em;isolation:isolate;}
+.score::before {content:"";position:absolute;inset:9px;background:white;z-index:-1;border-radius:50%;}
+.highlight {border:1px solid #d6e8d4;}
+
+.earn {color:#995408;background:#fff0cf;border-radius:18px;font-size:18px;display:inline-flex;padding:6px 13px;margin:8px auto;}
+.result .action {margin-top:18px;}
+.result .heading {font-size:clamp(21px,5.8vw,32px);}
+.progress-tip {font-size:clamp(14px,3.5vw,17px);}
+.result .muted {color:#445d63;}
+.page {max-width:650px;}
+.result .next-review {background:#ecf7f3;color:#075b4d;padding:8px;border-radius:12px;}
 </style>

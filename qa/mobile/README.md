@@ -4,6 +4,8 @@
 
 ## 可复跑检查
 
+- 手机网页执行 `node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --interface`，电脑版执行 `node qa/mobile/h5-viewport.mjs frontend-English/dist --interface --desktop`。用独立档案检查跨单元地图、清除筛选、家长入口、遮住中文后逐词核对、昵称头像，以及手机商品插图和任务断网重试。设置 `QA_H5_ENGINE=webkit` 可用另一浏览器引擎复查。
+
 - `node --test qa/mobile/room-entry.test.mjs` 检查入屋凭据、网关异常、跨孩子切换及微信 HTTPS 业务地址。
 - `node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5` 用实际 Chromium 做页面尺寸、触控、导航和键盘检查。设置 `QA_CHROMIUM_EXECUTABLE` 可使用本机 Edge。测试请求由独立夹具处理。
 - 在 `uniapp-English` 运行 `npm run build:app` 构建 App+ 资源。回项目根目录运行 `node --test qa/native-app-package.test.mjs` 检查本地小屋入口、音频和实际生成的 Android 权限清单。

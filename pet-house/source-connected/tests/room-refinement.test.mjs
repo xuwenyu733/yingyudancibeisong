@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAdaptiveQuality} from '../adaptive-quality.mjs';
+import {createAdaptiveQuality,createFurnitureShadowCache} from '../adaptive-quality.mjs';
 import {findPlacementSuggestion,createPlacementMarkers} from '../placement-assist.mjs';
 import {ACTIVITY_CHOICES,activityChoice} from '../activity-content.mjs';
 import {createCompanionStore,validateCompanion,defaultCompanion} from '../companion-state.mjs';
-import {Scene,Mesh,BoxGeometry,MeshBasicMaterial} from '../vendor/three/three.module.js';
+import {Scene,Group,DirectionalLight,Mesh,BoxGeometry,MeshBasicMaterial} from '../vendor/three/three.module.js';
 
 function sample(q,{from=0,to=20000,interval=50,cost=25,active=true}={}){for(let now=from;now<to;now+=interval)q.sample({now,interval,cost,active});}
 test('quality waits for sustained load, steps down with cooldown, then restores its original cap',()=>{
@@ -51,4 +51,81 @@ test('story and tea choices have distinct content and invalid IDs fall back safe
 });
 test('junior style persists through reload and rejects invalid values without changing saves',()=>{
  const data=new Map(),adapter={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)},key='style-companion';const store=createCompanionStore({adapter,key});assert(store.update({ageMode:'junior'}).ok);assert.equal(createCompanionStore({adapter,key}).getState().ageMode,'junior');const before=data.get(key);assert.equal(store.update({ageMode:'unknown'}).ok,false);assert.equal(data.get(key),before);assert.equal(validateCompanion(defaultCompanion()).ageMode,'kindergarten');
+});
+
+test('a few good frames cannot conceal sustained intermittent stutter or block recovery',()=>{
+  const q=createAdaptiveQuality({maxFPS:30,pixelRatio:1.25});
+  let now=0;
+  for(let n=0;now<11000;n++){
+    const interval=n%3===0?50:100/3;
+    now+=interval;q.sample({now,interval,cost:3});
+  }
+  assert.equal(q.getState().level,1);
+  for(let n=0;now<34000;n++){
+    const interval=n%120===0?50:100/3;
+    now+=interval;q.sample({now,interval,cost:3});
+  }
+  assert.equal(q.getState().level,0);
+});
+test('normal frame jitter and isolated pauses do not lower resolution',()=>{
+  const q=createAdaptiveQuality({maxFPS:30,pixelRatio:1.25});
+  let now=0;
+  for(let n=1;now<50000;n++){
+    const interval=n%70===0?112:n%2?30:36;
+    now+=interval;q.sample({now,interval,cost:2});
+  }
+  assert.equal(q.getState().level,0);
+});
+
+test('a 1x screen actually reduces its drawing buffer before dropping shadows',()=>{
+  const q=createAdaptiveQuality({pixelRatio:1.5,devicePixelRatio:1});
+  sample(q,{to:6800});
+  assert(q.getState().maxPixelRatio<1);
+  assert(q.getState().shadows);
+  sample(q,{from:6800,to:30000,interval:16.667,cost:2});
+  assert.equal(q.getState().maxPixelRatio,1.5);
+});
+
+test('automatic shadows follow furniture edits and never leave a moving pet in the map',()=>{
+  const scene=new Scene(),sun=new DirectionalLight(),furniture=new Map();
+  sun.castShadow=true;scene.add(sun);
+  function add(name,owned=true){
+    const item=new Group();item.name=name;item.castShadow=true;
+    scene.add(item);if(owned)furniture.set(name,item);
+    return item;
+  }
+  const pet=add('pet'),guest=add('visitor',false),sofa=add('sofa');
+  const draw=createFurnitureShadowCache(scene,sun,furniture);
+  const updates=[];
+  const renderer={shadowMap:{enabled:true},render(){
+    if(sun.shadow.needsUpdate||sun.shadow.autoUpdate){
+      updates.push(scene.children.filter(o=>o.castShadow&&!o.isLight).map(o=>o.name));
+      sun.shadow.map={};sun.shadow.needsUpdate=false;
+    }
+  }};
+  const render=(enabled=true)=>draw(renderer,null,enabled);
+  render();
+  pet.position.x=2;guest.position.z=-2;render();
+  assert.deepEqual(updates,[['sofa']]);
+  assert(sun.castShadow&&pet.castShadow&&guest.castShadow);
+  sofa.position.x+=2;render();render();
+  sofa.rotation.y=1;render();
+  sofa.scale.x=1.4;render();
+  assert.equal(updates.length,4);
+  sofa.removeFromParent();furniture.delete('sofa');render();
+  assert.deepEqual(updates.at(-1),[]);
+  add('desk');render();
+  assert.deepEqual(updates.at(-1),['desk']);
+  sun.shadow.map=null;render();
+  renderer.shadowMap={enabled:true};render();
+  assert.equal(updates.length,8);
+  render(false);
+  assert.deepEqual(updates.at(-1),['pet','visitor','desk']);
+  render();render();
+  assert.deepEqual(updates.at(-1),['desk']);
+  assert.equal(updates.length,10);
+  renderer.render=()=>{throw Error('lost')};
+  sun.shadow.map=null;
+  assert.throws(()=>render(),/lost/);
+  assert(pet.castShadow&&guest.castShadow);
 });

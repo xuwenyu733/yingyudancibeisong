@@ -21,13 +21,14 @@
           :style="{ background: item.bg, borderColor: item.color }"
           @click="avatarId = item.id"
         >
-          <view class="letter" :style="{ background: item.color }">
-            {{ avatarLetter(nickname) }}
+          <view class="letter" :class="{ swatch: !nickname.trim() }" :style="{ background: item.color }">
+            {{ nickname.trim() ? avatarLetter(nickname) : item.label.slice(0,2) }}
           </view>
           <text v-if="avatarId === item.id" class="tick">✓</text>
         </button>
       </view>
 
+      <text class="hint avatar-help">昵称首字会出现在你选的颜色上</text>
       <text class="label" data-native-input-label="child-nickname">你的昵称</text>
       <input id="child-nickname" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
       <text id="child-nickname-help" class="hint">伙伴会这样称呼你</text>
@@ -191,11 +192,13 @@ async function submit() {
       textbookId: book?.id,
       newWordsPerDay: dailyGoal.value,
     });
-    uni.setStorageSync("wq_nickname", name);
-    uni.setStorageSync("wq_avatar_id", avatarId.value);
-    uni.setStorageSync("wq_avatar_"+child.id, avatarId.value);
-    uni.setStorageSync("wq_goal_"+child.id, dailyGoal.value);
-    uni.setStorageSync("wq_stage", stage.value);
+    try {
+      uni.setStorageSync("wq_nickname", name);
+      uni.setStorageSync("wq_avatar_id", avatarId.value);
+      uni.setStorageSync("wq_avatar_"+child.id, avatarId.value);
+      uni.setStorageSync("wq_goal_"+child.id, dailyGoal.value);
+      uni.setStorageSync("wq_stage", stage.value);
+    } catch { /* Optional preferences must not trigger a second creation. */ }
     uni.switchTab({ url: fromParent.value ? "/pages/parent/index" : "/pages/home/index" });
   } catch (error) {
     submitError.value = errorMessage(error);
@@ -380,4 +383,21 @@ onShow(() => {
   font-weight: 700;
   font-size: 22rpx;
 }
+.intro .heading {font-size:clamp(20px,5.3vw,31px);}
+.form-title {font-size:clamp(18px,4.6vw,23px);color:#0d6554;}
+.form .label {font-size:clamp(15px,3.8vw,19px);margin-top:15px;margin-bottom:6px;}
+.form .field {margin-top:5px;}
+.form .picker {min-height:46px;height:auto;line-height:1.4;display:flex;align-items:center;padding-block:9px;}
+.form .hint {font-size:clamp(12px,3vw,15px);color:#506970;}
+.form .pill {min-width:0;flex:1;padding:6px;border-radius:13px;min-height:42px;font-size:14px;}
+.form .wrap {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.form .pill.active {background:#077560;color:#fff;}
+.pass {background:linear-gradient(130deg,#e0f7ed,#fff7d8);border-color:#c7e2d8;}
+.pass .mascot {mix-blend-mode:multiply;}
+.pass-card {background:#fffaf0;border:2px dashed #dda752;box-shadow:0 5px 0 #f2dfbb;}
+.avatar .letter.swatch {font-size:14px;white-space:nowrap;line-height:1.2;}
+.avatars {gap:clamp(8px,2.7vw,18px);}
+.avatars .avatar {width:clamp(50px,14vw,72px);height:clamp(50px,14vw,72px);padding:0;}
+.avatars .letter {width:81%;height:81%;font-size:clamp(18px,4.6vw,24px);}
+.avatar-help {display:block;font-size:13px;color:#516568;margin-top:10px;}
 </style>

@@ -58,6 +58,16 @@ const currentBook = computed(() => {
   const id = task.value?.textbook?.id
   return filtered.value.find(item => item.id === selectedBookId.value) || filtered.value.find(item => item.id === id) || filtered.value[0] || null
 })
+// Keep the active lesson in view even when it is beyond the first four units.
+const currentUnitId = computed(() => currentBook.value && currentBook.value.id === task.value?.textbook?.id
+  ? task.value.unit?.id : undefined)
+const mapUnits = computed(() => {
+  const units = currentBook.value?.units || []
+  const current = units.findIndex(unit => unit.id === currentUnitId.value)
+  const start = Math.max(0, Math.min(current - 1, units.length - 4))
+  return units.slice(start, start + 4)
+})
+
 const totalWords = computed(() =>
   currentBook.value?.units.reduce((sum, unit) => sum + unit.wordCount, 0) || 0,
 )
@@ -65,7 +75,10 @@ const nextBooks = computed(() =>
   filtered.value.filter((item) => item.id !== currentBook.value?.id),
 )
 
-onMounted(() => {
+onMounted(loadBooks)
+function loadBooks() {
+  errorText.value = ''
+  loading.value = true
   fetchChildren()
     .then(async (children) => {
       const [textbookResult, today] = await Promise.all([fetchTextbooks(), fetchToday()])
@@ -83,11 +96,11 @@ onMounted(() => {
     .catch((error: unknown) => {
       errorText.value = errorMessage(error)
     }).finally(() => { loading.value = false })
-})
+}
 
 function switchStage(next: 'primary' | 'junior') {
   stage.value = next
-  grade.value = next === 'junior' ? 7 : 3
+  grade.value = 0
   volume.value = '全部'
 }
 
@@ -109,7 +122,7 @@ function openUnit(unit: UnitView) {
       </div>
       <label class="search">
         <span>🔍</span>
-        <input aria-label="搜索教材或单元" v-model="keyword" placeholder="搜索教材或单词" />
+        <input aria-label="搜索教材或单元" v-model="keyword" placeholder="搜索教材、出版社或单元" />
       </label>
     </header>
 
@@ -150,13 +163,13 @@ function openUnit(unit: UnitView) {
       <button class="all-link" type="button" @click="showAllBooks">查看全部教材</button>
     </div>
 
-    <div v-if="errorText" class="card">{{ errorText }}</div>
+    <div v-if="errorText" class="card" role="alert">{{ errorText }} <button class="btn line" @click="loadBooks">重新加载词书</button></div>
     <div v-else-if="loading" class="card" role="status">正在读取词书…</div>
-    <div v-else-if="!currentBook" class="card">当前筛选下暂无教材。</div>
+    <div v-else-if="!currentBook" class="card">当前筛选下暂无教材。 <button class="btn line" @click="showAllBooks">清除筛选</button></div>
     <div v-else class="board">
       <div class="card current">
         <div class="book-head">
-          <div class="cover">📘</div>
+          <img class="cover" src="/illustrations/story-book.svg" alt="" />
           <div>
             <h2>{{ currentBook.name }}</h2>
             <p class="muted">{{ currentBook.publisher }} · {{ gradeLabel(currentBook.grade) }}{{ currentBook.volume }}</p>
@@ -178,7 +191,7 @@ function openUnit(unit: UnitView) {
             <span class="muted">{{ unit.wordCount }} 词</span>
           </div>
           <span :class="unit.locked ? 'lock' : 'go'">
-            {{ unit.locked ? '待解锁' : index === 0 ? '继续闯关 >' : '去闯关 >' }}
+            {{ unit.locked ? '待解锁' : unit.id === currentUnitId ? '继续闯关 >' : '去闯关 >' }}
           </span>
         </button>
       </div>
@@ -186,32 +199,32 @@ function openUnit(unit: UnitView) {
       <aside class="card map">
         <h3>冒险地图</h3>
         <div class="path">
-          <div
-            v-for="(unit, index) in currentBook.units.slice(0, 4)"
+          <button type="button" @click="openUnit(unit)"
+            v-for="unit in mapUnits"
             :key="unit.id"
             class="node"
-            :class="{ active: !unit.locked && index === 0, locked: unit.locked }"
+            :class="{ active: !unit.locked && unit.id === currentUnitId, locked: unit.locked }"
           >
-            <span>{{ unit.locked ? '🔒' : index === 0 ? '🦊' : '📍' }}</span>
+            <span>{{ unit.locked ? '🔒' : unit.id === currentUnitId ? '🦊' : '📍' }}</span>
             <strong>{{ unit.title }}</strong>
-            <small>{{ unit.locked ? '待解锁' : index === 0 ? '当前学习' : '可挑战' }}</small>
-          </div>
+            <small>{{ unit.locked ? '待解锁' : unit.id === currentUnitId ? '当前学习' : '可挑战' }}</small>
+          </button>
         </div>
       </aside>
     </div>
 
-    <div class="next">
+    <div v-if="currentBook && !loading && !errorText" class="next">
       <h3>🛤 下一段旅程</h3>
-      <div class="next-grid">
+      <div class="next-grid" :class="{ single: !nextBooks.length }">
         <article v-for="book in nextBooks" :key="book.id" class="card next-card">
-          <div class="cover small">📗</div>
+          <img class="cover small" src="/illustrations/story-book.svg" alt="" />
           <strong>{{ book.name }}</strong>
           <span class="muted">{{ book.publisher }} · {{ book.volume }}</span>
           <button class="btn line" type="button" @click="selectedBookId = book.id" :aria-label="'查看' + book.name">查看单元 ›</button>
         </article>
         <article v-if="!nextBooks.length" class="card next-card">
-          <strong>更多教材即将到来</strong>
-          <span class="muted">先把当前地图走完吧</span>
+          <strong>已显示当前筛选的全部教材</strong>
+          <span class="muted">可以切换年级或册别，看看其他词书。</span>
         </article>
       </div>
       <p class="muted foot">
@@ -491,4 +504,22 @@ function openUnit(unit: UnitView) {
 .select-pill { min-width:100px; height:44px; }
 .stage-item:focus-visible,.select-pill:focus-within,.search:focus-within { outline: 3px solid #226d9a; outline-offset: 2px; }
 
+.search {height:48px;border-radius:16px;min-width:0;max-width:100%;}
+.search input {width:100%;min-width:0;}
+.cover {object-fit:contain;background:#e1f2ff;padding:5px;flex:none;}
+.book-head > div,.unit > div,.board > * {min-width:0;}
+.board {align-items:stretch;}
+.filters {gap:12px;}
+.unit {background:#f3f8f6;gap:12px;padding:14px;border-radius:16px;border:1px solid #e2efe8;color:var(--ink);}
+.go,.lock {font-size:14px;flex:none;}
+.lock {color:#586974;}
+.map {min-height:256px;padding-bottom:124px;background:#e7f8f4 url('/illustrations/trail.svg') bottom center / 100% auto no-repeat;}
+.map h3 {margin-top:0;}
+.node {width:100%; text-align:left;color:var(--ink);background:#fff;}
+.node.locked {opacity:1;color:#546973;}
+.node.active {background:#f8fff7;}
+.unit:hover,.node:hover {border-color:var(--brand);}
+.next-grid.single {grid-template-columns:1fr;}
+.next-grid.single .next-card {background:transparent;box-shadow:none;border:1px dashed #afccc2;padding:16px 20px;}
+@media(max-width:960px){.map {min-height:0;padding-bottom:24px;background-size:190px auto;} .node {background:#fff;}}
 </style>

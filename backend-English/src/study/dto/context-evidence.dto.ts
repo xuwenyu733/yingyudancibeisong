@@ -5,6 +5,14 @@ import {
 } from 'class-validator';
 
 export const ROOM_LESSON_STEPS = {
+  'home-lounge': ["sit-down","light-up"],
+  'home-bedroom': ["bed-time","soft-pillow"],
+  'home-closet': ["wear-hat","wear-shoes"],
+  'home-study': ["find-book","shelf-book"],
+  'home-market': ["take-basket","choose-apple"],
+  'home-visit': ["say-hello","serve-plate"],
+  'home-weather': ["rain-ready","sun-ready"],
+  'home-party': ["birthday-cake","birthday-gift"],
   garden: ['water', 'pick', 'put', 'share'],
   'garden-junior': ['dry', 'compare', 'record', 'explain'],
   'garden-transfer': ['transfer-water', 'transfer-put'],

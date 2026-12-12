@@ -57,6 +57,7 @@ export function request<T>(path: string, options: RequestOptions = {}) {
       url: `${BASE_URL}${path}`,
       method: options.method ?? "GET",
       data: options.data,
+      ...(options.method === "POST" ? {} : { timeout: 12000 }),
       header: {
         "Content-Type": "application/json",
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
@@ -68,6 +69,10 @@ export function request<T>(path: string, options: RequestOptions = {}) {
           return;
         }
         if (res.statusCode >= 200 && res.statusCode < 300) {
+          if (!res.data || typeof res.data !== "object") {
+            reject(new Error("数据暂时没读完整，请稍后重试。"));
+            return;
+          }
           resolve(res.data as T);
           return;
         }
@@ -78,7 +83,11 @@ export function request<T>(path: string, options: RequestOptions = {}) {
         const body = res.data as { message?: unknown } | null;
         reject(new ApiResponseError(res.statusCode, body?.message));
       },
-      fail: () => reject(auth && !learningSessionIsCurrent(session) ? new LearningSessionChangedError() : new Error("网络连接失败，请检查网络后重试")),
+      fail: error => {
+        if (auth && !learningSessionIsCurrent(session)) reject(new LearningSessionChangedError());
+        else reject(new Error(/timeout|timed out/i.test(error?.errMsg || "")
+          ? "网络响应较慢，请检查网络后重试。" : "网络连接失败，请检查网络后重试。"));
+      },
     });
   });
 }

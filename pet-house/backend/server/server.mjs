@@ -1,3 +1,5 @@
+import {resolveRuleRoot} from './rule-package.mjs';
+import {createVisitNotices} from './visit-notices.mjs';
 import {createRequestAdmission,requestAddress} from './request-admission.mjs';
 import {createSessionMaintenance} from './session-maintenance.mjs';
 import {createEconomicAuthority} from './economic-authority.mjs';
@@ -7,7 +9,7 @@ import QRCode from 'qrcode';
 import {createRoomLifeService} from './room-life-service.mjs';
 import {createDesignService} from './design-service.mjs';
 import {createServer} from 'node:http';
-import {readFile,stat} from 'node:fs/promises';
+import {readFile,stat,realpath} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import mysql from 'mysql2/promise';
@@ -19,7 +21,8 @@ import {createSocialService} from './social-service.mjs';
 import {socialRoute,localRequest,sessionToken} from './social-routes.mjs';
 export async function createAppServer(config,{pool=mysql.createPool(connectionOptions(config)),roomClock,learningFetcher,admissionClock=Date.now}={}){
   assertSafeExposure(config);
-  const sourceRoot=resolve(config.sourceRoot);
+  const publicRoot=await realpath(resolve(config.sourceRoot));
+  const sourceRoot=await resolveRuleRoot();
   await pool.query('SELECT 1');
   const validate=await createValidator(sourceRoot),repository=createSaveRepository(pool,validate,{sourceRoot});
   const [tableRows]=await pool.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE IN ('BASE TABLE','VIEW')");
@@ -28,7 +31,8 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   const juniorStyle=ageChecks.some(row=>String(row.CHECK_CLAUSE).replaceAll("\\'","'").includes("'junior'"));
   const managedChat=tables.has('room_chat_policy')&&tables.has('room_chat_reports');
   const managedVisits=tables.has('room_visit_policy');
-  const social=config.socialEnabled?createSocialService(pool,{repository,validate,sourceRoot,managedChat,managedVisits,requireChatPolicy:process.env.NODE_ENV==='production',requireVisitPolicy:process.env.NODE_ENV==='production'}):null;
+  const notices=createVisitNotices();
+  const social=config.socialEnabled?createSocialService(pool,{onVisitChange:notices.wake,repository,validate,sourceRoot,managedChat,managedVisits,requireChatPolicy:process.env.NODE_ENV==='production',requireVisitPolicy:process.env.NODE_ENV==='production'}):null;
   if(social&&!tables.has('social_accounts')){await pool.end();throw new Error('数据库需要好友升级，请先备份并运行 npm run migrate:social');}
   if(social){const [identityColumns]=await pool.execute("SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='social_accounts' AND COLUMN_NAME='password_hash'");if(identityColumns[0]?.IS_NULLABLE!=='YES'){await pool.end();throw new Error('需要免登录数据库升级，请先备份并运行升级好友数据库.cmd');}}
   if(social&&config.designCodesEnabled&&!tables.has('social_room_designs')){await pool.end();throw new Error('请先备份，再运行升级装修码数据库.cmd');}
@@ -44,7 +48,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   if(config.lifeEnabled&&usage&&!['room_life_accounts','room_life_requests','room_life_photos','room_life_posts','room_life_reactions','room_life_favorites'].every(name=>tables.has(name))){await pool.end();throw new Error('请先备份并运行升级小屋生活数据库.cmd；启动不会自动建表');}
   const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,clock:roomClock}):null;
   const economy=life?await createEconomicAuthority(pool,{repository,validate,sourceRoot,clock:roomClock,learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,learningFetcher,persistentCursor:tables.has('room_learning_sync')}):null;
-  const entry=usage?createRoomEntryService(pool,{learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id):undefined}):null;
+  const entry=usage?createRoomEntryService(pool,{learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
   const socialConfig={...config,sourceRoot,sourceModuleUrl:pathToFileURL(resolve(sourceRoot,'estate-state.mjs')).href};
   const socialRepository={...repository,pool};
   if(!tables.has('room_world_saves')){await pool.end();throw Object.assign(new Error('数据库尚未安装世界存档表。请先备份，再由管理员显式运行 npm run migrate:worlds；启动不会自动修改数据库'),{code:'SCHEMA_MIGRATION_REQUIRED'});}
@@ -117,7 +121,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         if(path==='/api/v1/room-access/revoke'&&req.method==='POST'){
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
           const data=await body(req,2048);if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>key!=='all')||(data.all!==undefined&&typeof data.all!=='boolean'))return json(res,400,{ok:false,message:'退出请求格式无效'});
-          guard('revoke:'+me.accountKey,{max:10,concurrency:1});const result=await social.revoke(me,sessionToken(req),{all:data.all===true});res.setHeader('Set-Cookie','pr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(config.publicOrigin?.startsWith('https://')?'; Secure':''));return json(res,200,result);
+          guard('revoke:'+me.accountKey,{max:10,concurrency:1});const result=await social.revoke(me,sessionToken(req),{all:data.all===true});notices.drop(me.accountKey);res.setHeader('Set-Cookie','pr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(config.publicOrigin?.startsWith('https://')?'; Secure':''));return json(res,200,result);
         }
         if(path==='/api/v1/room-access/status'&&req.method==='GET')return json(res,200,await usage.update(me.accountKey));
         if(path==='/api/v1/room-access/heartbeat'&&req.method==='POST'){
@@ -129,6 +133,13 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
       if(usage&&/^\/api\/v1\/(?:social\/|designs\/|save$)/.test(path)){
         const me=await getIdentity();if(!me.accountKey.startsWith('learner-'))return json(res,403,{ok:false,code:'LEARNER_REQUIRED',message:'请从已登录的学习页面进入仓鼠屋'});
 
+      }
+      if(social&&path==='/api/v1/social/updates-ticket'){
+        if(req.method!=='POST'||!req.headers.origin||!req.headers['content-type']?.startsWith('application/json'))return json(res,400,{ok:false,message:'需要从小屋发起连接'});
+        const me=await getIdentity();
+        guard('notices:'+me.accountKey,{max:30,concurrency:2});
+        await body(req,128);
+        return json(res,200,notices.issue(me.accountKey,req.headers.origin));
       }
       if(path.startsWith('/api/v1/designs/')){
         if(!designs)return json(res,503,{ok:false,code:'DESIGNS_OFFLINE',message:'装修分享尚未连接，请连接数据库后刷新'});
@@ -183,14 +194,23 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         res.writeHead(200,{'Content-Type':mime['.html'],'Cache-Control':'no-store'});res.end(await readFile(new URL('../database.html',import.meta.url)));return;
       }
       const requestedPath=decodeURIComponent(path);
-      let file=resolve(sourceRoot,'.'+requestedPath);
-      if((file!==sourceRoot&&!file.startsWith(sourceRoot+sep))||requestedPath.split('/').some(part=>part.startsWith('.')))return json(res,403,{ok:false,message:'此文件不对外提供'});
+      let file=resolve(publicRoot,'.'+requestedPath);
+      if((file!==publicRoot&&!file.startsWith(publicRoot+sep))||requestedPath.split('/').some(part=>part.startsWith('.')))return json(res,403,{ok:false,message:'此文件不对外提供'});
       if((await stat(file)).isDirectory())file=resolve(file,'index.html');
+      file=await realpath(file);
+      if(!file.startsWith(publicRoot+sep))return json(res,403,{ok:false,message:'此文件不对外提供'});
       res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(req.method==='HEAD'?undefined:await readFile(file));
-    }catch(error){if(error.retryAfter)res.setHeader('Retry-After',String(error.retryAfter));if(error.code==='POOL_ENQUEUELIMIT'||/Queue limit reached/.test(error.message)){error.status=503;error.message='存档服务繁忙，请稍后重试';}const missing=['ENOENT','ENOTDIR'].includes(error.code),denied=['EACCES','EPERM'].includes(error.code),database=error.code?.startsWith('ER_');if(!res.headersSent)json(res,error.status||(missing?404:denied?403:database?500:400),{ok:false,code:database?'DATABASE_ERROR':missing?'NOT_FOUND':denied?'FORBIDDEN':error.status&&error.code||'INVALID_REQUEST',message:missing?'没有找到这个页面或文件':denied?'此文件暂时无法读取':database?(req.method==='GET'||req.method==='HEAD'?'数据库读取失败，请稍后重试':'数据库保存未完成，本机改动仍保留'):error.message});else res.end();}finally{for(const release of releases.reverse())release();}
+    }catch(error){
+      if(['ERR_MODULE_NOT_FOUND','MODULE_NOT_FOUND','ERR_UNKNOWN_FILE_EXTENSION'].includes(error?.code)){
+        if(!res.headersSent)json(res,503,{ok:false,code:'ROOM_MODULE_UNAVAILABLE',message:'小屋功能暂不可用，请稍后再试'});
+        else res.end();
+        return;
+      }
+      if(error.retryAfter)res.setHeader('Retry-After',String(error.retryAfter));if(error.code==='POOL_ENQUEUELIMIT'||/Queue limit reached/.test(error.message)){error.status=503;error.message='存档服务繁忙，请稍后重试';}const missing=['ENOENT','ENOTDIR'].includes(error.code),denied=['EACCES','EPERM'].includes(error.code),database=error.code?.startsWith('ER_');if(!res.headersSent)json(res,error.status||(missing?404:denied?403:database?500:400),{ok:false,code:database?'DATABASE_ERROR':missing?'NOT_FOUND':denied?'FORBIDDEN':error.status&&error.code||'INVALID_REQUEST',message:missing?'没有找到这个页面或文件':denied?'此文件暂时无法读取':database?(req.method==='GET'||req.method==='HEAD'?'数据库读取失败，请稍后重试':'数据库保存未完成，本机改动仍保留'):error.message});else res.end();}finally{for(const release of releases.reverse())release();}
   });
+  notices.attach(server,config.publicOrigin);
   server.requestTimeout=30000;server.headersTimeout=10000;server.keepAliveTimeout=5000;server.maxRequestsPerSocket=100;
-  return {server,pool,repository,async close(){await new Promise(resolve=>server.close(resolve));await maintenance?.close();await pool.end();}};
+  return {server,pool,repository,async close(){notices.close();await new Promise(resolve=>server.close(resolve));await maintenance?.close();await pool.end();}};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const config=await loadConfig(),app=await createAppServer(config),port=Number(process.env.PORT||config.httpPort||8899);

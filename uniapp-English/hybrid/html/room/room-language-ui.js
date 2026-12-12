@@ -101,7 +101,7 @@ export function createRoomLanguageView({
     persist();
     resetStep();
     render();
-    speak.focus({ preventScroll: true });
+    revealControl(speak);
   }, finishActions);
 
   function persist() {
@@ -142,7 +142,7 @@ export function createRoomLanguageView({
     const current = currentRoomLessonStep(state);
     if (!scene || !current) return;
     const { choices } = current.stages[state.actionIndex];
-    scene.setChoices(choices, current.scene);
+    scene.setChoices(choices, lesson.area ? activity : current.scene);
     if (state.steps.length > state.stepIndex) scene.confirm(current.stages[state.actionIndex].correct, current.stepId);
   }
   function showScene() {
@@ -173,10 +173,18 @@ export function createRoomLanguageView({
 
   function ended() { return state.stepIndex >= lesson.steps.length; }
   function answered() { return state.steps.length > state.stepIndex; }
+  function revealControl(control) {
+    control.focus({ preventScroll: true });
+    // Keep movement inside this panel. The underlying room never scrolls.
+    const bounds = container.getBoundingClientRect?.(), rect = control.getBoundingClientRect?.();
+    if (!bounds || !rect || !container.clientHeight) return;
+    if (rect.bottom > bounds.bottom) container.scrollTop += rect.bottom - bounds.bottom + 10;
+    else if (rect.top < bounds.top) container.scrollTop -= bounds.top - rect.top + 10;
+  }
   function setAnswerFocus(preferredId) {
     for (const control of options.querySelectorAll('button')) {
       if (!control.disabled && (!preferredId || control.dataset.choice === preferredId)) {
-        control.focus({ preventScroll: true });
+        revealControl(control);
         break;
       }
     }
@@ -308,7 +316,7 @@ export function createRoomLanguageView({
       });
       return;
     }
-    context.textContent = AREAS[current.scene];
+    context.textContent = AREAS[current.scene] || current.scene;
     progress.textContent = '第 ' + (state.stepIndex + 1) + ' / ' + lesson.steps.length + ' 步';
     instruction.textContent = current.stages.length > 1 ? '听指令，完成两次选择' : '听指令，在场景里做一做';
     prompt.textContent = !state.actionIndex
@@ -359,7 +367,7 @@ export function createRoomLanguageView({
       feedback.textContent = '工具选对了，接着完成动作。';
       setAnswerFocus();
     } else {
-      next.focus({ preventScroll: true });
+      revealControl(next);
     }
   }
   function nextStep() {
@@ -372,8 +380,8 @@ export function createRoomLanguageView({
     render();
     if (ended()) {
       emitEvidence();
-      resultTitle.focus({ preventScroll: true });
-    } else speak.focus({ preventScroll: true });
+      revealControl(resultTitle);
+    } else revealControl(speak);
   }
 
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) stopAudio(); }, listen);

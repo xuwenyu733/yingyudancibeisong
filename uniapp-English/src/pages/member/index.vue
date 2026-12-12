@@ -5,40 +5,47 @@
       <text class="page-title">学习会员</text>
     </view>
 
-    <view class="card">
-      <text class="kicker">家长付费</text>
-      <view class="heading">{{ statusText }}</view>
-      <text class="muted">{{ payHint }}</text>
+    <view v-if="changed" class="card" role="status">
+      档案已切换，请确认当前档案后再操作。
+      <button class="btn btn-line" @click="load">重新加载当前档案</button>
     </view>
-
-    <view v-for="plan in plans" :key="plan.id" class="card" :class="{ hot: plan.highlight }">
-      <view class="plan-row">
-        <view>
-          <view class="plan-name">{{ plan.name }}</view>
-          <text class="muted">{{ plan.desc }}</text>
-        </view>
-        <view class="price">{{ yuan(plan.price) }}</view>
+    <template v-else>
+      <view class="card plan-summary">
+        <text class="kicker">家长付费</text>
+        <view class="heading">{{ statusText }}</view>
+        <text class="muted">{{ payHint }}</text>
       </view>
-      <button class="btn action" :disabled="buying" @click="buy(plan.id)">
-        {{ plan.highlight ? "开通学期会员" : "开通月会员" }}
-      </button>
-    </view>
 
-    <view v-if="orders.length" class="card">
-      <view class="heading">订单记录</view>
-      <view v-for="order in orders" :key="order.id" class="order">
-        <view class="order-row">
-          <text class="spell">{{ order.planName }}</text>
-          <text :class="order.status === 'paid' ? 'ok' : 'wait'">{{
-            order.status === "paid" ? "已支付" : "待支付"
-          }}</text>
+      <view v-for="plan in plans" :key="plan.id" class="card" :class="{ hot: plan.highlight }">
+        <view class="plan-row">
+          <view>
+            <view class="plan-name">{{ plan.name }}</view>
+            <text v-if="plan.days" class="duration">有效期 {{ plan.days }} 天</text>
+            <text class="muted">{{ plan.desc }}</text>
+          </view>
+          <view class="price">{{ yuan(plan.price) }}</view>
         </view>
-        <text class="muted"
-          >{{ yuan(order.amount) }} · {{ order.channel }} ·
-          {{ order.createdAt.slice(0, 16).replace("T", " ") }}</text
-        >
+        <button class="btn action" :disabled="buying" @click="buy(plan.id)">
+          {{ '开通' + plan.name }}
+        </button>
       </view>
-    </view>
+
+      <view v-if="orders.length" class="card">
+        <view class="heading">订单记录</view>
+        <view v-for="order in orders" :key="order.id" class="order">
+          <view class="order-row">
+            <text class="spell">{{ order.planName }}</text>
+            <text :class="order.status === 'paid' ? 'ok' : 'wait'">{{
+              order.status === "paid" ? "已支付" : "待支付"
+            }}</text>
+          </view>
+          <text class="muted"
+            >{{ yuan(order.amount) }} · {{ order.channel }} ·
+            {{ order.createdAt.slice(0, 16).replace("T", " ") }}</text
+          >
+        </view>
+      </view>
+    </template>
   </view>
 </template>
 
@@ -55,8 +62,10 @@ import {
 } from "../../api";
 import type { MembershipOrder, MembershipStatus, Plan } from "../../types/api";
 import { ensureLogin } from "../../utils/auth";
+import { useCommerceProfile } from "../../utils/commerce-profile";
 import { errorMessage, yuan } from "../../utils/format";
 
+const { changed, bind, current, action, check } = useCommerceProfile();
 const plans = ref<Plan[]>([]);
 const status = ref<MembershipStatus | null>(null);
 const orders = ref<MembershipOrder[]>([]);
@@ -83,27 +92,43 @@ function goBack() {
 }
 
 async function load() {
-  const [planResult, membership, orderResult] = await Promise.all([
-    fetchPlans(),
-    fetchMembership(),
-    fetchOrders().catch(() => ({ items: [] as MembershipOrder[] })),
-  ]);
-  plans.value = planResult.items;
-  status.value = membership;
-  wechatReady.value = Boolean(
-    (membership as MembershipStatus & { wechatPayReady?: boolean }).wechatPayReady,
-  );
-  orders.value = orderResult.items;
+  if (!ensureLogin()) return;
+  const profile = bind();
+  buying.value = false;
+  plans.value = [];
+  status.value = null;
+  orders.value = [];
+  wechatReady.value = false;
+  try {
+    const [planResult, membership, orderResult] = await Promise.all([
+      fetchPlans(),
+      fetchMembership(),
+      fetchOrders().catch(() => ({ items: [] as MembershipOrder[] })),
+    ]);
+    if (!current(profile)) return;
+    plans.value = planResult.items;
+    status.value = membership;
+    wechatReady.value = Boolean(
+      (membership as MembershipStatus & { wechatPayReady?: boolean }).wechatPayReady,
+    );
+    orders.value = orderResult.items;
+  } catch (error) {
+    if (current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
+  }
 }
 
 async function buy(planId: string) {
-  if (buying.value) return;
+  const profile = action();
+  if (!profile || buying.value || !plans.value.some(item => item.id === planId)) return;
   buying.value = true;
   try {
     const order = await createOrder(planId);
+    if (!current(profile)) return;
     if (order.payMode === "wechat" && order.payParams) {
       await requestWechatPay(order.payParams);
+      if (!current(profile)) return;
       const synced = await syncOrder(order.orderId);
+      if (!current(profile)) return;
       status.value = synced.membership;
       if (synced.membership.active) {
         uni.showToast({ title: "开通成功", icon: "success" });
@@ -111,16 +136,18 @@ async function buy(planId: string) {
         uni.showToast({ title: "支付结果确认中，稍后刷新", icon: "none" });
       }
     } else if (order.allowMock === true || order.devPay === true) {
-      status.value = await mockPay(order.orderId);
+      const membership = await mockPay(order.orderId);
+      if (!current(profile)) return;
+      status.value = membership;
       uni.showToast({ title: "模拟开通成功", icon: "success" });
     } else {
       uni.showToast({ title: "请配置微信支付或使用开发环境", icon: "none" });
     }
     await load();
   } catch (error) {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
-    buying.value = false;
+    if (current(profile)) buying.value = false;
   }
 }
 
@@ -151,10 +178,9 @@ function requestWechatPay(payParams: {
 }
 
 onShow(() => {
-  if (!ensureLogin()) return;
-  load().catch((error: unknown) => {
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-  });
+  check();
+  // WeChat may resume this page while the payment callback is still in flight.
+  if (!changed.value && !buying.value) void load();
 });
 </script>
 
@@ -223,4 +249,9 @@ onShow(() => {
 .muted {
   display: block;
 }
+.plan-summary {background:linear-gradient(120deg,#dff7ed,#fffbee);border-color:#c2e0d6;}
+.price {color:#964709;white-space:nowrap;flex:none;}
+.hot {border-color:#e3b167;}
+.duration {display:block;color:#165e52;font-size:14px;font-weight:650;margin:6px 0;}
+.plan-row {gap:8px;flex-wrap:wrap;}
 </style>

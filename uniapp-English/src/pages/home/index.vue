@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view class="page" :class="gradeTheme(task?.child?.grade)">
 
     <view class="top">
       <view>
@@ -40,25 +40,22 @@
     </view>
 
     <template v-else>
-      <!-- 例图03 小学 / 例图05 初中：文案左、插画右撑满纵向 -->
-      <view class="card hero">
-        <view class="hero-copy">
-          <view class="heading">{{ unitTitle }}</view>
-          <text class="muted goal-line">
-            {{ task?.reviewDue ? "预计 1–2 分钟" : "预计 3–5 分钟" }} · 每日新词目标 {{ dailyGoal }} 个
-          </text>
-          <view class="progress">
-            <view class="progress-fill" :style="{ width: progress }" />
+      <view class="card hero wq-lesson-hero">
+        <view class="hero-plan">
+          <view class="hero-copy">
+            <text class="tag green">{{ shortTitle.tag }}</text>
+            <view class="heading">{{ shortTitle.title }}</view>
+            <text class="muted goal-line">新词 {{ newToday }} / {{ dailyGoal }} · 预计 {{ dueCount ? '1–2' : '3–5' }} 分钟</text>
+            <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
+            <button class="btn action wq-start" :disabled="!canStart" @click="start">{{ startLabel }}</button>
           </view>
-          <button class="btn action" :disabled="!canStart" @click="start">{{ startLabel }}</button>
+          <image class="hero-art" aria-hidden="true" mode="aspectFit"
+            :src="isJunior ? '/static/illustrations/home-junior.png' : '/static/illustrations/home-primary.png'" />
+        </view>
+        <view v-if="task?.recallReady || task?.recall30Ready" class="recall-row">
           <button v-if="task?.recallReady" class="btn btn-line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
           <button v-if="task?.recall30Ready" class="btn btn-line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
         </view>
-        <image
-          class="hero-art"
-          :src="isJunior ? '/static/illustrations/home-junior.png?v=20261110w' : '/static/illustrations/home-primary.png?v=20261110w'"
-          mode="aspectFill"
-        />
       </view>
 
       <view class="card route">
@@ -80,27 +77,32 @@
             <text class="muted">{{ unit.locked ? "待解锁" : unit.wordCount + " 词" }}</text>
           </view>
         </view>
-        <text v-if="!routeUnits.length" class="muted">{{ task ? "这本词书暂时没有单元" : "加载路线中…" }}</text>
+        <view v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</view>
+        <view v-else-if="routeStatus === 'failed' || (task?.textbook && !currentBook)">
+          <view class="muted" role="status">{{ canStart ? '路线暂时没加载出来，今天的练习可以照常做。' : '路线暂时没加载出来，请再试一次。' }}</view>
+          <button class="btn btn-line" @click="loadRoute">重新加载路线</button>
+        </view>
+        <text v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</text>
       </view>
 
       <view class="modules">
         <view class="card module" @click="start">
-          <text class="icon">📖</text>
+          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/story-book.svg" />
           <text class="mod-title">今日练习</text>
           <text class="muted">今日可学新词 {{ task?.newRemaining ?? 0 }} 个</text>
         </view>
         <view class="card module" @click="goWrong">
-          <text class="icon">🔁</text>
+          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/rewind.svg" />
           <text class="mod-title">复习小站</text>
           <text class="muted">{{ dueCount ? dueCount + ' 个词已到期' : '错词本 ' + wrongCount + ' 词' }}</text>
         </view>
         <view v-if="isJunior" class="card module" @click="goReport">
-          <text class="icon">📊</text>
+          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/steps.svg" />
           <text class="mod-title">本周练习</text>
           <text class="muted">{{ weekly?.studiedCount || 0 }} 词</text>
         </view>
         <view v-else class="card module" @click="goPet">
-          <text class="icon">🏠</text>
+          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/cabin.svg" />
           <text class="mod-title">伙伴小屋</text>
           <text class="muted">学习赚积分，装扮小屋</text>
         </view>
@@ -109,9 +111,9 @@
       <view v-if="isJunior" class="card">
         <view class="heading sm">我的学习节奏</view>
         <view class="bars">
-          <view v-for="(item, index) in weekly?.daily || []" :key="item.date" class="bar-col">
+          <view v-for="item in weekly?.daily || []" :key="item.date" class="bar-col">
             <view class="bar" :style="{ height: Math.max(12, item.count * 4) + 'rpx' }" />
-            <text class="muted">{{ weekdays[index] || item.date.slice(5) }}</text>
+            <text class="muted">{{ item.date.slice(5) }}</text>
           </view>
         </view>
         <view class="goal-box">
@@ -149,6 +151,8 @@
 </template>
 
 <script setup lang="ts">
+import { studyAction, compactHeading } from '../../utils/today-plan';
+import { gradeTheme } from '../../../../packages/design-system/grade'
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
 import CoursePacks from '../../components/CoursePacks.vue';
@@ -175,7 +179,6 @@ let loadVersion = 0;
 let active = false;
 let checkedDay = '';
 let dayTimer: ReturnType<typeof setTimeout> | undefined;
-const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 
 const brandChildText = computed(() => {
   const child = task.value?.child;
@@ -183,14 +186,13 @@ const brandChildText = computed(() => {
   return `${child.nickname} · ${gradeLabel(child.grade)}`;
 });
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7);
-const dailyGoal = computed(() =>
-  Number(task.value?.child?.newWordsPerDay || (task.value?.child && uni.getStorageSync("wq_goal_"+task.value.child.id)) || task.value?.dailyLimit || 10),
+const dailyGoal = computed(() => task.value?.newLimit ?? task.value?.dailyLimit ?? 0);
+const newToday = computed(() => task.value?.newRemaining === undefined
+  ? task.value?.studiedToday ?? 0
+  : Math.max(0, dailyGoal.value - task.value.newRemaining));
+const progress = computed(() =>
+  dailyGoal.value ? Math.min(100, Math.round(100 * newToday.value / dailyGoal.value)) + '%' : '0%',
 );
-const progress = computed(() => {
-  const limit = task.value?.newLimit || task.value?.dailyLimit || 1;
-  const done = Math.max(0, limit - (task.value?.newRemaining ?? limit));
-  return `${Math.min(100, Math.round((done / limit) * 100))}%`;
-});
 const localDraft = ref(readPractice('normal||today|'));
 const continuation = ref(latestPracticeToContinue());
 const lastRecap = ref(readPracticeRecap());
@@ -223,17 +225,11 @@ const unitTitle = computed(() =>
     ? task.value?.unit?.title || "Unit · School life"
     : task.value?.unit?.title || "打个招呼，认识新朋友",
 );
-const startLabel = computed(() => {
-  if (dueCount.value) return "先复习 " + Math.min(3, dueCount.value) + " 个词";
-  if (localDraft.value?.waitingForSync) return "查看练习结果";
-  if (localDraft.value) return "继续上次练习";
-  if (!task.value) return "加载中...";
-  if (!canStart.value) return "今天的练习已完成";
-  return task.value.unit ? "继续 · " + task.value.unit.title : "开始今日练习";
-});
+const startLabel = computed(() => studyAction(task.value, localDraft.value));
+const shortTitle = computed(() => compactHeading(unitTitle.value));
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id;
-  return books.value.find((item) => item.id === id) || books.value[0] || null;
+  return books.value.find((item) => item.id === id) || null;
 });
 const routeUnits = computed(() => currentBook.value?.units || []);
 const recentDays = computed(() => {
@@ -265,6 +261,26 @@ function checkStudyDay() {
   else scheduleDayCheck();
 }
 
+const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading');
+let routeOwner: ReturnType<typeof capturePracticeProfile> | undefined;
+
+async function loadRoute() {
+  const version = loadVersion;
+  const profile = capturePracticeProfile();
+  const current = () => version === loadVersion && practiceProfileIsCurrent(profile);
+  routeStatus.value = 'loading';
+  books.value = [];
+  try {
+    const result = await fetchTextbooks();
+    if (!current()) return;
+    books.value = result.items;
+    routeOwner = profile;
+    routeStatus.value = 'ready';
+  } catch {
+    if (current()) routeStatus.value = 'failed';
+  }
+}
+
 async function load() {
   const version = ++loadVersion;
   const current = () => active && version === loadVersion;
@@ -284,10 +300,10 @@ async function load() {
   }
   // #endif
   void syncRoomEvidence();
-  if (!books.value.length) void fetchTextbooks().then(result => { if (current()) books.value = result.items; }).catch(() => {});
   try {
     await fetchChildren();
     if (!current()) return;
+    if (!routeOwner || !practiceProfileIsCurrent(routeOwner) || routeStatus.value !== 'ready' || !books.value.length) void loadRoute();
     const profile = capturePracticeProfile();
     const stillSelected = () => current() && practiceProfileIsCurrent(profile);
     refreshPractice();
@@ -463,55 +479,11 @@ onHide(() => {
   border-radius: 999rpx;
   background: rgba(255, 255, 255, 0.8);
   border: 2rpx solid #e6eee9;
-  color: #249672;
+  color: #075e50;
   font-weight: 750;
   font-size: 22rpx;
 }
 
-.hero {
-  position: relative;
-  overflow: hidden;
-  background: #ffffff;
-  min-height: 280rpx;
-  padding: 28rpx 24rpx;
-  display: flex;
-  align-items: center;
-}
-
-.hero-copy {
-  position: relative;
-  z-index: 2;
-  flex: 1;
-  min-width: 0;
-  max-width: 52%;
-  padding-right: 12rpx;
-}
-
-.hero-art {
-  position: absolute;
-  top: 0;
-  right: -20rpx;
-  bottom: 0;
-  z-index: 1;
-  width: 56%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.hero-copy .heading {
-  margin: 0 0 10rpx;
-  font-size: 30rpx;
-  font-weight: 800;
-  line-height: 1.3;
-}
-
-.goal-line {
-  display: block;
-  font-size: 22rpx;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .heading {
   margin: 12rpx 0;
@@ -526,20 +498,6 @@ onHide(() => {
 
 .progress {
   margin: 14rpx 0 18rpx;
-}
-
-.hero-copy .action {
-  margin-top: 0;
-  width: auto;
-  min-width: 200rpx;
-  height: 72rpx;
-  line-height: 72rpx;
-  padding: 0 24rpx;
-  font-size: 26rpx;
-}
-
-.action {
-  margin-top: 4rpx;
 }
 
 .modules {
@@ -576,7 +534,7 @@ onHide(() => {
   gap: 16rpx;
   align-items: flex-start;
   padding: 14rpx 0;
-  opacity: 0.55;
+  color: #516a72;
 }
 
 .route-item.current,
@@ -669,15 +627,45 @@ onHide(() => {
 
 .day.done {
   background: #e8f7f0;
-  color: #249672;
+  color: #075e50;
 }
 
 .day.today {
   background: #fff3e4;
-  color: #c56a12;
+  color: #964d06;
 }
 
 .day-label {
   font-size: 20rpx;
+}
+.hello {font-size:clamp(22px,5.8vw,33px);line-height:1.32;}
+.top {margin-bottom:14px;}
+.meta-item {font-size:clamp(12px,3.1vw,16px);padding:6px 2px;color:#204d50;min-height:36px;}
+.hero {padding:clamp(15px,4vw,26px);overflow:hidden;
+  }
+.hero-plan {display:grid;grid-template-columns:minmax(0,54fr) minmax(0,46fr);align-items:center;}
+.hero-copy {min-width:0;position:relative;z-index:1;}
+.hero-copy .heading {text-wrap:balance;overflow-wrap:anywhere;color:var(--wq-ink);line-height:1.25;font-size:clamp(21px,5.8vw,33px);}
+.hero-copy .tag {white-space:normal;max-width:100%;box-sizing:border-box;background:#fffefa;color:var(--wq-accent);height:auto;padding:4px 9px;}
+.hero-art {display:block;width:122%;margin-left:-7%;height:clamp(140px,41vw,265px);mix-blend-mode:multiply;pointer-events:none;}
+.goal-line {font-size:clamp(12px,3vw,16px);color:#395d5a;}
+.hero .progress {margin:10px 0 14px;background:var(--wq-rail);}
+.hero .btn.action {width:100%;margin:0;min-height:46px;padding:10px 5px;}
+.recall-row {display:flex;gap:7px;margin-top:16px;flex-wrap:wrap;}
+.hero .recall-row .btn {flex:auto;margin:0;padding:8px 4px;font-size:clamp(12px,3.2vw,16px);}
+.module {align-items:center;text-align:center;padding:12px 5px;min-width:0;}
+.module .icon {width:clamp(38px,10vw,57px);height:clamp(38px,10vw,57px);border-radius:14px;background:#e7f4ff;}
+.module:nth-child(2) .icon {background:#f3edff;}
+.module:nth-child(3) .icon {background:#fff2db;}
+.module .muted {font-size:clamp(12px,2.8vw,15px);line-height:1.45;}
+.mod-title,.route-title {font-size:clamp(15px,3.8vw,19px);}
+.route-item {align-items:center;gap:12px;}
+.route-item .dot {width:30px;height:30px;line-height:30px;font-size:14px;}
+.route-item.current .dot {background:#087660;}
+.parent {color:#075c51;}
+.day-label,.bar-col .muted {font-size:clamp(11px,2.8vw,15px);}
+.hero.wq-lesson-hero {
+  border-color:var(--wq-edge);border-radius:var(--wq-curve);
+  background:var(--wq-hero);
 }
 </style>

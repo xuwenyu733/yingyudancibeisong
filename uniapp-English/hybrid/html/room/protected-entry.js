@@ -79,7 +79,8 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
    const [{startDemo},{createEconomyClient},{createSocialClient},{createFriendsPanel},{createVisitorPanel},
     {createLifeClient},{createLifePanel},{showDatabaseBackups}]=modules;
   async function request(path,data){const res=await access.fetcher('/api/v1/designs/'+path,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:undefined,body:data?JSON.stringify(data):undefined});const value=await res.json();if(!res.ok||!value.ok)throw value;return value;}
-  const client=createSocialClient({fetcher:access.fetcher});await client.enter();if(disposed)return;
+  let showedRewards=false;
+  const client=createSocialClient({fetcher:access.fetcher,apiBase});await client.enter();if(disposed)return;
   visitors=createVisitorPanel({client,getApi:()=>roomController?.api});
   friends=createFriendsPanel({client,beforeOpen:()=>{if(lifePanel?.opened)lifePanel.close();return !lifePanel?.opened;},beforeInvite:async()=>{if(window.HamsterRoom?.getState().decoration||window.HamsterRoom?.hasUnsavedDrawing?.())throw new Error('先完成装修和保存手绘，再邀请朋友来参观吧');const saved=await transport?.flush();if(!saved?.ok)throw new Error('请等待装修同步完成后再邀请');},onVisiting:value=>{visitors.setAway(value);window.HamsterRoom?.setPresentationPaused?.(value);}});
   const economyService=createEconomyClient({fetcher:access.fetcher,getRoom:()=>roomController,getTransport:()=>transport});
@@ -92,6 +93,15 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
     onGraphicsUnavailable:()=>{roomController=null;access.attach(null);graphics.show('unavailable');},
     onReady:async room=>{
      roomController=room;access.attach(room);
+     if(access.rewardPending&&!showedRewards){
+      showedRewards=true;
+      const note=document.createElement('output');
+      note.setAttribute('role','status');
+      note.style.cssText='position:fixed;inset: auto 6% 26%;margin:auto;width:fit-content;max-width:88%;padding:10px 14px;background:#25483e;color:white;border-radius:14px;z-index:2020;pointer-events:none;font-size:14px';
+      document.body.append(note);
+      note.textContent='学习积分还在路上，下次进屋会再核对。可以先布置小屋。';
+      setTimeout(()=>note.remove(),6500);
+     }
      if(room.api.getState().ready&&graphics.recovering)graphics.restored();
      const hasGraphics=()=>room.api.getState().lifecycle!=='context-lost'||graphics.waitForRestore();
      if(!await hasGraphics())return;

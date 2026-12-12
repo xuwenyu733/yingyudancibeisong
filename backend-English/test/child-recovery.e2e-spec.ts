@@ -46,6 +46,21 @@ describe('Child creation request recovery (e2e)', () => {
     return { account, api, credentials };
   }
 
+  it('prevents HTTP storage of login, child and report responses including signed-out requests', async () => {
+    const { api, credentials } = await register();
+    const checkPolicy = (res: request.Response) => {
+      expect(res.headers['cache-control']).toBe('private, no-store');
+    };
+    const login = await api.post('/api/auth/family/login').send(credentials).expect(201).expect(checkPolicy);
+    const token = login.body.token;
+    await api.post('/api/children').auth(token, { type: 'bearer' })
+      .send({ nickname: '本地测试', grade: 3 }).expect(201).expect(checkPolicy);
+    for (const path of ['/api/children', '/api/study/today', '/api/reports/weekly']) {
+      await api.get(path).auth(token, { type: 'bearer' }).expect(200).expect(checkPolicy);
+      await api.get(path).expect(401).expect(checkPolicy);
+    }
+  });
+
   it('creates exactly once on simultaneous retries from two authenticated devices', async () => {
     const { account, api, credentials } = await register();
     const second = (await api.post('/api/auth/family/login').send(credentials).expect(201)).body;
@@ -115,14 +130,16 @@ describe('Child creation request recovery (e2e)', () => {
     const browser = (await api.post('/api/auth/browser').send({}).expect(201)).body;
     const originalChild = (await api.post('/api/children').auth(browser.token, { type: 'bearer' })
       .send({ nickname: '体验档案', grade: 3 }).expect(201)).body;
-    const bind = (body: { username: string; password: string }) =>
-      api.post('/api/auth/family/bind').auth(browser.token, { type: 'bearer' }).send(body);
+    const bind = (body: { username: string; password: string }, token = browser.token) =>
+      api.post('/api/auth/family/bind').auth(token, { type: 'bearer' }).send(body);
     await bind(credentials).expect(409);
     const newCredentials = { username: 'bound-qa-' + randomBytes(8).toString('hex'), password: randomUUID() };
-    await bind(newCredentials).expect(201);
-    await bind(newCredentials).expect(409);
+    const bound = (await bind(newCredentials).expect(201)).body;
+    // If the response is lost, the trial session is retired. Credentials recover the same family.
+    await bind(newCredentials).expect(401);
+    await bind(newCredentials, bound.token).expect(409);
     const different = { username: newCredentials.username, password: randomUUID() };
-    await bind(different).expect(409);
+    await bind(different, bound.token).expect(409);
     await api.post('/api/auth/family/login').send(different).expect(401);
     const restored = (await api.post('/api/auth/family/login').send(newCredentials).expect(201)).body;
     const untouched = (await api.post('/api/auth/family/login').send(credentials).expect(201)).body;
@@ -131,5 +148,42 @@ describe('Child creation request recovery (e2e)', () => {
     const children = (await api.get('/api/children').auth(restored.token, { type: 'bearer' }).expect(200)).body;
     expect(children.currentChildId).toBe(originalChild.id);
     expect(children.items).toHaveLength(1);
+  });
+
+  it('retires browser credentials on binding, without losing the family or reopening it after reset', async () => {
+    const api = request(app.getHttpServer());
+    const trial = async (deviceKey?: string) =>
+      (await api.post('/api/auth/browser').send({ deviceKey }).expect(201)).body;
+    const read = (token: string) => api.get('/api/children').auth(token, { type: 'bearer' });
+    const first = await trial();
+    const child = (await api.post('/api/children').auth(first.token, { type: 'bearer' })
+      .send({ nickname: '原体验档案', grade: 2 }).expect(201)).body;
+    const returning = await trial(first.deviceKey);
+    expect((await read(returning.token).expect(200)).body.currentChildId).toBe(child.id);
+    const credentials = { username: 'trial-' + randomBytes(8).toString('hex'), password: randomUUID() };
+    const bound = (await api.post('/api/auth/family/bind').auth(returning.token, { type: 'bearer' })
+      .send(credentials).expect(201)).body;
+    const oldDevice = async () => {
+      const denial = (await api.post('/api/auth/browser').send({ deviceKey: first.deviceKey }).expect(403)).body;
+      expect(denial.message).toContain('已绑定家庭账号');
+      expect(denial).not.toHaveProperty('token');
+      expect(denial).not.toHaveProperty('user');
+    };
+    await oldDevice();
+    await read(first.token).expect(401);
+    await read(returning.token).expect(401);
+    expect((await read(bound.token).expect(200)).body.currentChildId).toBe(child.id);
+    const next = await trial();
+    expect(next.user.id).not.toBe(first.user.id);
+    expect((await read(next.token).expect(200)).body.items).toEqual([]);
+    const recovery = (await api.post('/api/auth/family/recovery-code').auth(bound.token, { type: 'bearer' })
+      .send(credentials).expect(201)).body;
+    const reset = (await api.post('/api/auth/family/reset').send({
+      username: credentials.username, recoveryCode: recovery.recoveryCode, password: randomUUID(),
+    }).expect(201)).body;
+    await oldDevice();
+    await read(bound.token).expect(401);
+    expect((await read(reset.token).expect(200)).body.currentChildId).toBe(child.id);
+    expect((await trial(next.deviceKey)).user.id).toBe(next.user.id);
   });
 });

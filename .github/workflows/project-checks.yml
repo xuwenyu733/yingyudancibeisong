@@ -83,15 +83,14 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix pet-house/backend
       - run: npm audit --omit=dev --prefix pet-house/backend
+      - run: npm run build:rules --prefix pet-house/backend
       - run: npm test --prefix pet-house/backend
       - run: npm test --prefix pet-house/source-connected
-      - run: cmp frontend-English/src/utils/use-practice.ts uniapp-English/src/utils/use-practice.ts
+      - run: node --test qa/architecture.test.mjs
       - run: node qa/check-course-assets.mjs
       - run: node --test qa/pilot.test.mjs
       - run: node --test qa/mobile/room-entry.test.mjs
       - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs
-      - run: cmp frontend-English/src/utils/child-creation-request.ts uniapp-English/src/utils/child-creation-request.ts
-      - run: cmp frontend-English/src/utils/family-child-selection.ts uniapp-English/src/utils/family-child-selection.ts
 
   journeys:
     runs-on: ubuntu-24.04
@@ -147,7 +146,9 @@ jobs:
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
       - run: npx playwright install --with-deps chromium
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
-      - run: node --test qa/mobile/room-handoff-scope.test.mjs
+      - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-learning-closeout.json"
       - run: node --test --test-concurrency=2 pet-house/source-connected/tests/room-language-browser.test.mjs
       - run: node qa/check-browser-journeys.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-viewport.json"

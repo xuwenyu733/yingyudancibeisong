@@ -2,8 +2,8 @@ import * as THREE from './vendor/three/three.module.js';
 import { RoundedBoxGeometry } from './vendor/addons/geometries/RoundedBoxGeometry.js';
 import { HOME_LIGHT } from './visual-style.mjs';
 
-const backgrounds = { garden: '#dce8c4', kitchen: '#f1e4cf', lab: '#dfe9ee', balcony: '#e8e1f2' };
-const palettes = { garden: '#9ab57e', kitchen: '#c5936a', lab: '#aabed3', balcony: '#b1a1cf' };
+const backgrounds = { 'home-lounge':'#fff0d6', 'home-bedroom':'#ede3f5', 'home-closet':'#ffe3df', 'home-study':'#d9efec', 'home-market':'#f3eac6', 'home-visit':'#efdff2', 'home-weather':'#d7edfa', 'home-party':'#ffe2ee', garden: '#dce8c4', kitchen: '#f1e4cf', lab: '#dfe9ee', balcony: '#e8e1f2' };
+const palettes = { 'home-lounge':'#d8a16c', 'home-bedroom':'#9b99cb', 'home-closet':'#cb877e', 'home-study':'#659f95', 'home-market':'#b69d56', 'home-visit':'#aa86b2', 'home-weather':'#76a6cc', 'home-party':'#d68d9f', garden: '#9ab57e', kitchen: '#c5936a', lab: '#aabed3', balcony: '#b1a1cf' };
 
 /** Draw on demand. Its pointer targets and the lightweight button choices share the same IDs. */
 export function createRoomLessonScene({ canvas, onPick, onFallback }) {
@@ -75,7 +75,77 @@ export function createRoomLessonScene({ canvas, onPick, onFallback }) {
 
   function propFor(choice, group) {
     const { kind, color, id } = choice;
-    if (['plant', 'pot', 'wet', 'dry', 'short', 'tall'].includes(kind)) flowerPot(kind, color, group);
+    const cream = '#fff2d6', wood = '#905737', red = '#d44542';
+    if (kind === 'sofa') {
+      box(1.35, .28, .78, color, 0, .23, 0, group);
+      box(1.28, .6, .21, color, 0, .56, -.34, group).rotation.x = -.13;
+      for (const side of [-1, 1]) {
+        box(.2, .45, .81, color, side*.6, .39, 0, group);
+        box(.48, .13, .65, '#ffcb6f', side*.25, .37, .06, group);
+        box(.11, .17, .1, wood, side*.48, .08, .26, group);
+      }
+    } else if (kind === 'lamp') {
+      cylinder(.25, .32, .11, wood, 0, .06, 0, group);
+      cylinder(.045, .045, .7, wood, 0, .42, 0, group);
+      ball(.14, cream, 0, .66, 0, group);
+      cylinder(.25, .48, .5, color, 0, .92, 0, group);
+      torus(.475, .024, cream, 0, .68, 0, group).rotation.x = Math.PI/2;
+    } else if (kind === 'book') {
+      box(1.05, .19, .82, cream, 0, .15, 0, group);
+      for (const y of [.04,.26]) box(1.1, .055, .88, color, 0, y, 0, group);
+      box(.12, .27, .88, color, -.51, .15, 0, group);
+      box(.52, .02, .22, cream, .05, .29, -.09, group);
+      group.rotation.y = -.35;
+    } else if (kind === 'bed') {
+      box(1.42, .21, .88, wood, 0, .18, 0, group);
+      box(.13, .73, .92, wood, -.68, .38, 0, group);
+      box(1.32, .16, .84, cream, 0, .35, 0, group);
+      box(.86, .2, .9, color, .24, .4, 0, group);
+      box(.1, .21, .91, '#e0ddfa', -.12, .41, 0, group);
+      ball(.32, '#fffdf7', -.41, .48, 0, group).scale.set(.6,.42,1.09);
+    } else if (kind === 'pillow') {
+      ball(.56, color, 0, .27, 0, group).scale.set(1.09, .51, .73);
+      for (const x of [-.46,.46]) for (const z of [-.27,.27])
+        ball(.15, color, x, .27, z, group).scale.set(1,.62,1);
+      torus(.5, .019, cream, 0, .27, 0, group).scale.set(1.2,.83,1);
+      group.children.at(-1).rotation.x = Math.PI/2;
+    } else if (kind === 'shoes') {
+      for (const x of [-.26,.26]) {
+        box(.4,.13,.86,cream,x,.08,0,group);
+        box(.39,.22,.85,color,x,.22,0,group);
+        box(.4,.32,.47,color,x,.35,-.18,group);
+        cylinder(.14,.14,.035,wood,x,.51,-.18,group);
+        for (const z of [.09,.2]) box(.29,.04,.04,cream,x,.34,z,group);
+      }
+      group.rotation.y = -.45;
+    } else if (kind === 'hat') {
+      cylinder(.66,.67,.07,color,0,.09,0,group);
+      cylinder(.33,.4,.37,color,0,.29,0,group);
+      cylinder(.39,.42,.1,red,0,.19,0,group);
+    } else if (kind === 'apple') {
+      for (const x of [-.13,.13]) ball(.37,color,x,.43,0,group).scale.set(1,1.09,1);
+      cylinder(.026,.04,.3,wood,0,.88,0,group).rotation.z = -.17;
+      const leaf = ball(.16,'#6c9e4b',.17,.96,0,group);
+      leaf.scale.set(1.4,.43,.67); leaf.rotation.z = .41;
+    } else if (kind === 'umbrella') {
+      cylinder(.036,.036,1,wood,0,.72,0,group);
+      torus(.12,.033,wood,-.12,.17,0,group);
+      add(new THREE.SphereGeometry(.67,16,8,0,Math.PI*2,0,Math.PI/2),color,0,1,0,group).scale.y=.68;
+      ball(.06,cream,0,1.47,0,group);
+      for (let i=0;i<8;i++) ball(.045,cream,.67*Math.cos(i*Math.PI/4),1,.67*Math.sin(i*Math.PI/4),group);
+    } else if (kind === 'gift') {
+      box(.92,.72,.87,color,0,.38,0,group);
+      box(1,.16,.93,color,0,.8,0,group);
+      box(.14,.89,.95,cream,0,.45,0,group);
+      box(1.01,.89,.12,cream,0,.45,0,group);
+      for (const x of [-.14,.14]) torus(.14,.043,cream,x,1,0,group).rotation.z = x*3;
+    } else if (kind === 'cake') {
+      cylinder(.57,.57,.47,color,0,.25,0,group);
+      for (const y of [.24,.49]) cylinder(.58,.58,.085,cream,0,y,0,group);
+      for (let i=0;i<8;i++) ball(.078,red,.44*Math.cos(i*Math.PI/4),.58,.44*Math.sin(i*Math.PI/4),group);
+      cylinder(.052,.052,.35,'#659bca',0,.7,0,group);
+      ball(.08,'#f5aa29',0,.98,0,group).scale.y=1.45;
+    } else if (['plant', 'pot', 'wet', 'dry', 'short', 'tall'].includes(kind)) flowerPot(kind, color, group);
     else if (kind === 'berries') {
       cylinder(0.55, 0.51, 0.11, '#f2d8a9', 0, 0.075, 0, group);
       const count = Number(id.at(-1));

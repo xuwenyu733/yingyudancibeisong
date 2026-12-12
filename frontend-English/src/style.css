@@ -1,20 +1,21 @@
+@import "../../packages/design-system/learning.css";
 :root {
-  --brand: #197958;
-  --brand-dark: #105f45;
-  --brand-soft: #e8f7f0;
-  --brand-shadow: rgba(46, 176, 134, 0.28);
-  --ink: #1d3557;
-  --muted: #52677a;
-  --line: #e6eee9;
-  --card: #ffffff;
-  --bg: #fff9f0;
-  --bg-hill: #f7f1e4;
-  --orange: #f59a3a;
-  --orange-soft: #fff3e4;
-  --danger: #b91c1c;
-  --radius: 22px;
-  --radius-sm: 14px;
-  --shadow: 0 12px 32px rgba(29, 53, 87, 0.06);
+  --brand: #067b67;
+  --brand-dark: #07594f;
+  --brand-soft: #daf5ea;
+  --brand-shadow: rgba(14,110,92,.17);
+  --ink: #163744;
+  --muted: #516a72;
+  --line: #dae8e5;
+  --card: #fff;
+  --bg: #f3f8f6;
+  --bg-hill: #edf6f1;
+  --orange: #f39839;
+  --orange-soft: #fff1d7;
+  --danger: #b62e34;
+  --radius: 23px;
+  --radius-sm: 15px;
+  --shadow: 0 4px 0 rgba(28,87,73,.035), 0 10px 24px rgba(38,89,78,.055);
 }
 
 * {
@@ -32,10 +33,10 @@ body {
   font-family: "Nunito", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     sans-serif;
   color: var(--ink);
-  background:
-    radial-gradient(1200px 420px at 12% -10%, #fffaf0 0%, transparent 55%),
-    radial-gradient(900px 380px at 90% 0%, #fff4dc 0%, transparent 50%),
-    linear-gradient(180deg, #fffdf8 0%, var(--bg) 55%, var(--bg-hill) 100%);
+  background: radial-gradient(ellipse 780px 450px at 100% 0%, #fff4d9, transparent),
+    linear-gradient(150deg,#e3f6f2,transparent 49%),var(--bg);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 button,
@@ -66,7 +67,7 @@ a {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 28px 18px 20px;
+  padding: 30px 16px 20px;
   background: rgba(255, 255, 255, 0.94);
   border-right: 1px solid var(--line);
   backdrop-filter: blur(8px);
@@ -77,7 +78,7 @@ a {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 34px;
   padding: 0 8px;
   flex-shrink: 0;
 }
@@ -123,8 +124,9 @@ a {
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 999px;
-  color: #4a5d73;
+  border-radius: 15px;
+  min-height: 52px;
+  color: #435e68;
   font-weight: 650;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -134,8 +136,10 @@ a {
 }
 
 .nav a.router-link-active {
-  background: var(--brand-soft);
-  color: var(--brand-dark);
+  background: var(--brand);
+  color: #fff;
+  box-shadow: 0 3px 0 var(--brand-dark);
+
 }
 
 .nav-icon {
@@ -213,14 +217,14 @@ a {
 }
 
 .main {
-  padding: 28px 32px 40px;
+  padding: clamp(26px, 2.5vw, 48px) clamp(22px, 3vw, 60px) 48px;
   min-width: 0;
   min-height: 100vh;
 }
 
 .page, .page-wide {
   width: 100%;
-  max-width: 1640px;
+  max-width: 1480px;
   margin-inline: auto;
 }
 
@@ -265,7 +269,7 @@ h3 {
 
 .btn {
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--brand);
   color: #fff;
   min-height: 46px;
@@ -276,14 +280,14 @@ h3 {
   justify-content: center;
   text-align: center;
   font-weight: 750;
-  box-shadow: 0 10px 20px var(--brand-shadow);
+  box-shadow: 0 3px 0 var(--brand-dark), 0 7px 14px var(--brand-shadow);
 }
 
 .btn:hover:not(:disabled) {
   background: var(--brand-dark);
 }
 
-.btn:disabled {
+.btn:disabled, .btn.line:disabled {
   background: #d6e6dd;
   color: #465e50;
   box-shadow: none;
@@ -297,7 +301,7 @@ h3 {
   box-shadow: none;
 }
 
-.btn.line:hover {
+.btn.line:hover:not(:disabled) {
   background: var(--brand-soft);
 }
 
@@ -318,7 +322,7 @@ h3 {
 }
 
 .field:focus {
-  outline: none;
+  outline: 3px solid var(--brand-soft);
   border-color: var(--brand);
   background: #fff;
 }
@@ -347,7 +351,7 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  min-height: 40px;
   padding: 0 14px;
   border-radius: 999px;
   border: 1.5px solid var(--line);
@@ -378,11 +382,11 @@ h3 {
 .tag {
   display: inline-flex;
   align-items: center;
-  height: 28px;
+  min-height: 28px;
   padding: 0 10px;
   border-radius: 999px;
   background: var(--orange-soft);
-  color: #c56a12;
+  color: #994f0a;
   font-size: 12px;
   font-weight: 750;
 }
@@ -403,7 +407,12 @@ h3 {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #49c295, var(--brand));
+  background: linear-gradient(90deg, #129d80, #4bc69c);
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  html, body { scrollbar-width: none; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; }
 }
 
 @media (max-width: 960px) {
@@ -443,4 +452,46 @@ h3 {
   .row { flex-wrap: wrap; }
   .stats { gap: 6px; }
 
+}
+
+.side-foot > div, .page > *, .row > * { min-width: 0; }
+.side-foot { border: 1px solid var(--line); background: #f5fbf8; }
+.nav { padding-bottom: 5px; }
+@media (min-width:961px) and (min-height:684px) {
+  .side::after {
+    content:""; order:1; margin:18px -16px 0; height:clamp(98px,16vh,162px);
+    background: url('/illustrations/trail.svg') center bottom / 100% auto no-repeat;
+  }
+  .side-foot { order:2; }
+}
+@media (min-width:961px) {
+  .side-foot {margin-top:16px;}
+  .nav a.router-link-active::after {content:"";margin-left:auto;width:7px;height:7px;border-radius:50%;background:#ffe68f;}
+}
+@media (max-width:960px) {
+  .nav { padding-bottom:calc(9px + env(safe-area-inset-bottom,0px)); box-shadow:0 -5px 22px #193c4210; background:#fff; }
+  .side { flex-direction:row;align-items:center;justify-content:space-between;gap:10px; }
+  .side-foot {display:flex; margin:0; padding:4px 8px; font-size:12px; }
+  .side-foot strong {max-width:28vw; white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+}
+@media (max-width:380px) {
+  .brand { padding:0;gap:5px; }
+  .side-avatar {display:none;}
+  .brand-title {font-size:16px;}
+  .nav a {font-size:11px;}
+}
+:where(.card) .card { box-shadow:none; }
+.tag { height:auto; padding-block:4px; }
+.btn, .pill, .chip, .field { max-width:100%; }
+.btn, .pill { transition: background .16s,box-shadow .16s; }
+.btn:active:not(:disabled) { box-shadow: none; }
+@media (pointer:coarse) { button.pill, a.pill { min-height:44px; } }
+@media (prefers-reduced-motion: reduce) { .btn, .pill { transition:none; } }
+@media(min-width:961px) {
+  .shell:has(.route.scenic, .board .map) .side::after {background-image:none;}
+}
+
+:where(button,a,input,select,textarea,[tabindex]):focus-visible {
+  outline:3px solid var(--wq-accent,#0f665f);
+  outline-offset:3px;
 }

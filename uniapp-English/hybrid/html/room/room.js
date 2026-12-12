@@ -1,6 +1,6 @@
 import {itemBaseSku,nextItemKey} from './inventory-key.mjs';
 import {createFurnitureGroups,GROUPS_SUFFIX} from './furniture-groups.mjs';
-import {createAdaptiveQuality,applySceneQuality} from './adaptive-quality.mjs';
+import {createAdaptiveQuality,applySceneQuality,createFurnitureShadowCache} from './adaptive-quality.mjs';
 import {createVisitorScene} from './visitor-scene.mjs';
 import {createVisitInteractions} from './visit-interactions.mjs';
 import {activityChoice} from './activity-content.mjs';
@@ -9,8 +9,8 @@ import { DEFAULT_ASSET_URLS } from './assets.mjs';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import { ROOM, FURNITURE, SOFA, PALETTE, COLLIDERS, PLACEMENT_BOUNDS } from './layout.js';
 import { buildDecor, buildDecorItem } from './decor.js';
-import { MovementController } from './movement.mjs';
-import { createPath } from './navigation.mjs';
+import {createPetActorClass,pointBlocked} from './pet-actor.mjs';
+import {frameTime,waterAnimation} from './frame-systems.mjs';
 import { createOriginalFox } from './characters/original-fox.js';
 import { createPetCharacter } from './characters/pet-models.js';
 import { createLayoutManager } from './layout-manager.js';
@@ -34,7 +34,7 @@ import {createWallHanging,createFloorFinish,applyWallPaint} from './surface-mode
 import {createAchievementDisplays,emblemDataUrl} from './achievement-display.mjs';
 import { createProfile, BADGES, BADGE_TIERS, checkInReward, previousDay, buildMonthCalendar, badgeHint, buildStats, xpForLevel, xpNeededBetween } from './profile.mjs';
 import { exportArchive as buildArchive, restoreArchive } from './archive.mjs';
-import { addBackup, readBackups, removeBackup, findBackup, BACKUP_KEY_SUFFIX, backupStorageApply } from './backup.mjs';
+import {createRoomBackups} from './room-backups.mjs';
 import { createSfx } from './sfx.mjs';
 import {activeElementFor} from './dom.mjs';
 import {createCompanionStore,COMPANION_SUFFIX} from './companion-state.mjs';
@@ -69,7 +69,7 @@ export function mountRoom(options={}) {
   const quality={...resolveQuality(options.quality||'auto',{coarsePointer:win.matchMedia?.('(pointer: coarse)')?.matches,deviceMemory:win.navigator.deviceMemory})};
   // 空闲省电（清单106）：静止无操作时自动降到低帧率，任意手指/键盘交互立刻恢复流畅。动态生效、可回退。
   let idleSince=0,idleFps=false;
-  const adaptive=createAdaptiveQuality({enabled:(options.quality||'auto')==='auto',...quality,pixelRatio:quality.maxPixelRatio,onChange:next=>{if(!renderer||disposed)return;quality.maxPixelRatio=next.maxPixelRatio;quality.autoDowngraded=next.level>0;applySceneQuality({renderer,light:sun,scene,next});resize();notify('quality-adjusted',{level:next.level});}});
+  const adaptive=createAdaptiveQuality({enabled:(options.quality||'auto')==='auto',...quality,pixelRatio:quality.maxPixelRatio,devicePixelRatio:win.devicePixelRatio,onChange:next=>{if(!renderer||disposed)return;quality.maxPixelRatio=next.maxPixelRatio;quality.autoDowngraded=next.level>0;applySceneQuality({renderer,light:sun,scene,next});resize();notify('quality-adjusted',{level:next.level});}});
   const touchActivity=()=>{if(idleFps){idleFps=false;idleSince=0;}else idleSince=win.performance.now();};
   const assetsBaseUrl=options.assetsBaseUrl===undefined?null:new URL(options.assetsBaseUrl,doc.baseURI||win.location?.href).href;
   const events=new win.AbortController(),eventOptions={signal:events.signal},loadAbort=new win.AbortController();
@@ -81,7 +81,7 @@ export function mountRoom(options={}) {
   let interruptedGraphicsPhase=null,resumeInitialization=null;
   let frameId=0,resizeObserver=null,intersectionObserver=null,canvasVisible=true;
   let presentationPaused=false,renderSurface=null,renderCount=0,themeMode='light';
-  let initTimer=0,previous=0,lastRender=0,lastMetrics=0,metricsFrames=0,fps=0,lowFpsStreak=0;
+  let initTimer=0,previous=0,lastRender=0,lastMetrics=0,metricsFrames=0,fps=0;
   let lampOn=true,actor=null,lampRoot,sofaRoot,lampLight,lampBulb,seatWorld=new THREE.Vector3(),approachWorld=new THREE.Vector3();
   let obstacles=[],layoutManager=null,decoration=null,decorationReady=null,commerceBusy=false,defaultRoomLayout=null;
   const storageKey=options.storageKey||'hamster-room-layout-v3';
@@ -116,12 +116,13 @@ export function mountRoom(options={}) {
   const unscaledShellBounds=new THREE.Box3().setFromObject(decor.get('room-shell'));
   scene.traverse(object=>{if(object.isMesh)object.layers.enable(1);});
   const furniture=new Map(decor),interactive=[],loader=new GLTFLoader(),lampGlow={value:.22},keys=new Set();
+  const drawScene=createFurnitureShadowCache(scene,sun,furniture);
   // 光照过渡（清单85）：白天/夜晚/护眼主题的切换不是"啪"地跳变，而是在渲染帧里指数趋近目标，柔和渐变。
   // 清单32 学习光点复用同一通道：学习成功时 lampGlow 短暂脉冲并回落。
   let themeTargets=null,glowPulseUntil=0,glowPulsePeak=0;
   function pulseLamp(){if(!reducedMotion){glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;}}
   // 间歇强化（清单45）：不定时轻轻鼓励一句，保持陪伴感（概率低、间隔长，不打扰）。
-  let lastCheer=0,lastLeash=0;
+  let lastCheer=0;
   feel=createCompanionScene({THREE,scene,doc,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
   creative=createCreativeScene({THREE,scene,doc,getSize:()=>({width:roomTier.width,depth:roomTier.depth})});
   play=createPlayScene({THREE,scene,doc,getActor:()=>actor,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),getFurniture:()=>furniture,canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion,onEvent:(type,detail)=>notify(type,detail)});
@@ -302,20 +303,7 @@ function setLamp(on,{guided=false}={}) {
   setLightTargets();
   notify('lamp-change',{on:lampOn});if(guided)notify('studio-step',{step:'interact'});return true;
 }
-function insideObstacle(x,z) { return obstacles.some(o=>x>=o.minX&&x<=o.maxX&&z>=o.minZ&&z<=o.maxZ); }
-function clearSegment(a,b) {
-  // 连续线段测试：低帧率时也不会跨过薄家具。碰撞盒已含宠物半径。
-  for(const o of obstacles) {
-    let lo=0,hi=1;
-    for(const axis of ['x','z']) {
-      const d=b[axis]-a[axis],min=o[axis==='x'?'minX':'minZ'],max=o[axis==='x'?'maxX':'maxZ'];
-      if(Math.abs(d)<1e-9) { if(a[axis]<min||a[axis]>max) {lo=2;break;} }
-      else {let t1=(min-a[axis])/d,t2=(max-a[axis])/d; if(t1>t2)[t1,t2]=[t2,t1];lo=Math.max(lo,t1);hi=Math.min(hi,t2);}
-    }
-    if(lo<=hi&&hi>=0&&lo<=1) return false;
-  }
-  return true;
-}
+function insideObstacle(x,z){return pointBlocked(obstacles,x,z);}
 function resolveSeat() {
   if(!sofaRoot)return; // 沙发被收回仓库时没有座位可解析
   const anchor=new THREE.Vector3(...SOFA.seat); const r=SOFA.seatRegion;
@@ -333,192 +321,10 @@ function resolveSeat() {
   seatWorld=sofaRoot.localToWorld(anchor);
   approachWorld=sofaRoot.localToWorld(new THREE.Vector3(...SOFA.approach)); approachWorld.y=.09;
 }
-const smooth=t=>t*t*(3-2*t);
-function angleLerp(a,b,t) { return a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t; }
-class PetActor {
-  constructor(character) {
-    const model=character.model;this.character=character;
-    this.root=new THREE.Group(); this.root.name='pet'; scene.add(this.root); furniture.set('pet',this.root);
-    this.gait=new THREE.Group(); this.root.add(this.gait);
-    const facing=new THREE.Group(); facing.scale.setScalar(ROOM.petHeight); this.gait.add(facing); facing.add(model);
-    this.facing=facing; // 浇水鞠躬等姿态直接旋转朝向组
-    this.pose=character.pose;
-    this.ctrl=new MovementController({speed:1.15,acceleration:3.8,braking:6,turnRate:6.8,bounds});
-    this.ctrl.x=.65; this.ctrl.z=2.83; this.ctrl.yaw=this.ctrl.renderYaw=.15;
-    this.root.position.set(this.ctrl.x,.09,this.ctrl.z); this.root.rotation.y=.15;
-    this.state='idle'; this.desiredSeated=false; this.path=[]; this.pendingPoint=null;
-    this.seatId=null;this.pendingSeatId=null;this.seatWorld=new THREE.Vector3();this.approachWorld=new THREE.Vector3();this.seatYaw=0;
-    this.waterTarget=null;this.pendingWater=false;this.waterT=0;this.waterDuration=1.7;
-    this.elapsed=0; this.phase=0; this.gaitWeight=0; this.transition=null;
-    // 接触阴影只跟宠物走，不会在动画中锁在原地。
-    const texCanvas=doc.createElement('canvas');texCanvas.width=texCanvas.height=64;
-    const ctx=texCanvas.getContext('2d'),g=ctx.createRadialGradient(32,32,1,32,32,32);
-    g.addColorStop(0,'rgba(103,74,43,.24)');g.addColorStop(1,'rgba(103,74,43,0)');ctx.fillStyle=g;ctx.fillRect(0,0,64,64);
-    this.shadow=new THREE.Mesh(new THREE.PlaneGeometry(1.25,1.03),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(texCanvas),transparent:true,depthWrite:false}));
-    this.shadow.rotation.x=-Math.PI/2; scene.add(this.shadow);
-  }
-  setState(state) { this.state=state;this.elapsed=0;notify('pet-state',{state}); }
-  routeTo(point,state='walking') {
-    const route=createPath({x:this.ctrl.x,z:this.ctrl.z},{x:point.x,z:point.z},{bounds,obstacles,cellSize:.18});
-    if(!route) {notify('path-blocked');return false;}
-    this.path=route; this.ctrl.stop(); this.setState(state); this.nextWaypoint(); return true;
-  }
-  nextWaypoint() {
-    const p=this.path.shift(); if(p)this.ctrl.setTarget(p.x,p.z);
-  }
-  toggleSeat(seatId='sofa',{guided=true}={}) {
-    if(!SEATS[seatId])return;
-    this.pendingWater=false;this.waterTarget=null;this.guideSeat=guided?seatId:null;
-    const already=this.seatId===seatId&&this.desiredSeated;
-    this.pendingPoint=null;
-    if(already) {
-      this.desiredSeated=false;this.pendingSeatId=null;
-      if(['seated','sitting-down'].includes(this.state))this.standUp();
-      else if(this.state==='approaching'){this.ctrl.stop();this.path=[];this.seatId=null;this.setState('idle');}
-      updateStatus();return;
-    }
-    this.desiredSeated=true;this.pendingSeatId=seatId;
-    if(['idle','walking'].includes(this.state))this.goToSeat(seatId);
-    else if(['seated','sitting-down'].includes(this.state))this.standUp();
-    else if(this.state==='approaching'){this.ctrl.stop();this.path=[];this.goToSeat(seatId);}
-    else if(this.state==='watering'){this.pendingWater=false;this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');this.goToSeat(seatId);}
-    updateStatus();
-  }
-  /** 点击花盆：无论坐在沙发还是软凳上都会先起立，走过去然后再弯腰浇水。 */
-  requestWater(targetId='floor-pot') {
-    if(this.state==='watering'&&this.waterTarget?.id===targetId)return false;
-    const root=furniture.get(targetId);if(!root||!WATER_TARGETS[targetId])return false;
-    const fitted=fitWater(root,targetId);if(!fitted)return false;
-    const approach=resolveWaterApproach(root,targetId,{obstacles,bounds,from:{x:this.ctrl.x,z:this.ctrl.z},petRadius:PET_BODY_RADIUS});
-    if(!approach){notify('water-blocked',{targetId});return false;}
-    this.waterTarget={id:targetId,fitted:{approachWorld:approach,facingYaw:fitted.facingYaw}};
-    this.pendingPoint=null;this.pendingSeatId=null;this.pendingWater=true;this.desiredSeated=false;
-    let started=true;
-    if(['idle','walking'].includes(this.state))started=this.goToWater();
-    else if(['seated','sitting-down'].includes(this.state))this.standUp();
-    else if(this.state==='approaching'){this.ctrl.stop();this.path=[];this.seatId=null;started=this.goToWater();}
-    else if(this.state==='hopping-on'||this.state==='hopping-off'){/* 落地后由 hop 分支接管继续去浇水 */started=true;}
-    else if(this.state==='watering'){this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');started=this.goToWater();}
-    else started=true;
-    if(!started){this.pendingWater=false;this.waterTarget=null;}
-    if(started)updateStatus();
-    return started;
-  }
-  /** pendingWater 只在这里被消费：一路保留到到达浇水点，由 startWatering 清零。 */
-  goToWater() {
-    if(!this.waterTarget)return false;
-    const started=this.routeTo(this.waterTarget.fitted.approachWorld);if(!started){this.pendingWater=false;this.waterTarget=null;}return started;
-  }
-  startWatering() {
-    this.pendingWater=false;
-    const yaw=this.waterTarget?.fitted.facingYaw||this.ctrl.renderYaw;
-    this.ctrl.yaw=this.ctrl.renderYaw=yaw;this.root.rotation.y=yaw;
-    this.waterT=0;this.setState('watering');notify('water-start',{targetId:this.waterTarget?.id||null});
-  }
-  goToSeat(seatId) {
-    this.pendingSeatId=null;
-    if(!this.useSeat(seatId)){this.desiredSeated=false;this.seatId=null;return;}
-    if(this.routeTo(this.approachWorld,'approaching'))return;
-    this.desiredSeated=false;this.pendingSeatId=null;this.seatId=null;
-  }
-  useSeat(seatId) {
-    const root=furniture.get(seatId);if(!root)return false;
-    const fitted=fitSeat(root,seatId);if(!fitted)return false;
-    if(seatId==='sofa'){resolveSeat();fitted.seatWorld=seatWorld;}
-    if(!insidePetBounds(fitted.seatWorld,bounds)){notify('seat-blocked',{id:seatId,message:'这里太靠近房间边缘啦，先把座椅往屋里挪一点吧～'});return false;}
-    const approach=resolveSeatApproach(root,seatId,{obstacles,bounds,from:{x:this.ctrl.x,z:this.ctrl.z},petRadius:PET_BODY_RADIUS});
-    if(!approach){notify('seat-blocked',{id:seatId,message:'座椅边的通道太窄啦，先调整家具留出屋内通道吧～'});return false;}
-    this.seatId=seatId;
-    this.seatWorld.copy(fitted.seatWorld);this.approachWorld.copy(approach);this.seatYaw=fitted.seatYaw;
-    return true;
-  }
-  walkTo(point) {
-    if(!insidePetBounds(point,bounds)||insideObstacle(point.x,point.z))return false;
-    this.pendingWater=false;this.waterTarget=null;
-    this.desiredSeated=false;this.pendingSeatId=null;
-    if(!['idle','walking','approaching'].includes(this.state)) {
-      // 浇水时点地面：已经站直，直接中断浇水改走过去（不能只记 pendingPoint，idle 分支不会消费它）。
-      if(this.state==='watering'){this.pendingWater=false;this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');return this.routeTo(point);}
-      this.pendingPoint={x:point.x,z:point.z}; if(['seated','sitting-down'].includes(this.state))this.standUp(); return true;
-    }
-    this.pendingPoint=null;this.seatId=null;return this.routeTo(point);
-  }
-  hop(on) {
-    this.ctrl.stop(); this.path=[];
-    const target=on?this.seatWorld.clone():this.approachWorld.clone();
-    // 起跳/落座时有独立高度轨道，坐姿权重随后再压低臀部，始终接触坐垫。
-    target.y=on?this.seatWorld.y+.008:.09;
-    const seatYaw=this.seatYaw;
-    this.transition={from:this.root.position.clone(),to:target,fromYaw:this.root.rotation.y,toYaw:seatYaw,duration:on?.82:.70,on};
-    this.setState(on?'hopping-on':'hopping-off');
-  }
-  sitDown() { this.pose.sit();this.setState('sitting-down'); }
-  standUp() { this.pose.stand();this.setState('standing-up'); }
-  update(dt,axis) {
-    this.elapsed+=dt; this.pose.update(dt);
-    const mobile=['idle','walking','approaching'].includes(this.state);
-    const keyboard=Math.hypot(axis.x,axis.z)>.01;
-    if(mobile) {
-      if(keyboard) {this.desiredSeated=false;this.seatId=null;this.pendingSeatId=null;this.path=[];if(this.state!=='walking')this.setState('walking');}
-      const before={x:this.ctrl.x,z:this.ctrl.z}; this.ctrl.update(dt,axis);
-      if(!clearSegment(before,{x:this.ctrl.x,z:this.ctrl.z})) {
-        this.ctrl.x=before.x;this.ctrl.z=before.z;this.ctrl.stop();this.path=[];
-        this.pendingWater=false;this.waterTarget=null;
-        if(this.state==='approaching'){this.desiredSeated=false;this.seatId=null;}
-        if(this.state!=='idle')this.setState('idle');
-      }
-      this.root.position.set(this.ctrl.x,.09,this.ctrl.z);this.root.rotation.y=this.ctrl.renderYaw;
-      if(!keyboard&&!this.ctrl.target&&this.ctrl.currentSpeed===0) {
-        if(this.path.length)this.nextWaypoint();
-        else if(this.state==='approaching') {if(this.desiredSeated)this.hop(true);else this.setState('idle');}
-        else if(this.state==='walking'){if(this.pendingWater)this.startWatering();else this.setState('idle');}
-      }
-    } else if(this.state==='hopping-on'||this.state==='hopping-off') {
-      const tr=this.transition,t=Math.min(1,this.elapsed/tr.duration),s=smooth(t);
-      this.root.position.lerpVectors(tr.from,tr.to,s);
-      this.root.position.y+=Math.sin(Math.PI*t)*.43;
-      this.root.rotation.y=angleLerp(tr.fromYaw,tr.toYaw,s);
-      if(t===1) {
-        if(tr.on) {if(this.desiredSeated)this.sitDown();else this.standUp();}
-        else {
-          this.ctrl.x=tr.to.x;this.ctrl.z=tr.to.z;this.ctrl.yaw=this.ctrl.renderYaw=tr.toYaw;
-          this.seatId=null;this.setState('idle');
-          if(this.pendingSeatId){const next=this.pendingSeatId;this.pendingSeatId=null;this.goToSeat(next);}
-          else if(this.desiredSeated)this.goToSeat(this.seatId||'sofa');
-          else if(this.pendingPoint){const p=this.pendingPoint;this.pendingPoint=null;this.walkTo(p);}
-          else if(this.pendingWater)this.goToWater();
-        }
-      }
-    } else if(this.state==='sitting-down'||this.state==='standing-up'||this.state==='seated') {
-      // 无论坐在哪件家具上，一按移动键就自动起立；起立完成并落地后由 idle 分支接管行走。
-      if(keyboard&&this.state!=='standing-up'){this.desiredSeated=false;this.pendingSeatId=null;this.pendingWater=false;this.standUp();}
-      this.root.position.copy(this.seatWorld);
-      this.root.position.y+=.008-this.pose.contactY*ROOM.petHeight*this.pose.amount;
-      if(this.state==='sitting-down'&&this.elapsed>=(this.pose.duration?.sit||.70)+.05) {this.setState('seated');if(!this.desiredSeated)this.standUp();else if(this.guideSeat===this.seatId){this.guideSeat=null;notify('studio-step',{step:'interact'});}}
-      else if(this.state==='standing-up'&&this.elapsed>=(this.pose.duration?.stand||.55)+.05)this.hop(false);
-    } else if(this.state==='watering') {
-      // 站在盆栽前弯腰两次（面向盆栽），模拟浇水；一按移动键立刻取消并恢复行走。
-      if(keyboard){this.pendingWater=false;this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');}
-      else {
-        this.waterT+=dt;
-        const total=this.waterDuration,t=Math.min(1,this.waterT/total);
-        this.facing.rotation.x=-Math.sin(Math.PI*Math.min(1,this.waterT/(total*.55)))*.16;
-        // 手臂随浇水节奏抬起/收回（端着水壶前伸），与整体前倾叠加。
-        this.pose.setWatering?.(Math.sin(Math.PI*Math.min(1,this.waterT/(total*.9))));
-        this.root.position.y=.09-Math.abs(Math.sin(t*Math.PI*3))*.05;
-        if(t>=1){this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');notify('water-done',{targetId:this.waterTarget?.id||null});}
-      }
-    }
-    // 按实际路程驱动起伏，停止时渐隐；脸的朝向始终来自实际位移方向。
-    const weight=mobile?Math.min(1,this.ctrl.currentSpeed/this.ctrl.speed):0;
-    this.gaitWeight=reducedMotion?0:THREE.MathUtils.damp(this.gaitWeight,weight,12,dt);
-    this.phase+=this.ctrl.stepDistance/.48*Math.PI*2;
-    this.pose.setLocomotion?.({speed:mobile&&!reducedMotion?this.ctrl.currentSpeed:0,phase:this.phase,weight:this.gaitWeight});
-    this.shadow.position.set(this.root.position.x,(mobile||this.state==='watering')?.077:this.seatWorld.y+.012,this.root.position.z);
-    this.shadow.visible=!['hopping-on','hopping-off'].includes(this.state);
-    this.shadow.scale.setScalar(mobile?1:.85);
-  }
-}
+const PetActor=createPetActorClass({
+  scene,doc,furniture,bounds,notify,updateStatus,resolveSeat,
+  get obstacles(){return obstacles;},get reducedMotion(){return reducedMotion;},get seatWorld(){return seatWorld;},
+});
 function resize({preserveFocus=false}={}) {
   if(!renderer||disposed||lifecycle==='context-lost')return;
   const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);
@@ -582,7 +388,11 @@ function resetView(){if(disposed||lifecycle!=='ready'||!fittedView)return false;
 function findPet(){if(disposed||lifecycle!=='ready'||!fittedView||!actor)return false;const p=actor.facing.getWorldPosition(new THREE.Vector3());p.y+=.55;viewFocus=p.applyMatrix4(camera.matrixWorldInverse);viewZoom=1.8;applyViewZoom();renderScene();return true;}
 function renderScene(){
   if(!renderer||disposed||lifecycle==='context-lost'||renderer.getContext().isContextLost())return false;
-  renderer.render(scene,camera);renderCount++;return true;
+  const cache=(options.quality||'auto')==='auto'&&(quality.profile==='low'||quality.autoDowngraded)
+    &&lifecycle==='ready'&&!decoration?.active&&!decoration?.pending&&!studio.getTrial()&&!ceremony?.active;
+  drawScene(renderer,camera,cache);
+  renderCount++;
+  return true;
 }
 function capturePoster(){
   return renderSurface?.capture()||false;
@@ -706,7 +516,7 @@ function customizeFurniture(id,patch){
 function redeemSecret(code){if(options.economyService)return options.economyService.execute({type:'redeem-secret',code});if(disposed||lifecycle!=='ready')return {ok:false,message:'伙伴还没准备好哦'};const result=companionStore.redeem(code);if(result.ok&&!result.unchanged){if(result.reward)companionStore.remember(result.reward.id,profile.getState().name||'小主人','secret');syncCompanion();feel?.react('cheer');fx?.say(result.message);notify('gift-unlocked',{reward:result.reward});scheduleAutoBackup();}return result;}
 function updateNight(force=false){
   if(options.visitMode?.role==='guest')return;
-  const now=new Date();if(!force&&Date.now()-nightChecked<60000)return;nightChecked=Date.now();
+  const time=Date.now();if(!force&&time-nightChecked<60000)return;nightChecked=time;const now=new Date(time);
   const enabled=companionStore.getState().nightMode&&(now.getHours()>=22||now.getHours()<6);
   if(enabled===nightActive&&!force){syncCompanion();return;}nightActive=enabled;feel?.setNight(enabled);setTheme(themeMode);syncCompanion();
   if(enabled&&!activities?.active&&actor?.state==='idle'&&furniture.has('sofa')){void interactFurniture('sofa');fx?.say('星星亮了，伙伴要休息啦。你也早点睡哦～',5000);}
@@ -788,12 +598,30 @@ function followDrag(){
   if(options.visitMode?.role==='guest')return;
   visitInteractions?.cancel();
   if(!down||!raycaster.ray.intersectPlane(plane,pointerTarget))return;
-  const x=Math.max(bounds.minX,Math.min(bounds.maxX,pointerTarget.x));
-  const z=Math.max(bounds.minZ,Math.min(bounds.maxZ,pointerTarget.z));
+  const x=Math.max(bounds.minX,Math.min(bounds.maxX,pointerTarget.x+down.offsetX));
+  const z=Math.max(bounds.minZ,Math.min(bounds.maxZ,pointerTarget.z+down.offsetZ));
   actor?.walkTo({x,z});
   schedule();
 }
-canvas.addEventListener('pointerdown',e=>{if(lifecycle!=='ready'||presentationPaused||e.button>0||commerceBusy||decoration?.active||decoration?.pending||down){return;}if(e.pointerType==='touch'){hintTarget=null;renderHint();}aim(e);down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,animal:options.visitMode?.role==='guest'?null:animalUnderPointer()};if(down.animal){e.preventDefault();try{canvas.setPointerCapture(e.pointerId);}catch{}canvas.style.cursor='grabbing';}canvas.focus({preventScroll:true});},eventOptions);
+canvas.addEventListener('pointerdown',e=>{
+  if(lifecycle!=='ready'||presentationPaused||e.button>0||commerceBusy||decoration?.active||decoration?.pending||down)return;
+  if(e.pointerType==='touch'){hintTarget=null;renderHint();}
+  aim(e);
+  const animal=options.visitMode?.role==='guest'?null:animalUnderPointer();
+  down={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0,lastLeash:-Infinity,animal,offsetX:0,offsetZ:0};
+  if(animal){
+    // The ray through the head hits the floor behind the feet. Move relative
+    // to the original grip so a sideways drag doesn't start with a U-turn.
+    if(actor&&raycaster.ray.intersectPlane(plane,pointerTarget)){
+      down.offsetX=actor.root.position.x-pointerTarget.x;
+      down.offsetZ=actor.root.position.z-pointerTarget.z;
+    }
+    e.preventDefault();
+    try{canvas.setPointerCapture(e.pointerId);}catch{}
+    canvas.style.cursor='grabbing';
+  }
+  canvas.focus({preventScroll:true});
+},eventOptions);
 canvas.addEventListener('pointerup',e=>{
   if(commerceBusy||decoration?.active||decoration?.pending||!actor||!down||e.pointerId!==down.id)return;
   const moved=Math.max(down.moved,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&moved>8){aim(e);followDrag();}down=null;try{canvas.releasePointerCapture(e.pointerId);}catch{}canvas.style.cursor='default';if(moved>8)return;
@@ -851,14 +679,27 @@ win.addEventListener('blur',releaseKeys,eventOptions);canvas.addEventListener('b
 canvas.addEventListener('pointermove',e=>{
   if(lifecycle!=='ready'||presentationPaused||decoration?.active||decoration?.pending){hintTarget=null;renderHint();return;}
   if(down&&e.pointerId!==down.id)return;
-  aim(e);const picked=down?pickedFurniture():null;
-  if(down){down.moved=Math.max(down.moved||0,Math.hypot(e.clientX-down.x,e.clientY-down.y));if(down.animal&&down.moved>8){if(Date.now()-lastLeash>80){lastLeash=Date.now();followDrag();}canvas.style.cursor='grabbing';hintTarget=null;renderHint();return;}}
-  // 遛宠物（清单99）：按住并在地面拖动时，伙伴跟着你的手指散步（有防误触阈值与节流）。
-  if(options.visitMode?.role!=='guest'&&down&&picked===null&&down.moved>10&&actor&&!commerceBusy&&Date.now()-lastLeash>260){lastLeash=Date.now();if(raycaster.ray.intersectPlane(plane,pointerTarget))actor.walkTo(pointerTarget);}
-  down&&down.moved==null&&(down.moved=0);if(down&&down.moved<1e9)down.moved=Math.max(down.moved||0,Math.hypot(e.clientX-down.x,e.clientY-down.y));
+  if(down){
+    down.moved=Math.max(down.moved,Math.hypot(e.clientX-down.x,e.clientY-down.y));
+    // Do not raycast the furniture and character on every input sample.
+    // The release handler still follows the final position and handles taps.
+    if(down.moved<=(down.animal?8:10)||options.visitMode?.role==='guest'||commerceBusy)return;
+    const time=win.performance.now();
+    if(time-down.lastLeash<(down.animal?80:120))return;
+    down.lastLeash=time;
+    aim(e);
+    if(down.animal){
+      followDrag();canvas.style.cursor='grabbing';hintTarget=null;renderHint();
+    }else if(actor&&!pickedFurniture()&&raycaster.ray.intersectPlane(plane,pointerTarget)){
+      actor.walkTo(pointerTarget);
+    }
+    return;
+  }
+  if(e.pointerType==='touch')return;
+  aim(e);
   const animal=animalUnderPointer();
-  const hovered=!animal&&!down&&e.pointerType!=='touch'?hoveredFurniture():null;
-  canvas.style.cursor=animal?'grab':hovered||picked||play?.hasHit?.(raycaster)?'pointer':'default';
+  const hovered=animal?null:hoveredFurniture();
+  canvas.style.cursor=animal?'grab':hovered||play?.hasHit?.(raycaster)?'pointer':'default';
   hintTarget=hovered;hintX=e.clientX;hintY=e.clientY;renderHint();
 },eventOptions);
 canvas.addEventListener('pointerleave',()=>{hintTarget=null;renderHint();},eventOptions);
@@ -1526,52 +1367,12 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     return result;
   }
   // ---- v2.17/F6：存档备份 ----
-  const backupsKey=storageKey+BACKUP_KEY_SUFFIX;
-  const backupSnapshot=()=>{
-    // 与 exportArchive 相同口径：剔除 getState() 携带的装饰键，避免导入后被严格键白名单拒绝。
-    const strip=(state,keys)=>{const out={...state};for(const key of keys)delete out[key];return JSON.parse(JSON.stringify(out));};
-    return buildArchive({profile:strip(profile.getState(),['valid','writable','error']),economy:strip(economy.getState(),['valid','writable','error','catalog','tiers','nextTier','pets']),meta:{companion:companionStore.getState()}});
-  };
-  let autoBackupTimer=0;
-  function scheduleAutoBackup(){
-    if(disposed||lifecycle!=='ready'||options.autoBackup===false)return;
-    win.clearTimeout(autoBackupTimer);
-    autoBackupTimer=win.setTimeout(()=>{if(!disposed&&lifecycle==='ready'&&!presentationPaused&&!options.economyService?.busy)takeBackup('自动备份');},2500);
-  }
-  function takeBackup(note=''){
-    if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
-    if(options.economyService?.busy||commerceBusy||decoration?.active||decoration?.pending)return tradeFailure('BUSY','请先完成当前操作');
-    let archive;
-    try{archive=backupSnapshot();}catch{return tradeFailure('ARCHIVE_FAILED','暂时无法生成存档快照');}
-    const result=backupStorageApply(roomStorage,backupsKey,()=>addBackup({adapter:roomStorage,key:backupsKey,archive,note}));
-    if(!result.ok)return result;
-    const list=readBackups(roomStorage,backupsKey);
-    return list.ok?{ok:true,message:note==='自动备份'?'已自动保存一份最近备份':'备份已保存',backups:list.backups}:list;
-  }
-  function listBackups(){
-    if(disposed||lifecycle!=='ready')return {ok:false,backups:[]};
-    const list=readBackups(roomStorage,backupsKey);
-    return {ok:list.ok,backups:list.backups||[],message:list.message};
-  }
-  function removeBackupEntry(id){
-    if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
-    if(typeof id!=='string'||!id.trim())return tradeFailure('INVALID_BACKUP','备份编号无效');
-    return backupStorageApply(roomStorage,backupsKey,()=>removeBackup(roomStorage,backupsKey,id));
-  }
-  function restoreBackup(id){
-    if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
-    if(commerceBusy||decoration?.active||decoration?.pending)return tradeFailure('BUSY','请先完成当前交易或装修');
-    if(typeof id!=='string'||!id.trim())return tradeFailure('INVALID_BACKUP','备份编号无效');
-    const entry=findBackup(roomStorage,backupsKey,id);
-    if(!entry)return tradeFailure('NOT_FOUND','没有找到这份备份');
-    return importArchive(JSON.stringify(entry.archive));
-  }
-  function exportSave(){
-    if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
-    let archive;
-    try{archive=backupSnapshot();}catch{return tradeFailure('ARCHIVE_FAILED','暂时无法生成存档快照');}
-    return {ok:true,json:JSON.stringify(archive)};
-  }
+  const {scheduleAutoBackup,takeBackup,listBackups,removeBackupEntry,restoreBackup,exportSave,cancelBackup}=createRoomBackups({
+    storageKey,win,options,roomStorage,tradeFailure,importArchive,
+    get profile(){return profile;},get economy(){return economy;},get companionStore(){return companionStore;},
+    get disposed(){return disposed;},get lifecycle(){return lifecycle;},get presentationPaused(){return presentationPaused;},
+    get decoration(){return decoration;},get commerceBusy(){return commerceBusy;},
+  });
   function changeProfile(operation){return disposed||lifecycle!=='ready'?tradeFailure('NOT_READY','房间尚未就绪或已释放'):operation();}
   const api={
     setRoomVisitors:guests=>{if(disposed)return false;liveVisitors=Array.isArray(guests)?guests.slice(0,12).map(g=>({...g})):[];visitorActors.set(liveVisitors);schedule();return true;},
@@ -1643,7 +1444,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     if(actor)disposeCharacter(actor.character);
   }
   function dispose(preserveError=false){
-    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);win.clearTimeout(autoBackupTimer);win.clearInterval(giftTimer);voice.dispose();win.cancelAnimationFrame(frameId);
+    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearInterval(giftTimer);voice.dispose();win.cancelAnimationFrame(frameId);
     resumeInitialization=null;
     resizeObserver?.disconnect();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
     activities?.dispose();studio.dispose();decoration?.dispose();if(decorationReady){decorationReady(false);decorationReady=null;}
@@ -1661,7 +1462,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   const swayState=new Map(),swayPivots=new WeakMap();
   function resetSway(){for(const pivot of swayState.values())pivot.rotation.z=0;swayState.clear();}
   function swayDecor(now){
-    if(commerceBusy||decoration?.active||decoration?.pending||!actor||actor.state!=='idle'){resetSway();return;}
+    if(reducedMotion||commerceBusy||decoration?.active||decoration?.pending||!actor||actor.state!=='idle'){if(swayState.size)resetSway();return;}
     if(now-swayStamp<120)return;swayStamp=now;
     for(const id of swayable){
       const root=furniture.get(id);if(!root||root.userData.wallHanging)continue;
@@ -1681,9 +1482,10 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       } else if(idleFps){idleFps=false;}
     }
     const effectiveFPS=(typeof idleFps==='boolean'&&idleFps)?18:quality.maxFPS;
-    const minInterval=1000/effectiveFPS;
-    if(lastRender&&now-lastRender<minInterval-.5){schedule();return;}
-    const interval=previous?now-previous:0,frameStart=win.performance.now();const dt=Math.min(interval/1000,.08);previous=now;lastRender=now;
+    const clock=frameTime(now,previous,lastRender,effectiveFPS);
+    if(!clock){schedule();return;}
+    const {interval,dt}=clock,frameStart=win.performance.now();
+    previous=now;lastRender=clock.lastRender;
     try {
       const wasAnimating=!!feel?.active||!!ceremony?.active;
       actor.update(dt,commerceBusy||decoration?.active||decoration?.pending?{x:0,z:0}:inputAxis());if(disposed)return;
@@ -1696,18 +1498,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       // 间歇强化（清单45）：每 3–6 分钟有较低概率轻轻鼓励一句，避免变成机械重复。
       if(options.visitMode?.role!=='guest'&&typeof lastCheer!=='undefined'&&!nightActive&&!activities.active&&actor.state==='idle'&&!commerceBusy&&!decoration?.active&&Date.now()-lastCheer>180000&&(Date.now()>>>8)%5===0){lastCheer=Date.now();fx?.say(cheerLine(Date.now()>>>9),3400);}
       if(decorationReady&&actor.state==='idle'){const resolve=decorationReady;decorationReady=null;resolve(true);}
-      if(actor?.state==='watering'&&actor.waterTarget){
-        const wroot=furniture.get(actor.waterTarget.id);
-        if(wroot){waterFx.visible=true;waterFx.position.copy(wroot.position);waterFx.position.y+=.40;}
-        const cycle=(now%900)/900;
-        wetDisc.visible=true;wetDisc.scale.setScalar(1+Math.sin(now/160)*.04);wetDisc.rotation.z=now/900;
-        waterFx.children.forEach((child,i)=>{
-          if(child===wetDisc)return;
-          const off=((i*113)%900)/900,t=(cycle+off)%1;child.visible=true;
-          child.position.set(Math.sin(i*2.1)*.055,.40*(1-t)+.02,Math.cos(i*2.1)*.055*(1-t));
-          child.scale.setScalar(.55+.45*(1-t));
-        });
-      } else if(waterFx.visible)waterFx.visible=false;
+      waterAnimation(actor,waterFx,wetDisc,furniture,now);
       if(!presentationPaused){renderScene();metricsFrames++;}
       else if(ceremony?.active||wasAnimating&&!feel?.active)capturePoster();
       adaptive.sample({now,interval,cost:win.performance.now()-frameStart,active:!presentationPaused&&!idleFps});

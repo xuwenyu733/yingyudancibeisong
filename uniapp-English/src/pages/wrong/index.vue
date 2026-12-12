@@ -2,12 +2,13 @@
   <view class="page">
     <view class="head">
       <view>
+        <image v-if="items.length" class="review-mark" src="/static/illustrations/wrong-review.png" mode="aspectFit" aria-hidden="true" />
         <view class="title">复习小站 ✨</view>
         <text class="muted">把还不熟悉的单词，慢慢变成老朋友</text>
       </view>
-      <view class="counters">
+      <view v-if="!loading && !errorText" class="counters">
         <text class="chip counter-item">📗 待复习 {{ items.length }} 词</text>
-        <text class="chip star counter-item">⭐ 本周练习 {{ weeklyCount }} 词次</text>
+        <text v-if="weeklyCount !== undefined" class="chip star counter-item">⭐ 近7天练习 {{ weeklyCount }} 词次</text>
       </view>
     </view>
 
@@ -32,9 +33,13 @@
 
     <template v-else>
       <view class="card review-picker">
+        <view v-if="!remaining" role="status" class="plan-done">
+          <view class="heading">今天的复习计划已完成</view>
+          <text>明天再来练习吧。现在可以翻翻词书，看看单词和意思。</text>
+        </view>
         <view class="heading">{{ unit ? unit.title : book ? book.name : '选择复习词书' }}</view>
         <button v-if="dueCount && !book" class="btn action" @click="startDue">复习今天到期的 {{ dueCount }} 词</button>
-        <text class="muted">{{ unit ? '查看本次要练的单词' : book ? '选一个单元，集中练习' : '按词书和单元整理了需要复习的单词' }}</text>
+        <text class="muted">{{ unit ? '查看单词和意思' : book ? '选择一个单元' : '按词书和单元整理了需要复习的单词' }}</text>
         <button v-if="book" class="btn btn-line switch-level" @click="backLevel">{{ unit ? '返回单元' : '返回词书' }}</button>
         <template v-if="!book">
           <button v-for="entry in groups" :key="entry.id" class="review-row" @click="bookId=entry.id">
@@ -47,10 +52,12 @@
           </button>
         </template>
         <template v-else>
-          <view v-for="word in unit.words" :key="word.id" class="word review-row">
-            <view><view class="spell">{{ word.spelling }}</view><text class="muted">{{ word.meaning }}</text></view>
-          </view>
-          <button class="btn action" @click="startReview">开始复习本单元（{{ unit.words.length }} 词）</button>
+          <button class="btn btn-line cover-toggle" :aria-pressed="coverMeanings" @click="coverMeanings=!coverMeanings">{{ coverMeanings ? '显示全部释义' : '遮住中文，试试自己想' }}</button>
+          <button v-for="word in unit.words" :key="word.id" class="word review-row" :disabled="!coverMeanings" @click="flipWord(word.id)">
+            <view><view class="spell">{{ word.spelling }}</view><text v-if="!coverMeanings || revealed.includes(word.id)" class="muted">{{ word.meaning }}</text><text v-else class="reveal">点一下看中文</text></view>
+          </button>
+          <view v-if="count && count < unit.words.length" class="muted">今天先练前 {{ count }} 个词，其他的留到下次。</view>
+          <button v-if="count" class="btn action" @click="startReview">开始复习本单元（{{ count }} 词）</button>
         </template>
       </view>
     </template>
@@ -79,29 +86,23 @@
         </view>
       </view>
     </view>
-    <BrandBar />
+    <BrandBar :child-text="childText" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
-import { fetchChildren, fetchReview, fetchToday, fetchTextbooks, fetchWeekly, fetchWrongWords } from "../../api";
-import type { Textbook, Word } from "../../types/api";
+import { watch, computed, ref } from "vue";
+import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
+import type { Word } from "../../types/api";
 import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
-import { errorMessage } from "../../utils/format";
-import { capturePracticeProfile, requirePracticeProfile } from "../../utils/practice-storage";
+import { useReviewQueue } from "../../utils/use-review-queue";
 
-const items = ref<Word[]>([]);
-const dueCount = ref(0);
-const catalog = ref<Textbook[]>([]);
-const weeklyCount = ref(0);
-const loading = ref(true);
-const errorText = ref("");
 const bookId = ref("");
 const unitId = ref("");
-let requestId = 0;
+const { words:items, books:catalog, due:dueCount, weeklyCount, childText, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
+  bookId.value = unitId.value = "";
+});
 
 const groups = computed(() => {
   const words = new Map<string, Word[]>();
@@ -125,44 +126,37 @@ const groups = computed(() => {
 const book = computed(() => groups.value.find(entry => entry.id === bookId.value));
 const unit = computed(() => book.value?.units.find(entry => entry.id === unitId.value));
 
+const coverMeanings = ref(false)
+const revealed = ref<string[]>([])
+function flipWord(id: string) {
+  if (!coverMeanings.value) return
+  revealed.value = revealed.value.includes(id)
+    ? revealed.value.filter(item => item !== id)
+    : [...revealed.value, id]
+}
+watch([unit, coverMeanings], () => { revealed.value = [] })
+watch(unit, () => { coverMeanings.value = false })
+
+const count = computed(() => Math.min(unit.value?.words.length ?? 0, remaining.value));
+
 function backLevel() {
   if (unit.value) unitId.value = "";
   else { bookId.value = ""; unitId.value = ""; }
 }
-function startDue() { uni.navigateTo({ url: '/pages/study/play?mode=review' }); }
+function startDue() { if (canStart()) uni.navigateTo({ url: '/pages/study/play?mode=review' }); }
 
 function startReview() {
-  if (unit.value) uni.navigateTo({ url: "/pages/study/play?mode=review&unitId="+encodeURIComponent(unit.value.id) });
+  if (unit.value && canStart()) uni.navigateTo({ url: "/pages/study/play?mode=review&unitId="+encodeURIComponent(unit.value.id) });
 }
 function goHome() { uni.switchTab({ url: "/pages/home/index" }); }
 function goLibrary() { uni.switchTab({ url: "/pages/library/index" }); }
-async function load() {
-  const id = ++requestId;
-  loading.value = true;
-  errorText.value = "";
-  try {
-    await fetchChildren();
-    if (id !== requestId) return;
-    const profile = capturePracticeProfile();
-    const [wrong, due, weekly, books, today] = await Promise.all([fetchWrongWords(), fetchReview(), fetchWeekly(), fetchTextbooks(), fetchToday()]);
-    if (id !== requestId) return;
-    requirePracticeProfile(profile);
-    dueCount.value = today.reviewDue || 0;
-    catalog.value = books.items;
-    items.value = [...new Map([...wrong.items, ...due.words].map(word => [word.id, word])).values()];
-    weeklyCount.value = weekly.studiedCount;
-    if (!book.value) bookId.value = "";
-    if (!unit.value) unitId.value = "";
-  } catch (error) {
-    if (id === requestId) errorText.value = errorMessage(error);
-  } finally {
-    if (id === requestId) loading.value = false;
-  }
-}
-onShow(() => { if (ensureLogin()) void load(); });
+onShow(() => { if (ensureLogin()) show(); });
+onHide(hide);
+onUnload(hide);
 </script>
 
 <style scoped>
+.plan-done { padding: 14px; margin-bottom: 16px; background: #e5f6ed; border-radius: 14px; color: #205d48; }
 .review-row { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:14px 4px; box-sizing:border-box; border-radius:0; background:transparent; border-bottom:1px solid #dce6df; color:#264a3d; font-size:16px; }
 .review-row .count { flex-shrink:0; }
 .switch-level { width:fit-content; padding-inline:14px; }
@@ -296,4 +290,18 @@ onShow(() => { if (ensureLogin()) void load(); });
   display: block;
   font-weight: 750;
 }
+.review-mark {float:right;width:32%;height:66px;mix-blend-mode:multiply;}
+.title {font-size:clamp(22px,6vw,30px);}
+.counters {clear:both;gap:8px;}
+.review-picker > .muted {display:block;margin-top:10px;}
+.review-row {gap:8px;min-height:54px;color:#143d42;}
+.review-row .count {flex:none;color:#925111;}
+.review-row.word,.review-row.word[disabled] {width:100%;background:#f2faf6;color:#174639;border-radius:13px;padding:12px;margin-top:8px;opacity:1;}
+.review-row .spell {font-size:19px;}
+.reveal {color:#076452;font-size:14px;font-weight:650;}
+.cover-toggle[aria-pressed="true"] {background:#076452;color:#fff;}
+.tip-row {padding:10px 12px;background:#eff7ff;border-radius:14px;}
+.tip-row:nth-child(3){background:#fff5df;}
+.tip-row:nth-child(4){background:#eef9ee;}
+@media(max-width:360px){.review-mark{display:none;}}
 </style>

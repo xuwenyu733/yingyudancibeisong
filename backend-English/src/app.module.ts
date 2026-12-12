@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
+import type { NextFunction, Request, Response } from 'express';
 import { AdminModule } from './admin/admin.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -28,4 +29,13 @@ import { TextbooksModule } from './textbooks/textbooks.module';
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    // A shared browser can change family or child without changing the API URL.
+    // Apply this before authentication so sign-in and error responses are covered too.
+    consumer.apply((_request: Request, response: Response, next: NextFunction) => {
+      response.setHeader('Cache-Control', 'private, no-store');
+      next();
+    }).forRoutes('{*path}');
+  }
+}

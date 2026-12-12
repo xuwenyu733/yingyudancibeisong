@@ -1,11 +1,11 @@
 /* Three complete palettes, scoped to each widget (including Shadow DOM hosts).
    Eye-care is a muted sage/ivory palette, with no canvas/filter overlay. */
 .pet-room-view[data-ui-theme="light"] {
-  color-scheme:light;--room-bg:#fbfaf3;--room-card:#fffef9;--room-line:#dcded0;
-  --room-text:#3e4a40;--room-text-soft:#687463;--room-accent:#54745a;
-  --ui-stage:#f3eddd;--ui-soft:#eef1e5;--ui-hover:#e6eddc;--ui-selected:#d9e5ce;
-  --ui-button:#54745a;--ui-on-button:#fffef8;--ui-shadow:#35453424;--ui-shade:#28342957;
-  --ui-art:#f0f2e6;--ui-gold:#9a7134;--ui-warm:#f4ebd6;--ui-danger:#995a48;
+  color-scheme:light;--room-bg:#f7faf5;--room-card:#fffefa;--room-line:#cfdfd8;
+  --room-text:#193f3c;--room-text-soft:#4b645f;--room-accent:#087761;
+  --ui-stage:#f3eddd;--ui-soft:#eaf4ee;--ui-hover:#dcf2e7;--ui-selected:#c7ecdc;
+  --ui-button:#087761;--ui-on-button:#fffef8;--ui-shadow:#16463821;--ui-shade:#16393154;
+  --ui-art:#f8ebcf;--ui-gold:#875310;--ui-warm:#f4ebd6;--ui-danger:#9f4036;
 }
 .pet-room-view[data-ui-theme="eye-care"] {
   color-scheme:light;--room-bg:#dce2d1;--room-card:#e7eadb;--room-line:#a9b69e;

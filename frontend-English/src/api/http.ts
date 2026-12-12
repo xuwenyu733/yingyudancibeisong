@@ -33,9 +33,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new Error('请先登录')
   }
 
+  // Bound read-only requests, including a stalled response body. A write may
+  // already have reached the server and must use its own receipt/retry policy.
+  const controller = options.method === 'POST' ? undefined : new AbortController()
+  const timer = controller && setTimeout(() => controller.abort(), 12000)
   let response: Response
+  let payload: unknown
   try {
     response = await fetch(`${BASE_URL}${path}`, {
+      signal: controller?.signal,
       method: options.method ?? 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -44,19 +50,20 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       },
       body: options.data === undefined ? undefined : JSON.stringify(options.data),
     })
+    payload = await response.json().catch(() => null)
   } catch {
     if (auth) requireLearningSession(session)
-    throw new Error('网络异常，请确认后端已启动')
+    if (controller?.signal.aborted) throw new Error('网络响应较慢，请检查网络后重试。')
+    throw new Error('网络连接失败，请检查网络后重试。')
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
-
   if (auth) requireLearningSession(session)
-  const payload = await response.json().catch((error: unknown) => {
-    if (auth) requireLearningSession(session)
-    if (response.ok) throw error
-    return null
-  })
-  if (auth) requireLearningSession(session)
-  if (response.ok) return payload as T
+  if (controller?.signal.aborted) throw new Error('网络响应较慢，请检查网络后重试。')
+  if (response.ok) {
+    if (payload === null || typeof payload !== 'object') throw new Error('数据暂时没读完整，请稍后重试。')
+    return payload as T
+  }
   const body = payload as { message?: unknown } | null
   if (auth && response.status === 401) {
     setLearningToken('')

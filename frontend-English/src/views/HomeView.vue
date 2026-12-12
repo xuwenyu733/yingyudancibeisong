@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { studyAction } from '../utils/today-plan'
+import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
 import CoursePacks from '../components/CoursePacks.vue'
 import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
@@ -51,7 +53,7 @@ const canStart = computed(() => !!localDraft.value || (task.value?.words.length 
 const dueCount = computed(() => task.value?.reviewDue || 0)
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id
-  return books.value.find((item) => item.id === id) || books.value[0] || null
+  return books.value.find((item) => item.id === id) || null
 })
 const routeUnits = computed(() => currentBook.value?.units || [])
 const dailyGoal = computed(() => task.value?.dailyLimit ?? 0)
@@ -60,23 +62,16 @@ const greeting = computed(() => {
   const name = task.value?.child?.nickname || '小朋友'
   return isJunior.value
     ? `今天，也进步一点点`
-    : `你好，${name}！每天一点点，英语大不同`
+    : `你好，${name}！`
 })
 const heroTitle = computed(() =>
   isJunior.value ? '按自己的节奏，完成今天的学习' : '今天，去单词森林探险',
 )
-const ctaLabel = computed(() => {
-  if (dueCount.value) return '先复习 ' + Math.min(3, dueCount.value) + ' 个词'
-  if (localDraft.value?.waitingForSync) return '查看练习结果'
-  if (localDraft.value) return '继续上次练习'
-  if (!task.value) return '加载中...'
-  if (!canStart.value) return task.value.remaining === 0 ? '今日学习已完成' : '暂无可练单词'
-  return task.value.unit ? '继续 · ' + task.value.unit.title : '开始今日练习'
-})
+const ctaLabel = computed(() => studyAction(task.value, localDraft.value))
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || []
   return days.map((item, index) => ({
-    label: `Day ${index + 1}`,
+    label: item.date.slice(5),
     done: item.count > 0,
     today: index === days.length - 1,
     count: item.count,
@@ -98,6 +93,26 @@ function checkStudyDay() {
   else scheduleDayCheck()
 }
 
+const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading')
+let routeOwner: ReturnType<typeof capturePracticeProfile> | undefined
+
+async function loadRoute() {
+  const version = loadVersion
+  const profile = capturePracticeProfile()
+  const current = () => version === loadVersion && practiceProfileIsCurrent(profile)
+  routeStatus.value = 'loading'
+  books.value = []
+  try {
+    const result = await fetchTextbooks()
+    if (!current()) return
+    books.value = result.items
+    routeOwner = profile
+    routeStatus.value = 'ready'
+  } catch {
+    if (current()) routeStatus.value = 'failed'
+  }
+}
+
 async function load() {
   const version = ++loadVersion
   checkedDay = studyDay()
@@ -112,10 +127,10 @@ async function load() {
     return
   }
   const inView = () => version === loadVersion
-  if (!books.value.length) void fetchTextbooks().then(result => { if (inView()) books.value = result.items }).catch(() => {})
   try {
     await fetchChildren()
     if (!inView()) return
+    if (!routeOwner || !practiceProfileIsCurrent(routeOwner) || routeStatus.value !== 'ready' || !books.value.length) void loadRoute()
     const profile = capturePracticeProfile()
     const current = () => inView() && practiceProfileIsCurrent(profile)
     refreshPractice()
@@ -197,7 +212,7 @@ function openRecap() {
 </script>
 
 <template>
-  <section class="page page-wide home">
+  <section class="page page-wide home" :class="gradeTheme(task?.child?.grade)">
     <header class="top">
       <div>
         <h1>{{ greeting }}</h1>
@@ -237,9 +252,9 @@ function openRecap() {
     <p v-else-if="!task" class="card" role="status">正在读取今日任务…</p>
     <div v-else class="board">
       <div class="top-row">
-        <div class="card hero">
+        <div class="card hero wq-lesson-hero">
           <div class="hero-copy">
-            <span class="tag">{{ task?.textbook?.name || '同步词库' }} · {{ task?.unit?.title || '今日任务' }}</span>
+            <span class="tag green">{{ task?.textbook?.name || '今日任务' }}</span>
             <h2>
               {{
                 isJunior
@@ -251,25 +266,20 @@ function openRecap() {
               今日可学 {{ dailyGoal }} 个新词，已学 {{ newToday }} 个
               <span v-if="(task?.child?.newWordsPerDay || 0) > dailyGoal">（个人目标 {{ task?.child?.newWordsPerDay }} 个）</span>
             </p>
-            <div class="progress"><span :style="{ width: progress + '%' }" /></div>
+            <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
-              <button class="btn" :disabled="!canStart" @click="start">{{ ctaLabel }}</button>
-              <button v-if="task?.recallReady" class="btn line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
-              <button v-if="task?.recall30Ready" class="btn line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
+              <button class="btn wq-start" :disabled="!canStart" @click="start">{{ ctaLabel }}</button>
               <p class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
             </div>
-            <button
-              v-if="task && !task.member"
-              class="btn line member"
-              @click="router.push('/parent')"
-            >
-              查看学习计划
-            </button>
           </div>
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
+          <div v-if="task?.recallReady || task?.recall30Ready" class="recall-row">
+              <button v-if="task?.recallReady" class="btn line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
+              <button v-if="task?.recall30Ready" class="btn line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
+          </div>
         </div>
 
-        <aside class="card route">
+        <aside class="card route" :class="{ scenic: routeUnits.length < 3 && !isJunior }">
           <div class="route-title">
             <span>{{ isJunior ? '学习路线' : '我的冒险路线' }}</span>
           </div>
@@ -279,31 +289,42 @@ function openRecap() {
                 v-for="(unit, index) in routeUnits"
                 :key="unit.id"
                 :class="{
-                  done: index === 0 && (task?.studiedToday || 0) > 0,
                   current: task?.unit?.id === unit.id,
                   locked: unit.locked,
                 }"
               >
-                <span class="dot">{{ unit.locked ? '🔒' : index === 0 ? '✓' : index + 1 }}</span>
+                <span class="dot">{{ unit.locked ? '🔒' : index + 1 }}</span>
                 <div>
                   <strong>{{ isJunior ? `主题 ${index + 1} · ${unit.title}` : unit.title }}</strong>
                   <small>{{ unit.locked ? '待解锁' : unit.wordCount + ' 词' }}</small>
                 </div>
               </li>
             </ol>
-            <p v-if="!routeUnits.length" class="muted">加载路线中...</p>
+            <p v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</p>
+            <div v-else-if="routeStatus === 'failed' || (task?.textbook && !currentBook)">
+              <p role="status" class="muted">{{ canStart ? '路线暂时没加载出来，今天的练习可以照常做。' : '路线暂时没加载出来，请再试一次。' }}</p>
+              <button class="btn line" type="button" @click="loadRoute">重新加载路线</button>
+            </div>
+            <p v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</p>
           </div>
+            <button
+              v-if="task && !task.member"
+              class="member"
+              @click="router.push('/parent')"
+            >
+              查看学习计划
+            </button>
         </aside>
       </div>
 
       <div class="modules">
         <button class="card module" type="button" :disabled="!canStart" @click="start">
-          <div class="icon">📖</div>
+          <img class="icon" alt="" src="/illustrations/story-book.svg" />
           <strong>今日练习</strong>
           <span>{{ newToday }} / {{ dailyGoal }} 个新词</span>
         </button>
         <button class="card module" type="button" @click="router.push('/wrong')">
-          <div class="icon">🔁</div>
+          <img class="icon" alt="" src="/illustrations/rewind.svg" />
           <strong>复习小站</strong>
           <span>{{ dueCount ? dueCount + ' 个词已到期' : wrongCount + ' 个错词' }}</span>
         </button>
@@ -313,7 +334,7 @@ function openRecap() {
           type="button"
           @click="router.push('/report')"
         >
-          <div class="icon">📊</div>
+          <img class="icon" alt="" src="/illustrations/steps.svg" />
           <strong>本周练习</strong>
           <span>{{ weeklyCount }} 词次</span>
         </button>
@@ -323,7 +344,7 @@ function openRecap() {
           type="button"
           @click="router.push('/partner')"
         >
-          <div class="icon">🏠</div>
+          <img class="icon" alt="" src="/illustrations/cabin.svg" />
           <strong>伙伴小屋</strong>
           <span>学习赚积分，装扮小屋</span>
         </button>
@@ -512,15 +533,11 @@ li {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  opacity: 0.55;
-}
-
-li.current,
-li.done {
-  opacity: 1;
+  color: var(--muted);
 }
 
 li.current {
+  color:var(--ink);
   padding: 10px;
   border-radius: 16px;
   background: var(--brand-soft);
@@ -536,7 +553,6 @@ li.current {
   font-size: 12px;
 }
 
-li.done .dot,
 li.current .dot {
   background: var(--brand);
   color: #fff;
@@ -573,7 +589,7 @@ li small {
 
 .day.today {
   background: var(--orange-soft);
-  color: #c56a12;
+  color: #934c09;
 }
 
 .link {
@@ -619,8 +635,7 @@ li small {
 }
 
 @media (max-width: 980px) {
-  .top-row,
-  .modules {
+  .top-row {
     grid-template-columns: 1fr;
   }
 
@@ -637,4 +652,75 @@ li small {
 .hero-illustration { width: 100%; max-height: 250px; object-fit: contain; mix-blend-mode: multiply; }
 @media(max-width:700px){ .hero { grid-template-columns:1fr; } .hero-illustration { display:none; } }
 
+.top { align-items:center; }
+.top h1 {font-size:clamp(26px,2.2vw,37px);}
+.top p {margin:4px 0;}
+.top .parent, .member, .link {min-height:40px;display:inline-flex;align-items:center;justify-content:center;}
+.parent {padding-inline:12px;border-radius:12px;background:#fff;border:1px solid var(--line);}
+.hero {position:relative;
+  padding:clamp(22px,2.3vw,36px);grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px 0;overflow:hidden;}
+.hero h2 {text-wrap:balance;font-size:clamp(26px,2.35vw,42px);color:var(--wq-ink);line-height:1.28;}
+.hero .tag {background:#fffefa;color:var(--wq-accent);}
+.hero-copy > p {margin:7px 0;}
+.hero .progress {margin:12px 0 20px;background:var(--wq-rail);}
+.hero-actions {gap:8px 14px;}
+.hero-actions .btn {min-height:49px;min-width:min(160px,100%);font-size:17px;}
+.hero-illustration {width:116%;margin-inline:-5% -11%;max-height:260px;}
+.recall-row {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;margin-top:4px;}
+.recall-row .btn {font-size:14px;min-height:42px;padding:8px 14px;background:#ffffffcc;}
+.route {padding:21px 20px;position:relative;}
+.route.scenic {background:#fff url('/illustrations/trail.svg') center bottom / 100% auto no-repeat;}
+.route-title {font-size:18px;}
+.route-scroll {padding-right:0;}
+.route ol {gap:8px;}
+.route li {padding:12px;align-items:center;}
+.route li.current {background:#e7f8ed;color:#125543;}
+.route .dot {width:32px;height:32px;flex:none;}
+.member {align-self:flex-start;font:inherit;font-size:14px;font-weight:700;color:var(--brand-dark);padding:0 12px;border:1px solid #c6e3dc;border-radius:12px;background:#fff;}
+.module {min-width:0;padding:20px;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:14px;color:var(--ink);border:1px solid #d6e8ef;}
+.module .icon {grid-row:1/3;width:54px;height:54px;background:#e7f4ff;border-radius:18px;padding:6px;}
+.module:nth-child(2) .icon {background:#f3edff;}
+.module:nth-child(3) .icon {background:#fff2db;}
+.module::after {content:"";width:8px;height:8px;border:solid #6b8c88;border-width:2px 2px 0 0;transform:rotate(45deg);grid-area:1/3/3/4;}
+.module strong {font-size:18px;}
+.module:hover {border-color:#7ebdae;background:#fbfffd;}
+.streak {display:grid;grid-template-columns:1fr minmax(320px,1fr);align-items:center;gap:14px;}
+.streak p, .streak h3 {margin:3px 0;}
+.days {margin:0;gap:10px;}
+.day {flex:1;min-width:0;}
+@media(max-width:1160px) {
+  .streak {display:block;}
+  .days{margin-top:12px;}
+  .module {padding:14px;gap:8px;}
+  .module .icon {width:41px;height:41px;}
+  .hero-actions .btn {min-width:0;}
+  .route.scenic{background-size:100% auto;}
+}
+@media(max-width:980px) {
+  .top {align-items:flex-start;gap:6px;}
+  .top-meta {justify-content:flex-start;}
+  .route {height:auto; min-height:0;}
+  .route.scenic {background-size:165px auto;background-position:right bottom;}
+  .route-scroll {margin-bottom:8px;}
+}
+@media(max-width:700px) {
+  .hero {padding:16px;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);}
+  .hero-illustration {display:block;width:120%;margin:0 -16% 0 -4%;}
+  .hero .tag {font-size:11px;}
+  .hero-actions .btn {font-size:15px;}
+  .top-meta {gap:6px;}
+  .chip {padding:8px;font-size:12px;}
+  .recall-row .btn {flex:auto;padding-inline:6px;font-size:13px;}
+  .modules {grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
+  .module {display:flex;flex-direction:column;text-align:center;padding:12px 4px;}
+  .module::after {display:none;}
+  .module strong {font-size:14px;}
+  .module span {font-size:12px;}
+  .day small {font-size:11px;}
+  .days{gap:4px;}
+}
+.hero.wq-lesson-hero {
+  border-color:var(--wq-edge);border-radius:var(--wq-curve);
+  background:var(--wq-hero);
+}
 </style>

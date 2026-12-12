@@ -91,6 +91,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   if(['home','pet','memories'].includes(active)){
    if(active==='home'){
     button(toolbar,'去做英语情境任务',()=>openLesson());
+    const places=Object.entries(ROOM_LESSONS).filter(([,lesson])=>lesson.area);
+    navButtons('生活英语', [['','选一个场景'],...places.map(([id,lesson])=>[id,lesson.area+' · '+lesson.title])], '', id=>{if(id)openLesson(id);});
     if(allowHouseholdPractice){
      button(toolbar,'给小苗浇水',()=>openLesson('room-water'));
      button(toolbar,'和伙伴分享',()=>openLesson('room-share'));

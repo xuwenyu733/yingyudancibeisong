@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import LearningEvidence from '../components/LearningEvidence.vue';
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchChildren,
   fetchMembership,
   fetchReminder,
   fetchTextbooks,
@@ -25,7 +24,8 @@ import type {
 } from '../types/api'
 import { resolveAvatar } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
-import { capturePracticeProfile, requirePracticeProfile } from '../utils/practice-storage'
+import { useGuardianPage } from '../utils/use-guardian-page'
+import { learningSessionIsCurrent } from '../utils/learning-session'
 
 const children = ref<Child[]>([])
 const currentId = ref('')
@@ -37,7 +37,6 @@ const textbookId = ref('')
 const errorText = ref('')
 const testing = ref(false)
 const busy = ref(false)
-const loading = ref(true)
 const notice = ref('')
 const router = useRouter()
 const session = useSessionStore()
@@ -47,7 +46,8 @@ const loginPassword = ref('')
 const binding = ref(false)
 const bindingMessage = ref('')
 async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
-  if (binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
+  const profile = scope.start();
+  if (!profile || binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
   const childId = currentId.value;
   binding.value = true;
   bindingMessage.value = '';
@@ -57,37 +57,52 @@ async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
     if (!/^https?:$/.test(base.protocol) || base.username || base.password) throw new Error('仓鼠屋服务器地址未正确配置');
     const response = await fetch(new URL('/api/v1/room-access/guardian', base), {
       method: 'POST', signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.token },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + profile.session.token },
       body: JSON.stringify({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled }),
     });
     const result = await response.json();
     if (!response.ok || typeof result.enabled !== 'boolean') throw new Error(result.message || '无法读取小屋好友设置');
-    if (currentId.value === childId) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
-  } catch (error) { bindingMessage.value = errorMessage(error); }
-  finally { loginPassword.value = ''; binding.value = false; }
+    if (scope.current(profile)) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
 
 async function getRecoveryCode() {
-  if (binding.value || !loginName.value || loginPassword.value.length < 10) return;
+  const profile = scope.start();
+  if (!profile || binding.value || !loginName.value || loginPassword.value.length < 10) return;
   binding.value = true;
   bindingMessage.value = '';
   try {
     const result = await issueFamilyRecoveryCode(loginName.value.trim(), loginPassword.value);
-    loginPassword.value = '';
-    bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
-  } catch (error) { bindingMessage.value = errorMessage(error); }
-  finally { binding.value = false; }
+    if (scope.current(profile)) bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
 
 async function connectFamily() {
-  if (binding.value) return
-  binding.value = true
+  const profile = scope.start();
+  if (!profile || binding.value) return;
+  binding.value = true;
+  bindingMessage.value = '';
   try {
-    await bindFamily(loginName.value.trim(), loginPassword.value)
-    loginPassword.value = ''
-    bindingMessage.value = '绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。'
-  } catch (error) { bindingMessage.value = errorMessage(error) }
-  finally { binding.value = false }
+    const result = await bindFamily(loginName.value.trim(), loginPassword.value);
+    if (!learningSessionIsCurrent(profile.session)) return;
+    if (!result.token || !profile.account || result.user?.id !== profile.account) throw new Error('无法确认家庭账号，请重新登录。');
+    const wasShown = scope.current(profile);
+    session.setToken(result.token);
+    scope.refresh();
+    if (wasShown) notice.value = '绑定成功。换设备时用这个家庭账号登录，即可打开当前档案。';
+  } catch (error) {
+    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+  } finally {
+    if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
+  }
 }
 
 const current = computed(() => children.value.find((item) => item.id === currentId.value))
@@ -110,97 +125,107 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-async function load() {
-  const childResult = await fetchChildren()
-  const profile = capturePracticeProfile()
+const scope = useGuardianPage(() => {
+  children.value = []
+  currentId.value = textbookId.value = ''
+  books.value = []
+  report.value = reminder.value = status.value = null
+  loginName.value = loginPassword.value = bindingMessage.value = ''
+  testing.value = busy.value = binding.value = false
+  errorText.value = notice.value = ''
+}, async (family, profile) => {
   const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
     fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
   ])
-  requirePracticeProfile(profile)
-  children.value = childResult.items
-  currentId.value = childResult.currentChildId || childResult.items[0]?.id || ''
+  if (!scope.current(profile)) return
+  if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。')
+  children.value = family.items
+  currentId.value = profile.childId
   report.value = weekly
   status.value = membership
   reminder.value = reminderStatus
   books.value = textbookResult.items
-  const currentChild =
-    childResult.items.find((item) => item.id === currentId.value) || childResult.items[0]
-  textbookId.value = currentChild?.textbookId || ''
-  avatar.value = resolveAvatar(currentChild?.nickname, currentChild?.id)
-}
-
-onMounted(() => {
-  load().catch((error: unknown) => {
-    errorText.value = errorMessage(error)
-  }).finally(() => { loading.value = false })
+  textbookId.value = current.value?.textbookId || ''
+  avatar.value = resolveAvatar(current.value?.nickname, current.value?.id)
 })
+const { loading, loadError, load } = scope
+onMounted(scope.show)
+onUnmounted(scope.hide)
 
 async function onSwitch(event: Event) {
+  const profile = scope.start()
   const select = event.target as HTMLSelectElement
   const requested = select.value
   select.value = currentId.value
-  if (busy.value || !requested || requested === currentId.value) return
+  if (!profile || busy.value || !requested || requested === currentId.value) return
   busy.value = true
   errorText.value = ''
   notice.value = ''
   try {
     const result = await selectChild(requested)
-    currentId.value = result.currentChildId
-    report.value = null
-    reminder.value = null
     session.profileChanged()
     await load()
-    notice.value = '已切换到' + result.child.nickname + '的学习档案'
+    if (scope.start()?.childId === requested) notice.value = '已切换到' + result.child.nickname + '的学习档案'
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (scope.current(profile)) errorText.value = errorMessage(error)
   } finally {
-    busy.value = false
+    if (scope.current(profile)) busy.value = false
   }
 }
 
 async function onTextbookChange(event: Event) {
+  const profile = scope.start()
   const select = event.target as HTMLSelectElement
   const id = select.value
-  if (!currentId.value || !id || busy.value) return
+  if (!profile || !currentId.value || !id || busy.value) return
   busy.value = true
   errorText.value = ''
   notice.value = ''
   try {
     await updateChildTextbook(currentId.value, id)
+    if (!scope.current(profile)) return
     textbookId.value = id
     notice.value = '学习教材已保存'
   } catch (error) {
+    if (!scope.current(profile)) return
     select.value = textbookId.value
     errorText.value = errorMessage(error)
-  } finally { busy.value = false }
+  } finally { if (scope.current(profile)) busy.value = false }
 }
 
 async function onToggle(event: Event) {
+  const profile = scope.start()
   const target = event.target as HTMLInputElement
-  if (busy.value || !reminder.value) return
+  if (!profile || busy.value || !reminder.value) return
   busy.value = true
   errorText.value = ''
   try {
-    reminder.value = await setReminderEnabled(target.checked)
-    notice.value = reminder.value.enabled ? '已开启每日提醒' : '已关闭每日提醒'
+    const result = await setReminderEnabled(target.checked)
+    if (!scope.current(profile)) return
+    reminder.value = result
+    notice.value = result.enabled ? '已开启每日提醒' : '已关闭每日提醒'
   } catch (error) {
+    if (!scope.current(profile)) return
     target.checked = !!reminder.value?.enabled
     errorText.value = errorMessage(error)
-  } finally { busy.value = false }
+  } finally { if (scope.current(profile)) busy.value = false }
 }
 
-
 async function testSend() {
+  const profile = scope.start()
+  if (!profile || testing.value || busy.value) return
   testing.value = true
   errorText.value = ''
   try {
     const result = await mockSendReminder()
+    if (!scope.current(profile)) return
     notice.value = result.reason || '已完成提醒测试'
-    reminder.value = await fetchReminder()
+    const updated = await fetchReminder()
+    if (scope.current(profile)) reminder.value = updated
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (scope.current(profile)) errorText.value = errorMessage(error)
   } finally {
-    testing.value = false
+    if (scope.current(profile)) testing.value = false
   }
 }
 
@@ -224,6 +249,11 @@ function logout() {
     <p v-if="errorText" role="alert" class="card">{{ errorText }}</p>
 
     <div v-if="loading" class="card" role="status">正在读取孩子的档案…</div>
+    <div v-else-if="loadError" class="card" role="alert">
+      {{ loadError }}
+      <button class="btn line" @click="load">重新加载</button>
+      <button class="btn line" @click="logout">退出登录</button>
+    </div>
     <template v-else>
     <div class="card child">
       <div class="child-main">
@@ -308,7 +338,7 @@ function logout() {
       <div class="card chart">
         <div class="row">
           <h3>这一周的学习足迹</h3>
-          <button class="btn line small" type="button" @click="router.push('/report')">
+          <button class="btn line small" type="button" @click="scope.start() && router.push('/report')">
             查看完整周报
           </button>
         </div>
@@ -549,4 +579,25 @@ function logout() {
 .family-practice { margin-bottom: 16px; }
 .family-practice-form { display: grid; gap: 10px; margin-top: 12px; }
 .family-practice-form .field { display: block; max-width: 360px; width: 100%; }
+.head {align-items:center;flex-wrap:wrap;}
+.head p {margin:4px 0;}
+.child {background:linear-gradient(115deg,#e2f8ee,#fffdf6);border-color:#c7e4da;gap:12px;}
+.child-main,.child-actions {min-width:0;}
+.child-main p {margin:8px 0 0;}
+.child-main img {box-shadow:0 0 0 5px #fff;}
+.child .field {background:#fff;min-width:0;max-width:100%;}
+.child-actions {align-items:center;gap:10px;}
+.stats-row .stat {display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 14px;align-items:center;}
+.stat .icon {grid-row:1/3;display:grid;place-items:center;width:50px;height:50px;background:#e5f1ff;border-radius:15px;}
+.stat:nth-child(2) .icon {background:#dbf7ea;}
+.stat:nth-child(3) .icon {background:#f3eafb;}
+.stat .num {color:#116653;font-size:clamp(25px,2vw,35px);}
+.toggle input {accent-color:var(--brand);width:22px;height:22px;}
+@media(max-width:820px){.stats-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
+.stats-row .stat {display:flex;flex-direction:column;gap:3px;padding:12px 2px;border-radius:16px;}
+.stat .num{font-size:23px;}.stat .icon{width:34px;height:34px;font-size:19px;border-radius:11px;}.stat .muted{font-size:12px;}
+.bars{gap:4px;}.child {display:grid;grid-template-columns:minmax(0,1fr);}.child-actions{flex-wrap:wrap;}
+.child-actions select {min-width:120px;}}
+.bar {width:clamp(18px,3vw,34px);background:linear-gradient(#41ba95,#0b826c);border-radius:9px 9px 3px 3px;}
+.bar-col{min-width:0;}
 </style>

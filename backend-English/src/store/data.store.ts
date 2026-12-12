@@ -455,21 +455,20 @@ export class DataStore implements OnModuleInit {
   }
 
   async streak(childId: string, today = shanghaiDate()): Promise<number> {
-    const attempts = await this.prisma.studyAttempt.findMany({
-      where: { childId, diagnosticOnly: false },
-      select: { day: true },
-      distinct: ['day'],
-    });
-    const active = new Set(attempts.map((item) => item.day));
-    let cursor = active.has(today) ? today : addDays(today, -1);
-    if (!active.has(cursor)) return 0;
-
+    let cursor = today;
     let days = 0;
-    while (active.has(cursor)) {
-      days += 1;
-      cursor = addDays(cursor, -1);
+    // A single day can hold thousands of answers. Only read distinct days
+    // in the current streak, in bounded windows, with yesterday's grace.
+    for (;;) {
+      const from = addDays(cursor, -89);
+      const rows = await this.prisma.studyAttempt.groupBy({
+        by: ['day'], where: { childId, diagnosticOnly: false, day: { gte: from, lte: cursor } },
+      });
+      const active = new Set(rows.map(row => row.day));
+      if (cursor === today && !active.has(cursor)) cursor = addDays(today, -1);
+      while (active.has(cursor)) { days++; cursor = addDays(cursor, -1); }
+      if (cursor >= from) return days;
     }
-    return days;
   }
 
   async getReviewState(
@@ -562,27 +561,9 @@ export class DataStore implements OnModuleInit {
     await this.applyReviewRating(childId, wordId, correct ? 3 : 1);
   }
 
-  async listDueReviews(
-    childId: string,
-    day = shanghaiDate(),
-    take = 40,
-  ): Promise<ReviewStateRecord[]> {
-    const dueBefore = endOfShanghaiDay(day);
+  async listKnownWordIds(childId: string, unitId?: string): Promise<Set<string>> {
     const rows = await this.prisma.reviewState.findMany({
-      where: {
-        childId,
-        nextReviewAt: { lte: dueBefore },
-        word: { retired: false },
-      },
-      orderBy: [{ box: 'asc' }, { nextReviewAt: 'asc' }, { wordId: 'asc' }],
-      take,
-    });
-    return rows.map((row) => this.toReview(row));
-  }
-
-  async listKnownWordIds(childId: string): Promise<Set<string>> {
-    const rows = await this.prisma.reviewState.findMany({
-      where: { childId },
+      where: { childId, ...(unitId ? { word: { unitId, retired: false } } : {}) },
       select: { wordId: true },
     });
     return new Set(rows.map((row) => row.wordId));

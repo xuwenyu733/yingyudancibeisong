@@ -29,7 +29,13 @@ export function createRoomEntryService(pool,{learningApi='http://127.0.0.1:3010/
    for(let at=0;at<expired.length;at+=200){const hashes=expired.slice(at,at+200).map(row=>row.ticket_hash);await c.execute('DELETE FROM room_entry_tickets WHERE account_key=? AND ticket_hash IN ('+hashes.map(()=>'?').join(',')+')',[key,...hashes]);}
    return {ok:true,ticket:secret,childId:child.id};
   });
-  if(onVerifiedIdentity)try{await onVerifiedIdentity({accountKey:key,authorization,child});}catch{console.warn('学习奖励暂未同步，将在下次入屋时重试');}
+  if(onVerifiedIdentity)try{
+   const rewards=await onVerifiedIdentity({accountKey:key,authorization,child});
+   if(rewards?.pending||rewards?.ok===false)issued.rewardPending=true;
+  }catch{
+   issued.rewardPending=true;
+   console.warn('学习奖励暂未同步，将在下次入屋时重试');
+  }
   return issued;
  }
  async function redeem(secret,childId){

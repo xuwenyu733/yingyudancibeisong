@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { courseRoomActivity, isCourseId } from '../utils/course-packs';
+import { isCourseId } from '../utils/course-packs';
 import { readPracticeRecap } from '../utils/practice-storage';
 import { usePractice } from '../utils/use-practice'
 
@@ -14,16 +14,27 @@ const promptHeading = ref<HTMLHeadingElement | null>(null)
 const nextButton = ref<HTMLButtonElement | null>(null)
 const spellingInput = ref<HTMLInputElement | null>(null)
 const retestUnavailable = ref(false)
-const practice = usePractice((result, recap, alreadyCompleted) => {
+const practice = usePractice((_result, recap, alreadyCompleted) => {
   complete = true
-  const { correct, total, earnedPoints, balance, learned, reviewed, retryWords } = result
-  const days = result.assessmentDays ?? (result.assessment ? 7 : undefined)
-  const course = route.query.course
-  const activity = recap ? recap.roomActivity : courseRoomActivity(draft.value?.words ?? [], days, isCourseId(course) ? course : undefined)
-  void router.replace({ path: '/result', state: { focusStudyResult: focusResult && document.activeElement === nextButton.value }, query: { receipt:recap?.sessionId, alreadyCompleted: alreadyCompleted ? '1' : undefined, correct, total, earned: earnedPoints, balance, learned, reviewed, retryWords, mode: result.mode, assessment: result.assessment ? '1' : undefined, days, independent: result.independentCorrect, outside: result.outsideWindow, uncredited: result.uncreditedAnswers, activity } })
+  void router.replace({
+    path: '/result',
+    state: { focusStudyResult: focusResult && document.activeElement === nextButton.value },
+    query: { receipt: recap.sessionId, alreadyCompleted: alreadyCompleted ? '1' : undefined },
+  })
 })
-const { draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice
+const { paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
+function choiceState(option: string) {
+  const picked = draft.value?.picked
+  if (!picked || assessment.value) return ''
+  if (option === expected.value) return 'right'
+  return option === picked ? 'wrong' : ''
+}
+function choiceMark(option: string, index: number) {
+  const state = choiceState(option)
+  return state === 'right' ? '✓' : state === 'wrong' ? '×' : letters[index]
+}
+
 const unsaved = () => !complete && !!draft.value && storageFailed.value
 
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -74,14 +85,16 @@ function onKey(event: KeyboardEvent) {
   if (option) void answer(option, true)
 }
 function onStudyStorage(event: StorageEvent) {
-  practice.checkAudioProfile()
+  practice.checkProfile()
   if (event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled()
 }
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('online', practice.resumePending)
   window.addEventListener('storage', onStudyStorage)
-  window.addEventListener('focus', practice.checkAudioProfile)
+  window.addEventListener('focus', practice.checkProfile)
+  window.addEventListener('pageshow', practice.checkProfile)
+  document.addEventListener('visibilitychange', practice.checkProfile)
   window.addEventListener('beforeunload', beforeUnload)
   const focus = route.query.focus
   const course = route.query.course
@@ -91,7 +104,10 @@ onMounted(() => {
   void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' ? focus : undefined, wordIds }, isCourseId(course) ? course : undefined)
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
-onUnmounted(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.resumePending); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkAudioProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
+onUnmounted(() => {
+  window.removeEventListener('pageshow', practice.checkProfile)
+  document.removeEventListener('visibilitychange', practice.checkProfile)
+  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.resumePending); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
 function back() { void router.push(review && route.query.focus !== 'today' ? '/wrong' : '/home') }
 </script>
 
@@ -99,13 +115,20 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
   <div class="study">
     <header class="bar">
       <button class="exit" :disabled="saving" type="button" @click="back">← 返回</button>
-      <div v-if="draft" class="track">
-        <div class="progress"><span :style="{ width: Math.round(draft.cursor / draft.steps.length * 100) + '%' }" /></div>
+      <div v-if="!paused && draft" class="track">
+        <div class="progress"><span :style="{ width: Math.round((draft.cursor + (draft.picked ? 1 : 0)) / draft.steps.length * 100) + '%' }" /></div>
         <span>第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</span>
       </div>
-      <span class="tag">{{ title }}</span>
+      <span v-if="!paused" class="tag">{{ title }}</span>
     </header>
-    <section class="content">
+    <section v-if="paused" class="content">
+      <div class="card" role="status">
+        <h1>学习档案已切换</h1>
+        <p v-if="!canResume">练习已暂停。请切回原来的档案再继续。</p>
+        <button v-else class="btn" type="button" :disabled="saving" @click="practice.resumeProfile">继续这组练习</button>
+      </div>
+    </section>
+    <section v-else class="content">
       <aside v-if="draft && storageFailed" class="card unsaved-note" role="alert">
         <div>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</div>
         <button class="btn line" type="button" @click="persist">重新保存进度</button>
@@ -138,11 +161,11 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
           <button class="btn line" type="button" @click="answer('—', $event.detail === 0)">我想不起来</button>
         </form>
         <div v-else-if="options.length" class="choices">
-          <button v-for="(option, i) in options" :key="option" class="choice" :class="draft.picked && !assessment ? (option === expected ? 'right' : option === draft.picked ? 'wrong' : '') : ''"  :disabled="!!draft.picked || !listeningReady" @click="answer(option, $event.detail === 0)">
-            <span class="letter">{{ letters[i] }}</span><span><span v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" aria-hidden="true" /><span v-else-if="picture(option)" aria-hidden="true">{{ picture(option) }} </span>{{ option }}</span>
+          <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="answer(option, $event.detail === 0)">
+            <span class="letter">{{ choiceMark(option, i) }}</span><span><span v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" aria-hidden="true" /><span v-else-if="picture(option)" aria-hidden="true">{{ picture(option) }} </span>{{ option }}</span>
           </button>
         </div>
-        <footer v-if="draft.picked" class="foot">
+        <footer v-if="draft.picked" class="foot" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }">
           <div id="question-feedback" role="status" :class="assessment ? 'muted' : draft.correct ? 'ok' : 'bad'">{{ answerFeedback }}</div>
           <button ref="nextButton" class="btn next" type="button" :aria-disabled="saving" aria-describedby="question-feedback" @click="advance">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? '完成练习' : '下一题' }}</button>
         </footer>
@@ -392,4 +415,39 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
 
 .audio-notice { margin: 0; }
 .audio-notice:not(:empty) { margin-top: 8px; }
+.study {background:radial-gradient(ellipse at 100% 0%,#fff6db,transparent 46%),linear-gradient(140deg,#e1f6ef,#f4faf8 70%);}
+.exit {min-height:44px;border-radius:14px;color:#194942;}
+.quiz {background:linear-gradient(117deg,white 33%,#fcffef 100%);border-color:#cce7df;}
+.play {color:#066752;background:#ebf9f2;min-height:44px;height:auto;width:auto;max-width:100%;padding:9px 14px;line-height:1.35;margin:12px 8px 0 0;border:1px solid #a6d9c9;border-radius:14px;}
+.choices {grid-template-columns:repeat(2,minmax(0,1fr));}
+.choice {min-width:0;border:1px solid #ccdfdd;box-shadow:0 4px 0 #dae9e4;overflow-wrap:anywhere;}
+.letter {flex:none;background:#e9f3f3;color:#265762;}
+.choice.right {background:#dbf7e9;border-color:#55ad87;box-shadow:0 3px 0 #84cfad;color:#105840;}
+.choice.wrong {background:#fff0ec;border-color:#e49584;box-shadow:0 3px 0 #f1bcb1;color:#922f24;}
+.right .letter,.wrong .letter {color:white;background:#087856;display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1;}
+.wrong .letter {background:#b64131;}
+.corrected {background:#e1f8e9;border-color:#a4d9bd;}
+.retry {background:#fff5e8;border-color:#f0d2ae;}
+.write-input {box-sizing:border-box;width:100%;min-width:0;border-color:#a1cabb;color:#163544;}
+.example {color:#395767;}
+.audio-notice:not(:empty) {background:#fff3d6;color:#7c4a14;border-radius:10px;padding:8px 10px;}
+
+.bar {max-width:1060px;margin:0 auto 34px;grid-template-columns:auto minmax(0,1fr) auto;}
+.track .progress {background:#cbe6dc;height:10px;}
+.track > span {font-weight:700;}
+.content {max-width:850px;}
+.choice {padding:12px 20px;font-size:20px;min-height:82px;color:var(--ink);}
+.choice:enabled:hover {border-color:#17947a;box-shadow:0 4px 0 #aadacb;}
+.quiz {padding:28px 36px;min-height:208px;border-radius:26px;}
+.quiz-body {margin:0;min-width:0;}
+.spell {letter-spacing:-.025em;font-size:clamp(42px,4.6vw,68px);}
+.study-art {mix-blend-mode:multiply;}
+.play:hover {border-color:var(--brand);}
+.foot {padding:14px 18px;border:1px solid #c7dfdb;border-radius:18px;}
+.foot.retry {border-color:#eccba2;}
+.foot .bad {color:#853d1a;}
+.foot .next {min-width:140px;min-height:46px;height:auto;}
+.write-box {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+.write-input {grid-column:1/-1;}
+@media (max-width:700px){.study{padding:16px;}.quiz{padding:20px;min-height:145px;} .choices{grid-template-columns:1fr;} .choice{min-height:60px;font-size:17px;} .prompt{font-size:24px;} .bar{margin-bottom:18px;} }
 </style>

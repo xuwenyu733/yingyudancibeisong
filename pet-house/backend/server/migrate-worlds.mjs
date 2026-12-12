@@ -1,3 +1,4 @@
+import {resolveRuleRoot} from './rule-package.mjs';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -9,12 +10,13 @@ import {projectRoomWorldSaves} from './projection.mjs';
 // migration. Starting the application never performs DDL or rewrites saves.
 export async function migrateRoomWorlds({env=process.env,connect=mysql.createConnection}={}){
   const config=await loadConfig({env,admin:true});
+  const sourceRoot=await resolveRuleRoot();
   const conn=await connect({...connectionOptions(config),multipleStatements:true});
   try{
     const [selected]=await conn.query('SELECT DATABASE() AS database_name');
     if(selected[0]?.database_name!=='pet_room')throw new Error('迁移只允许当前已选中的 pet_room 数据库');
     await conn.query(await readFile(new URL('../migrations/1.1.0-room-worlds.sql',import.meta.url),'utf8'));
-    const {createEstateStore}=await import(pathToFileURL(resolve(config.sourceRoot,'estate-state.mjs')).href);
+    const {createEstateStore}=await import(pathToFileURL(resolve(sourceRoot,'estate-state.mjs')).href);
     let accounts=0,rooms=0;
     await conn.beginTransaction();
     try{
@@ -29,7 +31,7 @@ export async function migrateRoomWorlds({env=process.env,connect=mysql.createCon
         const result=verifier.exportArchive();if(!result.ok)throw new Error('存档 '+slot.namespace+' 无法规范化，回填已回滚');
         await conn.execute('DELETE FROM room_world_saves WHERE account_key=?',[slot.namespace]);
         const extras=typeof slot.extras==='string'?JSON.parse(slot.extras):slot.extras;
-        for(const room of result.archive.estate.rooms){await projectRoomWorldSaves(conn,slot.namespace,room,{sourceRoot:config.sourceRoot,legacyLayout:extras?.entries?.[slot.namespace]});rooms++;}
+        for(const room of result.archive.estate.rooms){await projectRoomWorldSaves(conn,slot.namespace,room,{sourceRoot,legacyLayout:extras?.entries?.[slot.namespace]});rooms++;}
         accounts++;
       }
       await conn.commit();
