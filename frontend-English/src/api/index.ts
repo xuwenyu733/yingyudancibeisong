@@ -1,3 +1,4 @@
+import { offerRequest } from '../utils/membership-display';
 import type {
   Child,
   CreatedOrder,
@@ -92,7 +93,7 @@ export function fetchUnitWords(unitId: string) {
   return request<{ words: Word[] }>(`/units/${unitId}/words`)
 }
 
-export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30'; wordIds?: string[] }) {
+export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30' | 'mistakes'; wordIds?: string[] }) {
   return request<PracticePacket>('/study/practice', { method: 'POST', data });
 }
 
@@ -104,6 +105,7 @@ export function fetchReview() {
   return request<{
     needChild: boolean
     words: Word[]
+    optionalWords?: Word[]
     totalWrong: number
   }>('/study/review')
 }
@@ -124,10 +126,10 @@ export function fetchMembership() {
   return request<MembershipStatus>('/membership/status', { learningChildId: '' })
 }
 
-export function createOrder(planId: string) {
+export function createOrder(plan: Plan) {
   return request<CreatedOrder>('/membership/orders', {
     method: 'POST',
-    data: { planId },
+    data: offerRequest(plan),
   })
 }
 
@@ -148,6 +150,6 @@ export function setReminderEnabled(enabled: boolean) {
   })
 }
 
-export function mockSendReminder() {
-  return request<ReminderSendResult>('/reminders/mock-send', { method: 'POST' })
+export function previewReminder() {
+  return request<ReminderSendResult>('/reminders/preview', { method: 'POST' })
 }

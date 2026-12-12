@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bookTitle, bookCaption, matchesBook } from '../utils/learning-copy'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchChildren, fetchTextbooks, fetchToday } from '../api'
@@ -38,12 +39,7 @@ const filtered = computed(() => {
     if (volume.value !== '全部' && volume.value !== '全部册别' && item.volume !== volume.value) {
       return false
     }
-    if (!q) return true
-    return (
-      item.name.toLowerCase().includes(q) ||
-      item.publisher.toLowerCase().includes(q) ||
-      item.units.some((unit) => unit.title.toLowerCase().includes(q))
-    )
+    return matchesBook(item, q)
   })
 })
 
@@ -118,11 +114,11 @@ function openUnit(unit: UnitView) {
     <header class="head">
       <div>
         <h1>选一本单词书，开启新地图 ☀</h1>
-        <p class="muted">找到和课堂同步的内容，让每次学习更有方向</p>
+        <p class="muted">选择年级和册别，也可以直接搜索单元</p>
       </div>
       <label class="search">
         <span>🔍</span>
-        <input aria-label="搜索教材或单元" v-model="keyword" placeholder="搜索教材、出版社或单元" />
+        <input aria-label="搜索教材或单元" v-model="keyword" placeholder="搜索词书、出版社或单元" />
       </label>
     </header>
 
@@ -160,19 +156,19 @@ function openUnit(unit: UnitView) {
         </select>
         <span class="chevron">▾</span>
       </label>
-      <button class="all-link" type="button" @click="showAllBooks">查看全部教材</button>
+      <button class="all-link" type="button" @click="showAllBooks">清除筛选</button>
     </div>
 
     <div v-if="errorText" class="card" role="alert">{{ errorText }} <button class="btn line" @click="loadBooks">重新加载词书</button></div>
     <div v-else-if="loading" class="card" role="status">正在读取词书…</div>
-    <div v-else-if="!currentBook" class="card">当前筛选下暂无教材。 <button class="btn line" @click="showAllBooks">清除筛选</button></div>
+    <div v-else-if="!currentBook" class="card">没找到符合条件的词书。可以换个关键词，或点上方的“清除筛选”。</div>
     <div v-else class="board">
       <div class="card current">
         <div class="book-head">
           <img class="cover" src="/illustrations/story-book.svg" alt="" />
           <div>
-            <h2>{{ currentBook.name }}</h2>
-            <p class="muted">{{ currentBook.publisher }} · {{ gradeLabel(currentBook.grade) }}{{ currentBook.volume }}</p>
+            <h2>{{ bookTitle(currentBook) }}</h2>
+            <p class="muted">{{ bookCaption(currentBook, gradeLabel(currentBook.grade)) }}</p>
           </div>
         </div>
         <div class="row muted">
@@ -181,17 +177,17 @@ function openUnit(unit: UnitView) {
 
 
         <button
-          v-for="(unit, index) in currentBook.units"
+          v-for="unit in currentBook.units"
           :key="unit.id"
           class="unit"
           @click="openUnit(unit)"
         >
           <div>
-            <strong>Unit {{ index + 1 }} · {{ unit.title }}</strong>
+            <strong>{{ unit.title }}</strong>
             <span class="muted">{{ unit.wordCount }} 词</span>
           </div>
           <span :class="unit.locked ? 'lock' : 'go'">
-            {{ unit.locked ? '待解锁' : unit.id === currentUnitId ? '继续闯关 >' : '去闯关 >' }}
+            {{ unit.locked ? '待解锁' : unit.id === currentUnitId ? '继续闯关 ›' : '去闯关 ›' }}
           </span>
         </button>
       </div>
@@ -218,17 +214,17 @@ function openUnit(unit: UnitView) {
       <div class="next-grid" :class="{ single: !nextBooks.length }">
         <article v-for="book in nextBooks" :key="book.id" class="card next-card">
           <img class="cover small" src="/illustrations/story-book.svg" alt="" />
-          <strong>{{ book.name }}</strong>
-          <span class="muted">{{ book.publisher }} · {{ book.volume }}</span>
-          <button class="btn line" type="button" @click="selectedBookId = book.id" :aria-label="'查看' + book.name">查看单元 ›</button>
+          <strong>{{ bookTitle(book) }}</strong>
+          <span class="muted">{{ bookCaption(book, gradeLabel(book.grade)) }}</span>
+          <button class="btn line" type="button" @click="selectedBookId = book.id" :aria-label="'查看' + bookTitle(book)">查看单元 ›</button>
         </article>
         <article v-if="!nextBooks.length" class="card next-card">
-          <strong>已显示当前筛选的全部教材</strong>
+          <strong>没有其他匹配的词书了</strong>
           <span class="muted">可以切换年级或册别，看看其他词书。</span>
         </article>
       </div>
       <p class="muted foot">
-        <router-link to="/parent">请家长调整学习教材 ›</router-link>
+        <router-link to="/parent">请家长切换词书 ›</router-link>
       </p>
     </div>
   </section>
@@ -348,10 +344,11 @@ function openUnit(unit: UnitView) {
 
 .all-link {
   margin-left: 2px;
+  min-height: 44px;
   border: 0;
   background: transparent;
-  color: #249672;
-  font-size: 12px;
+  color: #075e4e;
+  font-size: 14px;
   font-weight: 750;
   white-space: nowrap;
   overflow: hidden;
@@ -485,6 +482,9 @@ function openUnit(unit: UnitView) {
 }
 
 .foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--brand-dark);
   font-weight: 700;
 }

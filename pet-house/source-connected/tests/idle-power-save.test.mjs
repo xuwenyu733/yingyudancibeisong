@@ -27,8 +27,10 @@ test('frame saves power and defers old companion writes during a server command'
     forklift: null, sofaRoot: null, sleepZzz: null,
     frameId: 0,
     idleFps: false, idleSince: now,
-    touchActivity() { if (this.idleFps) { this.idleFps = false; this.idleSince = 0; } else this.idleSince = now; },
+    touchActivity: null,
   };
+  const activityLine=source.split('\n').find(line=>line.includes('const touchActivity='));
+  context.touchActivity=new Function('context', 'with(context){'+activityLine+';return touchActivity;}')(context);
   const frame = new Function('context', `with(context){${source.slice(start, end)};return frame;}`)(context);
 
   // A 90 Hz panel should present 60 frames/s, not lose every other refresh.
@@ -52,8 +54,13 @@ test('frame saves power and defers old companion writes during a server command'
   assert.equal(context.idleFps, true, '静止 60 秒后应降帧');
 
   // 3) 任意触摸活动 → 立即恢复
+  context.win.performance.now=()=>now+1001;
   context.touchActivity();
+  assert.equal(context.idleSince,now+1001,'唤醒时重新开始计算空闲时间');
   assert.equal(context.idleFps, false, '触摸活动应立即恢复流畅');
+  context.idleSince=0;frame(61000);
+  assert.equal(context.idleFps,true,'首帧时间为零也能进入省电');
+  context.previous=context.lastRender=0;
   context.activities.active=true;context.idleSince=now-61000;frame(now+2000);
   assert.equal(context.idleFps,false,'家具互动仍在进行时不进入空闲降帧');
 

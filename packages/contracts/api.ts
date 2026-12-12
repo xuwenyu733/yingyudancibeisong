@@ -107,6 +107,9 @@ export interface SessionResult {
   earnedPoints?: number;
   balance?: number;
   eventId?: string;
+  /** Credited attempts, including missed words. Older receipts contain only reward hits. */
+  introduced?: number;
+  practicedReviews?: number;
   learned?: number;
   reviewed?: number;
 }
@@ -154,6 +157,7 @@ export interface Plan {
 }
 
 export interface MembershipStatus {
+  allowMock?: boolean;
   active: boolean;
   planId: string | null;
   planName: string | null;
@@ -162,6 +166,8 @@ export interface MembershipStatus {
 }
 
 export interface CreatedOrder {
+  planName?: string | null;
+  planDays?: number | null;
   orderId: string;
   outTradeNo?: string | null;
   amount: number;
@@ -184,6 +190,7 @@ export interface CreatedOrder {
 }
 
 export interface MembershipOrder {
+  planDays?: number;
   id: string;
   planId: string;
   planName: string;

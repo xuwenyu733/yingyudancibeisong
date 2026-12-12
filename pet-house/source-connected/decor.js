@@ -27,7 +27,8 @@ function decorCtx(scene,materials,room,palette){
   }
   function box(parent,size,position,color,radius=0.04){
     const key=[...size,radius].join(',');
-    if(!geometryCache.has(key))geometryCache.set(key,new RoundedBoxGeometry(...size,1,Math.min(radius,...size.map(v=>v/2))));
+    if(!geometryCache.has(key))geometryCache.set(key,radius===0
+      ?new THREE.BoxGeometry(...size):new RoundedBoxGeometry(...size,1,Math.min(radius,...size.map(v=>v/2))));
     const mesh=new THREE.Mesh(geometryCache.get(key),mat(color));
     mesh.position.fromArray(position);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
   }
@@ -39,10 +40,11 @@ function decorCtx(scene,materials,room,palette){
 }
 function buildRug(ctx){const r=ctx.group('rug',[.32,.047,-.03]),box=ctx.box;const l=box.bind(null,r);
   l([5.32,.045,5.22],[0,0,0],ctx.palette.rug,.22);
-  for(let i=0;i<19;i++){const v=-2.38+i*.263;l([.13,.01,.026],[v,.027,-2.40],ctx.palette.rugLine,.012);l([.13,.01,.026],[v,.027,2.40],ctx.palette.rugLine,.012);l([.026,.01,.13],[-2.44,.027,v],ctx.palette.rugLine,.012);l([.026,.01,.13],[2.44,.027,v],ctx.palette.rugLine,.012);}
+  // Individual thread bevels are below one pixel at room scale.
+  for(let i=0;i<19;i++){const v=-2.38+i*.263;l([.13,.01,.026],[v,.027,-2.40],ctx.palette.rugLine,0);l([.13,.01,.026],[v,.027,2.40],ctx.palette.rugLine,0);l([.026,.01,.13],[-2.44,.027,v],ctx.palette.rugLine,0);l([.026,.01,.13],[2.44,.027,v],ctx.palette.rugLine,0);}
   for(const [x,z,angle] of [[-2.05,1.95,.5],[2.06,1.95,-.5],[-2.05,-1.95,2.6],[2.05,-1.95,-2.6]]){
     const sprig=new THREE.Group();sprig.position.set(x,.032,z);sprig.rotation.y=angle;r.add(sprig);
-    l([.025,.008,.75],[0,0,0],ctx.palette.rugLine,.003);
+    box(sprig,[.025,.008,.75],[0,0,0],ctx.palette.rugLine,0);
     for(let j=0;j<3;j++)for(const s of [-1,1]){const leaf=new THREE.Mesh(new THREE.SphereGeometry(.10,8,4),ctx.mat(ctx.palette.rugLine));leaf.scale.set(.65,.08,1.3);leaf.position.set(.09*s,.005,-.22+j*.22);leaf.rotation.y=s*.6;sprig.add(leaf);}
   }
   return r;

@@ -110,12 +110,19 @@ export async function openDatabaseStorage({storageKey,storage=globalThis.localSt
       try{const remote=await getRemote();if(disposed||blocked||pending||remote.revision!==revision||!same(remote.entries||{},collect()))throw conflict('数据库已有更新，或本机刚发生修改；请先重新进入并比对存档，再恢复这一层。');return {ok:true,revision};}
       catch(cause){return {ok:false,code:cause.code||'SYNC_OFFLINE',message:cause.message};}
     },
-    acceptRemote(remote,expectedRevision){
+    acceptRemote(remote,expectedRevision,{trackChanges=false}={}){
       if(disposed||blocked||inflight||pending||revision!==expectedRevision)throw conflict('奖励已在服务器保存，本机还有修改；请保留本机备份后重新打开小屋');
-      const meta=readMeta();if(!meta||meta.revision!==revision||meta.pending||meta.fingerprint!==fingerprint(collect()))throw conflict('房间在领取时有新的修改，已保留，请先备份并重新打开');
+      const meta=readMeta(),before=collect();if(!meta||meta.revision!==revision||meta.pending||meta.fingerprint!==fingerprint(before))throw conflict('房间在领取时有新的修改，已保留，请先备份并重新打开');
       if(!plain(remote)||!integer(remote.revision)||remote.revision<revision)throw error('SYNC_RESPONSE_INVALID','奖励存档版本无效');
-      const entries=validateEntries(remote.entries);if(remote.revision===revision&&!same(entries,collect()))throw error('SYNC_RESPONSE_INVALID','相同版本的奖励存档内容不一致，原存档已保留，请重新连接');
-      hydrate(entries,remote.revision);remoteKnown=true;status('synced','装修和生活奖励已同步');return {ok:true};
+      const entries=validateEntries(remote.entries);if(remote.revision===revision&&!same(entries,before))throw error('SYNC_RESPONSE_INVALID','相同版本的奖励存档内容不一致，原存档已保留，请重新连接');
+      hydrate(entries,remote.revision);remoteKnown=true;status('synced','装修和生活奖励已同步');
+      if(!trackChanges)return {ok:true};
+      // Compare the actual verified snapshots, including removed entries.
+      const changes=[];
+      for(const key of new Set([...Object.keys(before),...Object.keys(entries)])){
+        if(before[key]!==entries[key])changes.push({suffix:key.slice(storageKey.length),before:before[key],after:entries[key]});
+      }
+      return {ok:true,changes};
     },
     get revision(){return revision;},get state(){return state;},get pending(){return pending;},get metadataKey(){return metaKey;},dispose(){if(disposed)return;disposed=true;clearTimers();win.removeEventListener?.('online',online);win.removeEventListener?.('storage',changed);win.removeEventListener?.('pagehide',leaving);}};
 }

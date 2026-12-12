@@ -1,3 +1,4 @@
+import { requestDeadline } from '../utils/request-policy';
 import { capturePracticeProfile } from '../utils/practice-storage'
 import { requireLearningSession, setLearningToken } from '../utils/learning-session'
 
@@ -33,10 +34,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new Error('请先登录')
   }
 
-  // Bound read-only requests, including a stalled response body. A write may
-  // already have reached the server and must use its own receipt/retry policy.
-  const controller = options.method === 'POST' ? undefined : new AbortController()
-  const timer = controller && setTimeout(() => controller.abort(), 12000)
+  const timeout = requestDeadline(path, options.method)
+  const controller = timeout && new AbortController()
+  const timer = controller && setTimeout(() => controller.abort(), timeout)
   let response: Response
   let payload: unknown
   try {

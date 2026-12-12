@@ -1,7 +1,8 @@
-import { startPractice } from '../api';
+import sourceCatalog from '../../public/course-packs/manifest.json';
 import type { PracticePacket, PracticeWord } from '../types/api';
-import { capturePracticeProfile, readPreparedLesson, rememberPreparedLesson, requirePracticeProfile } from './practice-storage';
-import { coursePracticeRequest, expandCourseSamples, isSampleCourseId, type SampleCourseId } from './course-samples';
+import { prepareLesson } from './course-preparation';
+import { expandCourseSamples, isSampleCourseId, type SampleCourseId } from './course-samples';
+import { downloadMedia, offlineMediaReady } from './course-media';
 
 export { courseMatchesGrade, coursePracticeRequest, courseRoomActivity, courseTrackSuffix } from './course-samples';
 
@@ -34,42 +35,31 @@ export function decorateCoursePacket(packet: PracticePacket, pack: CoursePack): 
   };
 }
 
-export async function prepareCourse(pack: CoursePack) {
-  const profile = capturePracticeProfile();
-  if (!profile.childId) throw new Error('请先在线选择孩子档案');
-  const stored = readPreparedLesson(pack.id);
-  if (stored?.courseVersion === catalogVersion) return stored;
-  await cacheCourse(pack);
-  requirePracticeProfile(profile);
-  const packet = await startPractice(coursePracticeRequest({ mode: 'normal', unitId: pack.unitId }, pack.id));
-  requirePracticeProfile(profile);
-  if (!packet.sessionId || !packet.words.length) throw new Error('今天暂时没有可准备的单词，请明天再试');
-  if (profile.childId !== packet.childId) throw new Error('题组与当前孩子不一致，请重新准备');
-  const prepared = { ...decorateCoursePacket(packet, pack), preparedLesson: pack.id, courseVersion: catalogVersion };
-  if (!rememberPreparedLesson(pack.id, prepared)) throw new Error('设备空间不足，课包未保存');
-  return prepared;
+export function prepareCourse(pack: CoursePack) {
+  return prepareLesson(pack, catalogVersion, cacheCourse, decorateCoursePacket);
 }
-import { learningCache } from './learning-shell';
 
 const courseRoot = () => new URL((import.meta.env.BASE_URL || '/') + 'course-packs/', window.location.origin);
 const courseAssetUrl = (asset: string) => new URL(asset, courseRoot()).href;
-interface Catalog { version: number; lessons: CoursePack[] }
-let catalogVersion = 0;
-let catalog: Promise<CoursePack[]> | undefined;
-
+// The manifest ships with the same build as its cards and media. Starting a
+// regular exercise must not depend on fetching an unrelated course catalog.
+const catalogVersion = sourceCatalog.version;
 export async function loadCourseCatalog() {
-  catalog ??= (async () => {
-    const response = await fetch(courseAssetUrl('manifest.json'));
-    if (!response.ok) throw new Error('离线课程暂未加载');
-    const data: Catalog = await response.json();
-    catalogVersion = data.version;
-    return expandCourseSamples(data.lessons);
-  })();
-  try { return await catalog; }
-  catch (error) { catalog = undefined; throw error; }
+  return expandCourseSamples(sourceCatalog.lessons as CoursePack[]);
 }
 
-async function cacheCourse(pack: CoursePack) {
-  const cache = await learningCache();
-  await cache.addAll([courseAssetUrl('manifest.json'), ...assetsForCourse(pack).map(courseAssetUrl)]);
+function courseMedia(pack: CoursePack, receipt: PracticePacket | null) {
+  return {
+    directory: courseAssetUrl((pack.sourceId || pack.id) + '/'),
+    files: assetsForCourse(pack).map(courseAssetUrl),
+    receipt,
+  };
+}
+
+export function isCourseMediaReady(pack: CoursePack, receipt: PracticePacket) {
+  return offlineMediaReady(courseMedia(pack, receipt));
+}
+
+function cacheCourse(pack: CoursePack, receipt: PracticePacket | null) {
+  return downloadMedia(courseMedia(pack, receipt));
 }

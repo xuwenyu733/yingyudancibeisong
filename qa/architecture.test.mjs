@@ -1,3 +1,9 @@
+import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
+import { chinaDateTime, checkoutMode, offerRequest, orderMatchesOffer, orderStatusLabel } from '../packages/learning-core/membership-display.ts';
+import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
+import { playBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
+import { practiceChoices } from '../packages/learning-core/practice-choices.ts';
+import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -65,4 +71,153 @@ test('moving or storing furniture invalidates navigation even when its list is r
   assert.equal(route(opts),null);
   obstacles.length=0;
   assert.equal(route(opts).length,1);
+});
+
+test('study retries are bounded without changing unrelated write semantics', () => {
+  assert.equal(requestDeadline('/study/today'), 12000);
+  for (const path of ['/study/practice', '/study/sessions', '/study/context-evidence']) {
+    assert.equal(requestDeadline(path, 'POST'), 12000);
+  }
+  for (const path of ['/payments/orders', '/children', '/study/sessions/other']) {
+    assert.equal(requestDeadline(path, 'POST'), undefined);
+  }
+});
+
+test('choice cards have one defensible answer, stay stable on reload and move the answer on retry', () => {
+  const words = [['hello','你好'],['hi','嗨'],['good','好的'],['bye','再见'],['goodbye','再见'],
+    ['book','书'],['energy','能源 / 精力'],['power','能源'],['BOOK','书籍']].map(([spelling,meaning])=>({spelling,meaning}));
+  const snapshot = structuredClone(words);
+  for (const id of ['non-hex-sample', '21573c43-4666-4b32-a1be-ba586c40bd45']) {
+    for (const field of ['spelling','meaning']) {
+      const seen = new Set();
+      for (const [index,word] of words.entries()) {
+        const first = practiceChoices(id,words,index,field,false);
+        const retry = practiceChoices(id,words,index,field,true);
+        assert.equal(new Set(first.map(label=>label.toLowerCase())).size,4);
+        assert.deepEqual(first,practiceChoices(id,structuredClone(words),index,field,false));
+        assert.deepEqual(new Set(first),new Set(retry));
+        const slot = first.indexOf(word[field]);
+        assert.ok(slot>=0);
+        seen.add(slot);
+        assert.notEqual(slot,retry.indexOf(word[field]));
+        if (index === 0) assert.ok(!first.includes(words[1][field]));
+        if (index === 6) assert.ok(!first.includes(words[7][field]));
+        if (field === 'spelling' && index === 3) assert.ok(!first.includes('goodbye'));
+        if (field === 'spelling') assert.ok(first.every(value=>words.some(item=>item.spelling===value)));
+      }
+      assert.ok(seen.size>=3);
+    }
+  }
+  assert.deepEqual(words,snapshot);
+  assert.equal(practiceChoices('one',[words[5]],0,'meaning',false).length,4);
+  assert.ok(practiceChoices('old',words,2,'spelling',false,'goo').includes('goo'));
+});
+
+test('weekly reports distinguish an empty week and bound long phrases and word counts', () => {
+  const labels = [];
+  const bars = [];
+  let size = 0;
+  let fill = '';
+  const noOp = () => {};
+  const pen = {
+    ink: color => { fill = color; },
+    font: value => { size = value; },
+    width: value => Array.from(value).length * size,
+    text: (value, x, y) => labels.push({value, x, y, right:x + pen.width(value)}),
+    shape: {beginPath:noOp,moveTo:noOp,arcTo:noOp,closePath:noOp,
+      fill: () => { if (fill === '#28A782') bars.push(fill); }, fillRect:noOp},
+  };
+  const report = {studiedCount:0, accuracy:0, streak:0, wrongTop:[], daily:Array.from({length:7},(_,i)=>({date:'2026-01-0'+(i+1), count:0}))};
+  assert.equal(weeklyAccuracy(report),'—');
+  paintWeeklyPoster(pen, {title:'学生'.repeat(30), report});
+  assert.equal(bars.length, 0);
+  assert.ok(labels.some(x=>x.value==='—'));
+  assert.ok(!labels.some(x=>x.value==='0%'));
+  labels.length = 0;
+  report.studiedCount = report.daily[6].count = 3;
+  report.wrongTop = [1,2,3].map(i => ({spelling:'environmental protection', meaning:'保护环境'.repeat(10), wrongCount:i}));
+  assert.equal(weeklyAccuracy(report),'0%');
+  paintWeeklyPoster(pen, {title:'孩子的学习周报',report});
+  assert.equal(bars.length, 1);
+  assert.ok(labels.every(x => x.x >= 0 && x.right <= 600 && x.y < 900));
+  assert.equal(labels.filter(x=>x.value.startsWith('答错 ')).length,3);
+  assert.ok(labels.filter(x=>x.y>630 && x.y<825 && !x.value.startsWith('答错 ')).every(x=>x.right<410));
+});
+
+test('local voice can take over mid-recording without a false timeout, duplicate readiness, or stale cancellation', async () => {
+  const original = {window:globalThis.window, Audio:globalThis.Audio, SpeechSynthesisUtterance:globalThis.SpeechSynthesisUtterance};
+  const timers = new Map();
+  const events = [];
+  let voice;
+  let media;
+  let serial = 0;
+  try {
+    globalThis.SpeechSynthesisUtterance = class {constructor(text){this.text=text}};
+    globalThis.Audio = class { constructor(){media=this} play(){return Promise.resolve()} pause(){} };
+    globalThis.window = {
+      clearTimeout:id=>timers.delete(id),
+      setTimeout:fn=>{timers.set(++serial,fn);return serial;},
+      SpeechSynthesisUtterance,
+      speechSynthesis:{
+        getVoices:()=>[{lang:'en-US',localService:false},{lang:'en',localService:true}],
+        speak:item=>{voice=item;item.onstart();}, cancel(){},
+      },
+    };
+    const start = word=>playBrowserAudio({spelling:word,audioUrl:'/local.mp3'},()=>events.push('failed'),()=>events.push('ready'));
+    start('water');
+    await Promise.resolve();
+    assert.deepEqual(events, ['ready']);
+    media.onerror();
+    assert.equal(voice.lang,'en');
+    assert.equal(voice.text,'water');
+    for (const f of [...timers.values()]) f();
+    assert.deepEqual(events, ['ready']);
+    start('seed');
+    voice.onerror();
+    voice.onend();
+    await Promise.resolve();
+    assert.deepEqual(events, ['ready','ready']);
+    media.onended();
+    assert.equal(timers.size,0);
+  } finally {
+    stopBrowserAudio();
+    for (const [name,value] of Object.entries(original)) {
+      if (value===undefined) delete globalThis[name];
+      else globalThis[name]=value;
+    }
+  }
+});
+
+test('book labels and search keep editions distinct without repeating the grade', () => {
+  const sample = {id:'demo-g3a',name:'演示词库 · 三年级上',publisher:'自建示例',volume:'上册',grade:3,units:[{title:'第 1 单元 · 打招呼'}]};
+  assert.equal(bookTitle(sample),'三年级上册');
+  assert.equal(bookLabel(sample),'三年级上册 · 示例词书');
+  for (const word of ['三年级上册', '示例词书', '自建示例','打招呼']) assert.equal(matchesBook(sample,word),true);
+  assert.equal(matchesBook(sample,'下册'),false);
+  assert.equal(bookLabel({...sample,id:'school',name:'校本英语上册', publisher:'春芽小学'}),'校本英语上册 · 春芽小学');
+  assert.equal(bookLabel({...sample,name:'校园英语',publisher:'班级一组'}),'校园英语 · 班级一组 · 上册');
+  const preview={done:false,streak:1,reward:10,rewardPreview:12};
+  assert.equal(checkInMessage(preview),'今天签到可得 12 积分');
+  assert.equal(checkInMessage({...preview,done:true}),'已连续签到 1 天 · 今天获得 10 积分');
+  assert.equal(activityHeight(0,54),'0px');
+  assert.equal(activityHeight(54,54),'72px');
+  assert.equal(activityHeight(27,54),'36px');
+});
+
+test('checkout labels require a known mode and the accepted amount, term and title', () => {
+  assert.equal(checkoutMode(null),'unavailable');
+  assert.equal(checkoutMode({wechatPayReady:false}),'unavailable');
+  assert.equal(checkoutMode({wechatPayReady:false,allowMock:true}),'mock');
+  assert.equal(checkoutMode({wechatPayReady:true,allowMock:true}),'mini-only');
+  assert.equal(checkoutMode({wechatPayReady:true},true),'wechat');
+  const plan={id:'month',name:'月计划',price:1234,days:31};
+  const order={planId:plan.id,amount:plan.price,planName:plan.name,planDays:plan.days};
+  assert.deepEqual(offerRequest(plan), {planId:'month',expectedName:'月计划',expectedPrice:1234,expectedDays:31});
+  assert.equal(orderMatchesOffer(order,plan),true);
+  for(const mismatch of [{amount:2345},{planName:'新计划'},{planDays:30},{planId:'term'},{amount:undefined}]) {
+    assert.equal(orderMatchesOffer({...order,...mismatch},plan),false);
+  }
+  assert.equal(orderStatusLabel('closed','wechat'),'已关闭');
+  assert.equal(orderStatusLabel('paid','mock'),'已模拟开通');
+  assert.equal(chinaDateTime('2026-12-31T16:01:00Z'),'2027-01-01 00:01');
 });

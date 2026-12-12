@@ -1,15 +1,67 @@
 import type { TodayTask } from '../contracts/api';
+import type { PracticeRecap } from './practice-recap';
+import { fetchToday } from './family-child-selection';
+import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
+import { ref } from '@client/utils/reactivity';
+import { studyDay } from './study-day';
 
 export function studyAction(task: TodayTask | null | undefined, draft?: {waitingForSync?:boolean} | null) {
   if (task?.reviewDue && task.reviewDue > 0) return '先复习 ' + Math.min(3, task.reviewDue) + ' 个词';
   if (draft?.waitingForSync) return '查看练习结果';
   if (draft) return '继续上次练习';
   if (!task) return '加载中…';
-  if (!task.words.length) return task.remaining === 0 ? '今日学习已完成' : '暂无可练单词';
+  if (!task.words.length) return task.studiedToday ? '回顾学过的词' : '去单词地图';
   return '开始学 ' + task.words.length + ' 个词';
 }
 
 export function compactHeading(title: string) {
-  const parts = /^(第\s*[0-9一二三四五六七八九十百]+\s*单元)\s*[·•｜|]\s*(.+)$/.exec(title.trim());
+  const parts = /^(第\s*[0-9一二三四五六七八九十百]+\s*单元|Unit\s*\d+)\s*[·•｜|]\s*(.+)$/i.exec(title.trim());
   return parts ? { tag: '今日任务 · ' + parts[1], title: parts[2] } : { tag: '今日任务', title };
+}
+
+export function dailyHeading(task: TodayTask | null, available: boolean) {
+  if (!task || available) return '';
+  if (task.studiedToday) return '今天的练习完成啦！';
+  return '今天没有新任务';
+}
+
+export function reviewBadge(due: number, mistakes: number | undefined) {
+  if (due) return due + ' 个词已到期';
+  if (mistakes === undefined) return '按单元回顾';
+  return mistakes ? '错词本 ' + mistakes + ' 词' : '暂无错词';
+}
+
+// A receipt describes a past lesson. Only offer another live exercise after
+// confirming the current profile and plan. The result is usable offline.
+export function useResultAction() {
+  type Destination = 'unitReview' | 'dailyReview' | 'dailyNew';
+  const action = ref<{ label: string; destination: Destination }>({ label: '回顾学过的词', destination: 'unitReview' });
+  let owner = capturePracticeProfile();
+  let revision = 0;
+  let lastDay = '';
+  let currentReceipt = '';
+  function refresh(recap: PracticeRecap | null, force = false) {
+    const id = recap?.sessionId || '';
+    const day = studyDay();
+    if (!force && currentReceipt === id && lastDay === day && practiceProfileIsCurrent(owner)) return;
+    owner = capturePracticeProfile();
+    lastDay = day;
+    currentReceipt = id;
+    const request = ++revision;
+    const reviewing = recap?.result.mode === 'review';
+    action.value = { label: reviewing ? '选择下一组单词' : '回顾学过的词', destination: 'unitReview' };
+    if (!recap || reviewing || owner.childId !== recap.childId) return;
+    void fetchToday().then(task => {
+      if (request !== revision || !practiceProfileIsCurrent(owner) || task.child?.id !== recap.childId || !task.words.length) return;
+      const due = task.reviewDue || 0;
+      action.value = due
+        ? { label: '先复习 ' + Math.min(due, 3) + ' 个词', destination: 'dailyReview' }
+        : { label: '再学 ' + task.words.length + ' 个词', destination: 'dailyNew' };
+    }).catch(() => { /* A voluntary review remains available when the plan cannot be confirmed. */ });
+  }
+  function destination() {
+    if (!practiceProfileIsCurrent(owner) || lastDay !== studyDay()) return 'home';
+    return action.value.destination;
+  }
+  return { action, refresh, destination };
 }

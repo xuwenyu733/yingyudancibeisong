@@ -13,7 +13,7 @@
     },
     {
       "file": "decor.js",
-      "sha256": "5d75eb846f08a30feed5d94c68564dc6d8f196d270250209c9a8a11b4ea55f0f"
+      "sha256": "6fc29e72cf57a65e5d9e0371c429fcb5230aa989e1506b04420f7995f49c1f5c"
     },
     {
       "file": "layout.js",
@@ -828,7 +828,7 @@
     {
       "sku": "rug",
       "category": "flooring",
-      "triangles": 9900,
+      "triangles": 2220,
       "meshes": 2,
       "bounds": {
         "min": [
@@ -846,8 +846,8 @@
       "file": "rug.png",
       "width": 512,
       "height": 384,
-      "bytes": 12768,
-      "sha256": "214844538d476821c95038d2fc892f6a844d739cdc71eb71f9a51d43c543f869"
+      "bytes": 12315,
+      "sha256": "57183051846b3cd30efd43026dc0d67cb1f2b10085d641bb16e1f11b6007478b"
     },
     {
       "sku": "lamp-cabinet",

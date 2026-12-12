@@ -28,7 +28,7 @@ export class RemindersService {
       studiedToday,
       lastSentAt: setting?.lastSentAt ?? null,
       lastSentDay: setting?.lastSentDay ?? null,
-      childName: child?.nickname ?? null,
+      childName: child?.parentId === parent.id ? child.nickname : null,
       templateConfigured: Boolean(process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID),
       mode: this.sendMode(),
     };
@@ -48,86 +48,53 @@ export class RemindersService {
     return this.status(parent);
   }
 
-  async mockSend(parent: ParentUser) {
-    return this.sendForParent(parent, true);
+  async preview(parent: ParentUser) {
+    const { childName, studiedToday } = await this.status(parent);
+    const reason = !childName
+      ? '添加孩子档案后，就能预览提醒。'
+      : studiedToday
+        ? '今天已经练习过了，不需要再提醒。'
+        : `${childName}，今天还没练习。一起学几个词吧！`;
+    return { parentId: parent.id, day: shanghaiDate(), status: 'mock', reason: '仅预览，未发送。' + reason };
   }
 
   async runDailyCheck() {
     const day = shanghaiDate();
     const settings = await this.store.listEnabledReminders();
-    const results = [];
-
+    const summary = { day, checked: settings.length, sent: 0, skipped: 0, failed: 0, mock: 0 };
     for (const setting of settings) {
       const parent = await this.store.findParent(setting.parentId);
-      if (!parent) continue;
-      results.push(await this.sendForParent(parent, false, day));
+      const result = parent ? await this.sendForParent(parent, day) : 'skipped';
+      summary[result]++;
     }
-
-    return {
-      day,
-      checked: settings.length,
-      results,
-    };
+    return summary;
   }
 
-  private async sendForParent(
-    parent: ParentUser,
-    force: boolean,
-    day = shanghaiDate(),
-  ) {
+  private async sendForParent(parent: ParentUser, day: string): Promise<'skipped' | 'mock' | 'failed' | 'sent'> {
     const setting = await this.store.getReminder(parent.id);
-    if (!force && !setting?.enabled) {
-      return this.logAndReturn(parent.id, day, 'skipped', '未开启提醒');
-    }
-
-    if (!force && setting?.lastSentDay === day) {
-      return this.logAndReturn(parent.id, day, 'skipped', '今日已提醒过');
-    }
-
+    if (!setting?.enabled || setting.lastSentDay === day) return 'skipped';
     const child = parent.currentChildId
       ? await this.store.findChild(parent.currentChildId)
       : undefined;
-    if (!child || child.parentId !== parent.id) {
-      return this.logAndReturn(parent.id, day, 'skipped', '没有孩子档案');
+    if (!child || child.parentId !== parent.id || await this.store.countToday(child.id)) {
+      return 'skipped';
     }
+    // A simulation must never consume consent or the family's real delivery slot.
+    if (this.sendMode() !== 'wechat') return 'mock';
+    if (!setting.accepted || day !== shanghaiDate() ||
+        !await this.store.claimReminder(parent.id, child.id, day)) return 'skipped';
 
-    const studiedToday = (await this.store.countToday(child.id)) > 0;
-    if (!force && studiedToday) {
-      return this.logAndReturn(parent.id, day, 'skipped', '今日已学习');
+    try {
+      await this.sendWechatSubscribe(parent.openid, '今天的单词练习还没开始', '打开小程序，一起学几个词吧');
+    } catch {
+      // A failed request may have reached WeChat. Do not resend automatically.
+      this.logger.warn('微信提醒未确认送达');
+      await this.recordDelivery(parent.id, day, 'failed', '未确认送达，请在小程序重新授权');
+      return 'failed';
     }
-
-    const title = `${child.nickname}今天还没背单词`;
-    const tip = '打开小程序继续闯关打卡';
-    const mode = this.sendMode();
-
-    if (mode === 'wechat') {
-      try {
-        await this.sendWechatSubscribe(parent.openid, title, tip);
-        await this.store.upsertReminder(parent.id, {
-          lastSentAt: new Date(),
-          lastSentDay: day,
-          accepted: false,
-        });
-        return this.logAndReturn(parent.id, day, 'sent', '微信订阅消息已发送');
-      } catch (error) {
-        const reason =
-          error instanceof Error ? error.message : '微信推送失败';
-        this.logger.warn(reason);
-        return this.logAndReturn(parent.id, day, 'failed', reason);
-      }
-    }
-
-    await this.store.upsertReminder(parent.id, {
-      lastSentAt: new Date(),
-      lastSentDay: day,
-    });
-    this.logger.log(`[mock reminder] ${parent.id} ${title}`);
-    return this.logAndReturn(
-      parent.id,
-      day,
-      'mock',
-      `${title}｜${tip}`,
-    );
+    await this.store.upsertReminder(parent.id, { lastSentAt: new Date(), lastSentDay: day });
+    await this.recordDelivery(parent.id, day, 'sent', '微信订阅消息已发送');
+    return 'sent';
   }
 
   private sendMode(): 'wechat' | 'mock' {
@@ -155,6 +122,7 @@ export class RemindersService {
       `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${token}`,
       {
         method: 'POST',
+        signal: AbortSignal.timeout(10_000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           touser: openid,
@@ -171,7 +139,7 @@ export class RemindersService {
       errcode?: number;
       errmsg?: string;
     };
-    if (data.errcode) {
+    if (!response.ok || data.errcode !== 0) {
       throw new Error(data.errmsg || `微信错误码 ${data.errcode}`);
     }
   }
@@ -187,13 +155,14 @@ export class RemindersService {
       'https://api.weixin.qq.com/cgi-bin/token' +
         `?grant_type=client_credential&appid=${encodeURIComponent(appId)}` +
         `&secret=${encodeURIComponent(secret)}`,
+      { signal: AbortSignal.timeout(10_000) },
     );
     const data = (await response.json()) as {
       access_token?: string;
       expires_in?: number;
       errmsg?: string;
     };
-    if (!data.access_token) {
+    if (!response.ok || typeof data.access_token !== 'string' || !data.access_token) {
       throw new Error(data.errmsg || '获取 access_token 失败');
     }
     this.accessToken = data.access_token;
@@ -202,7 +171,7 @@ export class RemindersService {
     return this.accessToken;
   }
 
-  private async logAndReturn(
+  private async recordDelivery(
     parentId: string,
     day: string,
     status: string,
@@ -215,6 +184,5 @@ export class RemindersService {
       status,
       reason,
     });
-    return { parentId, day, status, reason };
   }
 }

@@ -23,7 +23,7 @@
       <view class="task checkin-row">
         <view class="task-main">
           <view class="task-title">每日签到</view>
-          <text v-if="missions" class="muted">连续 {{ missions.checkIn.streak }} 天 · 今日 +{{ missions.checkIn.rewardPreview }}</text>
+          <text v-if="missions" class="muted">{{ checkInMessage(missions.checkIn) }}</text>
           <text v-else class="muted">{{ missionLoading ? "正在查询签到进度…" : "签到进度暂时不可用" }}</text>
         </view>
         <button
@@ -31,14 +31,15 @@
           :disabled="checking || missionLoading || !missions || missions.checkIn.done"
           @click="doCheckIn"
         >
-          {{ missions?.checkIn.done ? "已签到" : "签到" }}
+          {{ checking ? "签到中…" : missions?.checkIn.done ? "已签到" : "签到" }}
         </button>
       </view>
     </view>
 
     <view class="card">
       <view class="heading">今日任务</view>
-      <view v-if="missionLoading" class="muted">任务加载中...</view>
+      <text v-if="missions?.tasks.length" class="muted">完成任务后，点右边的按钮领取积分。</text>
+      <view v-if="missionLoading" class="muted">正在加载任务…</view>
       <view v-else-if="missionError" role="status" class="muted">
         暂时没能加载签到和任务，请检查网络后重试。
         <button class="btn btn-line" @click="loadMissions">重新加载任务</button>
@@ -48,12 +49,13 @@
         <view class="task-main">
           <view class="task-title">{{ task.title }}</view>
           <text class="muted"
-            >{{ task.desc }} · {{ task.progress }}/{{ task.target }}</text
+            >{{ task.desc }}</text
           >
+          <text class="task-progress">{{ task.progress }} / {{ task.target }} 次</text>
           <view class="bar">
             <view
               class="bar-fill"
-              :style="{ width: `${(task.progress / task.target) * 100}%` }"
+              :style="{ width: `${(task.progress / Math.max(1, task.target)) * 100}%` }"
             />
           </view>
         </view>
@@ -65,10 +67,10 @@
         >
           {{
             task.claimed
-              ? "已领"
+              ? "已领取"
               : task.claimable
-                ? `领 +${task.reward}`
-                : `+${task.reward}`
+                ? `领 ${task.reward} 分`
+                : `+${task.reward} 分`
           }}
         </button>
       </view>
@@ -78,6 +80,7 @@
 </template>
 
 <script setup lang="ts">
+import { checkInMessage } from "../../utils/learning-copy";
 import { ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import BrandBar from "../../components/BrandBar.vue";
@@ -273,7 +276,7 @@ function goStudy() {
 
 .task-title {
   font-weight: 800;
-  font-size: 28rpx;
+  font-size: clamp(14px,3.6vw,18px);
 }
 
 .bar {
@@ -325,6 +328,8 @@ function goStudy() {
 .hero > .btn-line {background:transparent;border:none;margin-top:5px;}
 .checkin-card {background:linear-gradient(125deg,#fff1cc,#fffefa);border-color:#f2d99e;}
 .checkin-card .task {padding:0;}
-.btn.mini {width:auto;min-width:70px;line-height:1.3;}
+.btn.mini {width:auto;min-width:78px;line-height:1.3;font-size:14px;min-height:44px;}
+.btn.mini.ghost[disabled] {color:#11614e;opacity:1;background:#e5f4ef;}
 .pending {color:#794e0e;}
+.task-progress { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--wq-muted, #476573); }
 </style>

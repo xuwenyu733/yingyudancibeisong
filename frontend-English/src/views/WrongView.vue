@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bookLabel } from '../utils/learning-copy'
 import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Word } from '../types/api'
@@ -7,7 +8,7 @@ import { useReviewQueue } from '../utils/use-review-queue'
 const router = useRouter()
 const selectedBookId = ref('')
 const selectedUnitId = ref('')
-const { words, books, due, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
+const { words, books, due, mistakes, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
   selectedBookId.value = selectedUnitId.value = ''
 })
 const groups = computed(() => {
@@ -19,7 +20,7 @@ const groups = computed(() => {
     byUnit.set(id, rows)
   }
   const available = books.value.map(book => ({
-    id: book.id, title: book.name,
+    id: book.id, title: bookLabel(book),
     units: book.units.filter(unit => byUnit.has(unit.id)).map(unit => {
       const items = byUnit.get(unit.id)!
       byUnit.delete(unit.id)
@@ -45,6 +46,9 @@ watch([unit, coverMeanings], () => { revealed.value = [] })
 watch(unit, () => { coverMeanings.value = false })
 
 const count = computed(() => Math.min(unit.value?.items.length ?? 0, remaining.value))
+function startMistakes() {
+  if (canStart() && mistakes.value) void router.push({ path: '/study', query: { mode: 'review', focus: 'mistakes' } })
+}
 function startReview(unitId?: string) {
   if (!canStart()) return
   void router.push({ path: '/study', query: { mode: 'review', unitId } })
@@ -61,7 +65,7 @@ onUnmounted(hide)
       </div>
       <div v-if="!loading && !errorText" class="meta">
         <img v-if="words.length" class="review-mark" alt="" src="/illustrations/wrong-review.webp" />
-        <span class="chip">📗 待复习 {{ words.length }} 词</span>
+        <span class="chip">📗 可练习 {{ words.length }} 词</span>
 
       </div>
     </header>
@@ -76,15 +80,19 @@ onUnmounted(hide)
         闯关时还没记牢的单词，会自动收进这里。多见几次面，就会越来越熟悉。
       </p>
       <div class="actions">
-        <button class="btn" @click="router.push('/home')">继续今日冒险 ></button>
-        <button class="btn line" @click="router.push('/library')">去单词地图看看 ></button>
+        <button class="btn" @click="router.push('/home')">继续今日冒险</button>
+        <button class="btn line" @click="router.push('/library')">去单词地图看看</button>
       </div>
     </div>
 
     <section v-else-if="book && unit" class="card">
       <h2>{{ remaining ? '选一组单词复习' : '今天的复习计划已完成' }}</h2>
       <p v-if="!remaining" class="muted" role="status">明天再来练习吧。现在可以翻翻词书，看看单词和意思。</p>
-      <button v-if="due" class="btn line" @click="startReview()">复习今天到期的 {{ due }} 词</button>
+      <div v-if="remaining && (due || mistakes)" class="quick-review">
+        <button v-if="due" class="btn" @click="startReview()">复习今天到期的 {{ due }} 词</button>
+        <button v-if="mistakes" class="btn line" @click="startMistakes">只练错词（{{ Math.min(remaining, mistakes) }} 词）</button>
+      </div>
+      <p v-else-if="remaining" class="muted">今天没有到期词，也没有错词。可以选个单元，轻松回顾一下。</p>
       <div class="review-picker">
         <label>词书
           <select aria-label="词书" class="field" :value="book.id" @change="selectedBookId = ($event.target as HTMLSelectElement).value; selectedUnitId = ''">
@@ -138,6 +146,7 @@ onUnmounted(hide)
 </template>
 
 <style scoped>
+.quick-review { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
 .review-picker { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr)); gap: 16px; margin: 18px 0; }
 .review-picker label { font-weight: 700; }
 .review-picker .field { display: block; margin-top: 6px; }

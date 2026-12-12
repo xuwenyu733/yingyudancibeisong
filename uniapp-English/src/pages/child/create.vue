@@ -9,7 +9,7 @@
     <view class="card form">
       <view class="form-title">📋 创建学习档案</view>
 
-      <text class="label">选择一个专属形象</text>
+      <text class="label">选一个头像颜色</text>
       <view class="avatars">
         <button
           v-for="item in AVATAR_OPTIONS"
@@ -28,7 +28,7 @@
         </button>
       </view>
 
-      <text class="hint avatar-help">昵称首字会出现在你选的颜色上</text>
+      <text class="hint avatar-help">头像上会显示昵称的第一个字</text>
       <text class="label" data-native-input-label="child-nickname">你的昵称</text>
       <input id="child-nickname" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
       <text id="child-nickname-help" class="hint">伙伴会这样称呼你</text>
@@ -53,7 +53,7 @@
         </button>
       </view>
 
-      <text class="label">学习教材</text>
+      <text class="label">学习词书</text>
       <picker mode="selector" :range="volumeLabels" :value="volumeIndex" @change="onVolume">
         <view class="field picker">{{ volumeLabels[volumeIndex] || "当前年级暂无教材" }}</view>
       </picker>
@@ -71,11 +71,11 @@
           {{ goal }}词
         </button>
       </view>
-      <text class="hint">今日可练的新词数以词书内容和每日额度为准</text>
+      <text class="hint">免费体验每天最多学 10 个新词。目标高于 10 个时，会按当天可学的数量安排。</text>
       <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
 
       <button class="btn submit" :disabled="loading" @click="submit">
-        {{ loading ? "保存中..." : "创建档案，开始冒险 >" }}
+        {{ loading ? "保存中..." : "创建档案，开始冒险" }}
       </button>
     </view>
 
@@ -97,7 +97,7 @@
           </view>
         </view>
         <view class="pass-meta">
-          <text>每天{{ dailyGoal }}词</text>
+          <text>目标 · 每天 {{ dailyGoal }} 词</text>
           <text>{{ selectedAvatar.label }}</text>
         </view>
       </view>
@@ -107,6 +107,7 @@
 </template>
 
 <script setup lang="ts">
+import { bookLabel } from "../../utils/learning-copy";
 import { computed, ref, watch } from "vue";
 import { onShow, onLoad } from "@dcloudio/uni-app";
 import { createChild, fetchTextbooks } from "../../api";
@@ -146,7 +147,7 @@ const gradeValue = computed(() =>
 );
 const gradeBooks = computed(() => books.value.filter((item) => item.grade === gradeValue.value));
 const volumeLabels = computed(() =>
-  gradeBooks.value.map((item) => `${item.publisher} · ${item.name} · ${item.volume}`),
+  gradeBooks.value.map((item) => bookLabel(item)),
 );
 const passMeta = computed(() => {
   const book = gradeBooks.value[volumeIndex.value];
@@ -295,18 +296,23 @@ onShow(() => {
   flex-shrink: 0;
 }
 
+.avatars .avatar {overflow:visible;}
 .tick {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 32rpx;
-  height: 32rpx;
+  right: -2px;
+  bottom: -2px;
+  width: 19px;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
   border-radius: 50%;
-  background: #2eb086;
+  background: #075e4e;
   color: #fff;
-  font-size: 18rpx;
-  text-align: center;
-  line-height: 32rpx;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .pills {
@@ -369,8 +375,8 @@ onShow(() => {
   display: flex;
   justify-content: space-between;
   margin-top: 18rpx;
-  color: #6b7c8f;
-  font-size: 22rpx;
+  color: #485e69;
+  font-size: 13px;
 }
 
 .motto {
@@ -379,9 +385,9 @@ onShow(() => {
   padding: 12rpx 22rpx;
   border-radius: 999rpx;
   background: rgba(46, 176, 134, 0.12);
-  color: #249672;
+  color: #075e4e;
   font-weight: 700;
-  font-size: 22rpx;
+  font-size: 12px;
 }
 .intro .heading {font-size:clamp(20px,5.3vw,31px);}
 .form-title {font-size:clamp(18px,4.6vw,23px);color:#0d6554;}
@@ -389,7 +395,7 @@ onShow(() => {
 .form .field {margin-top:5px;}
 .form .picker {min-height:46px;height:auto;line-height:1.4;display:flex;align-items:center;padding-block:9px;}
 .form .hint {font-size:clamp(12px,3vw,15px);color:#506970;}
-.form .pill {min-width:0;flex:1;padding:6px;border-radius:13px;min-height:42px;font-size:14px;}
+.form .pill {min-width:0;flex:1;padding:6px;border-radius:13px;min-height:44px;font-size:14px;}
 .form .wrap {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 .form .pill.active {background:#077560;color:#fff;}
 .pass {background:linear-gradient(130deg,#e0f7ed,#fff7d8);border-color:#c7e2d8;}

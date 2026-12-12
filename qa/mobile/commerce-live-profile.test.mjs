@@ -14,7 +14,7 @@ const browser = await chromium.launch({executablePath:process.env.QA_CHROMIUM_EX
 test.after(() => browser.close());
 
 for (const [mobile,path,button] of [
-  [false,'member','模拟开通套餐'], [true,'member','开通套餐'],
+  [false,'member','模拟开通套餐'], [true,'member','模拟开通套餐'],
   [true,'shop','兑换 · 10'], [true,'bag','应用到房间'],
 ]) {
   const root = resolve(mobile ? process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'
@@ -40,9 +40,10 @@ for (const [mobile,path,button] of [
         if(req.method()==='POST'){
           posts.push([url.pathname,req.headers()['x-learning-child']]);
           if(url.pathname==='/api/membership/orders'){
+            assert.deepEqual(req.postDataJSON(),{planId:'test',expectedName:'套餐'+selected,expectedPrice:123,expectedDays:40});
             firstOrder.resolve();
             if(scenario==='late-order') await release.promise;
-            return route.fulfill({headers,json:{allowMock:true,orderId:'fixture-only'}});
+            return route.fulfill({headers,json:{allowMock:true,orderId:'fixture-only',channel:'mock',payMode:'mock',planId:'test',planDays:40,planName:'套餐'+selected,amount:123}});
           }
           return route.fulfill({headers,status:409,json:{message:'fixture-only'}});
         }
@@ -50,7 +51,7 @@ for (const [mobile,path,button] of [
           const item={id:'chair',name:'座椅'+selected,desc:'模拟',category:'furniture',price:10};
           const api={
             '/api/children':{currentChildId:selected,items:['first','second'].map(id=>({id,nickname:id,grade:3}))},
-            '/api/membership/status':{active:true,planName:'订单'+selected,endAt:'2030-01-01'},
+            '/api/membership/status':{active:true,allowMock:true,wechatPayReady:false,planName:'订单'+selected,endAt:'2030-01-01'},
             '/api/membership/plans':{items:[{id:'test',name:'套餐'+selected,days:40,highlight:selected==='second',price:123,desc:'模拟'}]},
             '/api/membership/orders':{items:[{id:'old',planName:'记录'+selected,status:'paid',amount:123,channel:'模拟',createdAt:'2026-01-01T00:00'}]},
             '/api/economy/shop':{balance:40,items:[item]},

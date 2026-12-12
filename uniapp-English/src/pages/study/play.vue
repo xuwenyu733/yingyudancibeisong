@@ -239,7 +239,7 @@ onLoad((query) => {
   homeReview = mode === 'review' && focus === 'today';
   const course = query?.course;
   courseId = isCourseId(course) ? course : undefined;
-  void practice.load({ mode, unitId: unitId || undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' ? focus : undefined, wordIds }, courseId);
+  void practice.load({ mode, unitId: unitId || undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' || focus === 'mistakes' ? focus : undefined, wordIds }, courseId);
   uni.onNetworkStatusChange?.(networkChanged);
 });
 onShow(practice.checkProfile);
@@ -625,7 +625,7 @@ function back() {
 .audio-notice { margin: 0; }
 .audio-notice:not(:empty) { margin-top: 8px; }
 .study {background:radial-gradient(ellipse at 100% 0%,#fff6db,transparent 46%),linear-gradient(140deg,#e1f6ef,#f4faf8 70%);}
-.exit {min-height:44px;border-radius:14px;color:#194942;}
+.exit {min-height:44px;border-radius:14px;color:#194942;font-size:14px;line-height:1.3;}
 .quiz {background:linear-gradient(117deg,white 33%,#fcffef 100%);border-color:#cce7df;}
 .play {color:#066752;background:#ebf9f2;min-height:44px;height:auto;width:auto;max-width:100%;padding:9px 14px;line-height:1.35;margin:12px 8px 0 0;border:1px solid #a6d9c9;border-radius:14px;}
 .choices {grid-template-columns:repeat(2,minmax(0,1fr));}

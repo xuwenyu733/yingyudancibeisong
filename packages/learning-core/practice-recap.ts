@@ -122,6 +122,22 @@ export function practiceHighlight(recap: PracticeRecap | null) {
   return { title, tip };
 }
 
+export function practiceBreakdown(result?: SessionResult) {
+  if (!result || result.assessment) return '';
+  const { introduced, practicedReviews, learned, reviewed, total, correct } = result;
+  const parts: string[] = [];
+  if (typeof introduced === 'number' && typeof practicedReviews === 'number') {
+    if (introduced) parts.push('新学 ' + introduced + ' 词');
+    if (practicedReviews) parts.push('复习 ' + practicedReviews + ' 词');
+  } else {
+    // Historical receipts captured correct hits, not every new/review attempt.
+    if (learned) parts.push('新词答对 ' + learned + ' 词');
+    if (reviewed) parts.push('复习答对 ' + reviewed + ' 词');
+  }
+  if (total > correct) parts.push('首答错 ' + (total - correct) + ' 词');
+  return parts.join(' · ');
+}
+
 export function reviewPreviewText(next: ReviewPreview | undefined, today?: string) {
   if (!next || !/^\d{4}-\d{2}-\d{2}$/.test(next.day) || !Number.isInteger(next.count) || next.count < 1) return '';
   const current = today || new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0,10);

@@ -377,6 +377,10 @@ async function checkOffline(browser, mobile) {
   const child = await request('/children', { nickname:'离线花园', grade:2, textbookId:'original-g2-home-v1' }, family.token);
   const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
   const page = await context.newPage();
+  let issued = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url() === apiBase + '/study/practice') issued++;
+  });
   const failures = [];
   const failedResources = [];
   page.on('pageerror', error => failures.push(error.message));
@@ -408,11 +412,25 @@ async function checkOffline(browser, mobile) {
     assert.equal(packet.childId, child.id);
     assert(packet.words.length >= 4);
     await garden.getByText('进入离线课', {exact:true}).waitFor();
+    // Simulate partial eviction, not a new lesson. Restore exactly one audio
+    // resource while keeping the ticket and answers belonging to this child.
+    const removed = await page.evaluate(async () => {
+      const key = (await caches.keys()).find(name => name.startsWith('wq-course-assets-v1:'));
+      const cache = await caches.open(key);
+      const audio = (await cache.keys()).find(item => item.url.endsWith('/garden-v1/plant.mp3'));
+      return audio && await cache.delete(audio) ? audio.url : '';
+    });
+    assert(removed);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await garden.getByText('补齐音频和图片', {exact:true}).click();
+    await garden.getByText('进入离线课', {exact:true}).waitFor();
+    assert(await page.evaluate(async url => (await caches.match(url))?.ok, removed));
+    assert.equal(issued, 1, 'repair should not issue a second session');
     await simulateOutage(true);
     await garden.getByText('进入离线课', {exact:true}).click();
     await page.waitForURL(/study/);
 
-    let audioTested = false;
+    const listening = new Map();
     for (const [index, word] of packet.words.entries()) {
       if (index === 1) await page.reload({waitUntil:'domcontentloaded'});
       if (word.exercise === 'listen') {
@@ -422,10 +440,16 @@ async function checkOffline(browser, mobile) {
           const base = new URL(location.origin);
           const prefix = mobile ? '/static/course-packs/' : '/course-packs/';
           const res = await fetch(new URL(prefix + 'garden-v1/' + relative, base));
-          return res.ok && (await res.arrayBuffer()).byteLength > 1000;
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (!res.ok || !res.headers.get('content-type')?.startsWith('audio/') || bytes.length < 1000) return false;
+          const part = await fetch(res.url || new URL(prefix + 'garden-v1/' + relative, base), {
+            headers: { Range:'bytes=0-63' },
+          });
+          const head = new Uint8Array(await part.arrayBuffer());
+          return part.status === 206 && head.length === 64 && head.every((v,i)=>v===bytes[i]);
         }, { relative:clip, mobile });
         assert(loaded,'The downloaded pronunciation must be available while offline.');
-        audioTested = true;
+
       }
       if (word.exercise === 'write' || word.exercise === 'context') {
         await page.locator('input[placeholder="输入英文单词"]').fill(word.spelling);
@@ -437,11 +461,20 @@ async function checkOffline(browser, mobile) {
         const match = page.locator('.choice > :last-child').filter({hasText:option});
         await match.locator('..').and(page.locator('.choice:not([disabled]):not([aria-disabled="true"])')).click();
       }
-      await byText('答对了').waitFor();
+      if (word.exercise === 'listen') {
+        const assisted = await byText('暂时播不了，这题改成看词作答。').isVisible();
+        // Windows WebKit may fetch the cached bytes through the worker but fail
+        // to decode that response via the system media player. Verify the exact
+        // assisted outcome independently; never pass it off as a listening hit.
+        if (assisted) assert(useWebKit, 'Chromium must play the cached recording.');
+        await byText(assisted ? '看词答对了' : '答对了').waitFor();
+        listening.set(word.id, assisted);
+      } else await byText('答对了').waitFor();
       const button = index === packet.words.length-1 ? '完成练习' : '下一题';
       await byText(button).click();
     }
-    assert(audioTested,'Sample must include listening.');
+    assert.equal(issued, 1, 'reopening the cached media must reuse the same session');
+    assert(listening.size,'Sample must include listening.');
     await byText('重试保存').waitFor();
     const walletBefore = await request('/economy/wallet',undefined,family.token);
     assert.equal(walletBefore.balance,0);
@@ -461,6 +494,20 @@ async function checkOffline(browser, mobile) {
     const eventId = 'study:' + child.id + ':' + packet.sessionId;
     assert.equal(wallet.ledger.filter(item=> item.eventId === eventId).length,1);
     assert.deepEqual(failures,[]);
+    const {DatabaseSync}=await import('node:sqlite');
+    const observed = new DatabaseSync(sqlite,{readOnly:true});
+    try {
+      for (const [wordId, assisted] of listening) {
+        const rows = observed.prepare('SELECT assisted, readingFallback, skill FROM StudyAttempt WHERE childId=? AND wordId=?')
+          .all(child.id,wordId);
+        assert.equal(rows.length,1);
+        assert.equal(rows[0].assisted,Number(assisted));
+        assert.equal(rows[0].readingFallback,Number(assisted));
+        assert.equal(rows[0].skill,assisted?'meaning':'listening');
+      }
+    } finally { observed.close(); }
+    const read = [...listening.values()].filter(Boolean).length;
+    console.log((mobile?'H5':'PC')+' offline listening '+(listening.size-read)+', assisted reading '+read+'; full MP3s and byte ranges verified.');
     if (!mobile) {
       await byText('去小屋做花园英语任务').click();
       // An explicit receipt opens the requested room directly, exactly once.
@@ -490,7 +537,7 @@ async function checkOffline(browser, mobile) {
       assert.equal(afterRoom.balance,wallet.balance);
       console.log('Room lesson evidence reached the weekly report without changing the wallet.');
     }
-    console.log((mobile ? 'H5' : 'PC') + ' passed offline media, reload, reconnection and exactly-one settlement.');
+    console.log((mobile ? 'H5' : 'PC') + ' passed offline exercise, reload, reconnection and exactly-one settlement.');
   } catch (error) {
     console.error({ reason:String(error.message), page:page.url(), visible:(await page.locator('body').innerText()).slice(0,450), failures, failedResources });
     if (useWebKit) console.error(await page.evaluate(async () => ({

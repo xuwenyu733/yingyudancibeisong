@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { chinaDateTime } from '../utils/membership-display'
+import { bookLabel } from '../utils/learning-copy'
+import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -9,7 +12,7 @@ import {
   fetchReminder,
   fetchTextbooks,
   fetchWeekly,
-  mockSendReminder,
+  previewReminder,
   selectChild,
   setReminderEnabled,
   updateChildTextbook,
@@ -32,6 +35,7 @@ const currentId = ref('')
 const report = ref<WeeklyReport | null>(null)
 const status = ref<MembershipStatus | null>(null)
 const reminder = ref<ReminderStatus | null>(null)
+const reminderPreview = ref('')
 const books = ref<Textbook[]>([])
 const textbookId = ref('')
 const errorText = ref('')
@@ -115,8 +119,8 @@ const gradeBooks = computed(() =>
 const memberText = computed(() => (status.value?.active ? status.value.planName || '会员生效中' : '尚未开通'))
 const memberHint = computed(() =>
   status.value?.active && status.value.endAt
-    ? `有效期至 ${status.value.endAt.slice(0, 10)}`
-    : '开通后解锁全部单元，每日 30 词',
+    ? `有效期至 ${chinaDateTime(status.value.endAt)}`
+    : '开通后可学全部单元，每天最多学 30 个新词',
 )
 const maxCount = computed(() => Math.max(1, ...(report.value?.daily.map((item) => item.count) || [1])))
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', timeZone: 'Asia/Shanghai' })
@@ -129,6 +133,7 @@ const scope = useGuardianPage(() => {
   children.value = []
   currentId.value = textbookId.value = ''
   books.value = []
+  reminderPreview.value = ''
   report.value = reminder.value = status.value = null
   loginName.value = loginPassword.value = bindingMessage.value = ''
   testing.value = busy.value = binding.value = false
@@ -185,7 +190,7 @@ async function onTextbookChange(event: Event) {
     await updateChildTextbook(currentId.value, id)
     if (!scope.current(profile)) return
     textbookId.value = id
-    notice.value = '学习教材已保存'
+    notice.value = '学习词书已保存'
   } catch (error) {
     if (!scope.current(profile)) return
     select.value = textbookId.value
@@ -215,15 +220,14 @@ async function testSend() {
   const profile = scope.start()
   if (!profile || testing.value || busy.value) return
   testing.value = true
+  reminderPreview.value = ''
   errorText.value = ''
   try {
-    const result = await mockSendReminder()
+    const result = await previewReminder()
     if (!scope.current(profile)) return
-    notice.value = result.reason || '已完成提醒测试'
-    const updated = await fetchReminder()
-    if (scope.current(profile)) reminder.value = updated
+    reminderPreview.value = result.reason
   } catch (error) {
-    if (scope.current(profile)) errorText.value = errorMessage(error)
+    if (scope.current(profile)) reminderPreview.value = errorMessage(error)
   } finally {
     if (scope.current(profile)) testing.value = false
   }
@@ -270,10 +274,10 @@ function logout() {
             @change="onTextbookChange"
           >
             <option v-for="book in gradeBooks" :key="book.id" :value="book.id">
-              {{ book.publisher }} · {{ book.name }} · {{ book.volume }}
+              {{ bookLabel(book) }}
             </option>
           </select>
-          <p class="muted">学习教材随时可调整</p>
+          <p class="muted">切换词书后，已学记录会保留</p>
         </div>
       </div>
       <div class="child-actions">
@@ -301,19 +305,70 @@ function logout() {
       <div class="card stat">
         <div class="icon">✅</div>
         <div class="muted">答题正确率</div>
-        <div class="num">{{ report?.accuracy || 0 }}%</div>
+        <div class="num">{{ weeklyAccuracy(report) }}</div>
       </div>
       <div class="card stat">
         <div class="icon">📅</div>
         <div class="muted">打卡天数</div>
-        <div class="num">{{ report?.activeDays || 0 }}天</div>
+        <div class="num">{{ report?.activeDays || 0 }} 天</div>
       </div>
     </div>
-    <p class="muted sample">过去七天 {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
-    <section class="card family-practice">
-      <h2>今晚怎么陪练</h2>
-      <LearningEvidence :report="report" />
-    </section>
+    <p class="muted sample">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
+    <div class="split">
+      <div class="card chart">
+        <div class="row">
+          <h3>这一周的学习足迹</h3>
+          <button class="btn line small" type="button" @click="scope.start() && router.push('/report')">
+            查看完整周报
+          </button>
+        </div>
+        <p v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</p>
+        <div v-else class="bars">
+          <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
+            <strong>{{ item.count }}</strong>
+            <div class="bar" :style="{ height: barHeight(item.count) }" />
+            <span>{{ weekday.format(new Date(item.date + 'T12:00:00+08:00')) }}</span>
+          </div>
+        </div>
+        <div v-if="report?.studiedCount" class="total">合计 {{ report?.studiedCount || 0 }}</div>
+      </div>
+
+      <div class="card remind">
+        <h3>学习提醒</h3>
+        <label class="toggle">
+          <span>每日提醒</span>
+          <input type="checkbox" :checked="reminder?.enabled" :disabled="busy || !reminder" @change="onToggle" />
+        </label>
+
+        <p class="muted">{{ reminder?.mode === 'mock' ? '本机只演示提醒，不会发送微信消息。' : '微信提醒需要在小程序中授权。' }}</p>
+        <div class="row auth">
+          <span v-if="reminder?.mode === 'wechat'" class="muted">微信通知{{ reminder?.accepted ? '已授权' : '待授权' }}</span>
+          <button class="btn line small" :disabled="testing || busy || !reminder" @click="testSend">
+            {{ testing ? '正在预览…' : '测试提醒' }}
+          </button>
+        </div>
+        <p v-if="reminderPreview" class="profile-notice" role="status">{{ reminderPreview }}</p>
+      </div>
+    </div>
+
+    <LearningEvidence class="family-practice" :report="report" />
+    <div v-if="report?.studiedCount" class="card tip">
+      <img src="/illustrations/parent-tip.webp" alt="" />
+      <div>
+        <strong>陪伴小建议</strong>
+        <p class="muted">先肯定坚持，再一起复习还没记牢的单词。</p>
+      </div>
+    </div>
+
+    <div class="card member">
+      <div class="kicker">会员</div>
+      <h3>{{ memberText }}</h3>
+      <p class="muted">{{ memberHint }}</p>
+      <button class="btn" @click="router.push('/member')">
+        {{ status?.active ? '续费会员' : '开通会员' }}
+      </button>
+    </div>
+
     <details class="card family-practice">
       <summary>换设备时如何找回档案</summary>
       <form class="family-practice-form" @submit.prevent="connectFamily">
@@ -333,58 +388,6 @@ function logout() {
         <p v-if="bindingMessage" role="status">{{ bindingMessage }}</p>
       </form>
     </details>
-
-    <div class="split">
-      <div class="card chart">
-        <div class="row">
-          <h3>这一周的学习足迹</h3>
-          <button class="btn line small" type="button" @click="scope.start() && router.push('/report')">
-            查看完整周报
-          </button>
-        </div>
-        <div class="bars">
-          <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
-            <strong>{{ item.count }}</strong>
-            <div class="bar" :style="{ height: barHeight(item.count) }" />
-            <span>{{ weekday.format(new Date(item.date + 'T12:00:00+08:00')) }}</span>
-          </div>
-        </div>
-        <div class="total">合计 {{ report?.studiedCount || 0 }}</div>
-      </div>
-
-      <div class="card remind">
-        <h3>学习提醒</h3>
-        <label class="toggle">
-          <span>每日提醒</span>
-          <input type="checkbox" :checked="reminder?.enabled" :disabled="busy || !reminder" @change="onToggle" />
-        </label>
-
-        <p class="muted">微信提醒需要在小程序中授权。</p>
-        <div class="row auth">
-          <span class="muted">微信通知{{ reminder?.accepted ? '已授权' : '待授权' }}</span>
-          <button class="btn line small" v-if="reminder?.mode === 'mock'" :disabled="testing || busy || !reminder.enabled" @click="testSend">
-            {{ testing ? '发送中…' : '测试提醒' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card tip">
-      <img src="/illustrations/parent-tip.webp" alt="" />
-      <div>
-        <strong>陪伴小建议</strong>
-        <p class="muted">先肯定坚持，再一起复习还没记牢的单词。</p>
-      </div>
-    </div>
-
-    <div class="card member">
-      <div class="kicker">会员</div>
-      <h3>{{ memberText }}</h3>
-      <p class="muted">{{ memberHint }}</p>
-      <button class="btn" @click="router.push('/member')">
-        {{ status?.active ? '续费会员' : '开通会员' }}
-      </button>
-    </div>
 
     <button class="btn line" @click="logout">退出登录</button>
     </template>
@@ -443,7 +446,6 @@ function logout() {
 }
 
 .profile-notice { color: var(--brand-dark); }
-.child-actions select { flex: 1 1 130px; }
 .child-actions {
   display: flex;
   gap: 10px;
@@ -572,7 +574,13 @@ function logout() {
 }
 
 .child-actions { flex: 1 1 210px; justify-content: flex-end; }
-.child-actions select { width: auto; flex: 0 1 230px; margin: 0; }
+.child-actions select { width: min(100%,320px); flex: 0 1 320px; margin: 0; padding-right: 28px; }
+.child .child-actions select {min-width:min(100%,255px);}
+.name-row {flex-wrap:wrap;overflow-wrap:anywhere;}
+.child-main > div {min-width:0;}
+.child-main img {flex:none;}
+.empty-week {margin:18px 0 8px;line-height:1.7;color:#48616a;}
+details.family-practice summary {cursor:pointer;min-height:44px;line-height:1.5;padding:10px 0;color:#075e4e;font-weight:700;}
 .child-main > div { min-width:0; }
 @media(max-width:600px){.child-main {align-items:flex-start;}.child-main img {width:42px;height:42px;}.child-actions {justify-content:flex-start;}.name-row {flex-wrap:wrap;}}
 
@@ -597,7 +605,7 @@ function logout() {
 .stats-row .stat {display:flex;flex-direction:column;gap:3px;padding:12px 2px;border-radius:16px;}
 .stat .num{font-size:23px;}.stat .icon{width:34px;height:34px;font-size:19px;border-radius:11px;}.stat .muted{font-size:12px;}
 .bars{gap:4px;}.child {display:grid;grid-template-columns:minmax(0,1fr);}.child-actions{flex-wrap:wrap;}
-.child-actions select {min-width:120px;}}
+}
 .bar {width:clamp(18px,3vw,34px);background:linear-gradient(#41ba95,#0b826c);border-radius:9px 9px 3px 3px;}
 .bar-col{min-width:0;}
 </style>

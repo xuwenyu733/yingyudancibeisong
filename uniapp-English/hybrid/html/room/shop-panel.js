@@ -186,12 +186,12 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     tab.addEventListener('click',()=>selectTab(name),listen);
     tab.addEventListener('keydown',event=>{const names=[...tabs.keys()],index=names.indexOf(name);let next;if(event.key==='ArrowRight')next=names[(index+1)%names.length];if(event.key==='ArrowLeft')next=names[(index+names.length-1)%names.length];if(event.key==='Home')next=names[0];if(event.key==='End')next=names.at(-1);if(next){event.preventDefault();selectTab(next);tabs.get(next).focus();}},listen);
   }
-  const furniture=panels.get('furniture');el('p','room-shop__intro','给宝贝挑一件喜欢的小家具，我们一起把家装得暖暖的～',furniture);const grid=el('div','room-shop__grid',undefined,furniture);
+  const furniture=panels.get('furniture');el('p','room-shop__intro','先试摆，喜欢再兑换。点 ☆ 记下心愿。',furniture);const grid=el('div','room-shop__grid',undefined,furniture);
   const flooring=panels.get('flooring');el('p','room-shop__intro','从清新格纹到金色拼花。兑换后铺满全屋，已收藏的地砖可免费切换。',flooring);
   const flooringGrid=el('div','room-shop__grid',undefined,flooring);
   const wall=panels.get('wall');el('p','room-shop__intro','墙上挂件集中在这里管理。已收藏的挂件可收回仓库、免费摆回墙上。',wall);
   const wallGrid=el('div','room-shop__grid',undefined,wall),productGrids={furniture:grid,flooring:flooringGrid,wall:wallGrid};
-  const petsPanel=panels.get('pets');el('p','room-shop__intro','每个账号只有一位伙伴。这里展示正在陪伴你的宠物，装扮和成长都会一直保存。',petsPanel);
+  const petsPanel=panels.get('pets');el('p','room-shop__intro','你有一位伙伴。可以给它改名，也可以用积分更换宠物。',petsPanel);
   const petSettings=createPetSettings({container:petsPanel,api,perform:act,requestId});
   const petGrid=el('div','room-shop__grid',undefined,petsPanel),petCards=new Map();
   const collectionGoals=new Map();
@@ -203,7 +203,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     const viewSort=el('select','room-shop__view-sort',undefined,viewBar);viewSort.setAttribute('aria-label','价格排序');
     for(const option of SORT_OPTIONS){const opt=doc.createElement('option');opt.value=option.value;opt.textContent=option.label;viewSort.append(opt);}
     const viewUnowned=el('label','room-shop__view-unowned',undefined,viewBar);const unownedBox=doc.createElement('input');unownedBox.type='checkbox';viewUnowned.prepend(unownedBox);el('span','','只看未拥有',viewUnowned);
-    const viewEmpty=el('p','room-shop__view-empty','咦，小宝贝躲到哪里去啦？换个关键词，或关掉筛选再找找～',parent);viewEmpty.hidden=true;
+    const viewEmpty=el('p','room-shop__view-empty','没找到匹配的物品。换个名字，或取消筛选再试试。',parent);viewEmpty.hidden=true;
     const view={category,search:viewSearch,sort:viewSort,unowned:unownedBox,empty:viewEmpty};
     views.set(category,view);
     viewSearch.addEventListener('input',()=>render(),listen);
@@ -281,8 +281,10 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
       result=>{if(result?.ok&&!result.unchanged&&!owned&&wish.targets&&wish.targets.pets===product.sku){try{api.celebrateParty?.();feedback={text:'心愿达成！你也太棒啦～',tone:'success'};}catch{}}});});
     const item={card,badge,name,price,button,wishButton};petCards.set(product.sku,item);return item;
   }
-  const roomPanel=panels.get('room');el('p','room-shop__intro','这里管理正在屋内的地面家具。墙上装饰请到「墙上挂件」管理。台灯边柜需先收起上面的台灯。',roomPanel);
+  const roomPanel=panels.get('room');el('p','room-shop__intro','点「收回仓库」可以收起家具。收边柜前，先收起台灯。',roomPanel);
   const roomGrid=el('div','room-shop__grid',undefined,roomPanel),roomCards=new Map();
+  const roomEmpty=el('p','room-shop__storage-empty','这里还没有可收起的家具。去「仓库」看看，或在「家具」里试摆。',roomPanel);
+  roomEmpty.setAttribute('role','status');
   function makeRoomCard(product,key){
     const card=el('article','room-shop__card',undefined,roomGrid),art=el('div','room-shop__product-art',undefined,card);illustration(art,key,product);
     card.dataset.shopSku=key;card.dataset.category='furniture';
@@ -349,7 +351,8 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   el('p','room-shop__footnote',demo?'体验积分仅用于当前演示；实际积分由 App 学习记录发放。':'积分与家具会随账户保存。持续学习，小屋会慢慢长大。',points);
   // v2.8.2 仓库：已购买但收进仓库的家具（不占房间），可随时重新摆回。
   const storage=panels.get('storage'),storageGrid=el('div','room-shop__grid',undefined,storage);
-  const storageEmpty=el('p','room-shop__intro room-shop__storage-empty','这里空空的，宝贝的家具都在家里呢～想收起来时，在装修里选中家具，点「收回仓库」就好啦。',storage);
+  const storageEmpty=el('p','room-shop__storage-empty','仓库还是空的。去「屋内家具」收起一件，再来这里就能摆回去。',storage);
+  storageEmpty.setAttribute('role','status');
   const storageCards=new Map();
   function makeStorageCard(product){
     // 固有家具（BUILTIN_STORAGE）只有 id 没有 sku：统一用 sku||id 作入参与键，
@@ -529,6 +532,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     }
     for(const [sku,item] of storageCards)if(!presentStored.has(sku)){item.card.remove();storageCards.delete(sku);}
     storageEmpty.hidden=presentStored.size>0;
+    roomEmpty.hidden=presentRoom.size>0;
     status.textContent=current.valid===false?(current.error?.message||'账户暂不可用，积分与家具未发生变更'):reason||feedback.text;status.dataset.tone=current.valid===false?'error':reason?'neutral':feedback.tone;
     adjustPlaced.hidden=!lastPlaced||typeof api.setDecorationMode!=='function'||typeof api.selectDecorationFurniture!=='function'||!api.getLayout?.()?.furniture?.[lastPlaced];adjustPlaced.disabled=!!reason;
     footer.hidden=!status.textContent && adjustPlaced.hidden;

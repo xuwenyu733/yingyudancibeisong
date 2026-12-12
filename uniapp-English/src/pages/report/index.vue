@@ -20,7 +20,7 @@
           <text class="muted">词次</text>
         </view>
         <view>
-          <view class="num">{{ report?.accuracy || 0 }}%</view>
+          <view class="num">{{ weeklyAccuracy(report) }}</view>
           <text class="muted">正确率</text>
         </view>
         <view>
@@ -28,7 +28,8 @@
           <text class="muted">连续天数</text>
         </view>
       </view>
-      <view class="chart">
+      <view v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</view>
+      <view v-else class="chart">
         <view v-for="item in report?.daily || []" :key="item.date" class="chart-col">
           <text class="bar-count">{{ item.count }}</text>
           <view class="chart-bar" :style="{ height: barHeight(item.count) }" />
@@ -38,6 +39,18 @@
       <button class="btn action" :disabled="!report || making" @click="makePoster">
         {{ making ? "生成中..." : "生成分享海报" }}
       </button>
+      <view v-if="posterError" class="poster-error" role="alert">{{ posterError }}</view>
+    </view>
+    <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
+      <view class="preview-head">
+        <view class="heading">海报预览</view>
+        <button class="btn" @click="savePoster">保存海报</button>
+      </view>
+      <text class="muted">含昵称和练习记录，保存后不会自动分享。</text>
+      <image class="poster" :src="posterPath" :alt="title" mode="widthFix" @click="preview" />
+      <!-- #ifdef MP-WEIXIN -->
+      <button class="btn btn-line" open-type="share">分享给好友</button>
+      <!-- #endif -->
     </view>
 
     <LearningEvidence v-if="report" :report="report" />
@@ -51,15 +64,6 @@
       <text class="muted">以前的错词可以在复习小站继续练。</text>
     </view>
 
-    <view v-if="posterPath" class="card preview">
-      <view class="heading">海报预览</view>
-      <image class="poster" :src="posterPath" mode="widthFix" @click="preview" />
-      <button class="btn action" @click="savePoster">保存海报</button>
-      <!-- #ifdef MP-WEIXIN -->
-      <button class="btn btn-line" open-type="share">分享给好友</button>
-      <!-- #endif -->
-    </view>
-
     <canvas
       :key="posterVersion"
       canvas-id="weeklyPoster"
@@ -70,13 +74,13 @@
 </template>
 
 <script setup lang="ts">
+import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { onHide, onShareAppMessage, onShow, onUnload } from "@dcloudio/uni-app";
 import { fetchWeekly } from "../../api";
 import type { WeeklyReport } from "../../types/api";
 import { ensureLogin } from "../../utils/auth";
-import { errorMessage } from "../../utils/format";
 import { drawWeeklyPoster } from "../../utils/poster";
 import { useGuardianPage } from "../../utils/use-guardian-page";
 
@@ -84,6 +88,15 @@ const report = ref<WeeklyReport | null>(null);
 const posterPath = ref("");
 const posterVersion = ref(0);
 const making = ref(false);
+const posterError = ref("");
+let exportTimer: ReturnType<typeof setTimeout> | undefined;
+let exportNumber = 0;
+
+function stopExport() {
+  exportNumber++;
+  clearTimeout(exportTimer);
+  making.value = false;
+}
 
 const title = computed(() =>
   report.value?.child ? `${report.value.child.nickname}的学习周报` : "学习周报",
@@ -93,7 +106,7 @@ const maxCount = computed(() =>
 );
 
 function barHeight(count: number) {
-  return `${Math.round((count / maxCount.value) * 160)}rpx`;
+  return `${count ? Math.max(6, Math.round((count / maxCount.value) * 160)) : 0}rpx`;
 }
 
 function goBack() {
@@ -108,33 +121,52 @@ function goBack() {
 function makePoster() {
   const profile = scope.start();
   if (!profile || !report.value || making.value) return;
+  posterError.value = "";
   making.value = true;
-  const ctx = uni.createCanvasContext("weeklyPoster");
-  drawWeeklyPoster(ctx, { title: title.value, report: report.value });
-  ctx.draw(false, () => {
-    setTimeout(() => {
-      if (!scope.current(profile)) return;
-      uni.canvasToTempFilePath({
-        canvasId: "weeklyPoster",
-        width: 600,
-        height: 900,
-        destWidth: 600,
-        destHeight: 900,
-        success: (res) => {
-          if (!scope.current(profile)) return;
-          posterPath.value = res.tempFilePath;
-          uni.showToast({ title: "海报已生成", icon: "success" });
-        },
-        fail: () => {
-          if (!scope.current(profile)) return;
-          uni.showToast({ title: "海报生成失败", icon: "none" });
-        },
-        complete: () => {
-          if (scope.current(profile)) making.value = false;
-        },
-      });
-    }, 120);
-  });
+  const generation = ++exportNumber;
+  const live = () => scope.current(profile) && generation === exportNumber;
+  function fail() {
+    if (!live()) return;
+    stopExport();
+    posterVersion.value++;
+    posterError.value = "海报暂时没生成，请再试一次。周报仍然可以查看。";
+  }
+  async function done(path: string) {
+    if (!live()) return;
+    if (!path || path === "data:,") return fail();
+    clearTimeout(exportTimer);
+    posterPath.value = path;
+    await nextTick();
+    if (!live()) return;
+    stopExport();
+    // #ifdef H5
+    const panel = document.getElementById("weekly-poster-preview");
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView({ block: "start" });
+    // #endif
+    // #ifndef H5
+    uni.pageScrollTo({ selector: "#weekly-poster-preview", duration: 0 });
+    // #endif
+  }
+  exportTimer = setTimeout(fail, 8000);
+  try {
+    const ctx = uni.createCanvasContext("weeklyPoster");
+    drawWeeklyPoster(ctx, { title: title.value, report: report.value });
+    ctx.draw(false, () => {
+      if (!live()) return;
+      try {
+        uni.canvasToTempFilePath({
+          canvasId: "weeklyPoster",
+          width: 600,
+          height: 900,
+          destWidth: 600,
+          destHeight: 900,
+          success: (res) => { void done(res.tempFilePath); },
+          fail,
+        });
+      } catch { fail(); }
+    });
+  } catch { fail(); }
 }
 
 function preview() {
@@ -180,8 +212,9 @@ const scope = useGuardianPage(() => {
   // #endif
   posterVersion.value++;
   report.value = null;
+  stopExport();
   posterPath.value = "";
-  making.value = false;
+  posterError.value = "";
 }, async (_, profile) => {
   const result = await fetchWeekly();
   if (!scope.current(profile)) return;
@@ -253,7 +286,18 @@ onUnload(scope.hide);
   margin-top: 28rpx;
 }
 
+.weak {gap:12px;align-items:center;}
+.weak > :first-child {min-width:0;overflow-wrap:anywhere;word-break:break-word;}
+.weak .count {flex:none;white-space:nowrap;color:#9a4911;}
+.poster-error {color:#973611;margin-top:10px;}
+.preview {scroll-margin-top:12px;}
+.preview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;}
+.preview-head .heading {margin:0;}
+.preview-head .btn {width:auto;min-width:96px;margin:0;}
 .preview .poster {
+  display: block;
+  margin: 12px auto 0;
+  max-width: 400px;
   width: 100%;
   border-radius: 20rpx;
   background: #eef2f7;
@@ -277,4 +321,5 @@ onUnload(scope.hide);
 .chart-col {min-width:0;}
 .bar-count {color:#15544a;font-size:12px;font-weight:700;}
 .day {font-size:clamp(10px,2.6vw,14px);color:#4c646b;white-space:nowrap;}
+.empty-week {margin:16px 0 20px;line-height:1.65;color:#48616a;font-size:14px;}
 </style>

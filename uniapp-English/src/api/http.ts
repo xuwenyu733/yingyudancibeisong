@@ -1,3 +1,4 @@
+import { requestDeadline } from '../utils/request-policy';
 import { capturePracticeProfile } from '../utils/practice-storage';
 import { LearningSessionChangedError, learningSessionIsCurrent, setLearningToken } from '../utils/learning-session';
 
@@ -52,12 +53,13 @@ export function request<T>(path: string, options: RequestOptions = {}) {
     return Promise.reject(new Error("请先登录"));
   }
 
+  const timeout = requestDeadline(path, options.method);
   return new Promise<T>((resolve, reject) => {
     uni.request({
       url: `${BASE_URL}${path}`,
       method: options.method ?? "GET",
       data: options.data,
-      ...(options.method === "POST" ? {} : { timeout: 12000 }),
+      ...(timeout ? { timeout } : {}),
       header: {
         "Content-Type": "application/json",
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),

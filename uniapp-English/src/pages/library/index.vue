@@ -2,12 +2,12 @@
   <view class="page">
     <view class="head">
       <view class="title">选一本单词书，开启新地图 ☀</view>
-      <text class="muted">找到和课堂同步的内容，让每次学习更有方向</text>
+      <text class="muted">选择年级和册别，也可以直接搜索单元</text>
     </view>
 
     <view class="search">
       <text>🔍</text>
-      <input aria-label="搜索教材、出版社或单元" v-model="keyword" placeholder="搜索教材、出版社或单元" />
+      <input aria-label="搜索词书、出版社或单元" v-model="keyword" placeholder="搜索词书、出版社或单元" />
     </view>
 
     <view class="filters">
@@ -42,20 +42,20 @@
         </view>
       </picker>
 
-      <text class="all-link" @click="showAllBooks">全部</text>
+      <button class="all-link" @click="showAllBooks">清除筛选</button>
     </view>
 
     <view v-if="loading" class="card" role="status">正在读取词书…</view>
     <view v-else-if="errorText" class="card" role="alert">{{ errorText }}<button class="btn btn-line" @click="loadBooks">重新加载词书</button></view>
-    <view v-else-if="!currentBook" class="card">当前筛选下暂无教材。<button class="btn btn-line" @click="showAllBooks">清除筛选</button></view>
+    <view v-else-if="!currentBook" class="card">没找到符合条件的词书。可以换个关键词，或点上方的“清除筛选”。</view>
     <template v-else>
       <view class="card current">
         <view class="book-head">
           <image class="cover" src="/static/illustrations/story-book.svg" mode="aspectFit" aria-hidden="true" />
           <view>
-            <view class="heading ellipsis">{{ currentBook.name }}</view>
+            <view class="heading ellipsis">{{ bookTitle(currentBook) }}</view>
             <text class="muted ellipsis book-sub">
-              {{ currentBook.publisher }} · {{ gradeLabel(currentBook.grade) }}{{ currentBook.volume }}
+              {{ bookCaption(currentBook, gradeLabel(currentBook.grade)) }}
             </text>
           </view>
         </view>
@@ -76,7 +76,7 @@
             <text class="muted">{{ unit.wordCount }} 词</text>
           </view>
           <text :class="unit.locked ? 'lock' : 'go'">
-            {{ unit.locked ? "待解锁" : unit.id === currentUnitId ? "继续闯关 >" : "去闯关 >" }}
+            {{ unit.locked ? "待解锁" : unit.id === currentUnitId ? "继续闯关 ›" : "去闯关 ›" }}
           </text>
         </view>
       </view>
@@ -101,26 +101,27 @@
       <view class="next">
         <view class="heading sm">🛤 下一段旅程</view>
         <view class="next-grid">
-          <view v-for="book in nextBooks" :key="book.id" class="card next-card" @click="selectBook(book.id)">
+          <view v-for="book in nextBooks" :key="book.id" class="card next-card book-option" role="button" @click="selectBook(book.id)">
             <image class="cover small" src="/static/illustrations/story-book.svg" mode="aspectFit" aria-hidden="true" />
-            <text class="unit-title">{{ book.name }}</text>
-            <text class="muted">{{ book.publisher }} · {{ book.volume }}</text>
-            <text class="go">查看 ></text>
+            <text class="unit-title">{{ bookTitle(book) }}</text>
+            <text class="muted">{{ bookCaption(book, gradeLabel(book.grade)) }}</text>
+            <text class="go">查看单元 ›</text>
           </view>
           <view v-if="!nextBooks.length" class="card next-card">
-            <text class="unit-title">已显示当前筛选的全部教材</text>
-            <text class="muted">先把当前地图走完吧</text>
+            <text class="unit-title">没有其他匹配的词书了</text>
+            <text class="muted">切换年级或册别，可以查看其他词书。</text>
           </view>
         </view>
       </view>
 
-      <text class="foot" @click="goParent">去家长中心调整教材 ›</text>
+      <button class="foot" @click="goParent">去家长中心切换词书 ›</button>
     </template>
     <BrandBar />
   </view>
 </template>
 
 <script setup lang="ts">
+import { bookTitle, bookCaption, matchesBook } from "../../utils/learning-copy";
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import { fetchChildren, fetchTextbooks, fetchToday } from "../../api";
@@ -176,12 +177,7 @@ const filtered = computed(() => {
     if (volume.value !== "全部" && volume.value !== "全部册别" && item.volume !== volume.value) {
       return false;
     }
-    if (!q) return true;
-    return (
-      item.name.toLowerCase().includes(q) ||
-      item.publisher.toLowerCase().includes(q) ||
-      item.units.some((unit) => unit.title.toLowerCase().includes(q))
-    );
+    return matchesBook(item, q);
   });
 });
 const currentBook = computed(() => {
@@ -364,8 +360,8 @@ function loadBooks() {
 
 .chevron {
   flex: none;
-  color: #8a94a6;
-  font-size: 18rpx;
+  color: #506677;
+  font-size: 12px;
   line-height: 1;
 }
 
@@ -517,7 +513,9 @@ function loadBooks() {
 .filters > picker {max-width:none;flex:1 1 0;}
 .pill.select {height:42px;padding:0 6px;}
 .stage-item,.pill-text,.all-link {font-size:clamp(12px,3.1vw,16px);}
-.all-link {color:#086553;min-width:38px;min-height:42px;display:flex;justify-content:center;align-items:center;}
+.all-link,.foot {padding:0 2px;line-height:1.4;background:transparent;}
+.all-link::after,.foot::after {border:0;}
+.all-link {margin:0;color:#086553;min-width:54px;min-height:44px;display:flex;justify-content:center;align-items:center;}
 .stage-item {height:40px;padding:0 8px;background:transparent;color:#455e65;}
 .stage-item.active {background:#067b67;}
 .cover {background:#e1f2ff;flex:none;border-radius:14px;}
@@ -535,4 +533,14 @@ function loadBooks() {
 .node.locked {opacity:1;}
 .node .muted {margin-left:8px;}
 @media(max-width:359px){.filters{display:grid;grid-template-columns:1fr 1fr;} .stage-item {flex:1;} .all-link {max-width:none;} }
+.next-grid .next-card {display:grid;align-content:center;gap:4px 10px;}
+.next-grid .book-option {grid-template-columns:40px minmax(0,1fr) auto;align-items:center;min-height:80px;}
+.book-option .cover {grid-area:1/1/3/2;width:40px;height:44px;}
+.book-option .unit-title {grid-area:1/2/2/3;}
+.book-option .muted {grid-area:2/2/3/3;}
+.book-option .go {grid-area:1/3/3/4;font-size:13px;font-weight:700;white-space:nowrap;}
+.book-option .muted,.book-option .unit-title {overflow-wrap:anywhere;line-height:1.4;}
+.next-grid .book-option:active {background:#e6f6ee;}
+.foot {display:flex;align-items:center;justify-content:center;min-height:44px;font-size:14px;color:#096151;}
+@media(min-width:700px){.next-grid {grid-template-columns:repeat(auto-fit,minmax(278px,1fr));}}
 </style>

@@ -157,38 +157,17 @@ export class StudyService {
 
   async review(parent: ParentUser, day = shanghaiDate()) {
     const child = await this.currentChild(parent);
-    if (!child) {
-      return {
-        needChild: true,
-        child: null,
-        words: [] as PublicStudyWord[],
-        totalWrong: 0,
-      };
-    }
-
-    const items = await this.queries.due(child.id, day, 40);
-
-    // 若没有到期词，回退弱词本
-    if (items.length === 0) {
-      const wrongs = await this.queries.wrong(child.id);
-      return {
-        needChild: false,
-        child: toPublicChild(child),
-        words: wrongs.slice(0, 20).map((w) => ({
-          ...w,
-          queueKind: 'review' as const,
-          box: 1,
-          nextReviewAt: null,
-        })),
-        totalWrong: wrongs.length,
-      };
-    }
-
+    if (!child) return { needChild: true, child: null, words: [], optionalWords: [], totalWrong: 0 };
+    const [due, mistakes, optional] = await Promise.all([
+      this.queries.due(child.id, day, 40), this.queries.wrong(child.id), this.queries.optional(child.id, day),
+    ]);
+    const missed = new Set(mistakes.map(word => word.id));
     return {
       needChild: false,
       child: toPublicChild(child),
-      words: items,
-      totalWrong: items.length,
+      words: due.length ? due : mistakes.slice(0, 20).map(word => ({ ...word, queueKind: 'review' as const })),
+      optionalWords: optional.filter(word => !missed.has(word.id)),
+      totalWrong: mistakes.length,
     };
   }
 
@@ -219,12 +198,20 @@ export class StudyService {
         (!dto.wordIds?.length || dto.wordIds.includes(word.id))).slice(0, 3);
       title = words.length ? `先复习 ${words.length} 个词` : '到期复习';
     } else if (mode === 'review') {
-      const review = await this.review(parent, today.day);
-      const weak = dto.unitId || dto.wordIds?.length ? (await this.wrongWords(parent)).items : [];
-      const candidates = new Map([...review.words, ...weak.map((word) => ({ ...word, queueKind: 'review' as const, nextReviewAt: word.nextReviewAt ?? null }))].map((word) => [word.id, word]));
+      const onlyMistakes = dto.focus === 'mistakes';
+      const picked = !!dto.unitId || !!dto.wordIds?.length;
+      const due = onlyMistakes ? [] : picked ? await this.queries.due(child.id, today.day, 40)
+        : today.words.filter(word => word.queueKind === 'review');
+      const [mistakes, optional] = await Promise.all([
+        picked || !due.length ? this.queries.wrong(child.id) : [],
+        picked && !onlyMistakes ? this.queries.optional(child.id, today.day, dto.unitId) : [],
+      ]);
+      const selectedMistakes = !picked && !onlyMistakes ? mistakes.slice(0, 20) : mistakes;
+      const candidates = new Map([...due, ...selectedMistakes.map(word => ({ ...word, queueKind: 'review' as const })), ...optional]
+        .map(word => [word.id, word]));
       words = [...candidates.values()].filter((word) => (!dto.unitId || word.unitId === dto.unitId) &&
         (!dto.wordIds?.length || dto.wordIds.includes(word.id))).slice(0, availableReviews);
-      title = '到期复习';
+      title = onlyMistakes ? '错词专练' : dto.unitId ? '单元复习' : dto.wordIds?.length ? '错词重测' : due.length ? '到期复习' : '错词复习';
     } else if (dto.unitId) {
       const unit = await this.store.findUnit(dto.unitId);
       if (!unit) throw new NotFoundException('单元不存在');
@@ -319,8 +306,10 @@ export class StudyService {
       const catalog = new Map((await db.word.findMany({
         where: { id: { in: questions.map(word => word.id) } }, select: { id: true, retired: true },
       })).map(word => [word.id, word]));
-      let newSlots = Math.max(0, newLimit - dailyNew);
-      let reviewSlots = Math.max(0, reviewLimit - dailyReviews);
+      const newBudget = Math.max(0, newLimit - dailyNew);
+      const reviewBudget = Math.max(0, reviewLimit - dailyReviews);
+      let newSlots = newBudget;
+      let reviewSlots = reviewBudget;
       let learnedHits = 0, reviewedHits = 0, correctAnswers = 0, independentCorrect = 0, outsideWindow = 0;
       let uncreditedAnswers = 0;
       const records: AttemptRecord[] = [];
@@ -393,7 +382,7 @@ export class StudyService {
         }
         if (existing) reviewSlots--; else newSlots--;
         const rating: Rating = correct ? (assisted ? Math.min(answer.rating ?? 2, 2) as Rating : (answer.rating ?? 3)) : 1;
-        const state = await this.store.applyReviewRating(child.id, word.id, rating, db);
+        const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct);
         const key = { childId: child.id, wordId: word.id, skill };
         const skillWhere = { childId_wordId_skill: key };
         const previous = await db.wordSkillState.findUnique({ where: skillWhere });
@@ -441,7 +430,10 @@ export class StudyService {
         dailyLimit: newLimit, member, boxes: states, earnedPoints: payout.delta, balance: payout.balance,
         eventId, assessment: !!assessmentDays, assessmentDays, independentCorrect, outsideWindow, uncreditedAnswers,
         learned: learnedHits, reviewed: reviewedHits,
-        retryWords: assessmentDays ? total - correct : states.filter((state) => state.box <= 2).length,
+        // Reward amounts only count hits. Learning progress includes attempts.
+        introduced: newBudget - newSlots,
+        practicedReviews: reviewBudget - reviewSlots,
+        retryWords: total - correct,
       };
       await db.practiceSession.update({ where: { id: session.id }, data: { result: JSON.stringify(result) } });
       return result;

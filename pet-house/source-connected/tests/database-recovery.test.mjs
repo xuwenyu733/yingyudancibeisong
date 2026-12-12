@@ -28,3 +28,16 @@ test('failed hydration rolls back local content and preserves the verified backu
 test('an older database snapshot cannot replace a newer local revision through recovery',async()=>{const f=await fixture();f.transport.dispose();f.setRemote({revision:0,entries:{[f.entry]:'old server'}});let cause;try{await f.open();}catch(e){cause=e;}const before=new Map(f.local.map);await assert.rejects(cause.recovery.backupAndLoadRemote(),{code:'SYNC_RECOVERY_UNAVAILABLE'});assert.deepEqual(f.local.map,before);});
 test('other-window updates stop the stale room from writing or uploading',async()=>{const f=await fixture();f.local.setItem(f.entry,'other window furniture');f.events.storage({key:f.entry});assert.equal(f.transport.state,'conflict');assert.throws(()=>f.transport.adapter.setItem(f.entry,'stale old room'),{code:'SYNC_CONFLICT'});assert.equal(f.local.getItem(f.entry),'other window furniture');assert.equal((await f.transport.flush()).code,'SYNC_CONFLICT');f.transport.dispose();});
 test('a newer shared metadata revision blocks a stale write even before storage events arrive',async()=>{const f=await fixture(),meta=JSON.parse(f.local.getItem(f.metaKey));f.local.setItem(f.metaKey,JSON.stringify({...meta,revision:2}));assert.throws(()=>f.transport.adapter.setItem(f.entry,'stale old room'),{code:'SYNC_CONFLICT'});assert.equal(f.local.getItem(f.entry),'server original');f.transport.dispose();});
+
+test('accepted change tracking includes removed data and refuses stale snapshots',async()=>{
+ const f=await fixture();
+ try{
+  const changes=f.transport.acceptRemote({revision:2,entries:{[f.storageKey+'-profile-v1']:'profile'}},1,{trackChanges:true}).changes;
+  assert.deepEqual(changes,[
+   {suffix:'-estate-v1',before:'server original',after:undefined},
+   {suffix:'-profile-v1',before:undefined,after:'profile'},
+  ]);
+  assert.throws(()=>f.transport.acceptRemote({revision:3,entries:{}},1,{trackChanges:true}),e=>e.code==='SYNC_CONFLICT');
+  assert.equal(f.local.getItem(f.storageKey+'-profile-v1'),'profile');
+ }finally{f.transport.dispose();}
+});

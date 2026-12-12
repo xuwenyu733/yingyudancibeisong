@@ -56,7 +56,7 @@ const api = {
   '/economy/shop':{balance:36,items:[shop]},
   '/economy/inventory':{balance:36,items:[{...shop,owned:true}]},
   '/membership/plans':{items:[{id:'month',name:'月度会员',price:1200,days:30,desc:'用于布局测试的套餐',highlight:true}]},
-  '/membership/status':{active:false,planId:null,planName:null,endAt:null},
+  '/membership/status':{active:false,allowMock:true,wechatPayReady:false,planId:null,planName:null,endAt:null},
   '/membership/orders':{items:[]},
   '/reminders/status':{enabled:false,accepted:false},
   '/auth/options':{browserEnabled:false},
@@ -108,7 +108,7 @@ async function createPreview() {
 }
 
 const preview = await createPreview();
-let browser;
+let browser, browserServer, webkitWorkerExited = false;
 const results = [];
 const only = process.env.QA_H5_VIEWPORT_CASE ? new RegExp(process.env.QA_H5_VIEWPORT_CASE) : undefined;
 
@@ -389,7 +389,15 @@ async function checkRecovery() {
 }
 
 try {
-  browser = useWebKit ? await webkit.launch() : await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined});
+  if (useWebKit && process.platform === 'win32') {
+    // Windows WebKit can hang on browser.close() after all contexts finish.
+    // Own the worker explicitly, as in check-browser-journeys, so teardown
+    // cannot hide a completed test report or touch a user's browser.
+    browserServer = await webkit.launchServer({ host:'127.0.0.1' });
+    browser = await webkit.connect(browserServer.wsEndpoint());
+  } else {
+    browser = useWebKit ? await webkit.launch() : await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined});
+  }
   if (swipeOnly) await registerSwipeChecks(check,{desktop:desktopPreview, child, unit, useWebKit});
   else if (interfaceOnly) await registerInterfaceChecks(check,{desktop:desktopPreview, api, book, unit, words});
   else if (outboxOnly) await registerRoomOutbox(check,{child,older});
@@ -398,8 +406,26 @@ try {
   else if (recoveryOnly) await checkRecovery();
   else await checkViewports();
 } finally {
-  await browser?.close();
-  await new Promise(done=>preview.server.close(done));
+  if (browserServer) {
+    // On Windows, WebKit can exit normally while a child still holds a copy of
+    // its stdio pipes. Node then never fires 'close'. Only use this fallback
+    // for this runner's own child, after its successful OS exit.
+    const worker = browserServer.process();
+    const exited = new Promise((resolve, reject) => {
+      const onExit = (code, signal) => {
+        if (code !== 0 || signal) return reject(new Error('WebKit exited unexpectedly: '+(signal || code)));
+        setTimeout(() => resolve(true), 1500).unref();
+      };
+      if (worker.exitCode !== null || worker.signalCode !== null) onExit(worker.exitCode, worker.signalCode);
+      else worker.once('exit', onExit);
+    });
+    await browser?.close();
+    webkitWorkerExited = await Promise.race([browserServer.close().then(() => false), exited]);
+  } else await browser?.close();
+  await new Promise(done=>{
+    preview.server.close(done);
+    preview.server.closeAllConnections();
+  });
 }
 
 const passed = results.filter(result=>result.status === 'passed').length;
@@ -408,5 +434,9 @@ const suite = swipeOnly ? (desktopPreview ? 'desktop-swipe' : 'mobile-h5-swipe')
   : outboxOnly ? (desktopPreview ? 'desktop-room-outbox' : 'mobile-h5-room-outbox')
   : familyOnly ? 'mobile-h5-family-sessions' : closeoutOnly ? 'mobile-h5-learning-closeout'
   : recoveryOnly ? 'mobile-h5-recovery' : 'mobile-h5-viewport';
-console.log(JSON.stringify({suite,engine:useWebKit ? 'webkit' : 'chromium',fixture:preview.origin,passed,total:results.length,results},null,2));
+const report = JSON.stringify({suite,engine:useWebKit ? 'webkit' : 'chromium',fixture:preview.origin,passed,total:results.length,results},null,2);
 if (!results.length || passed !== results.length) process.exitCode = 1;
+// Do not cut a large redirected report short. Test/transport errors keep
+// their actual non-zero exit status; a thrown test never reaches this point.
+await new Promise((resolve, reject) => process.stdout.write(report + '\n', error => error ? reject(error) : resolve()));
+if (webkitWorkerExited) process.exit(process.exitCode ?? 0);

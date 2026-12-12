@@ -1,65 +1,59 @@
 import type { Word } from '../types/api';
+import { audioStartDeadline, playBrowserAudio, stopBrowserAudio } from './browser-audio';
 
-let playSequence = 0;
-
-// #ifdef H5
-let browserPlayer: HTMLAudioElement | null = null;
-// #endif
 // #ifndef H5
-let nativePlayer: UniApp.InnerAudioContext | null = null;
+let stopNative: (() => void) | undefined;
 // #endif
 
 export function stopWordAudio() {
-  ++playSequence;
   // #ifdef H5
-  const browserAudio = browserPlayer;
-  browserPlayer = null;
-  if (browserAudio) {
-    browserAudio.onerror = null;
-    browserAudio.pause();
-  }
+  stopBrowserAudio();
   // #endif
   // #ifndef H5
-  const nativeAudio = nativePlayer;
-  nativePlayer = null;
-  nativeAudio?.stop();
-  nativeAudio?.destroy();
+  stopNative?.();
   // #endif
 }
 
 export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void) {
+  // #ifdef H5
+  return playBrowserAudio(word, unavailable, ready);
+  // #endif
+  // #ifndef H5
   stopWordAudio();
-  const request = playSequence;
-  const url = word.audioUrl || `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(word.spelling)}&type=2`;
-  let unavailableReported = false;
-  const failed = () => {
-    if (request !== playSequence || unavailableReported) return;
-    unavailableReported = true;
+  let player: UniApp.InnerAudioContext | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = true;
+  let started = false;
+  function cancel() {
+    if (!active) return;
+    active = false;
+    stopNative = undefined;
+    clearTimeout(timer);
+    try { player?.stop(); } catch { /* already stopped */ }
+    try { player?.destroy(); } catch { /* already disposed */ }
+  }
+  function fail() {
+    if (!active) return;
+    cancel();
     if (unavailable) unavailable();
     else uni.showToast({ title: '暂时无法播放发音', icon: 'none' });
-  };
-
-  // #ifdef H5
-  try {
-    const browserAudio = new Audio(url);
-    browserPlayer = browserAudio;
-    const onError = () => { if (browserPlayer === browserAudio) failed(); };
-    browserAudio.onerror = onError;
-    void browserAudio.play().then(() => {
-      if (browserPlayer === browserAudio && !unavailableReported) ready?.();
-    }, onError);
-  } catch { failed(); }
-  // #endif
-
-  // #ifndef H5
+  }
+  stopNative = cancel;
   try {
     const nativeAudio = uni.createInnerAudioContext();
-    nativePlayer = nativeAudio;
-    nativeAudio.onPlay(() => { if (nativePlayer === nativeAudio && !unavailableReported) ready?.(); });
-    nativeAudio.onError(() => { if (nativePlayer === nativeAudio) failed(); });
-    nativeAudio.src = url;
+    player = nativeAudio;
+    nativeAudio.onPlay(() => {
+      if (!active || started) return;
+      started = true;
+      clearTimeout(timer);
+      ready?.();
+    });
+    nativeAudio.onError(fail);
+    nativeAudio.onEnded(cancel);
+    timer = setTimeout(fail, audioStartDeadline);
+    nativeAudio.src = word.audioUrl || 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2';
     nativeAudio.play();
-  } catch { failed(); }
+  } catch { fail(); }
+  return cancel;
   // #endif
-  return () => { if (request === playSequence) stopWordAudio() };
 }

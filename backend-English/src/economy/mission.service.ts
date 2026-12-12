@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import {
   BadRequestException,
   Injectable,
@@ -65,96 +66,56 @@ export class MissionService {
 
   async checkIn(childId: string) {
     const day = shanghaiDate();
-    const existing = await this.prisma.dailyCheckIn.findUnique({
-      where: { childId_day: { childId, day } },
+    return this.prisma.$transaction(async (db) => {
+      const existing = await db.dailyCheckIn.findUnique({ where: { childId_day: { childId, day } } });
+      if (existing) {
+        const wallet = await db.wallet.findUnique({ where:{childId} });
+        return { already:true, day, streak:existing.streak, reward:existing.reward, balance:wallet?.balance ?? 0 };
+      }
+      const streak = await this.previewStreak(childId, day, db);
+      const reward = this.checkInReward(streak);
+      await db.dailyCheckIn.create({ data: { childId, day, streak, reward } });
+      const payout = await this.wallet.credit({
+        childId, eventId: `checkin:${childId}:${day}`, amount:reward,
+        reason: `每日签到 · 连续 ${streak} 天`,
+      }, db);
+      return { already:false, day, streak, reward:payout.delta, balance:payout.balance };
     });
-    if (existing) {
-      return {
-        already: true,
-        day,
-        streak: existing.streak,
-        reward: existing.reward,
-        balance: await this.wallet.getBalance(childId),
-      };
-    }
-
-    const streak = await this.previewStreak(childId, day);
-    const reward = this.checkInReward(streak);
-    const eventId = `checkin:${childId}:${day}`;
-
-    await this.prisma.dailyCheckIn.create({
-      data: { childId, day, streak, reward },
-    });
-
-    const payout = await this.wallet.credit({
-      childId,
-      eventId,
-      amount: reward,
-      reason: `每日签到 · 连续 ${streak} 天`,
-    });
-
-    return {
-      already: false,
-      day,
-      streak,
-      reward: payout.delta || reward,
-      balance: payout.balance,
-    };
   }
 
   async claimTask(childId: string, taskId: string) {
     const day = shanghaiDate();
-    const def = await this.prisma.dailyTaskDef.findUnique({
-      where: { id: taskId },
+    const receipt = await this.prisma.$transaction(async (db) => {
+      const existing = await db.dailyTaskClaim.findUnique({
+        where: { childId_taskId_day: { childId, taskId, day } },
+      });
+      if (existing) {
+        const wallet = await db.wallet.findUnique({ where:{childId} });
+        return { already:true, reward:existing.reward, balance:wallet?.balance ?? 0 };
+      }
+      const def = await db.dailyTaskDef.findUnique({where:{id:taskId}});
+      if (!def?.active) throw new NotFoundException('今天没有这项任务，请刷新任务列表。');
+      const progress = this.readProgress(await this.computeProgress(childId, day, db), def.metric);
+      if (progress < def.target) {
+        throw new BadRequestException(`还差 ${def.target - progress} 次，完成后再来领奖吧。`);
+      }
+      await db.dailyTaskClaim.create({ data:{childId,taskId,day,reward:def.reward} });
+      const payout = await this.wallet.credit({
+        childId, eventId:`task:${childId}:${taskId}:${day}`, amount:def.reward,
+        reason:`每日任务 · ${def.title}`,
+      }, db);
+      return { already:false, reward:payout.delta, balance:payout.balance };
     });
-    if (!def || !def.active) throw new NotFoundException('任务不存在');
-
-    const existing = await this.prisma.dailyTaskClaim.findUnique({
-      where: { childId_taskId_day: { childId, taskId, day } },
-    });
-    if (existing) {
-      return {
-        already: true,
-        reward: existing.reward,
-        balance: await this.wallet.getBalance(childId),
-        status: await this.status(childId),
-      };
-    }
-
-    const progressMap = await this.computeProgress(childId, day);
-    const progress = this.readProgress(progressMap, def.metric);
-    if (progress < def.target) {
-      throw new BadRequestException(
-        `还差一点点：${progress}/${def.target}，先去完成再领奖励哦`,
-      );
-    }
-
-    const eventId = `task:${childId}:${taskId}:${day}`;
-    await this.prisma.dailyTaskClaim.create({
-      data: { childId, taskId, day, reward: def.reward },
-    });
-    const payout = await this.wallet.credit({
-      childId,
-      eventId,
-      amount: def.reward,
-      reason: `每日任务 · ${def.title}`,
-    });
-
-    return {
-      already: false,
-      reward: payout.delta || def.reward,
-      balance: payout.balance,
-      status: await this.status(childId),
-    };
+    return { ...receipt, status: await this.status(childId) };
   }
 
   private checkInReward(streak: number): number {
     return Math.min(30, 10 + Math.max(0, streak - 1) * 2);
   }
 
-  private async previewStreak(childId: string, day: string): Promise<number> {
+  private async previewStreak(childId: string, day: string, db: Prisma.TransactionClient = this.prisma): Promise<number> {
     const yesterday = addDays(day, -1);
-    const prev = await this.prisma.dailyCheckIn.findUnique({
+    const prev = await db.dailyCheckIn.findUnique({
       where: { childId_day: { childId, day: yesterday } },
     });
     return prev ? prev.streak + 1 : 1;
@@ -170,40 +131,20 @@ export class MissionService {
     return 0;
   }
 
-  private async computeProgress(childId: string, day: string) {
-    const rows = await this.prisma.studyAttempt.findMany({
-      where: { childId, day, recallAssessment: false, diagnosticOnly: false },
-      select: { correct: true, rating: true, wordId: true, createdAt: true },
+  private async computeProgress(childId: string, day: string, db: Prisma.TransactionClient = this.prisma) {
+    // Use the mode saved with each answer. A later review state cannot tell
+    // whether that particular attempt introduced the word or reviewed it.
+    const rows = await db.studyAttempt.findMany({
+      where: { childId, day, recallAssessment:false, diagnosticOnly:false },
+      select: { correct:true, rating:true, review:true },
     });
-
-    let correctCount = 0;
+    let correct = 0;
     let reviewCorrect = 0;
-
     for (const row of rows) {
-      const ok = row.correct || row.rating >= 2;
-      if (ok) correctCount += 1;
-
-      const state = await this.prisma.reviewState.findUnique({
-        where: { childId_wordId: { childId, wordId: row.wordId } },
-        select: { createdAt: true },
-      });
-      if (!ok || !state) continue;
-
-      const createdDay = shanghaiDate(state.createdAt);
-      if (createdDay < day) {
-        reviewCorrect += 1;
-      } else if (
-        createdDay === day &&
-        state.createdAt.getTime() < row.createdAt.getTime() - 500
-      ) {
-        reviewCorrect += 1;
-      }
+      if (!row.correct && row.rating < 2) continue;
+      correct += 1;
+      if (row.review) reviewCorrect += 1;
     }
-
-    return {
-      attempts: rows.length,
-      correct: correctCount,
-      review_correct: reviewCorrect,
-    };
+    return { attempts:rows.length, correct, review_correct:reviewCorrect };
   }
 }

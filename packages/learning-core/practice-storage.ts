@@ -123,7 +123,7 @@ export function savePendingResult(key: string, sessionId: string, result: Sessio
       if (!draft.courseId && isSampleCourseId(legacySample)) draft.courseId = legacySample;
       write(key, JSON.stringify({ ...draft, syncedResult: result }));
       if (rememberPracticeRecap(practiceRecap(draft, result))) {
-        if (draft.preparedLesson) forgetPreparedLesson(draft.preparedLesson, draft);
+        forgetPreparedLesson(draft.preparedLesson || draft.courseId, draft);
         if ((JSON.parse(read(key) || 'null') as PracticeDraft | null)?.sessionId === sessionId) remove(key);
       }
     }
@@ -210,7 +210,7 @@ export function clearSettledDraft(key: string, draft: PracticeDraft) {
   try {
     const current = JSON.parse(read(key) || 'null') as PracticeDraft | null;
     if (current?.childId === draft.childId && current.sessionId === draft.sessionId) remove(key);
-    if (draft.preparedLesson) forgetPreparedLesson(draft.preparedLesson, draft);
+    forgetPreparedLesson(draft.preparedLesson || draft.courseId, draft);
   } catch { /* The original receipt is still available when draft storage is unavailable. */ }
   return true;
 }
@@ -307,7 +307,7 @@ export type PracticeReturn = {
   title: string;
   position: number;
   total: number;
-  query: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30'; course?: CourseId; retestReceipt?: string };
+  query: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30' | 'mistakes'; course?: CourseId; retestReceipt?: string };
   isDaily: boolean;
   waiting: boolean;
 };
@@ -323,7 +323,7 @@ export function latestPracticeToContinue(): PracticeReturn | null {
       const [signature, course] = track.split(':sample:');
       const [mode, unitId, focus, words, extra] = signature.split('|');
       if (extra !== undefined || words === undefined || (mode !== 'review' && mode !== 'normal') ||
-        (focus && focus !== 'today' && focus !== 'recall' && focus !== 'recall30') || (course && !isSampleCourseId(course))) continue;
+        (focus && focus !== 'today' && focus !== 'recall' && focus !== 'recall30' && focus !== 'mistakes') || (course && !isSampleCourseId(course))) continue;
       const draft = readPractice(track);
       if (!draft || !draft.steps[draft.cursor]) continue;
       const typed = typeof draft.typed === 'string' && draft.typed.trim();
@@ -338,7 +338,7 @@ export function latestPracticeToContinue(): PracticeReturn | null {
         draft.courseId === 'garden-v1' || draft.courseId === 'science-v1' ? draft.courseId : undefined;
       latest = { at, practice: {
         title: draft.title || '上次练习', position: draft.cursor + 1, total: draft.steps.length,
-        query: { mode, unitId: unitId || undefined, focus: focus === 'today' || focus === 'recall' || focus === 'recall30' ? focus : undefined, course: savedCourse, retestReceipt: retestReceipt || undefined },
+        query: { mode, unitId: unitId || undefined, focus: focus === 'today' || focus === 'recall' || focus === 'recall30' || focus === 'mistakes' ? focus : undefined, course: savedCourse, retestReceipt: retestReceipt || undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
       } };
     }
@@ -368,7 +368,8 @@ export function rememberPreparedLesson(courseId: string, packet: PracticePacket)
   try { if (key) write(key, JSON.stringify(packet)); return !!key; } catch { return false; }
 }
 
-export function forgetPreparedLesson(courseId: string, packet: PracticePacket) {
+export function forgetPreparedLesson(courseId: string | undefined, packet: PracticePacket) {
+  if (!courseId) return;
   try {
     const key = draftKey('course:' + courseId, packet.childId);
     const raw = key && read(key);

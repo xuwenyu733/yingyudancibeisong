@@ -20,3 +20,29 @@ test('a genuine conflict keeps both backup recovery actions available to the ent
 });
 
  test('explicit copy request id cannot purchase another instance after the scene remount',async()=>{let sends=0;const f=fixture(async()=>{sends++;return Response.json({ok:true,home:{revision:3,entries:{}}});});assert((await f.client.execute({type:'purchase',sku:'planter-copy-2'},{requestId:'caller-1',requestScope:'purchase-copy:planter'})).ok);const replay=await f.client.execute({type:'purchase',sku:'planter-copy-3'},{requestId:'caller-1',requestScope:'purchase-copy:planter'});assert(replay.ok&&replay.replayed);assert.equal(sends,1);assert.equal((await f.client.execute({type:'expand'},{requestId:'caller-1'})).code,'REQUEST_ID_REUSED');});
+
+test('a verified calendar-only visit keeps the active room, but other changed assets force a reload',async()=>{
+ const estate={version:1,bank:{balance:40},rooms:[{scene:{layout:'saved'}}],companion:{petName:'团团',visitDates:[],firstVisit:null,lastVisit:null}};
+ const date='2026-12-12T08:00:00.000Z';
+ for(const scenario of ['visit','new-floor','balance','gift','profile','lost','name','other-command','invalid']){
+  const f=fixture(async()=>Response.json({ok:true,home:{revision:3,entries:{}}}));
+  const next=structuredClone(estate);
+  Object.assign(next.companion,{visitDates:[date.slice(0,10)],firstVisit:date,lastVisit:date});
+  if(scenario==='new-floor')next.rooms.push({scene:{}});
+  if(scenario==='balance')next.bank.balance=100;
+  if(scenario==='gift')next.companion.rewards=['welcome'];
+  if(scenario==='name')next.companion.petName='米粒';
+  const changes=[{suffix:'-estate-v1',before:JSON.stringify(estate),after:JSON.stringify(next)}];
+  if(scenario==='profile')changes.push({suffix:'-profile-v1',before:'p',after:'q'});
+  if(scenario==='lost')delete changes[0].after;
+  if(scenario==='invalid')changes[0].before='not valid json';
+  f.transport.acceptRemote=(_home,_rev,options)=>{
+    assert.equal(options.trackChanges,scenario!=='other-command');
+    f.calls.push('accept');return {ok:true,changes};
+  };
+  const result=await f.client.execute({type:scenario==='other-command'?'check-in':'visit'});
+  assert.equal(result.ok,true,scenario);
+  assert.equal(f.calls.includes('reload'),scenario!=='visit',scenario);
+  assert.equal(f.app.inert,false,scenario);
+ }
+});

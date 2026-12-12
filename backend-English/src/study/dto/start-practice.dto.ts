@@ -11,8 +11,8 @@ export class StartPracticeDto {
   unitId?: string;
 
   @IsOptional()
-  @IsIn(['today', 'recall', 'recall30'])
-  focus?: 'today' | 'recall' | 'recall30';
+  @IsIn(['today', 'recall', 'recall30', 'mistakes'])
+  focus?: 'today' | 'recall' | 'recall30' | 'mistakes';
 
   @IsOptional()
   @IsArray()

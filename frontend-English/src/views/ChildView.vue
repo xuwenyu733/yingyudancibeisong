@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bookLabel } from '../utils/learning-copy'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createChild, fetchTextbooks } from '../api'
@@ -100,7 +101,7 @@ onMounted(() => {
   <section class="page page-wide create">
     <div class="intro">
       <h1>先认识一下，未来的单词探险家</h1>
-      <p class="muted">选好形象、年级和教材，今日任务会按所选词库出题。</p>
+      <p class="muted">选好年级和词书，今天就能开始练习。</p>
     </div>
 
     <div class="layout">
@@ -110,7 +111,7 @@ onMounted(() => {
           <h2>创建学习档案</h2>
         </div>
 
-        <label class="label">选择一个专属形象</label>
+        <label class="label">选一个头像颜色</label>
         <div class="avatars">
           <button
             v-for="item in AVATAR_OPTIONS"
@@ -128,7 +129,7 @@ onMounted(() => {
             <span v-if="avatarId === item.id" class="tick">✓</span>
           </button>
         </div>
-        <p class="hint">用颜色区分形象，昵称首字会显示在头像上</p>
+        <p class="hint">头像上会显示昵称的第一个字</p>
 
         <label class="label" for="child-nickname">你的昵称</label>
         <input id="child-nickname" v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
@@ -136,10 +137,10 @@ onMounted(() => {
 
         <label class="label">正在读哪个学段？</label>
         <div class="pills">
-          <button type="button" class="pill" :class="{ active: stage === 'primary' }" @click="stage = 'primary'">
+          <button type="button" class="pill" :aria-pressed="stage === 'primary'" :class="{ active: stage === 'primary' }" @click="stage = 'primary'">
             小学
           </button>
-          <button type="button" class="pill" :class="{ active: stage === 'junior' }" @click="stage = 'junior'">
+          <button type="button" class="pill" :aria-pressed="stage === 'junior'" :class="{ active: stage === 'junior' }" @click="stage = 'junior'">
             初中
           </button>
         </div>
@@ -158,12 +159,12 @@ onMounted(() => {
           </button>
         </div>
 
-        <label class="label" for="child-book">学习教材</label>
+        <label class="label" for="child-book">学习词书</label>
         <select id="child-book" v-model="textbookId" class="field" :disabled="loadingBooks || !!bookError">
           <option v-if="loadingBooks || bookError" value="">{{ loadingBooks ? '正在读取教材…' : '教材暂时无法读取' }}</option>
           <option v-else-if="!gradeBooks.length" value="">当前年级暂无教材，可先建档</option>
           <option v-for="book in gradeBooks" :key="book.id" :value="book.id">
-            {{ book.publisher }} · {{ book.name }} · {{ book.volume }}
+            {{ bookLabel(book) }}
           </option>
         </select>
         <p v-if="bookError" role="alert">{{ bookError }} <button class="pill" @click="loadBooks">重试</button></p>
@@ -181,10 +182,10 @@ onMounted(() => {
             {{ goal }}词
           </button>
         </div>
-        <p class="hint">实际每日新词数也受当前学习计划上限影响。</p>
+        <p class="hint">免费体验每天最多学 10 个新词。目标高于 10 个时，会按当天可学的数量安排。</p>
 
         <button class="btn block" :disabled="loading || loadingBooks || !!bookError" @click="submit">
-          {{ loading ? '保存中...' : '创建档案，开始冒险 >' }}
+          {{ loading ? '保存中...' : '创建档案，开始冒险' }}
         </button>
         <p v-if="errorText" class="error">{{ errorText }}</p>
       </div>
@@ -201,7 +202,7 @@ onMounted(() => {
             </div>
           </div>
           <div class="pass-meta">
-            <span>每天{{ dailyGoal }}词</span>
+            <span>目标 · 每天 {{ dailyGoal }} 词</span>
             <span>{{ selectedAvatar.label }}</span>
           </div>
         </div>

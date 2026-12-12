@@ -13,6 +13,7 @@ export function useReviewQueue(resetSelection: () => void) {
   const errorText = ref('');
   const remaining = ref(0);
   const due = ref(0);
+  const mistakes = ref(0);
   let shown = capturePracticeProfile();
   let day = '';
   let version = 0;
@@ -35,7 +36,7 @@ export function useReviewQueue(resetSelection: () => void) {
     errorText.value = '';
     words.value = [];
     books.value = [];
-    due.value = remaining.value = 0;
+    mistakes.value = due.value = remaining.value = 0;
     try {
       const children = await fetchChildren();
       if (id !== version) return;
@@ -47,9 +48,12 @@ export function useReviewQueue(resetSelection: () => void) {
       ]);
       if (id !== version) return;
       requirePracticeProfile(profile);
-      // Match the server's order: due words first, then any other mistakes.
+      // Keep unit practice available even after a perfect first try.
       const queue = new Map<string, Word>();
-      for (const word of [...review.words, ...wrong.items]) queue.set(word.id, word);
+      for (const word of [...review.words, ...wrong.items, ...(review.optionalWords ?? [])]) {
+        if (!queue.has(word.id)) queue.set(word.id, word);
+      }
+      mistakes.value = wrong.items.length;
       words.value = [...queue.values()];
       books.value = catalog.items;
       remaining.value = Math.max(0, Math.min(40, today.reviewRemaining ?? 40));
@@ -89,5 +93,5 @@ export function useReviewQueue(resetSelection: () => void) {
     window.removeEventListener('storage', onStorage);
     document.removeEventListener('visibilitychange', refresh);
   }
-  return { words, books, due, remaining, loading, errorText, load, show, hide, canStart };
+  return { words, books, due, mistakes, remaining, loading, errorText, load, show, hide, canStart };
 }

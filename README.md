@@ -1,6 +1,6 @@
 # 英语单词闯关 · 宠物小屋（yingyudancibeisong）
 
-小学生背单词闯关赚积分，用积分装扮 3D 宠物小屋。
+小学生和初中生可以按年级选词书，练习、复习单词，用学习积分装扮自己的 3D 宠物小屋。
 
 ## 模块速览
 
@@ -27,6 +27,17 @@
 微信小程序发布构建使用 `npm --prefix uniapp-English run build:mp-weixin`，产物在 `uniapp-English/dist/build/mp-weixin`。App 的资源构建在 `uniapp-English/dist/build/app`，真机安装需要对应平台的签名包。小屋资源修改后可用 `npm --prefix uniapp-English run sync:room` 更新内嵌版，再构建 App。
 
 使用英语学习账号进入小屋时，登录学习页并选择孩子档案，再打开「我的伙伴」进入自己的小屋。主题任务也可从学习结算页进入。独立小屋的本地试玩入口见下文。
+
+### 家长提醒
+
+- 家长点击「测试提醒」只会看到当前家庭的预览。预览不发送微信消息，不改变订阅授权，也不占用当天的提醒次数。手机上的时间是本机按家庭保存的备忘，不会改动服务端的发送时间。
+- 批量检查保留 `POST /api/reminders/run-check`，需要以超级管理员身份调用。它只返回汇总数量。生产环境还要配置微信订阅模板和服务端定时调用，取得家长订阅授权后才能发出提醒。发送结果不确定时不会自动重复发送。
+
+### 手机开发与回归
+
+使用 Node.js 24 和锁文件执行 `npm ci --prefix uniapp-English`，再执行 `npm --prefix uniapp-English run type-check` 和对应平台构建。浏览器回归用根目录的 Playwright，见 [手机验收说明](qa/mobile/README.md)。工程未使用的旧版 uni-automator 和 Jest 27 不再随项目安装。
+
+小程序调试工具从内存中的二维码图片读取内容。锁文件固定了修复版 HTTP 依赖。旧版图片工具只用于读取本地文件或字节，不要调用其远程网址读取接口。构建微信小程序后用 `node --test qa/mobile/mini-room.test.mjs` 检查页面方向、小屋入口和图片读取。
 
 ### 已有存档升级
 

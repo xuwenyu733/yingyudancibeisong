@@ -139,7 +139,7 @@ export async function registerFamilySessions(check, {child,older,normalToday}) {
   try {
     await check('late-guardian-reminder-does-not-open-in-next-family', async (page,go) => {
       await go('parent/index');
-      const called = page.waitForRequest(request => request.url().endsWith('/reminders/mock-send'));
+      const called = page.waitForRequest(request => request.url().endsWith('/reminders/preview'));
       await page.getByText('测试提醒',{exact:true}).tap();
       const original = await called;
       try {
@@ -158,7 +158,7 @@ export async function registerFamilySessions(check, {child,older,normalToday}) {
         finishReminder.resolve();
       }
     }, {intercept:async (key,_current,request) => {
-      if (key === '/reminders/mock-send') {
+      if (key === '/reminders/preview') {
         await finishReminder.promise;
         return {status:201,json:{status:'mock',reason:oldNotice}};
       }

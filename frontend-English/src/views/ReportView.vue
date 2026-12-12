@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { fetchWeekly } from '../api'
 import type { WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
@@ -11,6 +12,7 @@ const report = ref<WeeklyReport | null>(null)
 const errorText = ref('')
 const posterUrl = ref('')
 const making = ref(false)
+const previewPanel = ref<HTMLElement>()
 const title = computed(() =>
   report.value?.child ? `${report.value.child.nickname}的学习周报` : '学习周报',
 )
@@ -20,8 +22,9 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-function makePoster() {
-  if (!scope.start() || !report.value) return
+async function makePoster() {
+  const profile = scope.start()
+  if (!profile || !report.value || making.value) return
   making.value = true
   errorText.value = ''
   try {
@@ -29,6 +32,10 @@ function makePoster() {
       title: title.value,
       report: report.value,
     })
+    await nextTick()
+    if (!scope.current(profile)) return
+    previewPanel.value?.focus({ preventScroll: true })
+    previewPanel.value?.scrollIntoView({ block: 'start' })
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
@@ -62,7 +69,6 @@ onUnmounted(scope.hide)
 <template>
   <section class="page">
     <router-link class="pill" to="/parent">‹ 返回家长中心</router-link>
-    <p v-if="errorText" class="card" role="alert">{{ errorText }}</p>
     <p v-if="loadError" class="card" role="alert">{{ loadError }} <button class="btn line" @click="load">重新加载周报</button></p>
     <p v-if="loading" role="status" class="card">正在读取周报…</p>
     <div v-if="report" class="card weekly">
@@ -70,10 +76,11 @@ onUnmounted(scope.hide)
       <h1>{{ title }}</h1>
       <div class="stats">
         <div><div class="num">{{ report?.studiedCount || 0 }}</div><div class="muted">词次</div></div>
-        <div><div class="num">{{ report?.accuracy || 0 }}%</div><div class="muted">正确率</div></div>
+        <div><div class="num">{{ weeklyAccuracy(report) }}</div><div class="muted">正确率</div></div>
         <div><div class="num">{{ report?.streak || 0 }}</div><div class="muted">连续天数</div></div>
       </div>
-      <div class="bars" aria-label="每天的练习词次">
+      <div v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</div>
+      <div v-else class="bars" aria-label="每天的练习词次">
         <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
           <strong>{{ item.count }}</strong>
           <div class="bar" :style="{ height: barHeight(item.count) }" />
@@ -83,7 +90,16 @@ onUnmounted(scope.hide)
       <button class="btn" :disabled="!report || making" @click="makePoster">
         {{ making ? '生成中...' : '生成分享海报' }}
       </button>
+      <p v-if="errorText" role="alert">{{ errorText }}</p>
     </div>
+    <section v-if="posterUrl" ref="previewPanel" class="card preview" tabindex="-1" aria-label="海报预览">
+      <div class="preview-head">
+        <h2>海报预览</h2>
+        <button class="btn" @click="downloadPoster">下载 PNG</button>
+      </div>
+      <p class="muted">含昵称和练习记录，下载后不会自动分享。</p>
+      <img class="poster" :src="posterUrl" :alt="title" width="600" height="900" />
+    </section>
     <LearningEvidence :report="report" />
     <div v-if="report" class="card">
       <h2>近 7 天答错的词</h2>
@@ -93,11 +109,6 @@ onUnmounted(scope.hide)
         <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
       <p class="muted">以前的错词可以在复习小站继续练。</p>
-    </div>
-    <div v-if="posterUrl" class="card">
-      <h2>海报预览</h2>
-      <img class="poster" :src="posterUrl" :alt="title" />
-      <button class="btn" @click="downloadPoster">下载 PNG</button>
     </div>
   </section>
 </template>
@@ -137,10 +148,17 @@ onUnmounted(scope.hide)
   font-weight: 700;
 }
 
+.weak {display:flex;gap:14px;align-items:center;flex-wrap:nowrap;}
+.weak > :first-child {min-width:0;overflow-wrap:anywhere;}
+.weak .lock {white-space:nowrap;flex:none;color:#9a4911;}
+.preview {scroll-margin-top:12px;}
+.preview-head {display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;}
+.preview-head > * {margin:0;}
 .poster {
   display: block;
+  height: auto;
   width: min(100%, 360px);
-  margin: 12px 0 16px;
+  margin: 12px auto;
   border-radius: 16px;
   background: #eef2f7;
 }
@@ -153,4 +171,5 @@ onUnmounted(scope.hide)
 .stats > div {background:#ffffffcf;padding:16px 18px;border:1px solid #d7e8e1;border-radius:16px;}
 .bars {margin:28px auto 22px;}
 @media(max-width:640px){.stats>div{padding:12px 4px;text-align:center;}.stats .num{font-size:22px;}.stats .muted{font-size:12px;}.bar-col {min-width:0;font-size:10px;}.bars{gap:2px;}}
+.empty-week {margin:16px 0 20px;line-height:1.65;color:#48616a;font-size:14px;}
 </style>

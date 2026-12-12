@@ -29,6 +29,36 @@ async function waitForRoom(page, room, label) {
   }
 }
 
+async function checkSmallShop({page,room}) {
+  const original = page.viewportSize();
+  await waitForRoom(page, room, 'H5 shop');
+  try {
+    await page.setViewportSize({width:320,height:568});
+    await room.getByRole('button',exact('商店')).first().tap();
+    await room.locator('[data-shop-tab="furniture"]').tap();
+    const card = room.locator('.room-shop__panel:visible .room-shop__card:visible').first();
+    const price = card.locator('.room-shop__buy');
+    await price.waitFor();
+    assert.equal(await price.evaluate(button => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      return range.getClientRects().length === 1 && button.scrollWidth <= button.clientWidth + 1;
+    }), true, 'Price or action wraps or overflows a narrow shop card');
+    assert.ok((await card.locator('.room-shop__product-art').boundingBox()).height >= 80);
+    await page.setViewportSize({width:568,height:320});
+    await room.locator('[data-shop-tab="storage"]').tap();
+    const empty = room.locator('.room-shop__panel:visible .room-shop__storage-empty');
+    await empty.waitFor();
+    assert.match(await empty.innerText(),/屋内家具/);
+    const box = await empty.boundingBox();
+    assert.ok(box.height > 0 && box.y >= 0 && box.y+box.height <= 320, 'Storage guidance is not visible');
+    await room.getByRole('button',exact('关闭商店')).tap();
+    await room.locator('.room-shop__body').waitFor({state:'hidden'});
+  } finally {
+    await page.setViewportSize(original);
+  }
+}
+
 export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice }) {
   const contexts = [];
   const suffix = randomBytes(3).toString('hex');
@@ -90,6 +120,7 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
   try {
     const pc = await open(pcUrl, false, '装修电脑');
     const h5 = await open(mobileUrl, true, '装修手机');
+    await checkSmallShop(h5);
     for (const [label, author, reader] of [['PC', pc, h5], ['H5', h5, pc]]) {
       await waitForRoom(author.page, author.room, label);
       const baseline = author.publishes.length;

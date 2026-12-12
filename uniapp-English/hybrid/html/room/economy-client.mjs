@@ -1,6 +1,23 @@
 import {createRequestId} from './request-id.mjs';
 import {setRoomInteractivity} from './room-interactivity.mjs';
 
+// The companion store reads the current storage projection on each getState.
+// An ordinary visit only updates this calendar. Any other change (even a
+// welcome gift or another floor) still goes through the full reload path.
+export function onlyVisitDatesChanged(changes){
+ if(!Array.isArray(changes)||changes.length!==1||changes[0]?.suffix!=='-estate-v1')return false;
+ try{
+  const previous=JSON.parse(changes[0].before),next=JSON.parse(changes[0].after);
+  if(previous.version!==1||next.version!==1||!previous.companion||!next.companion)return false;
+  if(!Number.isFinite(Date.parse(next.companion.lastVisit))||!Number.isFinite(Date.parse(next.companion.firstVisit))||
+     !Array.isArray(next.companion.visitDates)||!next.companion.visitDates.every(day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)))return false;
+  for(const key of ['firstVisit','lastVisit','visitDates']){
+   delete previous.companion[key];delete next.companion[key];
+  }
+  return JSON.stringify(previous)===JSON.stringify(next);
+ }catch{return false;}
+}
+
 /** Online transactions are commands: only the server may change assets. */
 export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis.document,clock=Date.now}={}){
  let busy=false,pending=null;
@@ -27,8 +44,14 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
    const response=await fetcher('/api/v1/economy/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:pending.requestId,issuedAt:pending.issuedAt,baseRevision,roomId:room.api.getEstate().estate.activeRoomId,action})});
    const result=await response.json();
    if(!response.ok||!result.ok){if(response.status<500&&response.status!==429)pending=null;return fail(result.code||'ECONOMY_REJECTED',result.message||'这次操作没有完成');}
-   transport.acceptRemote(result.home,baseRevision);pending=null;
-   const refreshed=await room.api.reloadFromStorage();if(!refreshed.ok)return fail('ECONOMY_RELOAD','兑换已在服务器保存，请重新进入查看');
+   const isVisit=action.type==='visit';
+   const accepted=transport.acceptRemote(result.home,baseRevision,{trackChanges:isVisit});
+   pending=null;
+   const reuse=isVisit&&!wasShop&&!wasProfile&&getRoom()?.api===room.api&&room.api.getState().ready&&
+    onlyVisitDatesChanged(accepted?.changes);
+   if(!reuse){
+    const refreshed=await room.api.reloadFromStorage();if(!refreshed.ok)return fail('ECONOMY_RELOAD','兑换已在服务器保存，请重新进入查看');
+   }
    // Ownership is already committed. Place through the fresh scene controller,
    // which validates collisions and persists the layout without spending again.
    if(action.type==='purchase'&&room.api.getShop?.().stored?.includes(action.sku)){

@@ -101,7 +101,7 @@ onMounted(() => {
   const retest = route.query.retestReceipt
   const wordIds = retest === undefined ? undefined : readPracticeRecap(typeof retest === 'string' ? retest : '')?.wrongs.map(item => item.wordId)
   if ((retest !== undefined || route.query.retest === '1') && !wordIds?.length) { retestUnavailable.value = true; return }
-  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' ? focus : undefined, wordIds }, isCourseId(course) ? course : undefined)
+  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' || focus === 'mistakes' ? focus : undefined, wordIds }, isCourseId(course) ? course : undefined)
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {

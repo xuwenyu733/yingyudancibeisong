@@ -12,6 +12,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { resolveCorsOptions } from '../src/common/cors';
 import { adminAuthSecret, validateEnv } from '../src/common/env';
 import { DEV_ADMIN_CREDENTIALS, hashPassword } from '../src/admin/password';
+import { WalletService } from '../src/economy/wallet.service';
+import { MissionService } from '../src/economy/mission.service';
 import { DataStore } from '../src/store/data.store';
 import { addDays, shanghaiDate } from '../src/common/day';
 
@@ -414,6 +416,106 @@ describe('AppController (e2e)', () => {
     return { post, get, child, start, db: app.get(PrismaService) };
   }
 
+  it('limits reminder batches to operations and keeps both family preview routes read-only', async () => {
+    const api = request(app.getHttpServer());
+    const { get, post, db } = await lessonFamily();
+    const setting = (await post('/reminders/accept').send({}).expect(201)).body;
+    expect(setting).toMatchObject({ accepted: true, enabled: true, lastSentDay: null });
+    const keys = ['WECHAT_APPID', 'WECHAT_SECRET', 'WECHAT_SUBSCRIBE_TEMPLATE_ID', 'WECHAT_DEV_LOGIN'];
+    const previous = keys.map(key => process.env[key]);
+    const send = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input).includes('/cgi-bin/token?')) return Response.json({ access_token: 'fixture' });
+      if (String(input).includes('/message/subscribe/send?')) return Response.json({ errcode: 0 });
+      throw new Error('Unexpected external request');
+    });
+    try {
+      const [ops, staff] = await Promise.all(DEV_ADMIN_CREDENTIALS.slice(0, 2).map(async ({username, password}) =>
+        (await api.post('/api/admin/auth/login').send({ username, password }).expect(201)).body.token));
+      const path = '/api/reminders/run-check';
+      const run = () => api.post(path).auth(ops, { type: 'bearer' }).expect(201);
+      await api.post(path).expect(401);
+      await post('/reminders/run-check').send({}).expect(401);
+      await api.post(path).auth(staff, { type: 'bearer' }).expect(403);
+      expect((await run()).body).toMatchObject({ sent: 0, mock: 1 });
+      Object.assign(process.env, { WECHAT_APPID:'fixture', WECHAT_SECRET:'fixture',
+        WECHAT_SUBSCRIBE_TEMPLATE_ID:'fixture', WECHAT_DEV_LOGIN:'0' });
+      let parentId = '';
+      for (const endpoint of ['preview', 'mock-send']) {
+        const result = (await post('/reminders/' + endpoint).send({}).expect(201)).body;
+        parentId = result.parentId;
+        expect(result).toMatchObject({ status: 'mock', reason: expect.stringContaining('仅预览，未发送') });
+      }
+      expect(send).not.toHaveBeenCalled();
+      expect((await get('/reminders/status').expect(200)).body).toMatchObject({
+        lastSentDay: null, lastSentAt: null, accepted: true,
+      });
+      await db.parent.update({ where:{id:parentId}, data:{openid:'test-' + randomUUID()} });
+      const batches = await Promise.all([run(), run()]);
+      expect(batches.reduce((sum,r) => sum + r.body.sent, 0)).toBe(1);
+      expect((await run()).body).toMatchObject({ sent: 0 });
+      expect(send.mock.calls.filter(([url]) => String(url).includes('/subscribe/send?'))).toHaveLength(1);
+      expect(await db.reminderSetting.findUnique({where:{parentId}})).toMatchObject({
+        accepted: false, lastSentDay: shanghaiDate(),
+      });
+      expect(await db.reminderLog.count({where:{parentId,status:'sent'}})).toBe(1);
+    } finally {
+      send.mockRestore();
+      keys.forEach((key, index) => {
+        const value = previous[index];
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      });
+    }
+  });
+
+  it('keeps correct and guided new words out of mistakes while allowing optional unit practice', async () => {
+    const { get, post, start, child, db } = await lessonFamily(3);
+    const initial = await start();
+    const packet = { sessionId: initial.sessionId, answers: initial.words.map(grade) };
+    const result = (await post('/study/sessions').send(packet).expect(201)).body;
+    expect((await get('/wrong-words').expect(200)).body.items).toHaveLength(0);
+    expect(result).toMatchObject({ correct: 3, introduced: 3, practicedReviews: 0, retryWords: 0, earnedPoints: 30 });
+    expect(await db.wrongWord.count({ where: { childId: child.id } })).toBe(0);
+    expect(await db.reviewState.count({ where: { childId: child.id } })).toBe(3);
+    const review = (await get('/study/review').expect(200)).body;
+    expect(review).toMatchObject({ totalWrong: 0, words: [] });
+    expect(review.optionalWords).toHaveLength(3);
+    expect((await start({ mode: 'review', focus: 'mistakes' })).words).toHaveLength(0);
+    expect((await start({ mode: 'review', unitId: garden })).words).toHaveLength(3);
+    // Old versions inserted one mistake for every new word, even a correct one.
+    await db.wrongWord.create({ data: { childId: child.id, wordId: initial.words[0].id, wrongCount: 1 } });
+    expect((await get('/wrong-words').expect(200)).body.items).toEqual([]);
+    const repeat = await start({ mode: 'review', wordIds: [initial.words[0].id] });
+    const missed = { sessionId: repeat.sessionId, answers: [{ wordId: repeat.words[0].id, answer: '—' }] };
+    const saved = (await post('/study/sessions').send(missed).expect(201)).body;
+    await post('/study/sessions').send(missed).expect(201).expect(saved);
+    expect(saved).toMatchObject({ correct: 0, introduced: 0, practicedReviews: 1, retryWords: 1, earnedPoints: 0 });
+    expect((await get('/wrong-words').expect(200)).body.items)
+      .toEqual([expect.objectContaining({ id: initial.words[0].id, wrongCount: 1 })]);
+  });
+
+  it('separates a scheduled review from the mistake-only route and counts attempts separately from points', async () => {
+    const { get, post, start, child, db } = await lessonFamily(3);
+    const initial = await start();
+    const [miss, due] = initial.words;
+    const answers = initial.words.map(grade);
+    answers[0].answer = '—';
+    const result = (await post('/study/sessions').send({ sessionId: initial.sessionId, answers }).expect(201)).body;
+    expect(result).toMatchObject({ introduced: 3, practicedReviews: 0, learned: 2, correct: 2, earnedPoints: 20, retryWords: 1 });
+    await db.reviewState.update({ where: { childId_wordId: { childId: child.id, wordId: due.id } }, data: { nextReviewAt: new Date(0) } });
+    const notebook = (await get('/wrong-words').expect(200)).body.items;
+    expect(notebook).toEqual([expect.objectContaining({ id: miss.id, wrongCount: 1 })]);
+    const review = (await get('/study/review').expect(200)).body;
+    expect(review.words.map((word: PracticeQuestion) => word.id)).toEqual([due.id]);
+    expect(review.totalWrong).toBe(1);
+    expect((await start({ mode: 'review', focus: 'mistakes' })).words.map(word => word.id)).toEqual([miss.id]);
+    expect((await start({ mode: 'review', focus: 'today' })).words.map(word => word.id)).toEqual([due.id]);
+    expect((await start({ mode: 'review', unitId: garden })).words.map(word => word.id)).toEqual([due.id, miss.id, initial.words[2].id]);
+    const sibling = (await post('/children').send({ nickname: '新档案', grade: 2 }).expect(201)).body;
+    expect(sibling.id).not.toBe(child.id);
+    expect((await get('/study/review').expect(200)).body).toMatchObject({ totalWrong: 0, words: [], optionalWords: [] });
+    expect((await start({ mode: 'review', focus: 'mistakes' })).words).toHaveLength(0);
+  });
+
   it('keeps an arriving review request on one Shanghai date and offers a capped due-only practice', async () => {
     jest.useFakeTimers({
       doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -703,6 +805,94 @@ describe('AppController (e2e)', () => {
     expect(second.hasMore).toBe(false);
     expect(new Set([...first.ledger, ...second.ledger].map(row => row.eventId))).toEqual(new Set(original.map(row => row.eventId)));
     expect((await list(0).expect(200)).body.nextCursor).toBe(first.nextCursor);
+  });
+
+  it('preserves operator changes to missions and shop items on startup', async () => {
+    const db = app.get(PrismaService);
+    const task = await db.dailyTaskDef.findFirstOrThrow();
+    const item = await db.shopItem.findFirstOrThrow();
+    try {
+      await db.dailyTaskDef.update({where:{id:task.id},data:{active:false,title:'我的练习任务',target:12}});
+      await db.shopItem.update({where:{id:item.id},data:{active:false,name:'特制小桌',price:71}});
+      await app.get(DataStore).onModuleInit();
+      expect(await db.dailyTaskDef.findUnique({where:{id:task.id}})).toMatchObject({active:false,title:'我的练习任务',target:12});
+      expect(await db.shopItem.findUnique({where:{id:item.id}})).toMatchObject({active:false,name:'特制小桌',price:71});
+    } finally {
+      await db.dailyTaskDef.update({where:{id:task.id},data:task});
+      await db.shopItem.update({where:{id:item.id},data:item});
+    }
+  });
+
+  it('keeps check-in and task receipts atomic under failed credits and double taps', async () => {
+    const api = request(app.getHttpServer());
+    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const child = (await api.post('/api/children').auth(auth.token,{type:'bearer'})
+      .send({nickname:'小雨',grade:3,newWordsPerDay:10}).expect(201)).body;
+    const db = app.get(PrismaService);
+    const missions = app.get(MissionService);
+    const wallet = app.get(WalletService);
+    const day = shanghaiDate();
+    const childId = child.id;
+    const word = await db.word.findFirstOrThrow();
+    const taskId = 'task-study-3';
+    for (const [action,payment] of [
+      [()=>missions.checkIn(childId),10],
+      [()=>missions.claimTask(childId,taskId),15],
+    ] as const) {
+      if (payment === 15) {
+        for (let i=0;i<5;i++) {
+          await db.studyAttempt.create({data:{id:randomUUID(),childId,wordId:word.id,day,review:i>0,
+            diagnosticOnly:i===3,recallAssessment:i===4,rating:3,correct:true}});
+        }
+        const status=await missions.status(childId);
+        expect(status.tasks.find(task=>task.id==='task-review-3')?.progress).toBe(2);
+        expect(status.tasks.find(task=>task.id==='task-correct-5')?.progress).toBe(3);
+      }
+      const start = await wallet.getBalance(childId);
+      const fail = jest.spyOn(wallet,'credit').mockRejectedValueOnce(new Error('credit unavailable'));
+      try { await expect(action()).rejects.toThrow('credit unavailable'); }
+      finally { fail.mockRestore(); }
+      const view=await missions.status(childId);
+      expect(view.balance).toBe(start);
+      if (payment === 10) expect(view.checkIn.done).toBe(false);
+      else expect(view.tasks.find(task=>task.id===taskId)?.claimed).toBe(false);
+      const replies = await Promise.all([action(),action()]);
+      expect(replies.filter(result=>!result.already)).toHaveLength(1);
+      expect(replies.map(result=>result.balance)).toEqual([start+payment,start+payment]);
+      expect(await wallet.getBalance(childId)).toBe(start+payment);
+    }
+    expect(await db.walletLedger.count({where:{childId}})).toBe(2);
+  });
+
+  it('uses the displayed plan for an order and keeps the agreed term after later edits', async () => {
+    const api = request(app.getHttpServer());
+    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const db = app.get(PrismaService);
+    const get = (path: string) => api.get('/api/membership/' + path).auth(auth.token, {type:'bearer'});
+    const post = (path: string) => api.post('/api/membership/' + path).auth(auth.token, {type:'bearer'});
+    const plan = {planId:'month', name:'测试套餐', price:1580, days:35, highlight:false, desc:'供本地验收'};
+    const previous = await db.planOverride.findUnique({where:{planId:plan.planId}});
+    try {
+      await db.planOverride.upsert({where:{planId:plan.planId},create:plan,update:plan});
+      const shown = (await get('plans').expect(200)).body.items.find((item: {id:string}) => item.id === plan.planId);
+      expect(shown).toMatchObject({price:plan.price, days:plan.days, name:plan.name});
+      const agreed = {planId:plan.planId, expectedPrice:shown.price, expectedDays:shown.days, expectedName:shown.name};
+      const order = (await post('orders').send(agreed).expect(201)).body;
+      expect(order.amount).toBe(shown.price);
+      await db.planOverride.update({where:{planId:plan.planId},data:{price:2480,days:40,name:'新版测试套餐'}});
+      await post('orders').send(agreed).expect(409);
+      expect(await db.order.count({where:{parentId:auth.user.id}})).toBe(1);
+      const paid = (await post('orders/'+order.orderId+'/mock-pay').expect(201)).body;
+      expect(paid).toMatchObject({active:true,planName:plan.name});
+      const saved = await db.membership.findUniqueOrThrow({where:{parentId:auth.user.id}});
+      expect(saved.endAt.getTime()-saved.startAt.getTime()).toBe(plan.days*86_400_000);
+      expect((await get('orders').expect(200)).body.items[0]).toMatchObject({amount:plan.price,planName:plan.name,status:'paid'});
+      await post('orders/'+order.orderId+'/mock-pay').expect(201);
+      expect((await get('status').expect(200)).body.endAt).toBe(paid.endAt);
+    } finally {
+      if (previous) await db.planOverride.update({where:{planId:plan.planId},data:previous});
+      else await db.planOverride.deleteMany({where:{planId:plan.planId}});
+    }
   });
 
   it('checks a signed payment once, rejects amount mismatches, and keeps query timeouts pending', async () => {

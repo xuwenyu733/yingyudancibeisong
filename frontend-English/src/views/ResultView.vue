@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useResultAction } from '../utils/today-plan'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../utils/room-lesson'
 import { readResultReceipt, resultOnlyOnPage } from '../utils/practice-storage'
-import { checkedFirstEvidence, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
+import { checkedFirstEvidence, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
 import { useSessionStore } from '../stores/session'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -14,13 +15,16 @@ const recap = ref<PracticeRecap | null>(null)
 const activity = computed(() => roomActivity(recap.value?.roomActivity))
 const temporary = ref(false)
 const completedActivity = ref<RoomActivity>()
-function refreshReceipt() {
+const followUp = useResultAction()
+const { action } = followUp
+function refreshReceipt(event?: Event) {
   const id = route.query.receipt
   recap.value = typeof id === 'string' ? readResultReceipt(id) : null
+  followUp.refresh(recap.value, event?.type === 'storage' && (event as StorageEvent).key?.startsWith('wq-practice-recap-v1:'))
   temporary.value = !!recap.value && resultOnlyOnPage(recap.value)
   completedActivity.value = activity.value && roomTaskCompleted(activity.value) ? activity.value : undefined
 }
-watch(() => [route.query.receipt, session.token, session.profileVersion], refreshReceipt, { immediate:true })
+watch(() => [route.query.receipt, session.token, session.profileVersion], () => refreshReceipt(), { immediate:true })
 onMounted(() => {
   window.addEventListener('storage', refreshReceipt)
   const state = window.history.state
@@ -31,6 +35,7 @@ onMounted(() => {
 onUnmounted(() => window.removeEventListener('storage', refreshReceipt))
 const highlight = computed(() => practiceHighlight(recap.value))
 const result = computed(() => recap.value?.result)
+const breakdown = computed(() => practiceBreakdown(result.value))
 const correct = computed(() => result.value?.correct ?? Number(route.query.correct))
 const total = computed(() => result.value?.total ?? Number(route.query.total))
 const valid = computed(() => (!('receipt' in route.query) || !!recap.value) && Number.isInteger(correct.value) && Number.isInteger(total.value) && total.value > 0 && correct.value >= 0 && correct.value <= total.value)
@@ -39,6 +44,11 @@ const assessmentDays = computed(() => result.value?.assessmentDays ?? 7)
 const isReview = computed(() => result.value?.mode === 'review')
 const nextReview = computed(() => reviewPreviewText(result.value?.nextReview))
 const first = computed(() => checkedFirstEvidence(recap.value,correct.value))
+function again() {
+  const target = followUp.destination()
+  if (target === 'home' || target === 'unitReview') void router.push(target === 'home' ? '/home' : '/wrong')
+  else void router.push({ path:'/study', query:{ focus:'today', mode:target === 'dailyReview' ? 'review' : undefined } })
+}
 const accuracy = computed(() =>
   total.value === 0 ? 0 : Math.round((correct.value / total.value) * 100),
 )
@@ -68,9 +78,9 @@ const accuracy = computed(() =>
       <p v-if="recap?.correctionCounts?.choice" class="muted">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</p>
       <p v-if="recap?.correctionCounts?.hint" class="muted">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</p>
       <p v-if="recap?.correctionCounts?.reading" class="muted">再试时看词补答对 {{ recap.correctionCounts.reading }} 词</p>
-      <p v-if="result && !isAssessment">新学 {{ result.learned }} 词 · 复习 {{ result.reviewed }} 词</p>
+      <p v-if="breakdown">{{ breakdown }}</p>
       <p v-if="result?.uncreditedAnswers" class="muted">其中 {{ result.uncreditedAnswers }} 题已保存为巩固练习。</p>
-      <p v-if="result && !isAssessment">待巩固 {{ result.retryWords }} 词<span v-if="(result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 积分</span></p>
+      <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 积分</p>
       <p v-if="isAssessment && result?.independentCorrect != null" class="muted">首答独立答对 {{ result.independentCorrect }} 词</p>
       <p v-if="isAssessment && result?.outsideWindow" class="muted">其中 {{ result.outsideWindow }} 词在测验窗口结束后答完，周报单独记录。</p>
       <p v-if="nextReview" class="muted next-review">{{ nextReview }}。</p>
@@ -86,12 +96,7 @@ const accuracy = computed(() =>
       <div class="actions">
         <router-link v-if="activity" class="btn line" :to="{ path: '/partner', query: { activity, returnReceipt: recap?.sessionId }, state: { openRoomForReceipt: recap?.sessionId || '' } }">{{ completedActivity ? '回看小屋任务' : activityLabel(activity) }}</router-link>
         <router-link v-else class="btn line" to="/partner">去伙伴小屋</router-link>
-        <button
-          class="btn line"
-          @click="router.push(isReview ? '/wrong' : '/study')"
-        >
-          {{ isReview ? '选择下一组单词' : '再闯一关' }}
-        </button>
+        <button v-if="recap" type="button" class="btn line" @click="again">{{ action.label }}</button>
         <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',retestReceipt:recap.sessionId}}" class="btn line">重测这些错词</router-link>
       </div>
     </div>

@@ -28,13 +28,9 @@ export class RemindersController {
     return this.remindersService.markAccepted(parent);
   }
 
-  @Post('mock-send')
-  mockSend(@CurrentUser() parent: ParentUser) {
-    return this.remindersService.mockSend(parent);
-  }
-
-  @Post('run-check')
-  runCheck() {
-    return this.remindersService.runDailyCheck();
+  // The old client calls mock-send. Both paths must remain read-only previews.
+  @Post(['preview', 'mock-send'])
+  preview(@CurrentUser() parent: ParentUser) {
+    return this.remindersService.preview(parent);
   }
 }

@@ -1,3 +1,4 @@
+import { practiceChoices } from './practice-choices';
 import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
@@ -67,16 +68,10 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const prompt = computed(() => assessment.value ? '看中文，独立写出英文' : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
   const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
   const options = computed(() => {
-    if (!word.value || typedExercise.value || !draft.value) return [];
-    const field = exercise.value === 'spell' ? 'spelling' : 'meaning';
-    const answer = word.value[field];
-    const support = field === 'meaning' ? ['苹果', '书', '铅笔'] : ['book', 'school', 'apple', 'happy'];
-    const middle = field === 'spelling' && answer.length > 2 ? [answer.slice(0, -1), answer + 's', answer[0] + answer.slice(2)] : [];
-    const values = [...new Set([...middle, ...draft.value.words.map((item) => item[field]), ...support])]
-      .filter((item) => item !== answer).slice(0, 3);
-    const seed = Number.parseInt(draft.value.sessionId.slice(0, 8), 16);
-    values.splice((seed + (currentStep.value?.word ?? 0) * 3) % (values.length + 1), 0, answer);
-    return values;
+    const state = draft.value, step = currentStep.value;
+    if (!state || !step || typedExercise.value) return [];
+    return practiceChoices(state.sessionId, state.words, step.word,
+      exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked);
   });
   const cloze = computed(() => {
     const item = word.value;
@@ -140,7 +135,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!recap || recap.result.total !== state.words.length || resultOnlyOnPage(recap)) return false;
     resolvedSession = state.sessionId;
     forgetPractice(track, state.childId, state.sessionId);
-    if (state.preparedLesson) forgetPreparedLesson(state.preparedLesson, state);
+    forgetPreparedLesson(state.preparedLesson || state.courseId, state);
     storageFailed.value = false;
     resetPracticeAudio();
     onResult(recap.result, recap, true);
@@ -239,7 +234,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       const stored = rememberPracticeRecap(recap);
       if (stored) {
         forgetPractice(savedTrack, state.childId, state.sessionId);
-        if (state.preparedLesson) forgetPreparedLesson(state.preparedLesson, state);
+        forgetPreparedLesson(state.preparedLesson || state.courseId, state);
       } else {
         state.syncedResult = result;
         writePractice(savedTrack, state);
@@ -323,7 +318,10 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       state.cursor === cursor && practiceProfileIsCurrent(profile);
     const cancel = playWordAudio(example ? { ...item, spelling: item.example, audioUrl: item.exampleAudioUrl } : item, () => {
       if (!current()) return;
-      if (!example && exercise.value === 'listen' && !state.picked) useReading();
+      if (!example && exercise.value === 'listen' && !state.picked) {
+        useReading();
+        audioNotice.value = '暂时播不了，这题改成看词作答。';
+      }
       else audioNotice.value = example
         ? '例句暂时播不了，可以先读句子，稍后再听。'
         : '暂时播不了，可以看词继续，稍后再听。';

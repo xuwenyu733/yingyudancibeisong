@@ -3,26 +3,28 @@ import { computed } from 'vue';
 import type { WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
-const timeWindows = computed(() => props.report?.recallWindows || []);
+const timeWindows = computed(() => (props.report?.recallWindows || []).filter(item => item.assigned > 0 || item.tested > 0 || (item.late ?? 0) > 0));
+const practicedSkills = computed(() => (props.report?.skills || []).filter(skill => skill.attempted > 0));
 import { homeActivityLabels } from '../utils/room-lesson';
 const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-junior': '花园科学任务', 'garden-transfer': '新情境任务', 'garden-junior-transfer': '新情境科学任务', 'room-water': '给小苗浇水', 'room-share': '和伙伴分享草莓' };
 </script>
 
 <template>
   <view v-if="report?.child" class="card evidence">
-    <text class="heading">记住和用出来</text>
+    <text class="heading">单词记得怎么样</text>
     <view v-if="timeWindows.length" class="evidence-grid">
       <view v-for="window in timeWindows" :key="window.days" class="evidence-window">
         <text class="evidence-title">第 {{ window.days }} 天小测</text>
         <text v-if="window.tested">独立答对 {{ window.independentCorrect }} / {{ window.tested }} 词</text>
-        <text v-else>到期后再测</text>
-        <text class="muted">已测 {{ window.tested }} / {{ window.assigned }} 词{{ window.late ? ' · ' + window.late + ' 词超出测验窗口' : '' }}</text>
-        <text v-if="window.cleanSample" class="muted">测验前 24 小时未练过的词，答对 {{ window.cleanCorrect }} / {{ window.cleanSample }}</text>
+        <text v-else>{{ window.late ? '部分单词未按时测验' : '到期后再测' }}</text>
+        <text class="muted">应测 {{ window.assigned }} 个词，按时测了 {{ window.tested }} 个{{ window.late ? ' · ' + window.late + ' 个词在小测结束后补测' : '' }}</text>
+        <text v-if="window.cleanSample" class="muted">小测前 24 小时没练过的词，答对 {{ window.cleanCorrect }} / {{ window.cleanSample }}</text>
       </view>
     </view>
-    <text v-else class="muted">第 7 天和第 30 天的小测结果会显示在这里。</text>
-    <view v-if="report.skills?.length" class="skill-line">
-      <text v-for="skill in report.skills" :key="skill.skill">{{ labels[skill.skill] }} {{ skill.secure }} / {{ skill.attempted }} 词</text>
+    <text v-else class="muted">学过新词后，可以在第 7 天和第 30 天做小测，看看哪些词还记得。</text>
+    <view v-if="practicedSkills.length" class="skill-line">
+      <text>记得较稳的词 / 累计练过的词</text>
+      <text v-for="skill in practicedSkills" :key="skill.skill">{{ labels[skill.skill] }} {{ skill.secure }} / {{ skill.attempted }} 词</text>
     </view>
     <view v-if="report.contextEvidence?.length" class="evidence-window">
       <text class="evidence-title">小屋英语任务</text>
@@ -34,7 +36,7 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
       </text>
     </view>
     <view class="evidence-window">
-      <text class="evidence-title">今晚可以怎么陪练</text>
+      <text class="evidence-title">今晚怎么陪练</text>
       <text>{{ report.practiceSuggestion }}</text>
     </view>
   </view>

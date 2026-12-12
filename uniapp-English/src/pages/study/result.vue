@@ -31,7 +31,7 @@
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
         <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时看词补答对 {{ recap.correctionCounts.reading }} 词</text>
         <text v-if="uncredited" class="muted balance">其中 {{ uncredited }} 题已保存为巩固练习。</text>
-        <text v-if="recap && !isAssessment" class="muted balance">新学 {{ learned }} 词 · 复习 {{ reviewed }} 词 · 待巩固 {{ retryWords }} 词</text>
+        <text v-if="breakdown" class="muted balance">{{ breakdown }}</text>
         <text v-if="nextReview" class="muted balance next-review">{{ nextReview }}。</text>
         <text v-if="earned > 0" class="muted balance">积分可在伙伴小屋兑换家具。</text>
         <text v-if="balance >= 0" class="muted balance">本组结算后积分 {{ balance }}</text>
@@ -52,17 +52,18 @@
       </view>
 
       <button class="btn btn-line" @click="goPet">{{ completedActivity ? '回看小屋任务' : activity ? activityLabel(activity) : '去伙伴小屋' }}</button>
-      <button class="btn btn-line" @click="again">{{ isReview ? '选择下一组单词' : '再闯一关' }}</button>
+      <button v-if="recap" class="btn btn-line" @click="again">{{ action.label }}</button>
     </template>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useResultAction } from '../../utils/today-plan';
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../../utils/room-lesson';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { readResultReceipt, resultOnlyOnPage } from '../../utils/practice-storage';
-import { checkedFirstEvidence, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
+import { checkedFirstEvidence, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
 import { takePracticeResultFocus } from '../../utils/practice-result-focus';
@@ -74,9 +75,12 @@ const recap = ref<PracticeRecap | null>(null);
 const activity = computed(() => roomActivity(recap.value?.roomActivity));
 const temporary = ref(false);
 const completedActivity = ref<RoomActivity>();
-function refreshReceipt() {
+const followUp = useResultAction()
+const { action } = followUp
+function refreshReceipt(event?: Event) {
   const id = route.value.receipt;
   recap.value = typeof id === 'string' ? readResultReceipt(id) : null;
+  followUp.refresh(recap.value, event?.type === 'storage' && (event as StorageEvent).key?.startsWith('wq-practice-recap-v1:'))
   temporary.value = !!recap.value && resultOnlyOnPage(recap.value);
   completedActivity.value = activity.value && roomTaskCompleted(activity.value) ? activity.value : undefined;
 }
@@ -86,7 +90,7 @@ onLoad(query => {
   discardUnscopedWrongDetails();
   refreshReceipt();
 });
-onShow(refreshReceipt);
+onShow(() => refreshReceipt());
 // #ifdef H5
 onMounted(async () => {
   window.addEventListener('storage', refreshReceipt);
@@ -117,9 +121,7 @@ const outside = computed(() => result.value?.outsideWindow ?? 0);
 const uncredited = computed(() => result.value?.uncreditedAnswers ?? 0);
 const earned = computed(() => result.value?.earnedPoints ?? 0);
 const balance = computed(() => result.value?.balance ?? -1);
-const learned = computed(() => result.value?.learned ?? 0);
-const reviewed = computed(() => result.value?.reviewed ?? 0);
-const retryWords = computed(() => result.value?.retryWords ?? 0);
+const breakdown = computed(() => practiceBreakdown(result.value));
 const accuracy = computed(() => total.value > 0 ? Math.round((correct.value / total.value) * 100) : 0);
 const nextReview = computed(() => reviewPreviewText(result.value?.nextReview));
 const first = computed(() => checkedFirstEvidence(recap.value,correct.value));
@@ -132,8 +134,10 @@ function modeName(exercise: string) {
 }
 
 function again() {
-  if (isReview.value) uni.switchTab({ url: '/pages/wrong/index' });
-  else uni.redirectTo({ url: '/pages/study/play' });
+  const target = followUp.destination();
+  if (target === 'home') home();
+  else if (target === 'unitReview') uni.switchTab({ url: '/pages/wrong/index' });
+  else uni.redirectTo({ url: '/pages/study/play?focus=today' + (target === 'dailyReview' ? '&mode=review' : '') });
 }
 
 function retestWrong() {

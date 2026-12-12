@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -46,9 +47,10 @@ export class MembershipService {
     return {
       active,
       planId: active ? (membership?.planId ?? null) : null,
-      planName: active ? (plan?.name ?? null) : null,
+      planName: active ? (membership?.planName ?? plan?.name ?? null) : null,
       endAt: active ? (membership?.endAt ?? null) : null,
       wechatPayReady: this.wechatPay.isConfigured(),
+      allowMock: process.env.NODE_ENV !== 'production' && !this.wechatPay.isConfigured(),
     };
   }
 
@@ -65,8 +67,15 @@ export class MembershipService {
   }
 
   async createOrder(parent: ParentUser, dto: CreateOrderDto) {
-    const plan = this.store.plans.find((item) => item.id === dto.planId);
+    const plan = (await this.plans()).items.find((item) => item.id === dto.planId);
     if (!plan) throw new NotFoundException('套餐不存在');
+    if (
+      (dto.expectedPrice !== undefined && dto.expectedPrice !== plan.price) ||
+      (dto.expectedDays !== undefined && dto.expectedDays !== plan.days) ||
+      (dto.expectedName !== undefined && dto.expectedName !== plan.name)
+    ) {
+      throw new ConflictException('套餐信息已更新，请重新确认价格和有效期。');
+    }
 
     const outTradeNo = `WQ${Date.now()}${randomBytes(3).toString('hex')}`;
     const useWechat = this.wechatPay.isConfigured();
@@ -76,6 +85,8 @@ export class MembershipService {
       id: randomUUID(),
       parentId: parent.id,
       planId: plan.id,
+      planName: plan.name,
+      planDays: plan.days,
       amount: plan.price,
       status: 'pending',
       outTradeNo,
@@ -112,6 +123,8 @@ export class MembershipService {
       orderId: order.id,
       outTradeNo: order.outTradeNo,
       amount: order.amount,
+      planName: order.planName,
+      planDays: order.planDays,
       planId: order.planId,
       status: order.status,
       channel: order.channel,
@@ -215,8 +228,8 @@ export class MembershipService {
         return;
       }
       const current = await db.membership.findUnique({ where: { parentId: order.parentId } });
-      const endAt = new Date(Math.max(now.getTime(), current?.endAt.getTime() ?? 0) + plan.days * 86_400_000);
-      const membership = { planId: plan.id, startAt: current && current.endAt > now ? current.startAt : now, endAt };
+      const endAt = new Date(Math.max(now.getTime(), current?.endAt.getTime() ?? 0) + (order.planDays ?? plan.days) * 86_400_000);
+      const membership = { planId: plan.id, planName: order.planName ?? plan.name, startAt: current && current.endAt > now ? current.startAt : now, endAt };
       await db.membership.upsert({ where: { parentId: order.parentId }, create: { parentId: order.parentId, ...membership }, update: membership });
     });
   }
@@ -234,7 +247,8 @@ export class MembershipService {
     return {
       id: order.id,
       planId: order.planId,
-      planName: plan?.name ?? order.planId,
+      planName: order.planName ?? plan?.name ?? order.planId,
+      planDays: order.planDays ?? plan?.days,
       amount: order.amount,
       status: order.status,
       channel: order.channel,

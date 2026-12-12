@@ -18,6 +18,12 @@ try {
     old.prepare('INSERT INTO Parent(id,openid,nickname) VALUES (?,?,?)').run('family-fixture','family-fixture-id','迁移测试家庭');
     old.prepare('INSERT INTO Child(id,parentId,nickname,grade) VALUES (?,?,?,?)').run('child-fixture','family-fixture','迁移测试档案',2);
     old.prepare('INSERT INTO Wallet(childId,balance,updatedAt) VALUES (?,?,CURRENT_TIMESTAMP)').run('child-fixture',417);
+    old.prepare('INSERT INTO "Order"(id,parentId,planId,amount,status) VALUES (?,?,?,?,?)')
+      .run('old-payment','family-fixture','month',1900,'paid');
+    old.prepare('INSERT INTO Membership(parentId,planId,startAt,endAt) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)')
+      .run('family-fixture','month');
+    old.prepare('INSERT INTO DailyTaskDef(id,key,title,desc,metric,target,reward,active) VALUES (?,?,?,?,?,?,?,?)')
+      .run('task-study-3','study_words_3','课后特别练习','自定义任务','attempts',7,29,0);
     old.prepare('VACUUM INTO ?').run(snapshot);
   } finally { old.close(); }
 
@@ -31,7 +37,9 @@ try {
   const before = new DatabaseSync(snapshot, { readOnly: true });
   const after = new DatabaseSync(path, { readOnly: true });
   try {
-    for (const query of ['SELECT id,openid,nickname FROM Parent','SELECT id,parentId,nickname,grade FROM Child','SELECT * FROM Wallet']) {
+    for (const query of ['SELECT id,openid,nickname FROM Parent','SELECT id,parentId,nickname,grade FROM Child','SELECT * FROM Wallet',
+      'SELECT id,parentId,planId,amount,status FROM "Order"', 'SELECT parentId,planId,startAt,endAt FROM Membership',
+      'SELECT * FROM DailyTaskDef']) {
       assert.deepEqual(after.prepare(query).all(), before.prepare(query).all());
     }
     assert.equal(after.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');

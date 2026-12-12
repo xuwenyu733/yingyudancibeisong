@@ -5,7 +5,7 @@ import {createVisitorScene} from './visitor-scene.mjs';
 import {createVisitInteractions} from './visit-interactions.mjs';
 import {activityChoice} from './activity-content.mjs';
 import * as THREE from './vendor/three/three.module.js';
-import { DEFAULT_ASSET_URLS } from './assets.mjs';
+import { furnitureSources } from './assets.mjs';
 import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
 import { ROOM, FURNITURE, SOFA, PALETTE, COLLIDERS, PLACEMENT_BOUNDS } from './layout.js';
 import { buildDecor, buildDecorItem } from './decor.js';
@@ -68,9 +68,9 @@ export function mountRoom(options={}) {
   const doc=canvas.ownerDocument,win=doc.defaultView;
   const quality={...resolveQuality(options.quality||'auto',{coarsePointer:win.matchMedia?.('(pointer: coarse)')?.matches,deviceMemory:win.navigator.deviceMemory})};
   // 空闲省电（清单106）：静止无操作时自动降到低帧率，任意手指/键盘交互立刻恢复流畅。动态生效、可回退。
-  let idleSince=0,idleFps=false;
+  let idleSince=win.performance.now(),idleFps=false;
   const adaptive=createAdaptiveQuality({enabled:(options.quality||'auto')==='auto',...quality,pixelRatio:quality.maxPixelRatio,devicePixelRatio:win.devicePixelRatio,onChange:next=>{if(!renderer||disposed)return;quality.maxPixelRatio=next.maxPixelRatio;quality.autoDowngraded=next.level>0;applySceneQuality({renderer,light:sun,scene,next});resize();notify('quality-adjusted',{level:next.level});}});
-  const touchActivity=()=>{if(idleFps){idleFps=false;idleSince=0;}else idleSince=win.performance.now();};
+  const touchActivity=()=>{idleFps=false;idleSince=win.performance.now();};
   const assetsBaseUrl=options.assetsBaseUrl===undefined?null:new URL(options.assetsBaseUrl,doc.baseURI||win.location?.href).href;
   const events=new win.AbortController(),eventOptions={signal:events.signal},loadAbort=new win.AbortController();
   const sfx=createSfx(); // 程序化音效：Node/无 AudioContext 时静默 no-op，不崩溃
@@ -273,14 +273,24 @@ function toonModel(model,isLamp=false) {
   });
 }
 async function loadFurniture(id,config) {
-  const url=options.assetUrls?.[id]?new URL(options.assetUrls[id],doc.baseURI||win.location?.href).href:assetsBaseUrl?resolveAssetURL(config.asset||config.url.replace('./assets/',''),assetsBaseUrl):DEFAULT_ASSET_URLS[id];
+  const customURL=options.assetUrls?.[id]?new URL(options.assetUrls[id],doc.baseURI||win.location?.href).href:
+    assetsBaseUrl?resolveAssetURL(config.asset||config.url.replace('./assets/',''),assetsBaseUrl):null;
+  const sources=furnitureSources(id,options.quality||'auto',customURL);
   let gltf;
   try {
-    const response=await fetch(url,{signal:loadAbort.signal});
-    if(!response.ok)throw new Error(`HTTP ${response.status}`);
-    const bytes=await response.arrayBuffer();
-    if(disposed||loadAbort.signal.aborted)throw roomError('ABORTED','房间加载已取消');
-    gltf=await waitForLoad(loader.parseAsync(bytes,url.slice(0,url.lastIndexOf('/')+1)),late=>disposer.tree(late.scene));
+    for(const url of sources){
+      try {
+        const response=await fetch(url,{signal:loadAbort.signal});
+        if(!response.ok)throw new Error('HTTP '+response.status);
+        const bytes=await response.arrayBuffer();
+        if(disposed||loadAbort.signal.aborted)throw roomError('ABORTED','房间加载已取消');
+        gltf=await waitForLoad(loader.parseAsync(bytes,url.slice(0,url.lastIndexOf('/')+1)),late=>disposer.tree(late.scene));
+        break;
+      }catch(error){
+        if(disposed||loadAbort.signal.aborted||url===sources.at(-1))throw error;
+        // A partial deploy or offline cache may only have the original model.
+      }
+    }
     if(disposed||loadAbort.signal.aborted){disposer.tree(gltf.scene);throw roomError('ABORTED','房间加载已取消');}
     toonModel(gltf.scene,id==='lamp');
     const root=new THREE.Group();root.name=id;root.userData.furnitureId=id;root.add(gltf.scene);
@@ -1478,8 +1488,8 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     // 空闲省电（清单106）：连续无操作 60 秒后切到低帧率，触摸/键盘活动立即恢复。
     if(typeof touchActivity==='function'&&typeof idleFps==='boolean'&&typeof idleSince!=='undefined'){
       if(actor&&!activities?.active&&!feel?.active&&!ceremony?.active&&!decoration?.active&&actor.state==='idle'){
-        if(!idleFps&&idleSince&&now-idleSince>60000){idleFps=true;}
-      } else if(idleFps){idleFps=false;}
+        if(!idleFps&&now-idleSince>60000){idleFps=true;}
+      } else {idleFps=false;idleSince=now;}
     }
     const effectiveFPS=(typeof idleFps==='boolean'&&idleFps)?18:quality.maxFPS;
     const clock=frameTime(now,previous,lastRender,effectiveFPS);
@@ -1529,10 +1539,8 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
         }
       }}
     if(!shouldRender()){win.cancelAnimationFrame(frameId);frameId=0;}
-    else {previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
+    else {touchActivity();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
   }
-  // 低端设备自动降级（v2.7/batch1）：连续 4 个 500ms 采样帧率 < 45 时降一档，
-  // 关闭阴影并把像素比降到 1；只降一次，通过 metrics.autoDowngraded 与事件暴露。
 
   async function initialize(){
     try {

@@ -1,0 +1,123 @@
+import type { WeeklyReport } from '../contracts/api';
+
+export interface PosterPayload {
+  title: string;
+  report: WeeklyReport;
+}
+
+export function weeklyAccuracy(report: Pick<WeeklyReport, 'studiedCount' | 'accuracy'> | null) {
+  return report && report.studiedCount > 0 ? report.accuracy + '%' : '—';
+}
+
+// The browser and uni-app expose different canvas style setters. Everything else,
+// especially the available space for each column, belongs to one layout.
+interface PosterCanvas {
+  ink(color: string): void;
+  font(size: number, strong: boolean): void;
+  width(text: string): number;
+  text(value: string, x: number, y: number): void;
+  shape: {
+    beginPath(): void;
+    moveTo(x: number, y: number): void;
+    arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void;
+    closePath(): void;
+    fill(): void;
+    fillRect(x: number, y: number, width: number, height: number): void;
+  };
+}
+
+export function paintWeeklyPoster(pen: PosterCanvas, { title, report }: PosterPayload) {
+  const ctx = pen.shape;
+  const ink = '#143F3A', green = '#08725A', muted = '#466760';
+  function box(x: number, y: number, w: number, h: number, color: string, corner = 0) {
+    if (h <= 0 || w <= 0) return;
+    pen.ink(color);
+    const r = Math.min(corner, h / 2, w / 2);
+    if (!r) return ctx.fillRect(x, y, w, h);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function label(
+    raw: string, x: number, y: number, size: number, color: string, space: number,
+    align: 'left' | 'center' | 'right' = 'left', strong = false,
+  ) {
+    const value = raw.replace(/\s+/g, ' ').trim();
+    if (!value) return;
+    pen.ink(color);
+    pen.font(size, strong);
+    function measure(text: string) {
+      const w = pen.width(text);
+      // Some native canvas implementations have no text metrics.
+      return w > 0 && Number.isFinite(w) ? w : Array.from(text).length * size;
+    }
+    let text = value;
+    if (measure(text) > space) {
+      const chars = Array.from(value);
+      let low = 0, high = chars.length;
+      while (low + 1 < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (measure(chars.slice(0, mid).join('') + '…') <= space) low = mid;
+        else high = mid;
+      }
+      text = chars.slice(0, low).join('') + '…';
+    }
+    const offset = align === 'left' ? 0 : measure(text) / (align === 'right' ? 1 : 2);
+    pen.text(text, Math.round(x - offset), y);
+  }
+
+  box(0, 0, 600, 900, '#F5F7EE');
+  box(0, 0, 600, 198, '#095D4C');
+  box(36, 32, 44, 44, '#FFE4AA', 13);
+  label('词', 58, 63, 26, ink, 40, 'center', true);
+  label('单词闯关', 94, 63, 25, '#FFFFFF', 186, 'left', true);
+  const days = report.daily.slice(-7);
+  const period = days.length ? days[0].date.slice(5) + ' 至 ' + days[days.length - 1].date.slice(5) : '近 7 天';
+  label(period, 558, 62, 20, '#D8F7E6', 265, 'right');
+  label(title, 40, 132, 34, '#FFFFFF', 520, 'left', true);
+
+  box(26, 162, 548, 130, '#FFFFFF', 24);
+  const stats = [[String(report.studiedCount), '学习词次'], [weeklyAccuracy(report), '正确率'], [String(report.streak), '连续天数']];
+  stats.forEach(([value, name], i) => {
+    const x = 124 + i * 176;
+    if (i) box(x - 88, 190, 2, 72, '#E1EFE9');
+    label(value, x, 222, 38, green, 166, 'center', true);
+    label(name, x, 261, 21, muted, 156, 'center');
+  });
+
+  box(26, 308, 548, 246, '#FFFFFF', 24);
+  label('近 7 天学习足迹', 54, 354, 25, ink, 304, 'left', true);
+  label('每天练习的词次', 546, 353, 18, muted, 186, 'right');
+  const max = Math.max(1, ...days.map(day => day.count));
+  box(52, 494, 496, 2, '#DFEDE6');
+  days.forEach(({ date, count }, i) => {
+    const x = 300 + (i - (days.length - 1) / 2) * 72;
+    const h = count > 0 ? Math.max(6, Math.round(count * 98 / max)) : 0;
+    if (h) box(x - 15, 494 - h, 30, h, '#28A782', 9);
+    label(String(count), x, 481 - h, 19, count > 0 ? green : muted, 68, 'center', true);
+    label(date.slice(5), x, 527, 17, muted, 68, 'center');
+  });
+
+  box(26, 570, 548, 262, '#FFFFFF', 24);
+  label('近 7 天答错的词', 54, 615, 25, ink, 360, 'left', true);
+  const words = report.wrongTop.slice(0, 3);
+  if (!words.length) {
+    box(54, 647, 492, 150, '#EFF8F3', 18);
+    label(report.studiedCount ? '近 7 天没有答错的词' : '近 7 天还没有练习记录', 300, 715, 24, green, 466, 'center', true);
+    label(report.studiedCount ? '挑一个喜欢的词，试着造个句吧' : '完成第一组练习后就能看到正确率', 300, 755, 20, muted, 466, 'center');
+  } else {
+    words.forEach((word, i) => {
+      const y = 656 + i * 63;
+      if (i) box(54, y - 31, 492, 1, '#E3EFE7');
+      label(word.spelling, 54, y, 22, ink, 345, 'left', true);
+      label(word.meaning, 54, y + 23, 18, muted, 345);
+      label('答错 ' + word.wrongCount + ' 次', 546, y + 10, 19, '#974512', 134, 'right', true);
+    });
+  }
+  label('每天一点练习，每周一起回顾', 300, 875, 21, muted, 530, 'center');
+}

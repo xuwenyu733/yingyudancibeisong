@@ -14,8 +14,8 @@
         mode="aspectFill"
       />
       <view class="brand-child">
-        <text class="child-name ellipsis">{{ label }}</text>
-        <text class="child-tag">当前孩子</text>
+        <text class="child-name">{{ label }}</text>
+        <text v-if="label !== '学习档案' && label !== '还没有孩子档案'" class="child-tag">当前孩子</text>
       </view>
     </view>
   </view>
@@ -96,10 +96,10 @@ onShow(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
-  padding: 10rpx 16rpx;
+  gap: 10px;
+  padding: 10px 12px;
   margin-top: 20rpx;
-  min-height: 0;
+  min-height: 62px;
   box-shadow: 0 6rpx 16rpx rgba(29, 53, 87, 0.04);
 }
 
@@ -107,13 +107,15 @@ onShow(() => {
 .brand-right {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 7px;
   min-width: 0;
 }
 
+.brand-left { flex: none; }
+
 .brand-title {
   display: block;
-  font-size: 24rpx;
+  font-size: 14px;
   font-weight: 800;
   color: #1d3557;
   line-height: 1.2;
@@ -121,16 +123,16 @@ onShow(() => {
 
 .brand-sub {
   display: block;
-  margin-top: 0;
-  font-size: 18rpx;
-  color: #8a94a6;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #50647c;
   line-height: 1.2;
 }
 
 .avatar-custom {display:flex; align-items:center; justify-content:center; font-weight:750; font-size:14px;}
 .avatar-photo {
-  width: 52rpx;
-  height: 52rpx;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: #ffffff;
   flex-shrink: 0;
@@ -141,28 +143,29 @@ onShow(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2rpx;
+  gap: 4px;
 }
 
 .child-name {
   display: block;
-  max-width: 220rpx;
-  font-size: 22rpx;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
   font-weight: 750;
   color: #1d3557;
-  line-height: 1.2;
+  line-height: 1.38;
 }
 
 .child-tag {
   display: inline-flex;
   align-items: center;
-  height: 28rpx;
-  padding: 0 10rpx;
+  padding: 2px 7px;
   border-radius: 999rpx;
   background: #e8f7f0;
-  color: #249672;
-  font-size: 16rpx;
+  color: #075e4e;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.3;
 }
 </style>

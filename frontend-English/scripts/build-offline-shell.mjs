@@ -42,6 +42,8 @@ self.addEventListener('fetch', event => {
   const relative = request.url.slice(scope.length);
   if (/^(?:static\/)?course-packs\//.test(relative)) {
     event.respondWith((async () => {
+      // An explicit repair must not replay an invalid cached response.
+      if (request.cache === 'reload') return fetch(request);
       const cached = await (await caches.open(packName)).match(url.href);
       if (url.pathname.endsWith('/course-packs/manifest.json')) {
         const fresh = await fetch(request).catch(() => undefined);

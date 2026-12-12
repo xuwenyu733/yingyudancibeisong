@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { checkoutHint, checkoutMode, membershipTitle, orderMatchesOffer } from '../utils/membership-display'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { createOrder, fetchMembership, fetchPlans, mockPay } from '../api'
 import type { MembershipStatus, Plan } from '../types/api'
@@ -28,14 +29,14 @@ function current(profile: PracticeProfile) {
   return profile === shown
 }
 
-const statusText = computed(() => {
-  if (!status.value?.active) return '当前是免费体验'
-  const end = status.value.endAt ? status.value.endAt.slice(0, 10) : ''
-  return `${status.value.planName} 生效中，至 ${end}`
-})
+const mode = computed(() => checkoutMode(status.value))
+const statusText = computed(() => !status.value && errorText.value ? '会员状态暂时无法读取' : membershipTitle(status.value))
 
 async function load() {
   changed.value = false
+  plans.value = []
+  status.value = null
+  errorText.value = message.value = ''
   buying.value = ''
   const profile = capturePracticeProfile()
   shown = profile
@@ -67,26 +68,26 @@ onUnmounted(() => {
 
 async function buy(planId: string) {
   const profile = shown
-  if (!profile || !current(profile) || buying.value || !plans.value.some(item => item.id === planId)) return
+  const plan = plans.value.find(item => item.id === planId)
+  if (!profile || !current(profile) || buying.value || !plan || mode.value !== 'mock') return
   buying.value = planId
   errorText.value = ''
   message.value = ''
   try {
-    const order = await createOrder(planId)
+    const order = await createOrder(plan)
     if (!current(profile)) return
-    const canMock =
-      order.allowMock === true ||
-      order.payMode === 'mock' ||
-      order.channel === 'mock' ||
-      order.devPay === true
-    if (!canMock) {
-      errorText.value = '当前环境未开启模拟支付，请接入微信支付或联系开发配置'
+    if (!orderMatchesOffer(order,plan)) {
+      errorText.value = '套餐信息已更新，请重新确认价格和有效期。'
+      return
+    }
+    if (order.allowMock !== true || order.payMode !== 'mock' || order.channel !== 'mock') {
+      errorText.value = '开通方式已变更，请重新查看套餐。'
       return
     }
     const membership = await mockPay(order.orderId)
     if (!current(profile)) return
     status.value = membership
-    message.value = '开发环境已模拟支付成功，会员已开通，可直接测试完整词库。'
+    message.value = '已模拟开通，没有扣款。'
   } catch (error) {
     if (current(profile)) errorText.value = errorMessage(error)
   } finally {
@@ -105,11 +106,10 @@ async function buy(planId: string) {
     <div v-else class="card plan-summary">
       <div class="kicker">家长中心 · 学习计划</div>
       <h1>{{ statusText }}</h1>
-      <p class="muted">
-        选择适合孩子的学习计划。本机演示支持模拟开通。
-      </p>
-      <p v-if="message" class="ok">{{ message }}</p>
-      <p v-if="errorText" class="error">{{ errorText }}</p>
+      <p v-if="status" class="muted">{{ checkoutHint(mode) }}</p>
+      <p v-if="message" class="ok" role="status">{{ message }}</p>
+      <p v-if="errorText" class="error" role="alert">{{ errorText }}</p>
+      <button v-if="errorText" class="btn line" @click="load">重新查看套餐</button>
     </div>
     <article v-for="plan in plans" :key="plan.id" class="card" :class="{ hot: plan.highlight }">
       <div class="row">
@@ -120,10 +120,10 @@ async function buy(planId: string) {
         </div>
         <div class="price">{{ yuan(plan.price) }}</div>
       </div>
-      <button class="btn" :disabled="!!buying" @click="buy(plan.id)">
+      <button v-if="mode === 'mock' && !errorText" class="btn" :disabled="!!buying" @click="buy(plan.id)">
         {{
           buying === plan.id
-            ? '开通中...'
+            ? '正在模拟开通…'
             : '模拟开通' + plan.name
         }}
       </button>

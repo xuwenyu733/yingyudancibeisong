@@ -205,6 +205,7 @@ model WordImportRevision {
 model Membership {
   parentId String   @id
   planId   String
+  planName String?
   startAt  DateTime
   endAt    DateTime
   parent   Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
@@ -214,6 +215,8 @@ model Order {
   id            String    @id
   parentId      String
   planId        String
+  planName      String?
+  planDays      Int?
   amount        Int
   status        String
   outTradeNo    String?   @unique

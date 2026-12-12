@@ -651,8 +651,8 @@ export const DAILY_TASKS: DailyTaskSeed[] = [
   {
     id: 'task-study-3',
     key: 'study_words_3',
-    title: '今天练 3 个词',
-    desc: '任意闯关答题 3 次',
+    title: '完成 3 道练习',
+    desc: '学新词或复习都算，每题只记一次',
     metric: 'attempts',
     target: 3,
     reward: 15,
@@ -661,8 +661,8 @@ export const DAILY_TASKS: DailyTaskSeed[] = [
   {
     id: 'task-correct-5',
     key: 'correct_5',
-    title: '答对 5 次',
-    desc: '自评「模糊/认识」或答对累计 5 次',
+    title: '答对 5 道题',
+    desc: '新词和复习题都算',
     metric: 'correct',
     target: 5,
     reward: 25,
@@ -671,8 +671,8 @@ export const DAILY_TASKS: DailyTaskSeed[] = [
   {
     id: 'task-review-3',
     key: 'review_correct_3',
-    title: '复习答对 3 个',
-    desc: '到期复习里答对 3 次',
+    title: '答对 3 道复习题',
+    desc: '复习学过的单词，答对就计入',
     metric: 'review_correct',
     target: 3,
     reward: 20,

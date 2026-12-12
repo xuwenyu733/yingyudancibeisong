@@ -109,7 +109,7 @@ async function login(destination?: string, preview = false) {
       <h1>让每一个单词<br /><span>成为一次小冒险</span></h1>
       <p class="muted lead">从小学同步到初中进阶，陪你一点点成长</p>
       <div class="features">
-        <span class="chip">📚 同步教材</span>
+        <span class="chip">📚 按年级选词书</span>
         <span class="chip">🏔 闯关记单词</span>
         <span class="chip">🦊 伙伴陪伴</span>
       </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { studyAction } from '../utils/today-plan'
+import { bookLabel, streakMessage, activityHeight } from '../utils/learning-copy'
+import { dailyHeading, reviewBadge, studyAction } from '../utils/today-plan'
 import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
 import CoursePacks from '../components/CoursePacks.vue'
@@ -16,7 +17,7 @@ import { errorMessage } from '../utils/format'
 const task = ref<TodayTask | null>(null)
 const books = ref<Textbook[]>([])
 const weekly = ref<WeeklyReport | null>(null)
-const wrongCount = ref(0)
+const wrongCount = ref<number>()
 const errorText = ref('')
 const router = useRouter()
 const session = useSessionStore()
@@ -68,6 +69,7 @@ const heroTitle = computed(() =>
   isJunior.value ? '按自己的节奏，完成今天的学习' : '今天，去单词森林探险',
 )
 const ctaLabel = computed(() => studyAction(task.value, localDraft.value))
+const weeklyPeak = computed(() => Math.max(1, ...(weekly.value?.daily.map(item => item.count) || [])))
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || []
   return days.map((item, index) => ({
@@ -120,7 +122,7 @@ async function load() {
   errorText.value = ''
   task.value = null
   weekly.value = null
-  wrongCount.value = 0
+  wrongCount.value = undefined
   refreshPractice()
   if (navigator.onLine === false) {
     errorText.value = '当前离线。联网后会刷新今日计划。'
@@ -163,6 +165,7 @@ async function load() {
 
 function onStorage(event: StorageEvent) {
   if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+    event.key === 'wq-practice-recap-v1:' + shownPractice.account + ':' + shownPractice.childId ||
     event.key.startsWith('wq-practice-child:')) void load()
   else refreshPractice()
 }
@@ -196,7 +199,8 @@ function startRecall(days: 7 | 30) {
 
 function start() {
   if (!stillShown(task.value ? shownPlan : shownPractice)) return
-  if (canStart.value) void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
+  if (!canStart.value) { void router.push(task.value?.studiedToday ? '/wrong' : '/library'); return }
+  void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
 }
 
 function continuePractice() {
@@ -219,8 +223,8 @@ function openRecap() {
         <p class="muted">{{ heroTitle }}</p>
       </div>
       <div class="top-meta">
-        <span class="chip">📅 连续学习 {{ task?.streak || 0 }} 天</span>
-        <span class="chip">📖 本周练习 {{ weeklyCount }} 词次</span>
+        <span class="chip">📅 {{ streakMessage(task?.streak) }}</span>
+        <span v-if="weekly" class="chip">📖 近 7 天练习 {{ weeklyCount }} 词次</span>
         <router-link class="parent" to="/parent">家长入口</router-link>
       </div>
     </header>
@@ -254,22 +258,22 @@ function openRecap() {
       <div class="top-row">
         <div class="card hero wq-lesson-hero">
           <div class="hero-copy">
-            <span class="tag green">{{ task?.textbook?.name || '今日任务' }}</span>
+            <span class="tag green">{{ task?.textbook ? bookLabel(task.textbook) : '今日任务' }}</span>
             <h2>
               {{
-                isJunior
-                  ? task?.unit?.title || 'Unit · School life'
-                  : task?.unit?.title || '打个招呼，认识新朋友'
+                dailyHeading(task, canStart) || (isJunior
+                  ? task?.unit?.title || '今日单词练习'
+                  : task?.unit?.title || '今天一起学单词')
               }}
             </h2>
             <p class="muted">
-              今日可学 {{ dailyGoal }} 个新词，已学 {{ newToday }} 个
+              今日新词目标 {{ dailyGoal }} 个，已学 {{ newToday }} 个
               <span v-if="(task?.child?.newWordsPerDay || 0) > dailyGoal">（个人目标 {{ task?.child?.newWordsPerDay }} 个）</span>
             </p>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
-              <button class="btn wq-start" :disabled="!canStart" @click="start">{{ ctaLabel }}</button>
-              <p class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
+              <button class="btn wq-start" @click="start">{{ ctaLabel }}</button>
+              <p v-if="canStart" class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
             </div>
           </div>
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
@@ -283,7 +287,7 @@ function openRecap() {
           <div class="route-title">
             <span>{{ isJunior ? '学习路线' : '我的冒险路线' }}</span>
           </div>
-          <div class="route-scroll">
+          <div class="route-scroll" tabindex="0" aria-label="单元列表" role="region">
             <ol>
               <li
                 v-for="(unit, index) in routeUnits"
@@ -295,7 +299,7 @@ function openRecap() {
               >
                 <span class="dot">{{ unit.locked ? '🔒' : index + 1 }}</span>
                 <div>
-                  <strong>{{ isJunior ? `主题 ${index + 1} · ${unit.title}` : unit.title }}</strong>
+                  <strong>{{ unit.title }}</strong>
                   <small>{{ unit.locked ? '待解锁' : unit.wordCount + ' 词' }}</small>
                 </div>
               </li>
@@ -310,23 +314,24 @@ function openRecap() {
             <button
               v-if="task && !task.member"
               class="member"
-              @click="router.push('/parent')"
+              @click="router.push('/library')"
             >
-              查看学习计划
+              去单词地图
             </button>
         </aside>
       </div>
 
       <div class="modules">
-        <button class="card module" type="button" :disabled="!canStart" @click="start">
+        <button class="card module" type="button" @click="canStart ? start() : router.push('/library')">
           <img class="icon" alt="" src="/illustrations/story-book.svg" />
-          <strong>今日练习</strong>
-          <span>{{ newToday }} / {{ dailyGoal }} 个新词</span>
+          <strong>{{ canStart ? '今日练习' : '单词地图' }}</strong>
+          <span v-if="canStart">{{ newToday }} / {{ dailyGoal }} 个新词</span>
+          <span v-else>按单元找词</span>
         </button>
         <button class="card module" type="button" @click="router.push('/wrong')">
           <img class="icon" alt="" src="/illustrations/rewind.svg" />
           <strong>复习小站</strong>
-          <span>{{ dueCount ? dueCount + ' 个词已到期' : wrongCount + ' 个错词' }}</span>
+          <span>{{ reviewBadge(dueCount, wrongCount) }}</span>
         </button>
         <button
           v-if="isJunior"
@@ -335,8 +340,8 @@ function openRecap() {
           @click="router.push('/report')"
         >
           <img class="icon" alt="" src="/illustrations/steps.svg" />
-          <strong>本周练习</strong>
-          <span>{{ weeklyCount }} 词次</span>
+          <strong>近 7 天练习</strong>
+          <span>{{ weekly ? weeklyCount + ' 词次' : '查看周报' }}</span>
         </button>
         <button
           v-else
@@ -354,16 +359,17 @@ function openRecap() {
         <div class="row">
           <div>
             <h3>学习节奏</h3>
-            <p class="muted">最近一周的学习足迹</p>
+            <p class="muted">每天的练习词次</p>
           </div>
           <div class="goal-box">
-            <strong>给自己的小目标</strong>
-            <span>每天一点，稳稳向前</span>
+            <strong>近 7 天的练习</strong>
+            <span>{{ weekly ? weeklyCount + ' 词次' : '周报暂时无法读取' }}</span>
           </div>
         </div>
-        <div class="bars">
+        <div v-if="weekly" class="bars" aria-label="近 7 天每天练习的词次">
           <div v-for="item in weekly?.daily || []" :key="item.date" class="bar-col">
-            <div class="bar" :style="{ height: Math.max(8, item.count * 4) + 'px' }" />
+            <strong>{{ item.count }}</strong>
+            <div class="bar" :style="{ height: activityHeight(item.count, weeklyPeak) }" />
             <span>{{ item.date.slice(5) }}</span>
           </div>
         </div>
@@ -375,7 +381,7 @@ function openRecap() {
             <h3>每一点努力都算数</h3>
             <p class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</p>
           </div>
-          <router-link class="link" to="/parent">查看学习计划 ›</router-link>
+          <router-link class="link" to="/report">查看学习周报 ›</router-link>
         </div>
         <div class="days">
           <div
@@ -501,10 +507,9 @@ function openRecap() {
   display: flex;
   flex-direction: column;
   margin-bottom: 0;
-  /* 高度跟左侧学习卡走，内容再长也只在内部滚动 */
-  height: 0;
-  min-height: 100%;
-  overflow: hidden;
+  /* Show a short route completely. Longer books remain scrollable. */
+  height: auto;
+  min-width: 0;
 }
 
 .route-title {
@@ -517,6 +522,7 @@ function openRecap() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  max-height: 260px;
   padding-right: 6px;
   scrollbar-width: thin;
 }
@@ -640,7 +646,7 @@ li small {
   }
 
   .route {
-    max-height: 280px;
+    max-height: none;
   }
 
   .top {
@@ -723,4 +729,9 @@ li small {
   border-color:var(--wq-edge);border-radius:var(--wq-curve);
   background:var(--wq-hero);
 }
+.route .route-scroll {flex:1 1 auto;}
+.route .route-scroll:focus-visible {outline:2px solid var(--wq-accent);outline-offset:2px;}
+.route li>div {min-width:0;overflow-wrap:anywhere;}
+.route .member {min-height:42px;margin-top:10px;}
+.bar-col strong {font-size:13px;color:var(--wq-ink);}
 </style>

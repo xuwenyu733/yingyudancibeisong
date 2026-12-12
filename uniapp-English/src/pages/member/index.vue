@@ -11,9 +11,13 @@
     </view>
     <template v-else>
       <view class="card plan-summary">
-        <text class="kicker">家长付费</text>
+        <text class="kicker">家长中心 · 学习计划</text>
         <view class="heading">{{ statusText }}</view>
-        <text class="muted">{{ payHint }}</text>
+        <text v-if="status" class="muted">{{ checkoutHint(mode) }}</text>
+        <view v-if="errorText" role="alert" class="order-error">
+          <text>{{ errorText }}</text>
+          <button class="btn btn-line" @click="load">重新查看套餐</button>
+        </view>
       </view>
 
       <view v-for="plan in plans" :key="plan.id" class="card" :class="{ hot: plan.highlight }">
@@ -25,8 +29,8 @@
           </view>
           <view class="price">{{ yuan(plan.price) }}</view>
         </view>
-        <button class="btn action" :disabled="buying" @click="buy(plan.id)">
-          {{ '开通' + plan.name }}
+        <button v-if="(mode === 'mock' || mode === 'wechat') && !errorText" class="btn action" :disabled="buying" @click="buy(plan.id)">
+          {{ (mode === 'mock' ? '模拟开通' : '开通') + plan.name }}
         </button>
       </view>
 
@@ -36,12 +40,11 @@
           <view class="order-row">
             <text class="spell">{{ order.planName }}</text>
             <text :class="order.status === 'paid' ? 'ok' : 'wait'">{{
-              order.status === "paid" ? "已支付" : "待支付"
+              orderStatusLabel(order.status, order.channel)
             }}</text>
           </view>
           <text class="muted"
-            >{{ yuan(order.amount) }} · {{ order.channel }} ·
-            {{ order.createdAt.slice(0, 16).replace("T", " ") }}</text
+            >{{ yuan(order.amount) }}{{ order.planDays ? " · " + order.planDays + " 天" : "" }} · {{ chinaDateTime(order.createdAt) }}</text
           >
         </view>
       </view>
@@ -50,6 +53,7 @@
 </template>
 
 <script setup lang="ts">
+import { checkoutHint, checkoutMode, membershipTitle, orderMatchesOffer, orderStatusLabel, chinaDateTime } from "../../utils/membership-display";
 import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import {
@@ -70,20 +74,13 @@ const plans = ref<Plan[]>([]);
 const status = ref<MembershipStatus | null>(null);
 const orders = ref<MembershipOrder[]>([]);
 const buying = ref(false);
-const wechatReady = ref(false);
-
-const statusText = computed(() => {
-  if (!status.value?.active) return "当前是免费体验";
-  const end = status.value.endAt ? status.value.endAt.slice(0, 10) : "";
-  return `${status.value.planName} 生效中，至 ${end}`;
-});
-
-const payHint = computed(() => {
-  if (wechatReady.value) {
-    return "请家长在微信小程序内确认支付金额。";
-  }
-  return "当前为体验环境，模拟开通不会扣款。";
-});
+const errorText = ref("");
+let inWechat = false;
+// #ifdef MP-WEIXIN
+inWechat = true;
+// #endif
+const mode = computed(() => checkoutMode(status.value, inWechat));
+const statusText = computed(() => !status.value && errorText.value ? "会员状态暂时无法读取" : membershipTitle(status.value));
 
 function goBack() {
   uni.navigateBack({
@@ -98,7 +95,7 @@ async function load() {
   plans.value = [];
   status.value = null;
   orders.value = [];
-  wechatReady.value = false;
+  errorText.value = "";
   try {
     const [planResult, membership, orderResult] = await Promise.all([
       fetchPlans(),
@@ -108,44 +105,47 @@ async function load() {
     if (!current(profile)) return;
     plans.value = planResult.items;
     status.value = membership;
-    wechatReady.value = Boolean(
-      (membership as MembershipStatus & { wechatPayReady?: boolean }).wechatPayReady,
-    );
     orders.value = orderResult.items;
   } catch (error) {
-    if (current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (current(profile)) errorText.value = errorMessage(error);
   }
 }
 
 async function buy(planId: string) {
   const profile = action();
-  if (!profile || buying.value || !plans.value.some(item => item.id === planId)) return;
+  const plan = plans.value.find(item => item.id === planId);
+  if (!profile || buying.value || !plan || (mode.value !== "mock" && mode.value !== "wechat")) return;
   buying.value = true;
   try {
-    const order = await createOrder(planId);
+    const order = await createOrder(plan);
     if (!current(profile)) return;
-    if (order.payMode === "wechat" && order.payParams) {
+    if (!orderMatchesOffer(order,plan)) {
+      errorText.value = "套餐信息已更新，请重新确认价格和有效期。";
+      return;
+    }
+    if (mode.value === "wechat" && order.payMode === "wechat" && order.channel === "wechat" && order.payParams) {
       await requestWechatPay(order.payParams);
       if (!current(profile)) return;
       const synced = await syncOrder(order.orderId);
       if (!current(profile)) return;
       status.value = synced.membership;
-      if (synced.membership.active) {
+      if (synced.order.status === "paid" && synced.membership.active) {
         uni.showToast({ title: "开通成功", icon: "success" });
       } else {
         uni.showToast({ title: "支付结果确认中，稍后刷新", icon: "none" });
       }
-    } else if (order.allowMock === true || order.devPay === true) {
+    } else if (mode.value === "mock" && order.allowMock === true && order.payMode === "mock" && order.channel === "mock") {
       const membership = await mockPay(order.orderId);
       if (!current(profile)) return;
       status.value = membership;
       uni.showToast({ title: "模拟开通成功", icon: "success" });
     } else {
-      uni.showToast({ title: "请配置微信支付或使用开发环境", icon: "none" });
+      errorText.value = "开通方式已变更，请重新查看套餐。";
+      return;
     }
     await load();
   } catch (error) {
-    if (current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (current(profile)) errorText.value = errorMessage(error);
   } finally {
     if (current(profile)) buying.value = false;
   }
@@ -172,7 +172,7 @@ function requestWechatPay(payParams: {
     });
     // #endif
     // #ifndef MP-WEIXIN
-    reject(new Error("请在微信小程序内完成支付；H5 请用模拟开通"));
+    reject(new Error("请家长在微信小程序中完成支付。"));
     // #endif
   });
 }
@@ -185,6 +185,7 @@ onShow(() => {
 </script>
 
 <style scoped>
+.order-error { display: grid; gap: 8px; margin: 10px 0; color: #9a401c; }
 .heading {
   margin: 8rpx 0 12rpx;
   font-size: 36rpx;

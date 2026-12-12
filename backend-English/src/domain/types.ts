@@ -51,6 +51,7 @@ export interface Plan {
 }
 
 export interface MembershipRecord {
+  planName?: string | null;
   parentId: string;
   planId: string;
   startAt: string;
@@ -58,6 +59,8 @@ export interface MembershipRecord {
 }
 
 export interface OrderRecord {
+  planName?: string | null;
+  planDays?: number | null;
   id: string;
   parentId: string;
   planId: string;

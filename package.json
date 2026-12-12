@@ -2,6 +2,7 @@
   "name": "word-quest",
   "private": true,
   "scripts": {
+    "build:room-models": "node qa/build-room-geometry.mjs && npm --prefix uniapp-English run sync:room",
     "verify:core": "node --test qa/architecture.test.mjs && node qa/check-course-assets.mjs",
     "dev:server": "npm run start:dev --prefix backend-English",
     "dev:frontend": "npm run dev --prefix frontend-English",
@@ -11,6 +12,7 @@
     "prisma:generate": "npm run prisma:generate --prefix backend-English"
   },
   "devDependencies": {
+    "meshoptimizer": "0.25.0",
     "playwright": "1.60.0"
   }
 }

@@ -104,14 +104,8 @@ export class DataStore implements OnModuleInit {
           roomAction: JSON.stringify(item.roomAction),
           active: true,
         },
-        update: {
-          name: item.name,
-          category: item.category,
-          price: item.price,
-          desc: item.desc,
-          roomAction: JSON.stringify(item.roomAction),
-          active: true,
-        },
+        // Defaults are for missing items only; keep edits and deactivations.
+        update: {},
       });
     }
 
@@ -129,16 +123,8 @@ export class DataStore implements OnModuleInit {
           sort: task.sort,
           active: true,
         },
-        update: {
-          key: task.key,
-          title: task.title,
-          desc: task.desc,
-          metric: task.metric,
-          target: task.target,
-          reward: task.reward,
-          sort: task.sort,
-          active: true,
-        },
+        // Defaults are for missing items only; keep edits and deactivations.
+        update: {},
       });
     }
 
@@ -306,6 +292,7 @@ export class DataStore implements OnModuleInit {
     return {
       parentId: membership.parentId,
       planId: membership.planId,
+      planName: membership.planName,
       startAt: membership.startAt.toISOString(),
       endAt: membership.endAt.toISOString(),
     };
@@ -317,11 +304,13 @@ export class DataStore implements OnModuleInit {
       create: {
         parentId: record.parentId,
         planId: record.planId,
+        planName: record.planName ?? null,
         startAt: new Date(record.startAt),
         endAt: new Date(record.endAt),
       },
       update: {
         planId: record.planId,
+        planName: record.planName ?? null,
         startAt: new Date(record.startAt),
         endAt: new Date(record.endAt),
       },
@@ -335,6 +324,8 @@ export class DataStore implements OnModuleInit {
         id: order.id,
         parentId: order.parentId,
         planId: order.planId,
+        planName: order.planName,
+        planDays: order.planDays,
         amount: order.amount,
         status: order.status,
         outTradeNo: order.outTradeNo,
@@ -482,12 +473,13 @@ export class DataStore implements OnModuleInit {
     return row ? this.toReview(row) : undefined;
   }
 
-  /** 应用三档自评，更新 SRS，并同步弱词本（box<=2） */
+  /** 五格控制复习时间，实际首答错误才进入错词本。 */
   async applyReviewRating(
     childId: string,
     wordId: string,
     rating: Rating,
     db: Prisma.TransactionClient = this.prisma,
+    correct = rating !== 1,
   ): Promise<ReviewStateRecord> {
     const prev = await this.getReviewState(childId, wordId, db);
     const next = applyRating(
@@ -528,24 +520,13 @@ export class DataStore implements OnModuleInit {
       },
     });
 
-    if (next.box <= 2 || rating === 1) {
-      const current = await db.wrongWord.findUnique({
+    if (!correct) {
+      await db.wrongWord.upsert({
         where: { childId_wordId: { childId, wordId } },
+        create: { childId, wordId, wrongCount: 1 },
+        update: { wrongCount: { increment: 1 } },
       });
-      if (current) {
-        await db.wrongWord.update({
-          where: { childId_wordId: { childId, wordId } },
-          data: {
-            wrongCount:
-              rating === 1 ? current.wrongCount + 1 : current.wrongCount,
-          },
-        });
-      } else {
-        await db.wrongWord.create({
-          data: { childId, wordId, wrongCount: 1 },
-        });
-      }
-    } else {
+    } else if (next.box > 2) {
       await db.wrongWord.deleteMany({ where: { childId, wordId } });
     }
 
@@ -689,6 +670,20 @@ export class DataStore implements OnModuleInit {
     return this.toReminder(row);
   }
 
+  // Claim a single subscription before sending. Two overlapping checks must
+  // not deliver twice or notify a child who is no longer selected.
+  async claimReminder(parentId: string, childId: string, day: string) {
+    const result = await this.prisma.reminderSetting.updateMany({
+      where: {
+        parentId, enabled: true, accepted: true,
+        parent: { currentChildId: childId },
+        OR: [{ lastSentDay: null }, { lastSentDay: { not: day } }],
+      },
+      data: { accepted: false },
+    });
+    return result.count === 1;
+  }
+
   async listEnabledReminders(): Promise<ReminderSettingRecord[]> {
     const rows = await this.prisma.reminderSetting.findMany({
       where: { enabled: true },
@@ -800,6 +795,8 @@ export class DataStore implements OnModuleInit {
   }
 
   private toOrder(order: {
+    planName: string | null;
+    planDays: number | null;
     id: string;
     parentId: string;
     planId: string;
@@ -816,6 +813,8 @@ export class DataStore implements OnModuleInit {
       id: order.id,
       parentId: order.parentId,
       planId: order.planId,
+      planName: order.planName,
+      planDays: order.planDays,
       amount: order.amount,
       status: order.status as OrderRecord['status'],
       outTradeNo: order.outTradeNo,

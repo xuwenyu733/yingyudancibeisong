@@ -7,8 +7,8 @@
         <text class="muted">把还不熟悉的单词，慢慢变成老朋友</text>
       </view>
       <view v-if="!loading && !errorText" class="counters">
-        <text class="chip counter-item">📗 待复习 {{ items.length }} 词</text>
-        <text v-if="weeklyCount !== undefined" class="chip star counter-item">⭐ 近7天练习 {{ weeklyCount }} 词次</text>
+        <text class="chip counter-item">📗 可练习 {{ items.length }} 词</text>
+        <text v-if="weeklyCount !== undefined" class="chip star counter-item">⭐ 近 7 天练习 {{ weeklyCount }} 词次</text>
       </view>
     </view>
 
@@ -26,8 +26,8 @@
         <text class="muted">
           闯关时还没记牢的单词，会自动收进这里。多见几次面，就会越来越熟悉。
         </text>
-        <button class="btn action" @click="goHome">继续今日冒险 ></button>
-        <button class="btn btn-line" @click="goLibrary">去单词地图看看 ></button>
+        <button class="btn action" @click="goHome">继续今日冒险</button>
+        <button class="btn btn-line" @click="goLibrary">去单词地图看看</button>
       </view>
     </view>
 
@@ -39,7 +39,9 @@
         </view>
         <view class="heading">{{ unit ? unit.title : book ? book.name : '选择复习词书' }}</view>
         <button v-if="dueCount && !book" class="btn action" @click="startDue">复习今天到期的 {{ dueCount }} 词</button>
-        <text class="muted">{{ unit ? '查看单词和意思' : book ? '选择一个单元' : '按词书和单元整理了需要复习的单词' }}</text>
+        <button v-if="remaining && mistakes && !book" class="btn btn-line mistake-action" @click="startMistakes">只练错词（{{ Math.min(remaining, mistakes) }} 词）</button>
+        <text v-if="remaining && !dueCount && !mistakes && !book" class="muted">今天没有到期词，也没有错词。可以选个单元，轻松回顾一下。</text>
+        <text v-else class="muted">{{ unit ? '查看单词和意思' : book ? '选择一个单元' : '也可以按词书、单元找单词' }}</text>
         <button v-if="book" class="btn btn-line switch-level" @click="backLevel">{{ unit ? '返回单元' : '返回词书' }}</button>
         <template v-if="!book">
           <button v-for="entry in groups" :key="entry.id" class="review-row" @click="bookId=entry.id">
@@ -91,6 +93,7 @@
 </template>
 
 <script setup lang="ts">
+import { bookLabel } from "../../utils/learning-copy";
 import { watch, computed, ref } from "vue";
 import { onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import type { Word } from "../../types/api";
@@ -100,7 +103,7 @@ import { useReviewQueue } from "../../utils/use-review-queue";
 
 const bookId = ref("");
 const unitId = ref("");
-const { words:items, books:catalog, due:dueCount, weeklyCount, childText, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
+const { words:items, books:catalog, due:dueCount, mistakes, weeklyCount, childText, remaining, loading, errorText, load, show, hide, canStart } = useReviewQueue(() => {
   bookId.value = unitId.value = "";
 });
 
@@ -113,7 +116,7 @@ const groups = computed(() => {
     words.set(key, list);
   }
   const result = catalog.value.map(book => ({
-    id: book.id, name: book.name,
+    id: book.id, name: bookLabel(book),
     units: book.units.filter(unit => words.has(unit.id)).map(unit => {
       const list = words.get(unit.id)!;
       words.delete(unit.id);
@@ -143,6 +146,9 @@ function backLevel() {
   if (unit.value) unitId.value = "";
   else { bookId.value = ""; unitId.value = ""; }
 }
+function startMistakes() {
+  if (canStart() && mistakes.value) uni.navigateTo({ url: '/pages/study/play?mode=review&focus=mistakes' });
+}
 function startDue() { if (canStart()) uni.navigateTo({ url: '/pages/study/play?mode=review' }); }
 
 function startReview() {
@@ -156,6 +162,7 @@ onUnload(hide);
 </script>
 
 <style scoped>
+.mistake-action { margin: 12px 0; }
 .plan-done { padding: 14px; margin-bottom: 16px; background: #e5f6ed; border-radius: 14px; color: #205d48; }
 .review-row { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:14px 4px; box-sizing:border-box; border-radius:0; background:transparent; border-bottom:1px solid #dce6df; color:#264a3d; font-size:16px; }
 .review-row .count { flex-shrink:0; }

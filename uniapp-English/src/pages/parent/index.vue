@@ -47,7 +47,7 @@
             :aria-expanded="childSheetOpen" @click="openChildSheet">切换孩子</button>
         </view>
 
-        <text class="muted hint">学习教材随时可调整</text>
+        <text class="muted hint">切换词书后，已学记录会保留</text>
         <button class="action-chip add-chip" @click="goCreate">添加孩子</button>
       </view>
     </view>
@@ -80,7 +80,7 @@
     </view>
 
     <view class="section-head">
-      <text class="section-title">过去七天 {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
+      <text class="section-title">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
     </view>
 
     <view class="card overview">
@@ -96,8 +96,7 @@
         <view class="icon-slot">✅</view>
         <text class="stat-label">答题正确率</text>
         <view class="num-row">
-          <text class="num green">{{ report?.accuracy || 0 }}</text>
-          <text class="num-unit green">%</text>
+          <text class="num green">{{ weeklyAccuracy(report) }}</text>
         </view>
       </view>
       <view class="divider" />
@@ -114,9 +113,10 @@
     <view class="card trail">
       <view class="row-between">
         <text class="section-title">这一周的学习足迹</text>
-        <text class="link" @click="goReport">查看完整周报 ></text>
+        <button class="link" @click="goReport">查看完整周报 ›</button>
       </view>
-      <view class="trail-body">
+      <text v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</text>
+      <view v-else class="trail-body">
         <view class="chart">
           <view v-for="(item, index) in dailyRows" :key="item.date" class="chart-col">
             <text class="bar-num">{{ item.count }}</text>
@@ -125,12 +125,13 @@
           </view>
         </view>
         <view class="total-box">
-          <text class="total-label">合计</text>
+          <text class="total-label">合计词次</text>
           <text class="total-num">{{ report?.studiedCount || 0 }}</text>
         </view>
       </view>
     </view>
 
+    <LearningEvidence class="week-evidence" :report="report" />
     <view class="card remind">
       <text class="section-title">学习提醒</text>
       <view class="switch-row">
@@ -147,26 +148,22 @@
           </view>
         </picker>
       </view>
-      <text class="muted tip-line">提醒发给家长，一起陪伴孩子学习</text>
+      <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '本机只演示提醒，不会发送微信消息。' : '微信提醒需在小程序中授权，记录时间不会改变推送时间。' }}</text>
       <view class="auth-row">
         <!-- #ifdef MP-WEIXIN -->
-        <view class="auth-left" @click="subscribe">
+        <button v-if="reminder?.mode === 'wechat'" class="auth-left" @click="subscribe">
           <text class="wx">💬</text>
           <text class="muted">微信通知{{ reminder?.accepted ? "已授权" : "待授权" }}</text>
-          <text class="info">ⓘ</text>
-        </view>
+          <text class="info">›</text>
+        </button>
         <!-- #endif -->
-        <view
-          class="setup-chip"
-          :class="{ disabled: testing }"
-          @click="testSend"
-        >
-          {{ testing ? "发送中..." : "测试提醒" }}
-        </view>
+        <button class="setup-chip" :disabled="testing || updating" @click="testSend">
+          {{ testing ? "正在预览…" : "测试提醒" }}
+        </button>
       </view>
     </view>
 
-    <view class="tip">
+    <view v-if="report?.studiedCount" class="tip">
       <image
         class="tip-art"
         src="/static/illustrations/parent-tip.png?v=20261110w2"
@@ -187,11 +184,6 @@
       </button>
     </view>
 
-    <button class="btn btn-line logout" @click="logout">退出登录</button>
-    <view class="card family-practice">
-      <text class="section-title">今晚怎么陪练</text>
-      <LearningEvidence :report="report" />
-    </view>
     <view class="card family-practice">
       <button class="btn btn-line" @click="showBind = !showBind">换设备时如何找回档案</button>
       <view v-if="showBind" class="family-practice">
@@ -211,12 +203,16 @@
         <text v-if="bindingMessage" role="status" selectable>{{ bindingMessage }}</text>
       </view>
     </view>
+    <button class="btn btn-line logout" @click="logout">退出登录</button>
     <BrandBar :child-text="childText" />
     </template>
   </view>
 </template>
 
 <script setup lang="ts">
+import { chinaDateTime } from "../../utils/membership-display";
+import { bookLabel } from "../../utils/learning-copy";
+import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { changeRoomChat } from '../../utils/room-bridge';
 import { computed, nextTick, ref } from "vue";
@@ -229,7 +225,7 @@ import {
   fetchReminder,
   fetchTextbooks,
   fetchWeekly,
-  mockSendReminder,
+  previewReminder,
   selectChild,
   setReminderEnabled,
   updateChildTextbook,
@@ -319,14 +315,21 @@ async function connectFamily() {
 
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const timeOptions = ["19:00", "19:30", "20:00", "20:30", "21:00"];
-const reminderTime = ref((uni.getStorageSync("wq_reminder_time") as string) || "20:00");
+const reminderTime = ref("20:00");
+// The time is a local note for this family, separate from WeChat scheduling.
+function readTime(account: string) {
+  try {
+    const value = account && uni.getStorageSync("wq_reminder_time:" + account);
+    return timeOptions.includes(value) ? value : "20:00";
+  } catch { return "20:00"; }
+}
 
 const current = computed(() => children.value.find((item) => item.id === currentId.value));
 const gradeBooks = computed(() =>
   current.value ? books.value.filter((item) => item.grade === current.value!.grade) : [],
 );
 const volumeLabels = computed(() =>
-  gradeBooks.value.map((item) => `${item.publisher} · ${item.volume || item.name}`),
+  gradeBooks.value.map((item) => bookLabel(item)),
 );
 const volumeIndex = computed(() => {
   if (!current.value?.textbookId) return 0;
@@ -341,8 +344,8 @@ const memberText = computed(() =>
 );
 const memberHint = computed(() =>
   status.value?.active && status.value.endAt
-    ? `有效期至 ${status.value.endAt.slice(0, 10)}`
-    : "开通后解锁全部单元，每日 30 词",
+    ? `有效期至 ${chinaDateTime(status.value.endAt)}`
+    : "开通后可学全部单元，每天最多学 30 个新词",
 );
 const timeIndex = computed(() =>
   Math.max(0, timeOptions.findIndex((item) => item === reminderTime.value)),
@@ -368,6 +371,7 @@ const scope = useGuardianPage(() => {
   children.value = [];
   currentId.value = null;
   books.value = [];
+  reminderTime.value = "20:00";
   report.value = reminder.value = status.value = null;
 }, async (family, profile) => {
   children.value = family.items;
@@ -380,6 +384,7 @@ const scope = useGuardianPage(() => {
   report.value = weekly;
   status.value = membership;
   reminder.value = reminderStatus;
+  reminderTime.value = readTime(profile.account);
   books.value = textbookResult.items;
 });
 const { loading, loadError, load } = scope;
@@ -480,17 +485,24 @@ async function onToggle(event: Event | {detail:{value:boolean}}) {
 }
 
 function onTime(event: { detail: { value: string | number } }) {
-  if (!scope.start()) return;
-  reminderTime.value = timeOptions[Number(event.detail.value)] || "20:00";
-  uni.setStorageSync("wq_reminder_time", reminderTime.value);
+  const profile = scope.start();
+  const time = timeOptions[Number(event.detail.value)];
+  if (!profile?.account || !time) return;
+  try {
+    uni.setStorageSync("wq_reminder_time:" + profile.account, time);
+    if (readTime(profile.account) !== time) throw new Error();
+    reminderTime.value = time;
+  } catch {
+    uni.showToast({ title:"时间没能存到本机，请清理空间后重试", icon:"none" });
+  }
 }
 
 async function subscribe() {
   const templateId = import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID as string | undefined;
   if (!templateId) {
     uni.showModal({
-      title: "还没配模板 ID",
-      content: "请配置订阅消息模板，或先点设置提醒走模拟。",
+      title: "暂时无法订阅微信提醒",
+      content: "请稍后重试。孩子可以照常学习。",
       showCancel: false,
     });
     return;
@@ -525,21 +537,13 @@ async function testSend() {
   if (!startedFor) return;
   testing.value = true;
   try {
-    // #ifdef MP-WEIXIN
-    if (!reminder.value?.accepted) {
-      await subscribe();
-    }
-    // #endif
-    if (!scope.current(startedFor)) return;
-    const result = await mockSendReminder();
+    const result = await previewReminder();
     if (!scope.current(startedFor)) return;
     uni.showModal({
-      title: result.status === "mock" || result.status === "sent" ? "提醒已触发" : "未发送",
-      content: `${result.reason}\n提醒时间：${reminderTime.value}`,
+      title: "提醒预览",
+      content: result.reason,
       showCancel: false,
     });
-    const updated = await fetchReminder();
-    if (scope.current(startedFor)) reminder.value = updated;
   } catch (error) {
     if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
@@ -647,36 +651,17 @@ onUnload(scope.hide);
 
 .child-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  column-gap: 12rpx;
-  row-gap: 10rpx;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   align-items: center;
 }
 
-.book-picker {
-  grid-column: 1;
-  grid-row: 1;
-  min-width: 0;
-}
-
-.switch-picker {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.hint {
-  grid-column: 1;
-  grid-row: 2;
-  font-size: 22rpx;
-  line-height: 52rpx;
-  height: 52rpx;
-}
-
-.add-chip {
-  grid-column: 2;
-  grid-row: 2;
-}
+.book-picker, .child-grid .hint { grid-column: 1 / -1; min-width: 0; }
+.book-picker { grid-row: 1; }
+.child-grid .hint { grid-row: 2; font-size: 13px; line-height: 1.5; }
+.switch-picker, .add-chip { grid-row: 3; min-width: 0; }
+.switch-picker { grid-column: 1; }
+.add-chip { grid-column: 2; }
 
 .select-field {
   height: 56rpx;
@@ -692,7 +677,8 @@ onUnload(scope.hide);
 }
 
 .time-select {
-  min-width: 148rpx;
+  min-height: 44px;
+  min-width: 88px;
 }
 
 .muted-field {
@@ -706,26 +692,27 @@ onUnload(scope.hide);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 24rpx;
+  font-size: 14px;
   color: #1d3557;
   font-weight: 650;
 }
 
 .chevron {
   color: #8a94a6;
-  font-size: 20rpx;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
 .action-chip {
-  min-width: 156rpx;
+  min-width: 0;
+  width: 100%;
   height: 52rpx;
   padding: 0 18rpx;
   border-radius: 999rpx;
   border: 2rpx solid #c9e8da;
   background: #fff;
   color: #249672;
-  font-size: 22rpx;
+  font-size: 14px;
   font-weight: 750;
   display: flex;
   align-items: center;
@@ -900,7 +887,7 @@ onUnload(scope.hide);
 }
 
 .num-unit {
-  font-size: 24rpx;
+  font-size: 13px;
   font-weight: 750;
   line-height: 1;
 }
@@ -926,76 +913,30 @@ onUnload(scope.hide);
   gap: 12rpx;
 }
 
-.link {
-  color: #249672;
+.row-between {flex-wrap:wrap;}
+.link, .auth-left {
+  color: #086c57;
   font-weight: 750;
-  font-size: 22rpx;
+  font-size: 13px;
+  line-height: 1.45;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
   white-space: nowrap;
 }
-
-.trail-body {
-  display: flex;
-  align-items: flex-end;
-  gap: 16rpx;
-  margin-top: 18rpx;
-}
-
-.chart {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-end;
-  gap: 6rpx;
-  height: 200rpx;
-}
-
-.chart-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6rpx;
-}
-
-.bar-num {
-  font-size: 20rpx;
-  font-weight: 700;
-  color: #1d3557;
-}
-
-.chart-bar {
-  width: 18rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(180deg, #49c295, #2eb086);
-}
-
-.day {
-  font-size: 20rpx;
-  color: #8a94a6;
-}
-
-.total-box {
-  flex: none;
-  width: 108rpx;
-  padding: 16rpx 10rpx;
-  border-radius: 20rpx;
-  background: #e8f7f0;
-  text-align: center;
-}
-
-.total-label {
-  display: block;
-  font-size: 20rpx;
-  color: #6b7c8f;
-}
-
-.total-num {
-  display: block;
-  margin-top: 6rpx;
-  font-size: 36rpx;
-  font-weight: 850;
-  color: #2eb086;
-}
+.link::after, .auth-left::after {border:0;}
+.link {display:flex;align-items:center;}
+.empty-week {display:block;line-height:1.65;color:#48616a;font-size:14px;margin:4px 0 8px;}
+.week-evidence {margin-bottom: 16rpx;}
+.trail-body {margin-top:14px;}
+.chart {display:flex;align-items:flex-end;gap:2px;}
+.chart-col {min-width:0; flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;}
+.bar-num {font-size:13px;font-weight:700;color:#1d3557;}
+.day {font-size:clamp(11px,3vw,14px);color:#48616a;white-space:nowrap;}
+.total-box {display:inline-flex;gap:8px;align-items:baseline;margin-top:14px;padding:6px 12px;border-radius:12px;background:#e8f7f0;color:#075e4e;}
+.total-label {font-size:13px;}
+.total-num {font-size:18px;font-weight:800;}
 
 .remind {
   margin-bottom: 16rpx;
@@ -1010,7 +951,7 @@ onUnload(scope.hide);
 }
 
 .switch-label {
-  font-size: 28rpx;
+  font-size: 14px;
   font-weight: 750;
   color: #1d3557;
 }
@@ -1047,14 +988,15 @@ onUnload(scope.hide);
 
 .setup-chip {
   flex: none;
-  min-width: 148rpx;
-  height: 56rpx;
+  margin: 0;
+  min-width: 92px;
+  min-height: 44px;
   padding: 0 22rpx;
   border-radius: 999rpx;
   border: 2rpx solid #c9e8da;
   background: #fff;
-  color: #249672;
-  font-size: 24rpx;
+  color: #086c57;
+  font-size: 14px;
   font-weight: 750;
   display: flex;
   align-items: center;
@@ -1062,7 +1004,7 @@ onUnload(scope.hide);
   box-sizing: border-box;
 }
 
-.setup-chip.disabled {
+.setup-chip[disabled] {
   opacity: 0.55;
   pointer-events: none;
 }
@@ -1113,7 +1055,7 @@ onUnload(scope.hide);
 .hero-row {flex-wrap:wrap;gap:8px;}
 .home-pill {min-height:38px;display:flex;align-items:center;font-size:13px;color:#075e4e;}
 .child-card {background:linear-gradient(118deg,#dcf8ec,#fffdf4);border-color:#bddfd3;}
-.child-card .profile-name {font-size:clamp(22px,5.8vw,31px);color:#124a42;}
+.child-card .profile-name {overflow-wrap:anywhere;line-height:1.35;font-size:clamp(22px,5.8vw,31px);color:#124a42;}
 .child-grid .action-chip,.child-grid .select-field {border-radius:13px;min-height:44px;color:#164b45;background:#fff;}
 .child-grid .action-chip:not([disabled]):not(.add-chip) {background:#077761;color:white;}
 .section-title {font-size:clamp(14px,3.65vw,19px);}

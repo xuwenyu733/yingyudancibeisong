@@ -7,9 +7,9 @@
         <text class="muted">{{ heroTitle }}</text>
       </view>
       <view class="meta">
-        <text class="meta-item chip">📅 连续 {{ task?.streak || 0 }} 天</text>
+        <text class="meta-item chip">📅 {{ streakMessage(task?.streak) }}</text>
         <text class="meta-item chip">⭐ {{ player.points }} 积分</text>
-        <text class="meta-item parent" @click="goParent">家长入口</text>
+        <text class="meta-item parent" role="button" @click="goParent">家长入口</text>
       </view>
     </view>
 
@@ -44,10 +44,13 @@
         <view class="hero-plan">
           <view class="hero-copy">
             <text class="tag green">{{ shortTitle.tag }}</text>
-            <view class="heading">{{ shortTitle.title }}</view>
-            <text class="muted goal-line">新词 {{ newToday }} / {{ dailyGoal }} · 预计 {{ dueCount ? '1–2' : '3–5' }} 分钟</text>
+            <view class="heading">{{ dailyHeading(task, canStart) || shortTitle.title }}</view>
+            <view class="muted goal-line">
+              <text>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
+              <text v-if="canStart" class="estimate">预计 {{ dueCount ? '1–2' : '3–5' }} 分钟</text>
+            </view>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
-            <button class="btn action wq-start" :disabled="!canStart" @click="start">{{ startLabel }}</button>
+            <button class="btn action wq-start" @click="start">{{ startLabel }}</button>
           </view>
           <image class="hero-art" aria-hidden="true" mode="aspectFit"
             :src="isJunior ? '/static/illustrations/home-junior.png' : '/static/illustrations/home-primary.png'" />
@@ -72,7 +75,7 @@
           <text class="dot">{{ unit.locked ? "🔒" : index + 1 }}</text>
           <view>
             <text class="unit-name">
-              {{ isJunior ? `主题 ${index + 1} · ${unit.title}` : unit.title }}
+              {{ unit.title }}
             </text>
             <text class="muted">{{ unit.locked ? "待解锁" : unit.wordCount + " 词" }}</text>
           </view>
@@ -86,22 +89,23 @@
       </view>
 
       <view class="modules">
-        <view class="card module" @click="start">
+        <view class="card module" role="button" @click="canStart ? start() : goLibrary()">
           <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/story-book.svg" />
-          <text class="mod-title">今日练习</text>
-          <text class="muted">今日可学新词 {{ task?.newRemaining ?? 0 }} 个</text>
+          <text class="mod-title">{{ canStart ? '今日练习' : '单词地图' }}</text>
+          <text v-if="canStart" class="muted">新词 {{ newToday }}/{{ dailyGoal }}</text>
+          <text v-else class="muted">按单元找词</text>
         </view>
-        <view class="card module" @click="goWrong">
+        <view class="card module" role="button" @click="goWrong">
           <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/rewind.svg" />
           <text class="mod-title">复习小站</text>
-          <text class="muted">{{ dueCount ? dueCount + ' 个词已到期' : '错词本 ' + wrongCount + ' 词' }}</text>
+          <text class="muted">{{ reviewBadge(dueCount, wrongCount) }}</text>
         </view>
-        <view v-if="isJunior" class="card module" @click="goReport">
+        <view v-if="isJunior" class="card module" role="button" @click="goReport">
           <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/steps.svg" />
-          <text class="mod-title">本周练习</text>
-          <text class="muted">{{ weekly?.studiedCount || 0 }} 词</text>
+          <text class="mod-title">近 7 天练习</text>
+          <text class="muted">{{ weekly ? weekly.studiedCount + ' 词次' : '查看周报' }}</text>
         </view>
-        <view v-else class="card module" @click="goPet">
+        <view v-else class="card module" role="button" @click="goPet">
           <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/cabin.svg" />
           <text class="mod-title">伙伴小屋</text>
           <text class="muted">学习赚积分，装扮小屋</text>
@@ -110,15 +114,16 @@
 
       <view v-if="isJunior" class="card">
         <view class="heading sm">我的学习节奏</view>
-        <view class="bars">
+        <view v-if="weekly" class="bars" aria-label="近 7 天每天练习的词次">
           <view v-for="item in weekly?.daily || []" :key="item.date" class="bar-col">
-            <view class="bar" :style="{ height: Math.max(12, item.count * 4) + 'rpx' }" />
+            <text class="bar-num">{{ item.count }}</text>
+            <view class="bar" :style="{ height: activityHeight(item.count, weeklyPeak) }" />
             <text class="muted">{{ item.date.slice(5) }}</text>
           </view>
         </view>
         <view class="goal-box">
-          <text class="mod-title">给自己的小目标</text>
-          <text class="muted">每天一点，稳稳向前</text>
+          <text class="mod-title">{{ weekly ? '近 7 天共练习 ' + weekly.studiedCount + ' 词次' : '周报暂时无法读取' }}</text>
+          <button class="report-link" @click="goReport">查看周报 ›</button>
         </view>
       </view>
 
@@ -128,7 +133,7 @@
             <view class="heading sm">每一点努力都算数</view>
             <text class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</text>
           </view>
-          <text class="parent" @click="goReport">查看学习周报 ›</text>
+          <text class="parent" role="button" @click="goReport">查看学习周报 ›</text>
         </view>
         <view class="days">
           <view
@@ -151,7 +156,8 @@
 </template>
 
 <script setup lang="ts">
-import { studyAction, compactHeading } from '../../utils/today-plan';
+import { streakMessage, activityHeight } from "../../utils/learning-copy";
+import { dailyHeading, reviewBadge, studyAction, compactHeading } from '../../utils/today-plan';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
@@ -172,7 +178,7 @@ const player = usePlayerStore();
 const task = ref<TodayTask | null>(null);
 const books = ref<Textbook[]>([]);
 const weekly = ref<WeeklyReport | null>(null);
-const wrongCount = ref(0);
+const wrongCount = ref<number>();
 const errorText = ref("");
 const loading = ref(true);
 let loadVersion = 0;
@@ -222,8 +228,8 @@ const heroTitle = computed(() =>
 );
 const unitTitle = computed(() =>
   isJunior.value
-    ? task.value?.unit?.title || "Unit · School life"
-    : task.value?.unit?.title || "打个招呼，认识新朋友",
+    ? task.value?.unit?.title || "今日单词练习"
+    : task.value?.unit?.title || "今天一起学单词",
 );
 const startLabel = computed(() => studyAction(task.value, localDraft.value));
 const shortTitle = computed(() => compactHeading(unitTitle.value));
@@ -232,6 +238,7 @@ const currentBook = computed(() => {
   return books.value.find((item) => item.id === id) || null;
 });
 const routeUnits = computed(() => currentBook.value?.units || []);
+const weeklyPeak = computed(() => Math.max(1, ...(weekly.value?.daily.map(item => item.count) || [])));
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || [];
   return days.map((item, index) => ({
@@ -291,7 +298,7 @@ async function load() {
   refreshPractice();
   task.value = null;
   weekly.value = null;
-  wrongCount.value = 0;
+  wrongCount.value = undefined;
   // #ifdef H5
   if (navigator.onLine === false) {
     errorText.value = '当前离线。联网后会刷新今日计划。';
@@ -358,7 +365,7 @@ function openRecap() {
 
 function start() {
   if (!stillShown(task.value ? shownPlan : shownPractice)) return;
-  if (!canStart.value) { uni.showToast({ title: startLabel.value, icon: "none" }); return; }
+  if (!canStart.value) { if (task.value?.studiedToday) goWrong(); else goLibrary(); return; }
   uni.navigateTo({ url: "/pages/study/play?focus=today" + (dueCount.value ? "&mode=review" : "") });
 }
 
@@ -373,6 +380,7 @@ function goCreate() {
   uni.navigateTo({ url: "/pages/child/create" });
 }
 
+function goLibrary() { uni.switchTab({ url: "/pages/library/index" }); }
 function goWrong() {
   uni.switchTab({ url: "/pages/wrong/index" });
 }
@@ -394,6 +402,7 @@ function connectivityChanged(event: { isConnected: boolean }) {
 function storageChanged(event: StorageEvent) {
   if (!active) return;
   if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+    event.key === 'wq-practice-recap-v1:' + shownPractice.account + ':' + shownPractice.childId ||
     event.key.startsWith('wq-practice-child:')) void load();
   else refreshPractice();
 }
@@ -668,4 +677,14 @@ onHide(() => {
   border-color:var(--wq-edge);border-radius:var(--wq-curve);
   background:var(--wq-hero);
 }
+.hero-copy .goal-line {display:flex;flex-wrap:wrap;gap:3px 12px;align-items:center;font-size:13px;line-height:1.45;}
+.goal-line .estimate {white-space:nowrap;}
+.bars {height:120px;gap:2px;}
+.bar-col {min-width:0;gap:4px;}
+.bar-num {font-size:12px;color:var(--wq-ink);font-weight:700;}
+.bar-col .muted {white-space:nowrap;font-variant-numeric:tabular-nums;}
+.goal-box {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:6px 9px;}
+.goal-box .mod-title {font-size:13px;}
+.report-link {display:flex;align-items:center;justify-content:center;min-height:40px;line-height:1.4;margin:0;background:transparent;color:#086052;font-size:13px;font-weight:700;padding:3px 6px;}
+.report-link::after {border:0;}
 </style>
