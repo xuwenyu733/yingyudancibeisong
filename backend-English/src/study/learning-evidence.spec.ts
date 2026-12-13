@@ -1,7 +1,9 @@
 import {
-  chooseWeakSkill, DAY_MS, dueAssessmentCohort, exposureGapSeconds,
+  chooseWeakSkill, reviewEvidence, DAY_MS, dueAssessmentCohort, exposureGapSeconds,
   makeContextPrompt, openAssessmentWindow, updateSkill,
 } from './learning-evidence';
+
+import { applyRating } from './srs';
 
 const now = new Date('2026-12-11T15:59:59.000Z');
 
@@ -53,5 +55,28 @@ describe('learning evidence boundaries', () => {
     );
     expect(makeContextPrompt('water', 'I watered the new plants.')).toBeUndefined();
     expect(makeContextPrompt('water', 'water')).toBeUndefined();
+  });
+});
+
+describe('review proof and scheduling', () => {
+  it('makes a new skill available even when one success is due again', () => {
+    const repeated = { skill: 'meaning', lastError: null, dueAt: now, independentStreak: 5 };
+    expect(chooseWeakSkill([repeated], ['meaning', 'spelling'], now)).toBe('spelling');
+    expect(chooseWeakSkill([{ ...repeated, lastError: 'meaning' }], ['meaning', 'spelling'], now)).toBe('meaning');
+  });
+  it('cannot earn a long gap by recognition alone or erase a later date by playing tiles', () => {
+    const choice = reviewEvidence([], 'meaning', { lastError: null, independentStreak: 6 }, false);
+    let state = applyRating(null, 3, now, choice);
+    for (let n = 0; n < 8; n++) state = applyRating(state, 3, state.nextReviewAt, choice);
+    expect(state.intervalDays).toBe(2);
+    const first = { ...choice, productionStreak: 1 };
+    for (let n = 0; n < 4; n++) state = applyRating(state, 3, state.nextReviewAt, first);
+    expect(state.intervalDays).toBe(7);
+    state = applyRating(state, 3, state.nextReviewAt, { ...first, productionStreak: 2 });
+    expect(state.intervalDays).toBe(15);
+    const early = new Date(+state.nextReviewAt - DAY_MS);
+    expect(applyRating(state, 2, early, { ...choice, guidedFormat: true })).toEqual(state);
+    expect(applyRating(state, 1, early, choice)).toMatchObject({ intervalDays: 1, lapses: 1 });
+    expect(applyRating(state, 3, state.nextReviewAt, { ...first, unresolved: true }).intervalDays).toBe(1);
   });
 });

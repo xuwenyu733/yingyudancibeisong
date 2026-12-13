@@ -29,7 +29,7 @@ import { endOfShanghaiDay, Rating } from './srs';
 import {
   ASSESSMENT_DAYS, AssessmentDays, DAY_MS, Exercise, LearningSkill,
   dueAssessmentCohort, exposureGapSeconds, identifyError,
-  openAssessmentWindow, skillFor, updateSkill,
+  openAssessmentWindow, skillFor, updateSkill, independentRecall, reviewEvidence, makeContextPrompt,
 } from './learning-evidence';
 
 type PracticeWord = PublicStudyWord & {
@@ -95,6 +95,8 @@ export class StudyService {
         newRemaining: this.store.limits.defaultDaily,
         reviewLimit: 40,
         reviewDue: 0,
+        reviewBacklog: 0,
+        newBatchSize: 0,
         reviewRemaining: 40,
         streak: 0,
       };
@@ -118,9 +120,13 @@ export class StudyService {
     let unit = units[0];
 
     const usedToday = await this.prisma.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
-    const [reviewWords, nextUnit] = await Promise.all([
-      this.queries.due(child.id, day, Math.max(0, reviewLimit - usedToday)),
+    const reviewSlots = Math.max(0, reviewLimit - usedToday);
+    const [reviewWords, nextUnit, totalDue] = await Promise.all([
+      this.queries.due(child.id, day, reviewSlots),
       this.queries.nextUnit(child.id, units.map(item => item.id), newRemaining),
+      this.prisma.reviewState.count({
+        where: { childId: child.id, nextReviewAt: { lte: endOfShanghaiDay(day) }, word: { retired: false } },
+      }),
     ]);
     if (nextUnit) unit = units.find(candidate => candidate.id === nextUnit.id)!;
     const newWords = nextUnit?.words ?? [];
@@ -147,7 +153,10 @@ export class StudyService {
       newRemaining,
       reviewLimit,
       reviewDue: reviewWords.length,
-      reviewRemaining: Math.max(0, reviewLimit - usedToday),
+      reviewBacklog: Math.max(0, totalDue - reviewWords.length),
+      reviewRemaining: reviewSlots,
+      // A parent's daily goal is a total, not a single unbroken round.
+      newBatchSize: Math.min(newWords.length, child.grade <= 2 ? 5 : child.grade <= 6 ? 8 : 10),
       streak: await this.store.streak(child.id, day),
     };
   }
@@ -274,6 +283,10 @@ export class StudyService {
         words.push({ ...toPublicWord(word), queueKind: isReview ? 'review' : 'new', box: 0, nextReviewAt: null });
       }
       title = unit.title;
+    } else if (dto.focus === 'today' && (dto.mode === 'normal' || !today.reviewDue)) {
+      // Today's two explicit buttons cannot silently switch between new and
+      // review on a late response. Legacy requests keep review-first ordering.
+      words = words.filter(word => word.queueKind === 'new').slice(0, today.newBatchSize);
     } else if (dto.focus === 'today' && today.reviewDue) {
       words = words.filter((word) => word.queueKind === 'review').slice(0, 3);
       title = `先复习 ${words.length} 个词`;
@@ -282,7 +295,7 @@ export class StudyService {
     const selected = words.slice(0, 40);
     const outcomes = await this.prisma.wordSkillState.findMany({
       where: { childId: child.id, wordId: { in: selected.map(word => word.id) } },
-      select: { wordId: true, skill: true, independentStreak: true, dueAt: true, lastError: true },
+      select: { wordId: true, skill: true, independentStreak: true, dueAt: true, lastAt: true, lastError: true },
     });
     return this.savePractice(child, mode, title, chooseExercises(child.grade, selected, outcomes, today.day));
   }
@@ -309,7 +322,27 @@ export class StudyService {
     const session = await this.prisma.practiceSession.create({
       data: { id: randomUUID(), childId: child.id, mode, questions: JSON.stringify(questions), createdAt: new Date() },
     });
-    return { sessionId: session.id, ...snapshot };
+    if (!assessmentDays) {
+      // Even a one-word review gets plausible distractors from its book.
+      // These are not additional questions or part of the grading snapshot.
+      const units = [...new Set(questions.map(question => question.unitId))];
+      const choicePool = questions.length >= 8 || units.length > 6 ||
+        questions.every(q => q.exercise === 'tiles' || q.exercise === 'dictation') ? [] :
+        await this.prisma.word.findMany({
+          where: { unitId: { in: units }, retired: false },
+          orderBy: { id: 'asc' }, take: 48,
+          select: { unitId: true, spelling: true, meaning: true },
+        });
+      return { sessionId: session.id, ...snapshot, choicePool };
+    }
+    // Like the unit paper, a delayed recall draft can be saved offline without
+    // putting the key, an audio URL or a revealing example on the device.
+    return {
+      ...snapshot, sessionId: session.id,
+      words: questions.map(({ id, unitId, meaning, exercise, skill, timeWindowClosesAt }) => ({
+        id, unitId, meaning, exercise, skill, timeWindowClosesAt, spelling: '', phonetic: '', example: '',
+      })),
+    };
   }
 
   async submit(parent: ParentUser, dto: SubmitSessionDto) {
@@ -353,21 +386,35 @@ export class StudyService {
       const dayStart = new Date(day + 'T00:00:00+08:00');
       const dailyNew = await db.reviewState.count({ where: { childId: child.id, createdAt: { gte: dayStart, lte: endOfShanghaiDay(day) } } });
       const dailyReviews = await db.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
+      // The session reservation owns this transaction. Load the child's
+      // history once for the entire packet, never once per exercise.
+      const ids = questions.map(word => word.id);
+      if (new Set(ids).size !== ids.length) throw new BadRequestException('这组题中有重复的单词，请重新开一组。');
+      const scope = { childId: child.id, wordId: { in: ids } };
       const catalog = new Map((await db.word.findMany({
-        where: { id: { in: questions.map(word => word.id) } }, select: { id: true, retired: true },
+        where: { id: { in: ids } }, select: { id: true, retired: true },
       })).map(word => [word.id, word]));
+      const reviews = new Map((await db.reviewState.findMany({ where: scope })).map(row => [row.wordId, row]));
+      const skills = assessmentDays ? [] : await db.wordSkillState.findMany({ where: scope });
+      const byWord = new Map<string, typeof skills>();
+      for (const row of skills) {
+        const list = byWord.get(row.wordId) ?? [];
+        list.push(row);
+        byWord.set(row.wordId, list);
+      }
       const newBudget = Math.max(0, newLimit - dailyNew);
       const reviewBudget = Math.max(0, reviewLimit - dailyReviews);
       let newSlots = newBudget;
       let reviewSlots = reviewBudget;
       let learnedHits = 0, reviewedHits = 0, correctAnswers = 0, independentCorrect = 0, outsideWindow = 0;
-      let uncreditedAnswers = 0;
+      let uncreditedAnswers = 0, choiceCorrect = 0, hintedCorrect = 0, fallbackCorrect = 0;
+      const assessmentWrongs: Array<{ wordId: string; meaning: string; spelling: string; exercise: 'write'; userAnswer: string }> = [];
       const records: AttemptRecord[] = [];
       const states: { wordId: string; box: number }[] = [];
       for (const [index, word] of questions.entries()) {
         const answer = dto.answers[index];
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
-        const existing = await db.reviewState.findUnique({ where: { childId_wordId: { childId: child.id, wordId: word.id } } });
+        const existing = reviews.get(word.id) ?? null;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
           ? judgeZhToEn(answer.answer, word.spelling)
           : answer.answer.trim() === word.meaning.trim();
@@ -377,8 +424,13 @@ export class StudyService {
         const exercise = word.exercise;
         const skill = skillFor(exercise, readingFallback);
         const errorKind = correct ? null : identifyError(skill, answer.answer.trim(), word.spelling);
-        const firstAnswer = { exercise, skill, assisted, readingFallback, errorKind };
+        const answerSupport: AttemptRecord['answerSupport'] = readingFallback ? 'reading'
+          : answer.assisted ? 'hint' : independentRecall(exercise, assisted) ? 'independent' : 'choice';
+        const firstAnswer = { exercise, skill, assisted, answerSupport, readingFallback, errorKind };
         if (correct) correctAnswers++;
+        else if (assessmentDays) assessmentWrongs.push({
+          wordId: word.id, spelling: word.spelling, meaning: word.meaning, exercise: 'write', userAnswer: answer.answer.trim(),
+        });
         const catalogWord = catalog.get(word.id);
         if (!catalogWord) {
           // The original packet remains gradeable after a whole unit is
@@ -432,29 +484,34 @@ export class StudyService {
         }
         if (existing) reviewSlots--; else newSlots--;
         const rating: Rating = correct ? (assisted ? Math.min(answer.rating ?? 2, 2) as Rating : (answer.rating ?? 3)) : 1;
-        const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct, now);
+        // If an editor removed the sentence, a former cloze miss can no
+        // longer be exercised and must not pin this word to tomorrow forever.
+        const history = (byWord.get(word.id) ?? []).filter(row => row.skill !== 'context' ||
+          (child.grade >= 3 && !!makeContextPrompt(word.spelling, word.example)));
         const key = { childId: child.id, wordId: word.id, skill };
         const skillWhere = { childId_wordId_skill: key };
-        const previous = await db.wordSkillState.findUnique({ where: skillWhere });
+        const previous = history.find(row => row.skill === skill) ?? null;
         const skillProgress = {
           ...updateSkill(previous, correct, assisted, now),
-          lastError: errorKind ?? (assisted ? 'guided' : null),
+          lastError: errorKind ?? (readingFallback && exercise === 'listen' ? 'audio-text' : assisted ? 'guided' : null),
         };
+        const guidedFormat = !readingFallback && !answer.assisted && (exercise === 'spell' || exercise === 'tiles');
+        const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct, now, {
+          previous: existing, proof: reviewEvidence(history, skill, skillProgress, guidedFormat),
+          exercise: readingFallback ? (exercise === 'listen' ? 'read' : 'write') : exercise,
+        });
         await db.wordSkillState.upsert({
           where: skillWhere,
           create: { ...key, ...skillProgress, attempts: 1 },
           update: { ...skillProgress, attempts: { increment: 1 } },
         });
-        // Skills choose the next prompt. Only the word-level schedule sets the
-        // return date, so stale skills cannot requeue a completed word today.
-        await db.reviewState.update({
-          where: { childId_wordId: { childId: child.id, wordId: word.id } },
-          data: { lastExercise: readingFallback ? (exercise === 'listen' ? 'read' : 'write') : exercise, lastExerciseCorrect: correct },
-        });
         states.push({ wordId: word.id, box: state.box });
         if (correct) {
           if (existing) reviewedHits++; else learnedHits++;
-          if (!assisted) independentCorrect++;
+          if (answerSupport === 'reading') fallbackCorrect++;
+          else if (answerSupport === 'hint') hintedCorrect++;
+          else if (answerSupport === 'independent') independentCorrect++;
+          else choiceCorrect++;
         }
         const delayedRecall = word.exercise === 'write' && !!existing?.lastStudiedAt && now.getTime() - existing.lastStudiedAt.getTime() >= 7 * DAY_MS;
         records.push({
@@ -478,6 +535,7 @@ export class StudyService {
         studiedToday: await db.studyAttempt.count({ where: { childId: child.id, day, recallAssessment: false, diagnosticOnly: false } }),
         dailyLimit: newLimit, boxes: states, earnedPoints: payout.delta, balance: payout.balance,
         eventId, assessment: !!assessmentDays, assessmentDays, independentCorrect, outsideWindow, uncreditedAnswers,
+        ...(assessmentDays ? { assessmentWrongs } : { choiceCorrect, hintedCorrect, fallbackCorrect }),
         learned: learnedHits, reviewed: reviewedHits,
         // Reward amounts only count hits. Learning progress includes attempts.
         introduced: newBudget - newSlots,

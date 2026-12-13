@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
+import { useFamilyPractice } from '../utils/family-practice';
 import type { WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
+const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
+watch(() => props.report?.child?.id, reset);
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
 const timeWindows = computed(() => (props.report?.recallWindows || []).filter(item => item.assigned > 0 || item.tested > 0 || (item.late ?? 0) > 0));
 const practicedSkills = computed(() => (props.report?.skills || []).filter(skill => skill.attempted > 0));
@@ -12,6 +15,13 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
 <template>
   <section v-if="report?.child" class="card evidence">
     <h2>单词记得怎么样</h2>
+    <div v-if="rows.length" class="attempt-summary">
+      <span class="attempt-title">近 7 天 · 首答记录</span>
+      <div class="attempt-items">
+        <span v-for="row in rows" :key="row.label" class="attempt-count">{{ row.label }} {{ row.count }} 次</span>
+      </div>
+      <span class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</span>
+    </div>
     <div v-if="timeWindows.length" class="evidence-grid">
       <article v-for="window in timeWindows" :key="window.days">
         <h3>第 {{ window.days }} 天小测</h3>
@@ -37,7 +47,22 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
     </div>
     <div class="practice-tip">
       <h3>今晚怎么陪练</h3>
-      <p>{{ report.practiceSuggestion }}</p>
+      <span v-if="!current">{{ report.practiceSuggestion }}</span>
+      <div v-if="cards.length" class="parent-cards">
+        <div class="parent-card-live" role="status" aria-live="polite" aria-atomic="true">
+          <template v-if="current">
+            <span>{{ position + 1 }} / {{ cards.length }} · {{ current.reason }}</span>
+            <span class="parent-question">{{ current.meaning }}</span>
+            <span v-if="revealed" lang="en" class="parent-answer">{{ current.spelling }}</span>
+            <span v-else>先让孩子说英文，再翻卡核对。</span>
+          </template>
+        </div>
+        <div class="parent-actions">
+          <button type="button" class="family-flip" @click="next">{{ nextLabel }}</button>
+          <button v-if="current && (!revealed || position + 1 < cards.length)" type="button" class="family-close" @click="reset">收起</button>
+          <span class="muted">口头练习，不计分</span>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -49,4 +74,15 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
 .evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; }
 .evidence article, .practice-tip { padding: 12px 14px; border-radius: 14px; background: #eff7f0; display: grid; gap: 5px; }
 .skill-line { display: flex; flex-wrap: wrap; gap: 6px 15px; color: #37614e; font-weight: 600; }
+.attempt-summary, .parent-card-live {display:grid;gap:7px;overflow-wrap:anywhere}
+.attempt-title {font-weight:800}
+.attempt-items,.parent-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.attempt-count {border-radius:10px;padding:6px 10px;background:#eff6fb;color:#274b65;font-size:14px;font-weight:700}
+.parent-cards {min-width:0;display:grid;gap:8px}
+.parent-card-live:not(:empty){background:#fff;border:1px solid #cfe6db;padding:14px;border-radius:16px;text-align:center}
+.parent-question,.parent-answer{color:#183656;font-size:20px;line-height:1.35;font-weight:800}
+.parent-answer{color:#12634c;font-size:24px}
+.parent-actions .family-flip,.parent-actions .family-close{width:auto;margin:0;background:#12654f;color:white;font-size:15px;font-weight:700;padding:10px 16px;border:1px solid #12654f;line-height:1.4;min-height:44px;border-radius:14px;cursor:pointer}
+.parent-actions .family-close{color:#12654f;background:#fff}
+.parent-actions button:focus-visible{outline:3px solid #c1650a;outline-offset:2px}
 </style>

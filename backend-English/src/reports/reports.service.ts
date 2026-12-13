@@ -53,11 +53,22 @@ export class ReportsService {
       };
     }
 
-    const inRange = await this.prisma.studyAttempt.findMany({
+    const weekly = await this.prisma.studyAttempt.findMany({
       where: { childId: child.id, day: { gte: period.start, lte: period.end }, diagnosticOnly: false },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: { day: true, correct: true, wordId: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
+      select: { day: true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
     });
+    // Assessments and room activities have their own denominators. Keep the
+    // practice totals consistent with today's plan and the parent chart.
+    const inRange = weekly.filter(attempt => !attempt.recallAssessment);
+    const firstAttempts = { independent: 0, choice: 0, hint: 0, reading: 0, unknown: 0, missed: 0 };
+    for (const item of inRange) {
+      if (!item.correct) { firstAttempts.missed++; continue; }
+      const support = item.answerSupport;
+      if (support === 'independent' || support === 'choice' || support === 'hint' || support === 'reading') {
+        firstAttempts[support]++;
+      } else firstAttempts.unknown++;
+    }
     const cohort = { childId: child.id, word: { retired: false }, createdAt: { lte: new Date(now.getTime() - 7 * DAY_MS) } };
     const [eligible, assessed] = await Promise.all([
       this.prisma.reviewState.count({ where: cohort }),
@@ -65,14 +76,14 @@ export class ReportsService {
     ]);
     // Keep historical seven-day cards compatible while showing new, audited
     // assessment windows in a separate breakdown.
-    const recalls = inRange.filter(item =>
+    const recalls = weekly.filter(item =>
       item.recallAssessment && item.assessmentDays !== 30 && !item.outsideWindow && !item.assisted,
     );
     const from = new Date(period.start + 'T00:00:00+08:00');
     const scope = { childId: child.id, word: { retired: false } };
     const [samples, skillCounts, secureCounts, contextCounts] = await Promise.all([
       this.prisma.studyAttempt.findMany({
-        where: { ...scope, assessmentCohortDay: { gte: period.start, lte: period.end } },
+        where: { ...scope, diagnosticOnly: false, recallAssessment: true, assessmentCohortDay: { gte: period.start, lte: period.end } },
         select: { assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true },
       }),
       this.prisma.wordSkillState.groupBy({ by: ['skill'], where: scope, _count: { _all: true } }),
@@ -126,9 +137,28 @@ export class ReportsService {
     const ranking = [...errorCounts].sort(([firstId, firstCount], [secondId, secondCount]) =>
       secondCount - firstCount || firstId.localeCompare(secondId),
     ).slice(0, 5);
-    const latestMiss = inRange.find(item => !item.correct && !item.recallAssessment && item.errorKind && support[item.errorKind]);
+    // Recent mistakes first, followed by prompted and recognized answers.
+    // Retire a card as soon as a later first attempt shows production.
+    const recent = new Map<string, (typeof inRange)[number]>();
+    const resolved = new Set<string>();
+    for (const item of inRange) {
+      if (resolved.has(item.wordId)) continue;
+      const latest = recent.get(item.wordId);
+      if (!latest || (item.correct && item.answerSupport === 'independent') ||
+          (!item.correct && latest.correct && !latest.answerSupport)) recent.set(item.wordId, item);
+      // In an old record the answer format is unknown. Keep earlier misses
+      // eligible unless a later writing success was explicitly recorded.
+      if (!item.correct || item.answerSupport === 'independent') resolved.add(item.wordId);
+    }
+    const priority = (a: (typeof inRange)[number]) => !a.correct ? 0 :
+      a.answerSupport === 'hint' || a.answerSupport === 'reading' ? 1 : 2;
+    const candidates = [...recent.values()].filter(item => !item.correct ||
+      (item.answerSupport && item.answerSupport !== 'independent'))
+      .sort((a,b) => priority(a) - priority(b) || (errorCounts.get(b.wordId) ?? 0) - (errorCounts.get(a.wordId) ?? 0))
+      .slice(0, 12);
+    const latestMiss = candidates.find(item => !item.correct && item.errorKind && support[item.errorKind]);
     const wordIds = ranking.map(([wordId]) => wordId);
-    if (latestMiss) wordIds.push(latestMiss.wordId);
+    wordIds.push(...candidates.map(item => item.wordId));
     const words = wordIds.length ? await this.prisma.word.findMany({
       where: { id: { in: wordIds } }, select: { id: true, spelling: true, meaning: true, retired: true },
     }) : [];
@@ -138,8 +168,14 @@ export class ReportsService {
       return word ? [{ spelling: word.spelling, meaning: word.meaning, wrongCount }] : [];
     });
     const suggestionWord = latestMiss && wordById.get(latestMiss.wordId);
-    const suggestedWords = ranking.filter(([wordId]) => wordById.get(wordId)?.retired === false).slice(0, 3)
-      .map(([wordId]) => wordById.get(wordId)!.spelling);
+    const names = new Set<string>();
+    const familyPractice = candidates.flatMap(item => {
+      const word = wordById.get(item.wordId);
+      if (!word || word.retired || names.has(word.spelling.toLowerCase())) return [];
+      names.add(word.spelling.toLowerCase());
+      return [{ id: word.id, spelling: word.spelling, meaning: word.meaning,
+        reason: !item.correct ? '这周答错过' : item.answerSupport === 'choice' ? '上次从选项中认对' : '上次借提示答对' }];
+    }).slice(0,3);
 
     return {
       child: toPublicChild(child),
@@ -147,13 +183,14 @@ export class ReportsService {
       delayedRecall: { total: recalls.length, correct: recalled, accuracy: recalls.length ? Math.round(recalled / recalls.length * 100) : null },
       recallCoverage: { assessed, eligible },
       recallWindows,
+      firstAttempts, familyPractice,
       skills,
       contextEvidence,
       practiceSuggestion: latestMiss?.errorKind && suggestionWord && !suggestionWord.retired
         ? '今晚练 ' + suggestionWord.spelling + '。' + support[latestMiss.errorKind]
-        : suggestedWords.length
-        ? '今晚陪练两分钟：' + suggestedWords.join('、') + '。先读中文，让孩子自己说英文。'
-        : inRange.length ? '请孩子挑两个学过的词，用其中一个讲一句英文。' : '和孩子一起完成今天的第一组练习。',
+        : familyPractice.length
+        ? '先读中文，让孩子说出英文，再一起翻卡核对。'
+        : inRange.length ? '让孩子挑一个学过的词，用它说一句英文。' : '和孩子一起完成今天的第一组练习。',
       studiedCount: inRange.length,
       accuracy:
         inRange.length === 0 ? 0 : Math.round((correct / inRange.length) * 100),

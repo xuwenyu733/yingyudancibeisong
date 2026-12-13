@@ -1,4 +1,4 @@
-import type { PracticeFocus } from '../contracts/api';
+import type { PracticeExercise, PracticeFocus } from '../contracts/api';
 import type { PracticeDraft } from './practice-storage';
 
 const formats: readonly PracticeFocus[] = ['today','recall','recall30','mistakes','learned','dictation','tiles','unitTest','units'];
@@ -25,7 +25,7 @@ export function normalizeSpelling(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
     .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').replace(/\./g, '')
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
-    .replace(/\s+/g, '');
+    .replace(/\s+/g, ' ').trim();
 }
 export function matchesPracticeSpelling(value: string, expected: string) {
   const input = normalizeSpelling(value);
@@ -76,6 +76,23 @@ export function letterBank(spelling: string, seed: string, typed: string) {
   });
 }
 
+// Rebuild the prompt from the persisted step. A missed sound-to-meaning
+// question should not simply show the same four choices again.
+function nextPrompt(state: PracticeDraft): PracticeExercise {
+  const step = state.steps[state.cursor];
+  const word = state.words[step.word];
+  const format = step.exercise ?? word.exercise;
+  const junior = state.grade <= 2;
+  if (word.exercise === 'dictation' || word.exercise === 'tiles') {
+    return state.readingFallbackNow || format === 'write' ? 'write' : word.exercise;
+  }
+  // Preserve an opportunity to repair a typed error (e.g. waetr → water).
+  // Show a scaffold for a blank or a second miss, not immediately on a typo.
+  if (format === 'write' || format === 'context') return !step.retry && state.picked !== '—' ? 'write' : 'spell';
+  if (format === 'spell') return 'write';
+  return junior && !step.retry ? 'spell' : 'write';
+}
+
 // The first response alone is submitted. Local rechecks never inflate points,
 // daily word counts or formal test scores. Leave two other questions in between
 // when possible, and let a difficult word rest after four extra appearances.
@@ -90,6 +107,6 @@ export function scheduleRecheck(state: PracticeDraft, correct: boolean, helped: 
   // A silent device shouldn't leave a child repeating the same audio fallback.
   if (step.retry && correct && helped) return;
   state.steps.splice(Math.min(state.cursor + 3, state.steps.length), 0, {
-    word: step.word, retry: true, round: round + 1, streak,
+    word: step.word, retry: true, round: round + 1, streak, exercise: nextPrompt(state),
   });
 }

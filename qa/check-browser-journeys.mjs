@@ -265,19 +265,21 @@ async function checkLearningExperience(browser, includePc) {
           await chooseExperienceAnswer(page,packet.words[2]);
           await byText('下一题').click();
           await page.getByText(/再试一次/).first().waitFor();
-          await chooseExperienceAnswer(page,packet.words[0]);
-          await byText('这次自己答对了').waitFor();
+          await chooseExperienceAnswer(page,{...packet.words[0], exercise:'spell'});
+          await byText('这次从选项里认对了').waitFor();
           const settled=page.waitForResponse(response=>response.url()===apiBase+'/study/sessions' && response.ok());
           await byText('完成练习').click();
           const receipt=await (await settled).json();
           assert.equal(receipt.correct,2);
           assert(receipt.nextReview?.day && receipt.nextReview.count > 0);
           await byText('答对 2 / 3').waitFor();
-          await page.getByText(/再试时自己改对 1 词/).waitFor();
+          await page.getByText(/再试时从选项里认对 1 词/).waitFor();
+          assert.equal(await page.getByText(/再试时自己改对/).count(),0);
           await byText('去小屋给小苗浇水').waitFor();
           const history=page.url();
           await page.reload({waitUntil:'domcontentloaded'});
-          await page.getByText(/再试时自己改对 1 词/).waitFor();
+          await page.getByText(/再试时从选项里认对 1 词/).waitFor();
+          assert.equal(await page.getByText(/再试时自己改对/).count(),0);
           if(!useWebKit) {
             await byText('去小屋给小苗浇水').click();
             const frame=page.frameLocator('iframe');
@@ -349,8 +351,10 @@ async function checkEvidenceBreakdown(browser, includePc) {
           console.error(mobile?'H5':'PC','evidence item',i,word.exercise,page.url(),(await page.locator('body').innerText()).slice(0,650));
           throw error;
         });
-        if(i<2)await exact('下一题').click();
+        await exact('下一题').click();
       }
+      await page.getByText(/再试一次/).first().waitFor();
+      await chooseExperienceAnswer(page,{ ...words[2], exercise:'write' });
       const settled=page.waitForResponse(response=>response.url()===apiBase+'/study/sessions' && response.ok());
       await exact('完成练习').click();
       const receipt=await (await settled).json();
@@ -615,7 +619,9 @@ try {
   [pcUrl,mobileUrl] = previews.map(server => 'http://127.0.0.1:' + server.address().port);
   await writeFile(sqlite, '', { flag:'wx' });
   const env = { ...process.env, NODE_ENV:'development', PORT:String(learningPort), LEARNING_HTTP_HOST:'127.0.0.1', AUTH_SECRET:randomBytes(32).toString('hex'),
-    DATABASE_URL:'file:./' + sqliteName, CORS_ORIGINS:[pcUrl,mobileUrl,roomUrl].join(',') };
+    // A linked Prisma client can resolve a relative URL in its own package.
+    // Pin migrations and the server to the very same disposable database.
+    DATABASE_URL:'file:' + sqlite.split(sep).join('/'), CORS_ORIGINS:[pcUrl,mobileUrl,roomUrl].join(',') };
   const update = spawnSync(process.execPath,[join(backend,'node_modules/prisma/build/index.js'),'migrate','deploy'],{cwd:backend,env,stdio:'inherit'});
   assert.equal(update.status,0);
   learning = spawn(process.execPath,[join(backend,'dist/main.js')],{cwd:backend,env,stdio:['ignore','ignore','inherit']});

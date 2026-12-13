@@ -16,10 +16,10 @@ const hintId = 'fixture-hint-word';
 
 function practiceFixture({child,unit}) {
   return {
-    childId:child.id, sessionId:randomUUID(), title:'本组首答与改正', grade:2,
+    childId:child.id, sessionId:randomUUID(), title:'本组首答与改正', grade:3,
     words:[
       {id:wrongId,spelling:'moon',meaning:privateMeaning,exercise:'read',unitId:unit.id},
-      {id:hintId,spelling:'pond',meaning:firstWrong,exercise:'spell',unitId:unit.id},
+      {id:hintId,spelling:'pond',meaning:firstWrong,exercise:'spell',showSpellingHint:true,unitId:unit.id},
     ],
   };
 }
@@ -39,13 +39,15 @@ async function answerWithRechecks(page) {
   await page.locator('.choice').filter({hasText:/pond$/}).tap();
   await page.getByText('借助提示答对了',{exact:true}).waitFor();
   await page.getByText('下一题',{exact:true}).tap();
-  await page.locator('.choice').filter({hasText:privateMeaning}).tap();
+  await page.locator('#study-spelling input').fill('moon');
+  await page.getByText('提交',{exact:true}).tap();
   await page.getByText('这次自己答对了',{exact:true}).waitFor();
   // Asking for a hint also schedules another try. Only the two original
   // answers belong in the server submission, including after reloading.
   await page.getByText('下一题',{exact:true}).tap();
-  await page.locator('.choice').filter({hasText:/pond$/}).tap();
-  await page.getByText('这次从选项里认对了',{exact:true}).waitFor();
+  await page.locator('#study-spelling input').fill('pond');
+  await page.getByText('提交',{exact:true}).tap();
+  await page.getByText('这次自己答对了',{exact:true}).waitFor();
 }
 
 export async function registerLearningCloseout(check, dependencies) {
@@ -62,7 +64,7 @@ export async function registerLearningCloseout(check, dependencies) {
     await answerWithRechecks(page);
     await page.getByText('完成练习',{exact:true}).tap();
     await page.getByText('答对 1 / 2',{exact:true}).waitFor();
-    await page.getByText('首答独立答对 0 词 · 借提示答对 1 词',{exact:true}).waitFor();
+    await page.getByText('借提示答对 1 词',{exact:true}).waitFor();
     await page.getByText('再试时自己改对 1 词 · moon',{exact:true}).waitFor();
     await page.getByText(dateLabel(receipt.nextReview.day) + '有 2 个词到期。',{exact:true}).waitFor();
     assert.deepEqual(payloads,[{sessionId:packet.sessionId,answers:[

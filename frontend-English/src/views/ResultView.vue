@@ -3,7 +3,7 @@ import { useResultAction } from '../utils/today-plan'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../utils/room-lesson'
 import { readResultReceipt, resultOnlyOnPage } from '../utils/practice-storage'
-import { checkedFirstEvidence, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
+import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
 import { useSessionStore } from '../stores/session'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -75,7 +75,7 @@ const accuracy = computed(() =>
       <p v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</p>
       <p v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</p>
       <p v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</p>
-      <p v-if="first && correct > 0">首答独立答对 {{ first.independent }} 词<span v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</span><span v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</span><span v-if="first.reading"> · 改看提示后答对 {{ first.reading }} 词</span></p>
+      <p v-if="firstAnswerText(first)">{{ firstAnswerText(first) }}</p>
       <p v-if="recap?.correctionCounts?.choice" class="muted">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</p>
       <p v-if="recap?.correctionCounts?.hint" class="muted">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</p>
       <p v-if="recap?.correctionCounts?.reading" class="muted">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</p>

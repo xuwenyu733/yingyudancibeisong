@@ -11,7 +11,19 @@ export function studyAction(task: TodayTask | null | undefined, draft?: {waiting
   if (draft) return '继续上次练习';
   if (!task) return '加载中…';
   if (!task.words.length) return task.studiedToday ? '回顾学过的词' : '按单元选词';
-  return '开始学 ' + task.words.length + ' 个词';
+  return '开始学 ' + (task.newBatchSize ?? task.words.length) + ' 个词';
+}
+
+export function batchHint(task: TodayTask | null) {
+  if (!task || task.newBatchSize == null) return '';
+  const count = task.newRemaining ?? 0;
+  const due = task.reviewDue || 0;
+  const hints: string[] = [];
+  if (!due && count > task.newBatchSize && task.newBatchSize > 0) {
+    hints.push('先学这一组，休息一下再继续。');
+  }
+  if (task.reviewBacklog) hints.push('另有 ' + task.reviewBacklog + ' 个词留到以后复习。');
+  return hints.join('');
 }
 
 export function compactHeading(title: string) {
@@ -52,13 +64,13 @@ export function useResultAction() {
     const request = ++revision;
     const reviewing = recap?.result.mode === 'review';
     action.value = { label: reviewing ? '选择下一组单词' : '回顾学过的词', destination: 'unitReview' };
-    if (!recap || reviewing || owner.childId !== recap.childId) return;
+    if (!recap || (reviewing && !recap.dailyPractice) || owner.childId !== recap.childId) return;
     void fetchToday().then(task => {
       if (request !== revision || !practiceProfileIsCurrent(owner) || task.child?.id !== recap.childId || !task.words.length) return;
       const due = task.reviewDue || 0;
       action.value = due
         ? { label: '先复习 ' + Math.min(due, 3) + ' 个词', destination: 'dailyReview' }
-        : { label: '再学 ' + task.words.length + ' 个词', destination: 'dailyNew' };
+        : { label: '再学 ' + (task.newBatchSize ?? task.words.length) + ' 个词', destination: 'dailyNew' };
     }).catch(() => { /* A voluntary review remains available when the plan cannot be confirmed. */ });
   }
   function destination() {

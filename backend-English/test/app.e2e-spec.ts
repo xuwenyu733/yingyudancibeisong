@@ -417,8 +417,12 @@ describe('AppController (e2e)', () => {
     expect(day30).toMatchObject({ assessmentDays: 30, words: [{ id: words[1].id }] });
     for (const assessment of [day7, day30]) {
       const [question] = assessment.words as Word[];
+      expect(question).toMatchObject({ spelling: '', phonetic: '', example: '' });
+      expect(question).not.toHaveProperty('audioUrl');
+      expect(question).not.toHaveProperty('contextPrompt');
+      const answer = words.find(w => w.id === question.id)!.spelling;
       await post('/study/sessions').send({
-        sessionId: assessment.sessionId, answers: [{ wordId: question.id, answer: question.spelling }],
+        sessionId: assessment.sessionId, answers: [{ wordId: question.id, answer }],
       }).expect(201);
     }
     const report = (await api.get('/api/reports/weekly').auth(auth.token, { type: 'bearer' }).expect(200)).body;
@@ -503,6 +507,73 @@ describe('AppController (e2e)', () => {
       (await post('/study/practice').send(data).expect(201)).body as { sessionId: string; words: PracticeQuestion[]; assessmentDays?: number };
     return { post, get, child, start, db: app.get(PrismaService) };
   }
+
+  it('keeps the first response breakdown, later production and family practice tied to the same child', async () => {
+    const { post, start, get, child, db } = await lessonFamily(5);
+    const packet = await start();
+    const answers = packet.words.map((word, i) => ({
+      ...grade(word),
+      ...(i === 0 ? { readingFallback: true } : {}),
+      ...(i === 2 ? { assisted: true } : {}),
+      ...(i === 4 ? { answer: '—' } : {}),
+    }));
+    const saved = (await post('/study/sessions').send({ sessionId: packet.sessionId, answers }).expect(201)).body;
+    expect(saved).toMatchObject({ correct: 4, choiceCorrect: 2, independentCorrect: 0, hintedCorrect: 1, fallbackCorrect: 1 });
+    const weekly = (await get('/reports/weekly').expect(200)).body;
+    expect(weekly.firstAttempts).toEqual({ independent: 0, choice: 2, hint: 1, reading: 1, missed: 1, unknown: 0 });
+    expect(weekly.familyPractice).toHaveLength(3);
+    const missed = packet.words[4];
+    expect(weekly.familyPractice[0]).toMatchObject({ id: missed.id, reason: '这周答错过' });
+    const practice = await start({ mode: 'review', focus: 'dictation', unitId: garden, wordIds: [missed.id] });
+    await post('/study/sessions').send({ sessionId: practice.sessionId, answers: [{ wordId: missed.id, answer: missed.spelling }] }).expect(201);
+    const later = (await get('/reports/weekly').expect(200)).body;
+    expect(later.firstAttempts).toMatchObject({ independent: 1, missed: 1 });
+    expect(later.familyPractice.map((item: { id: string }) => item.id)).not.toContain(missed.id);
+    expect(later.wrongTop[0].spelling).toBe(missed.spelling);
+    await db.studyAttempt.updateMany({ where: { childId: child.id, wordId: packet.words[1].id }, data: { answerSupport: null } });
+    expect((await get('/reports/weekly').expect(200)).body.firstAttempts).toMatchObject({ unknown: 1 });
+    const sibling = (await post('/children').send({ nickname: '家人', grade: 2 }).expect(201)).body;
+    expect((await get('/reports/weekly').set('X-Learning-Child', sibling.id).expect(200)).body).toMatchObject({
+      familyPractice: [], studiedCount: 0, firstAttempts: { independent: 0, choice: 0 },
+    });
+  });
+
+  it('seals the delayed paper and returns corrections after grading without changing practice or points', async () => {
+    const { post, start, get, db, child } = await lessonFamily(1);
+    const packet = await start();
+    const word = packet.words[0];
+    await post('/study/sessions').send({ sessionId: packet.sessionId, answers: packet.words.map(grade) }).expect(201);
+    await db.reviewState.updateMany({ where: { childId: child.id }, data: { createdAt: new Date(Date.now() - 7.5 * 86_400_000) } });
+    const paper = await start({ focus: 'recall' });
+    expect(paper.words[0]).toMatchObject({ spelling: '', phonetic: '', example: '' });
+    const payload = { sessionId: paper.sessionId, answers: [{ wordId: word.id, answer: 'unknown' }] };
+    const score = (await post('/study/sessions').send(payload).expect(201)).body;
+    expect(score).toMatchObject({ correct: 0, earnedPoints: 0, assessmentWrongs: [
+      { spelling: word.spelling, meaning: word.meaning, userAnswer: 'unknown' },
+    ] });
+    await post('/study/sessions').send(payload).expect(201).expect(score);
+    expect((await get('/reports/weekly').expect(200)).body).toMatchObject({ studiedCount: 1, accuracy: 100, wrongTop: [] });
+    expect(await db.walletLedger.count({ where: { childId: child.id } })).toBe(1);
+  });
+
+  it('batches first exposures without changing a daily goal, unit order or the three-word due route', async () => {
+    const { post, get, child, start, db } = await lessonFamily(30);
+    await db.child.update({ where: { id: child.id }, data: { grade: 7, textbookId: 'pep-g7a-v1', reviewLimitPerDay: 4 } });
+    const plan = (await get('/study/today').expect(200)).body;
+    expect(plan).toMatchObject({ newRemaining:30, newBatchSize:10, reviewBacklog:0 });
+    const paper = await start({ focus:'today', mode:'normal' });
+    expect(paper.words).toHaveLength(10);
+    const ids = paper.words.map(word => word.id);
+    expect(ids).toEqual(plan.words.slice(0,10).map((word: PracticeQuestion) => word.id));
+    await post('/study/sessions').send({ sessionId:paper.sessionId, answers:paper.words.map(grade) }).expect(201);
+    await db.reviewState.updateMany({ where:{childId:child.id}, data:{nextReviewAt:new Date(Date.now()-60_000)} });
+    expect((await get('/study/today').expect(200)).body).toMatchObject({reviewDue:4,reviewBacklog:6,newRemaining:20});
+    const review = await start({ focus:'today', mode:'review' });
+    expect(review.words).toHaveLength(3);
+    expect(review.words.every(word => ids.includes(word.id))).toBeTruthy();
+    const fresh = await start({ focus:'today', mode:'normal' });
+    expect(fresh.words.map(word => word.id)).toEqual(plan.words.slice(10,20).map((word: PracticeQuestion) => word.id));
+  });
 
   it('limits reminder batches to operations and keeps both family preview routes read-only', async () => {
     const api = request(app.getHttpServer());
@@ -801,8 +872,8 @@ describe('AppController (e2e)', () => {
     });
     const firstAssessment = await start({ focus: 'recall' });
     const duplicate = await start({ focus: 'recall' });
-    await post('/study/sessions').send({ sessionId: firstAssessment.sessionId, answers: firstAssessment.words.map(grade) }).expect(201);
-    const saved = (await post('/study/sessions').send({ sessionId: duplicate.sessionId, answers: duplicate.words.map(grade) }).expect(201)).body;
+    await post('/study/sessions').send({ sessionId: firstAssessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201);
+    const saved = (await post('/study/sessions').send({ sessionId: duplicate.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201)).body;
     expect(saved).toMatchObject({ total: 1, correct: 1, uncreditedAnswers: 1, earnedPoints: 0, studiedToday: 1 });
     expect(await db.studyAttempt.count({ where: { childId: child.id, assessmentDays: 7 } })).toBe(1);
     expect((await get('/study/today').expect(200)).body.studiedToday).toBe(1);
@@ -817,7 +888,7 @@ describe('AppController (e2e)', () => {
     await db.reviewState.update({ where, data: { createdAt: new Date(Date.now() - 8 * 86_400_000) } });
     const assessment = await start({ focus: 'recall' });
     await db.reviewState.update({ where, data: { createdAt: new Date(Date.now() - 10 * 86_400_000) } });
-    const saved = (await post('/study/sessions').send({ sessionId: assessment.sessionId, answers: assessment.words.map(grade) }).expect(201)).body;
+    const saved = (await post('/study/sessions').send({ sessionId: assessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201)).body;
     expect(saved).toMatchObject({ correct: 1, outsideWindow: 1, independentCorrect: 0, earnedPoints: 0 });
     const report = (await get('/reports/weekly').expect(200)).body;
     expect(report.delayedRecall).toEqual({ total: 0, correct: 0, accuracy: null });

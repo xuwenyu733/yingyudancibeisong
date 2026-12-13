@@ -65,14 +65,17 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const currentStep = computed(() => draft.value?.steps[draft.value.cursor]);
   const word = computed(() => currentStep.value && draft.value?.words[currentStep.value.word]);
   const exercise = computed<PracticeExercise>(() => {
-    const kind = word.value?.exercise ?? 'read';
+    const kind = currentStep.value?.exercise ?? word.value?.exercise ?? 'read';
     return listeningFallback.value && kind === 'listen' ? 'read' : kind;
   });
   const isTiles = computed(() => exercise.value === 'tiles');
   const audioSpelling = computed(() => isTiles.value || exercise.value === 'dictation');
-  const hearing = computed(() => (audioSpelling.value || exercise.value === 'listen') && !listeningFallback.value);
+  const canPreview = computed(() => !!word.value?.spelling && !draft.value?.picked && !assessment.value && !audioSpelling.value);
+  const preview = computed(() => canPreview.value && !!draft.value?.previewOpen);
+  const revealed = computed(() => !assessment.value && (preview.value || !!draft.value?.picked));
+  const hearing = computed(() => !preview.value && (audioSpelling.value || exercise.value === 'listen') && !listeningFallback.value);
   const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context' || audioSpelling.value);
-  const prompt = computed(() => assessment.value ? '看中文，独立写出英文'
+  const prompt = computed(() => preview.value ? '读一读，再合上卡片试试' : assessment.value ? '看中文，独立写出英文'
     : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
     : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
   const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
@@ -92,24 +95,27 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   }
   const options = computed(() => {
     const state = draft.value, step = currentStep.value;
-    if (!state || !step || typedExercise.value) return [];
+    if (!state || !step || typedExercise.value || preview.value) return [];
     return practiceChoices(state.sessionId, state.words, step.word,
-      exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked);
+      exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked, state.choicePool, state.grade);
   });
   const cloze = computed(() => {
     const item = word.value;
-    if (!item || !draft.value || assessment.value) return '';
+    if (!item || !draft.value || assessment.value || revealed.value) return '';
     if (exercise.value === 'context' && item.contextPrompt) return item.contextPrompt;
     if (!item.example || !item.spelling || exercise.value !== 'write') return '';
-    if (item.queueKind === 'review' && !currentStep.value?.retry) return '';
+    if (item.queueKind === 'review' || currentStep.value?.retry) return '';
     const head = item.spelling.split('/')[0].trim();
     const escaped = head.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const sentence = item.example.replace(new RegExp('\\b' + escaped + '\\w*\\b', 'gi'), '______');
     return sentence !== item.example ? sentence : '';
   });
-  const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && draft.value?.picked ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
-  const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked && !draft.value.assisted && exercise.value === 'spell' && (word.value?.showSpellingHint ?? draft.value.grade <= 2));
-  const spellingHint = computed(() => draft.value?.assisted ? word.value?.spelling.slice(0, 1) : '');
+  const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && revealed.value ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
+  const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked &&
+    !draft.value.assisted && (word.value?.spelling.length ?? 0) > 1 &&
+    (exercise.value === 'write' || exercise.value === 'context' ||
+      (exercise.value === 'spell' && (word.value?.showSpellingHint || draft.value.grade <= 2))));
+  const spellingHint = computed(() => !revealed.value && !assessment.value && draft.value?.initialHint ? word.value?.spelling.slice(0, 1) : '');
   const listeningReady = computed(() => !hearing.value || !!draft.value?.audioStarted || !!draft.value?.picked);
   const courseImage = (choice: string) => (draft.value?.grade ?? 9) <= 2 && ['read', 'listen'].includes(exercise.value)
     ? draft.value?.words.find(item => item.meaning === choice)?.courseImage : undefined;
@@ -128,7 +134,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   });
   function support(state: PracticeDraft): CorrectionSupport {
     const item = word.value;
-    return item ? practiceEvidence(item,{readingFallback:state.readingFallbackNow,assisted:state.assisted}) : 'independent';
+    return item ? practiceEvidence({ exercise: exercise.value },{readingFallback:state.readingFallbackNow,assisted:state.assisted}) : 'independent';
   }
   const answerFeedback = computed(() => {
     const state = draft.value;
@@ -224,14 +230,14 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       }
       const pack = catalog.find(item => item.id === lesson) ||
         catalog.find(item => item.words.some(entry => raw.words.some(word => word.id === entry.id)));
-      const packet = pack && !raw.unitTest ? decorateCoursePacket(raw, pack) : raw;
+      const packet = pack && !raw.unitTest && !raw.assessmentDays ? decorateCoursePacket(raw, pack) : raw;
       if (!selectedPracticeChild()) {
         rememberPracticeChild(packet.childId);
         loadedProfile = capturePracticeProfile();
       }
       title.value = packet.title;
       if (!packet.words.length) return;
-      draft.value = { ...packet, courseId: prepareId, cursor: 0, steps: packet.words.map((_, word) => ({ word, retry: false })), answers: [], picked: '', correct: false, typed: '', writtenAt: Date.now() };
+      draft.value = { ...packet, courseId: prepareId, dailyPractice: next.focus === 'today', cursor: 0, steps: packet.words.map((_, word) => ({ word, retry: false })), answers: [], picked: '', correct: false, typed: '', writtenAt: Date.now() };
       persist();
     } catch (e) { if (active && serial === sequence) error.value = errorMessage(e); }
     finally { if (serial === sequence) loading.value = false; }
@@ -241,8 +247,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!checkProfile()) return;
     const state = draft.value, step = currentStep.value, item = word.value;
     const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
-    if (!state || !step || !item || state.picked || !answer || (!expected.value && !state.unitTest) || !listeningReady.value) return;
-    const correct = state.unitTest ? false : exercise.value === 'spell' || typedExercise.value
+    if (!state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
+    const correct = assessment.value ? false : exercise.value === 'spell' || typedExercise.value
       ? matchesPracticeSpelling(answer, expected.value!)
       : answer === expected.value!.trim();
     state.picked = answer;
@@ -250,7 +256,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!step.retry) {
       state.answers[step.word] = { wordId: item.id, answer, ...(listeningFallback.value ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
     } else if (correct && !assessment.value) {
-      (state.corrections ??= []).push({wordId:item.id,support:support(state)});
+      (state.corrections ??= []).push({wordId:item.id,support:support(state),exercise:exercise.value});
     }
     scheduleRecheck(state, correct, !!state.assisted || !!state.readingFallbackNow);
     persist();
@@ -307,7 +313,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (state.cursor + 1 === state.steps.length) { void finish(); return; }
     state.cursor++;
     state.picked = ''; state.correct = false;
-    state.assisted = false; state.audioStarted = false; state.readingFallbackNow = false;
+    state.assisted = false; state.previewOpen = false; state.initialHint = false;
+    state.audioStarted = false; state.readingFallbackNow = false;
     typed.value = ''; listeningFallback.value = false;
     persist();
   }
@@ -399,6 +406,17 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   function showHint() {
     if (!checkProfile() || !canShowHint.value || !draft.value) return;
     draft.value.assisted = true;
+    draft.value.initialHint = true;
+    persist();
+  }
+
+  function togglePreview() {
+    if (!checkProfile() || !draft.value || !canPreview.value) return;
+    resetPracticeAudio();
+    // Revealing the full form always counts as help, including across a
+    // refresh. It never submits an answer, changes the first score or costs points.
+    draft.value.assisted = true;
+    draft.value.previewOpen = !draft.value.previewOpen;
     persist();
   }
 
@@ -412,5 +430,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { active = false; resetPracticeAudio(); }
 
-  return { isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

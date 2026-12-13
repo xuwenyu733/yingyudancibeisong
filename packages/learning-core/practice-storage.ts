@@ -1,7 +1,7 @@
 import type { RoomEvidence, RoomEvidenceRejection } from './room-lesson';
 import type { CourseId } from '@client/utils/course-packs';
 import { practiceFocus, practiceGroup } from './learning-drills';
-import type { PracticeAnswer, PracticePacket, PracticeFocus, SessionResult } from '../contracts/api';
+import type { PracticeAnswer, PracticeExercise, PracticePacket, PracticeFocus, SessionResult } from '../contracts/api';
 import { practiceRecap, validPracticeReceipt, type PracticeCorrection, type PracticeRecap } from './practice-recap';
 import { captureLearningSession, requireLearningSession, type LearningSession } from './learning-session';
 import { isSampleCourseId } from './course-samples';
@@ -11,7 +11,7 @@ import { read, write, remove, keys } from '@client/utils/platform-storage';
 
 export interface PracticeDraft extends PracticePacket {
   courseId?: CourseId;
-  steps: { word: number; retry: boolean; round?: number; streak?: number }[];
+  steps: { word: number; retry: boolean; exercise?: PracticeExercise; round?: number; streak?: number }[];
   cursor: number;
   answers: PracticeAnswer[];
   picked: string;
@@ -19,6 +19,8 @@ export interface PracticeDraft extends PracticePacket {
   typed: string;
   writtenAt: number;
   assisted?: boolean;
+  previewOpen?: boolean;
+  initialHint?: boolean;
   audioStarted?: boolean;
   readingFallbackNow?: boolean;
   waitingForSync?: boolean;

@@ -48,16 +48,19 @@
             <view class="heading">{{ taskHeading || shortTitle.title }}</view>
             <view class="muted goal-line">
               <text>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
-              <text v-if="canStart" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.words.length || 1) }}</text>
+              <text v-if="canStart" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</text>
             </view>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
+            <text v-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
             <button v-if="!canStart && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
             <button v-else class="btn action wq-start" @click="start">{{ startLabel }}</button>
+              <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
           </view>
           <image class="hero-art" aria-hidden="true" mode="aspectFit"
             :src="isJunior ? '/static/illustrations/home-junior.png' : '/static/illustrations/home-primary.png'" />
         </view>
         <view v-if="task?.recallReady || task?.recall30Ready" class="recall-row">
+            <text class="muted recall-note">想看还记得多少？可以在复习前先试试，不计分。</text>
           <button v-if="task?.recallReady" class="btn btn-line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
           <button v-if="task?.recall30Ready" class="btn btn-line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
         </view>
@@ -133,7 +136,7 @@
 
 <script setup lang="ts">
 import { streakMessage, activityHeight, studyMinutes } from "../../utils/learning-copy";
-import { dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
+import { batchHint, dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
@@ -366,6 +369,10 @@ function openRecap() {
   if (stillShown(shownPractice) && lastRecap.value) {
     uni.navigateTo({ url: '/pages/study/result?receipt=' + encodeURIComponent(lastRecap.value.sessionId) });
   }
+}
+
+function startNewBatch() {
+  if (task.value?.newBatchSize && stillShown(shownPlan)) uni.navigateTo({ url: "/pages/study/play?focus=today" });
 }
 
 function start() {
@@ -697,4 +704,6 @@ onHide(() => {
 .unit-detail{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}
 .route-item .unit-name{font-size:16px}
 .route-item::after,.pick-book::after{border:0}
+.batch-hint,.recall-note {display:block;line-height:1.55;font-size:14px;margin:7px 0;flex-basis:100%;grid-column:1 / -1}
+.batch-new {background:#fff;border:1px solid #badccc;padding:9px 15px;border-radius:16px;min-height:44px;color:#116049;font-size:15px;font-weight:700;cursor:pointer;line-height:1.35;margin:10px 0 0;width:100%}
 </style>

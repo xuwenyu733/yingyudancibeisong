@@ -1,5 +1,5 @@
 import { shanghaiDate } from '../common/day';
-import { REVIEW_GAPS } from './srs';
+import { REVIEW_GAPS, type ReviewProof } from './srs';
 import { wordHead } from './answer-judge';
 
 export const DAY_MS = 86_400_000;
@@ -84,17 +84,62 @@ export function updateSkill(
   return { independentStreak, lastIndependentAt, lastAt: now, dueAt: new Date(now.getTime() + step * DAY_MS) };
 }
 
+
+export interface SkillSnapshot {
+  skill: string;
+  independentStreak: number;
+  dueAt: Date;
+  lastAt?: Date;
+  lastError: string | null;
+}
+
+export function skillMiss(value: string | null) {
+  return !!value && value !== 'guided' && value !== 'audio-text';
+}
+
+// A due error has priority. A familiar type must not permanently outrank a
+// never-tested skill just because its skill clock runs faster than the word clock.
 export function chooseWeakSkill(
-  states: { skill: string; independentStreak: number; dueAt: Date; lastError: string | null }[],
+  states: SkillSnapshot[],
   available: readonly LearningSkill[],
   todayEnd: Date,
 ): LearningSkill | undefined {
   const priority = new Map<string, number>(available.map((skill, i) => [skill, i]));
   const seen = states.filter(state => priority.has(state.skill));
-  const weak = seen.filter(state => state.dueAt <= todayEnd)
-    .sort((a, b) => Number(!a.lastError) - Number(!b.lastError) ||
-      a.independentStreak - b.independentStreak || a.dueAt.getTime() - b.dueAt.getTime() ||
-      priority.get(a.skill)! - priority.get(b.skill)!)[0];
-  return (weak?.skill as LearningSkill | undefined) ??
-    available.find(skill => !seen.some(entry => entry.skill === skill));
+  const outstanding = seen.filter(state => state.dueAt <= todayEnd);
+  const rank = (a: SkillSnapshot, b: SkillSnapshot) =>
+    a.independentStreak - b.independentStreak ||
+    a.dueAt.getTime() - b.dueAt.getTime() ||
+    priority.get(a.skill)! - priority.get(b.skill)!;
+  const fix = outstanding.filter(s => skillMiss(s.lastError)).sort(rank)[0];
+  if (fix) return fix.skill as LearningSkill;
+  const scaffold = outstanding.find(s => s.skill === 'spelling' && s.lastError === 'guided');
+  if (scaffold) return 'spelling';
+  const unseen = available.find(skill => !seen.some(s => s.skill === skill));
+  if (unseen) return unseen;
+  // For voluntary practice, work on the least established skill. A tie goes
+  // to the least recently tested, then the grade-specific ordering.
+  const due = outstanding.length ? outstanding : seen;
+  const weak = due.slice().sort((a, b) => Number(!a.lastError) - Number(!b.lastError) || rank(a, b))[0];
+  return weak?.skill as LearningSkill | undefined;
+}
+
+export function independentRecall(exercise: Exercise, assisted: boolean) {
+  return !assisted && (exercise === 'write' || exercise === 'context' || exercise === 'dictation');
+}
+
+export function reviewEvidence(
+  others: readonly Pick<SkillSnapshot, 'skill' | 'independentStreak' | 'lastError'>[],
+  skill: LearningSkill, progress: Pick<SkillSnapshot, 'independentStreak' | 'lastError'>,
+  guidedFormat: boolean,
+): ReviewProof {
+  let productionStreak = 0;
+  let unresolved = false;
+  for (const row of [...others.filter(s => s.skill !== skill), { skill, ...progress }]) {
+    if (skillMiss(row.lastError)) unresolved = true;
+    if (row.skill === 'spelling' || row.skill === 'context') {
+      productionStreak = Math.max(productionStreak, row.independentStreak);
+    }
+  }
+  return { productionStreak, unresolved, guidedFormat };
 }

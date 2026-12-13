@@ -29,6 +29,8 @@ export interface PracticePacket {
   unitTest?: boolean;
   completedTest?: SessionResult;
   preparedLesson?: string;
+  dailyPractice?: boolean;
+  choicePool?: Pick<Word, 'spelling' | 'meaning' | 'unitId'>[];
   courseVersion?: number;
 }
 export interface PracticeAnswer { wordId: string; answer: string; readingFallback?: boolean; assisted?: boolean }
@@ -40,6 +42,7 @@ export interface Word {
   phonetic: string;
   meaning: string;
   example: string;
+  exampleZh?: string;
   audioUrl?: string;
   /** new=新词 review=到期复习 */
   queueKind?: "new" | "review";
@@ -88,6 +91,8 @@ export interface TodayTask {
   newRemaining?: number;
   reviewLimit?: number;
   reviewDue?: number;
+  reviewBacklog?: number;
+  newBatchSize?: number;
   reviewRemaining?: number;
   courseWords?: Array<{ id: string; unitId: string; review: boolean }>;
   streak: number;
@@ -103,6 +108,10 @@ export interface SessionResult {
   assessment?: boolean;
   assessmentDays?: 7 | 30;
   independentCorrect?: number;
+  choiceCorrect?: number;
+  hintedCorrect?: number;
+  fallbackCorrect?: number;
+  assessmentWrongs?: { wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write' }[];
   outsideWindow?: number;
   uncreditedAnswers?: number;
   mode: 'normal' | 'review';
@@ -140,6 +149,8 @@ export interface WrongWord extends Word {
 }
 
 export interface WeeklyReport {
+  firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
+  familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
   recallWindows?: { days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
   skills?: { skill: PracticeSkill; attempted: number; secure: number }[];
   contextEvidence?: { activity: string; attempts?: number; completed?: number; assisted?: number; independentCorrect?: number; steps?: number }[];

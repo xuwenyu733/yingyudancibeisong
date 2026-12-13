@@ -27,7 +27,7 @@
       <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
         <text v-if="isAssessment && independent !== null" class="muted balance">首答独立答对 {{ independent }} 词</text>
         <text v-if="isAssessment && outside" class="muted balance">其中 {{ outside }} 词在测验窗口结束后答完，周报单独记录。</text>
-        <text v-if="first && correct > 0" class="muted balance">首答独立答对 {{ first.independent }} 词<text v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</text><text v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</text><text v-if="first.reading"> · 改看提示后答对 {{ first.reading }} 词</text></text>
+        <text v-if="firstAnswerText(first)" class="muted balance">{{ firstAnswerText(first) }}</text>
         <text v-if="recap?.correctionCounts?.choice" class="muted balance">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</text>
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
         <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</text>
@@ -65,7 +65,7 @@ import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } fro
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { readResultReceipt, resultOnlyOnPage } from '../../utils/practice-storage';
-import { checkedFirstEvidence, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
+import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
 import { takePracticeResultFocus } from '../../utils/practice-result-focus';

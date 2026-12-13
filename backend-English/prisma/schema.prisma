@@ -260,6 +260,7 @@ model StudyAttempt {
   exercise String?
   skill String?
   assisted Boolean @default(false)
+  answerSupport String?
   readingFallback Boolean @default(false)
   errorKind String?
   diagnosticOnly Boolean @default(false)

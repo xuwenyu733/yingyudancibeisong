@@ -85,6 +85,7 @@ export interface AttemptRecord {
   exercise?: string;
   skill?: string;
   assisted?: boolean;
+  answerSupport?: 'independent' | 'choice' | 'hint' | 'reading';
   readingFallback?: boolean;
   errorKind?: string | null;
   diagnosticOnly?: boolean;

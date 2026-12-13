@@ -47,7 +47,7 @@ export function normalizeSpelling(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
     .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').replace(/\./g, '')
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
-    .replace(/\s+/g, '');
+    .replace(/\s+/g, ' ').trim();
 }
 export function matchesPracticeSpelling(value: string, expected: string) {
   const input = normalizeSpelling(value);
@@ -59,9 +59,3 @@ export function matchesPracticeSpelling(value: string, expected: string) {
 export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = []): boolean {
   return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate));
 }
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** 例句挖空：把目标词换成 ______ */

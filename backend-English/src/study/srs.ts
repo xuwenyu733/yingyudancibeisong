@@ -18,14 +18,35 @@ export function defaultReviewState(now = new Date()): ReviewSnapshot {
   return { box: 1, intervalDays: 0, ease: 2.5, nextReviewAt: now, lapses: 0, lastRating: 1 };
 }
 
-export function applyRating(prev: ReviewSnapshot | null, rating: Rating, now = new Date()): ReviewSnapshot {
+// Counts come from this child's recorded first attempts. No client-supplied
+// mastery, speed or streak can advance a review date.
+export interface ReviewProof {
+  productionStreak: number;
+  unresolved: boolean;
+  guidedFormat: boolean;
+}
+
+export function applyRating(
+  prev: ReviewSnapshot | null, rating: Rating, now = new Date(), proof?: ReviewProof,
+): ReviewSnapshot {
   const current = prev ?? defaultReviewState(now);
   const today = shanghaiDate(now);
   // Voluntary practice before the due date can flag a weak word, but cannot
   // skip a scheduled interval or turn repeated taps into long-term recall.
-  if (prev && rating === 3 && shanghaiDate(prev.nextReviewAt) > today) return { ...prev, lastRating: rating };
+  if (prev && shanghaiDate(prev.nextReviewAt) > today) {
+    if (rating === 3) return { ...prev, lastRating: rating };
+    // Early letter-tile/choice practice is an optional game. A correct answer
+    // there gives no evidence for shortening or lengthening an existing gap.
+    if (rating === 2 && proof?.guidedFormat) return { ...prev };
+  }
   const promote = !!prev && rating === 3;
-  const box = promote ? Math.min(REVIEW_GAPS.length, Math.max(1, current.box) + 1) : 1;
+  // Recognition alone can reach two days. For gaps beyond a week, require
+  // production on distinct days. A still-open error in another skill gets
+  // a near follow-up. These limits are conservative defaults for a pilot.
+  const ceiling = !proof ? REVIEW_GAPS.length
+    : proof.unresolved ? 1 : proof.productionStreak === 0 ? 2
+    : proof.productionStreak === 1 ? (current.lapses >= 2 ? 3 : 4) : REVIEW_GAPS.length;
+  const box = promote ? Math.min(ceiling, Math.max(1, current.box) + 1) : 1;
   const intervalDays = REVIEW_GAPS[box - 1];
   return {
     box, intervalDays, lastRating: rating,

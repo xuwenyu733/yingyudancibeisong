@@ -63,12 +63,16 @@ export async function registerPocketRecovery(check, { child, older, wallet, norm
     assert.equal(await goal.getAttribute('aria-pressed'),'true');
   });
 
+  // Theme packs stay on the optional shelf. The initial grade picker offers a
+  // school textbook, including after a lost response and idempotent retry.
+  const schoolBook = { id:'pep-g7a-v1', name:'人教版 · 七年级上册', grade:7, volume:'上册',
+    publisher:'人民教育出版社', units:[{ ...normalToday.unit, title:'预备单元 1 · 初次问候' }] };
   const sent = [];
   let savedChild;
   await check('new-pocket-create-profile-reuses-receipt-after-lost-response', async (page,go) => {
     await go('child/create');
     await page.getByRole('button',{name:'初中',exact:true}).tap();
-    await page.locator('.field.picker').filter({hasText:'校园科学英语词书'}).waitFor();
+    await page.locator('.field.picker').filter({hasText:schoolBook.name}).waitFor();
     await page.locator('#child-nickname input').fill('测试新档案');
     const create = page.getByRole('button',{name:/创建档案，开始冒险/});
     await create.tap();
@@ -76,18 +80,21 @@ export async function registerPocketRecovery(check, { child, older, wallet, norm
     await create.tap();
     await page.waitForURL(/\/pages\/home\/index|#\/$/);
     await page.getByText('学习路线',{exact:true}).waitFor();
-    await page.locator('.hero').getByText('校园科学英语 · 第一单元',{exact:true}).waitFor();
+    await page.locator('.hero').getByText(schoolBook.name,{exact:true}).waitFor();
+    await page.locator('.hero .heading').filter({hasText:'初次问候'}).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('wq-practice-child:fixture-family')),savedChild.id);
     assert.equal(sent.length,2);
     assert.match(sent[0].requestId,/^[0-9a-f-]{36}$/);
     assert.equal(sent[1].requestId,sent[0].requestId);
     assert.deepEqual(sent.map(({nickname,grade,textbookId})=>({nickname,grade,textbookId})),[
-      {nickname:'测试新档案',grade:7,textbookId:older.textbookId},
-      {nickname:'测试新档案',grade:7,textbookId:older.textbookId},
+      {nickname:'测试新档案',grade:7,textbookId:schoolBook.id},
+      {nickname:'测试新档案',grade:7,textbookId:schoolBook.id},
     ]);
   }, { intercept(key,_current,request) {
+    if (key === '/textbooks') return {json:{items:[schoolBook]}};
     if (key === '/study/today' && savedChild) {
-      return {json:{...normalToday,child:savedChild,unit:{...normalToday.unit,title:'校园科学英语 · 第一单元'}}};
+      return {json:{...normalToday,child:savedChild,textbook:schoolBook,unit:schoolBook.units[0],
+        reviewDue:0,recallReady:0,recall30Ready:0,streak:0,introducedToday:0}};
     }
     if (key !== '/children') return;
     if (request.method() === 'GET') {

@@ -282,3 +282,31 @@ test('spelling drills restore punctuation, accept regional spellings and reject 
   assert.equal(formatTileAnswer("what's up", 'what'), 'what');
   assert.equal(formatTileAnswer("what's up", 'whats'), "what's");
 });
+
+test('a greeting cannot be opposed to its annotated synonym and distractors retain the grade context', () => {
+  const words = [{ spelling:'hello', meaning:'你好（问候）' }, { spelling:'hi', meaning:'嗨（打招呼）' }];
+  const unit = ['compare', 'learn', 'speak'].map((spelling,i)=>({ spelling, meaning:['比较','学习','说话'][i] }));
+  for (const field of ['spelling','meaning']) {
+    const options = practiceChoices('memory', words, 0, field, true, '', unit, 7);
+    assert.equal(options.length, 4);
+    assert.ok(!options.includes(words[1][field]));
+    assert.deepEqual(options, practiceChoices('memory', structuredClone(words), 0, field, true, '', unit, 7));
+    for (const word of unit) assert.ok(options.includes(word[field]));
+  }
+  assert.equal(matchesPracticeSpelling('everyday', 'every day'), false);
+  assert.equal(matchesPracticeSpelling('Every   day', 'every day'), true);
+  assert.equal(matchesPracticeSpelling('a long', 'along'), false);
+  // Keep independent mobile/browser and Nest builds aligned on the same judge.
+  const judge = file => text(file).split('const variant:')[1].split('function matchesPracticeSpelling')[0].replace(/\s+/g,' ');
+  assert.equal(judge('packages/learning-core/learning-drills.ts'),judge('backend-English/src/study/answer-judge.ts'));
+});
+
+test('rechecks change the cue, preserve a real opportunity to repair typos, and do not touch the first answer', () => {
+  for (const [grade,exercise,picked,want] of [[2,'listen','鱼','spell'],[6,'read','鸡蛋','write'],
+      [8,'write','waetr','write'],[7,'write','—','spell'],[8,'spell','cat','write']]) {
+    const state={grade, cursor:0, words:[{ exercise }], picked, steps:[{word:0,retry:false}], answers:[{answer:picked}]};
+    scheduleRecheck(state,false,false);
+    assert.equal(state.steps[1].exercise,want);
+    assert.deepEqual(state.answers,[{answer:picked}]);
+  }
+});

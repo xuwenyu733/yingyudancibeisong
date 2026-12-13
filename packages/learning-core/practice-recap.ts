@@ -4,7 +4,7 @@ import { courseRoomActivity, isSampleCourseId } from './course-samples';
 import type { RoomActivity } from './room-lesson';
 
 export type CorrectionSupport = 'independent' | 'choice' | 'hint' | 'reading';
-export interface PracticeCorrection { wordId: string; support: CorrectionSupport }
+export interface PracticeCorrection { wordId: string; support: CorrectionSupport; exercise?: PracticeExercise }
 export interface RecapWord { wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string }
 
 export interface PracticeRecap {
@@ -13,6 +13,7 @@ export interface PracticeRecap {
   completedAt: number;
   result: SessionResult;
   roomActivity?: RoomActivity;
+  dailyPractice?: boolean;
   evidenceVersion?: 2;
   first: { independent: number; choice?: number; hinted: number; reading: number };
   corrected: string[];
@@ -22,13 +23,21 @@ export interface PracticeRecap {
 
 export const validPracticeReceipt = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-import { matchesPracticeSpelling, normalizeSpelling } from './learning-drills';
+import { matchesPracticeSpelling } from './learning-drills';
 export { matchesPracticeSpelling };
 
 // Only name a single-letter error when that change explains the entire answer.
 export function spellingFeedback(answer: string, expected: string) {
-  const actual = normalizeSpelling(answer);
-  const target = normalizeSpelling(expected.split('/')[0]);
+  // Keep the printed regional form in feedback even when the judge accepts
+  // either spelling (colour / color). Select the closest printed alternative.
+  const printed = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ');
+  const actual = printed(answer);
+  const target = expected.split('/').map(printed).sort((a, b) =>
+    Math.abs(a.length - actual.length) - Math.abs(b.length - actual.length))[0];
+  if (actual !== target && actual.replace(/ /g, '') === target.replace(/ /g, '')) return '注意分词，正确写法是「' + target + '」。';
+  if (actual.replace(/['-]/g, '') === target.replace(/['-]/g, '') && actual !== target) {
+    return '看清撇号和连字符，正确写法是「' + target + '」。';
+  }
   const start = [...target].findIndex((letter,index) => letter !== actual[index]);
   const i = start === -1 ? target.length : start;
   const place = '第 ' + (i + 1) + ' 个字母';
@@ -43,6 +52,8 @@ export function spellingFeedback(answer: string, expected: string) {
       actual[i] === target[i + 1] && actual[i + 1] === target[i] && actual.slice(i + 2) === target.slice(i + 2)) {
     return '「' + actual.slice(i,i + 2) + '」顺序反了，换成「' + target.slice(i,i + 2) + '」。';
   }
+  if (i >= target.length) return '末尾多写了「' + actual.slice(i) + '」，试着去掉它。';
+  if (i >= actual.length) return '还差词尾「' + target.slice(i) + '」，读一遍再补上。';
   return '对照' + place + '，应该写「' + target[i] + '」。';
 }
 
@@ -50,7 +61,7 @@ export function practiceEvidence(word: { exercise: PracticeExercise; showSpellin
   answer: { readingFallback?: boolean; assisted?: boolean }): CorrectionSupport {
   if (answer.readingFallback) return 'reading';
   if (answer.assisted) return 'hint';
-  if (word.exercise === 'spell' || word.exercise === 'tiles') return 'choice';
+  if (['read', 'listen', 'spell', 'tiles'].includes(word.exercise)) return 'choice';
   return word.showSpellingHint ? 'hint' : 'independent';
 }
 
@@ -63,6 +74,11 @@ export function testReceipt(sessionId: string, childId: string, result: SessionR
 
 export function practiceRecap(draft: PracticeDraft, result: SessionResult): PracticeRecap {
   if (result.unitTest) return testReceipt(draft.sessionId, draft.childId, result);
+  if (result.assessment && result.assessmentWrongs) {
+    return { sessionId: draft.sessionId, childId: draft.childId, completedAt: draft.finishedAt || Date.now(),
+      result, evidenceVersion: 2, first: { independent: result.independentCorrect ?? 0, hinted: 0, reading: 0 },
+      corrected: [], wrongs: result.assessmentWrongs };
+  }
   const first = { independent:0, choice:0, hinted:0, reading:0 };
   const wrongs: RecapWord[] = [];
   const wrongWords = new Map<string, PracticeDraft['words'][number]>();
@@ -82,28 +98,49 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
   }
   const corrected: string[] = [];
   const correctionCounts = {choice:0,hint:0,reading:0};
-  const counted = new Set<string>();
+  // Count a missed word once. A choice followed by an unaided spelling
+  // demonstrates more than a choice alone, but never rewrites the first try.
+  const strongest = new Map<string, CorrectionSupport>();
+  const weight = { independent: 4, choice: 3, hint: 2, reading: 1 };
   for (const correction of draft.corrections || []) {
     const word = wrongWords.get(correction.wordId);
-    if (!word || counted.has(correction.wordId)) continue;
-    counted.add(correction.wordId);
-    const kind = correction.support === 'independent' ? practiceEvidence(word,{}) : correction.support;
-    if (kind === 'independent') corrected.push(word.spelling);
+    if (!word) continue;
+    const kind = correction.support === 'independent'
+      ? practiceEvidence(correction.exercise ? { exercise: correction.exercise } : word, {}) : correction.support;
+    const best = strongest.get(word.id);
+    if (!best || weight[kind] > weight[best]) strongest.set(word.id,kind);
+  }
+  for (const [id,kind] of strongest) {
+    if (kind === 'independent') corrected.push(wrongWords.get(id)!.spelling);
     else correctionCounts[kind]++;
   }
   const courseId = draft.courseId ?? (isSampleCourseId(draft.preparedLesson) ? draft.preparedLesson : undefined);
   const assessmentDays = result.assessmentDays ?? (result.assessment ? 7 : undefined);
   return {sessionId:draft.sessionId,childId:draft.childId,completedAt:draft.finishedAt || Date.now(),
-    result,roomActivity:courseRoomActivity(draft.words, assessmentDays, courseId),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
+    result,dailyPractice:draft.dailyPractice,roomActivity:courseRoomActivity(draft.words, assessmentDays, courseId),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
 }
 
 export function checkedFirstEvidence(recap: PracticeRecap | null, correct: number) {
   if (recap?.evidenceVersion !== 2 || recap.result.assessment) return;
   const {independent,choice = 0,hinted,reading} = recap.first;
   if (independent + choice + hinted + reading !== correct) return;
-  // The receipt excludes items relegated to diagnostic practice due to quota or stale windows.
-  const official = recap.result.independentCorrect;
-  return {independent: typeof official === 'number' ? official : independent,choice,hinted,reading};
+  const score = recap.result;
+  if (score.choiceCorrect != null && score.hintedCorrect != null && score.fallbackCorrect != null &&
+    score.independentCorrect != null) {
+    return { independent: score.independentCorrect, choice: score.choiceCorrect,
+      hinted: score.hintedCorrect, reading: score.fallbackCorrect };
+  }
+  return { independent, choice, hinted, reading };
+}
+
+export function firstAnswerText(first: ReturnType<typeof checkedFirstEvidence>) {
+  if (!first) return '';
+  return [
+    first.independent && '首答独立答对 ' + first.independent + ' 词',
+    first.choice && '选择辨认 ' + first.choice + ' 词',
+    first.hinted && '借提示答对 ' + first.hinted + ' 词',
+    first.reading && '改看文字后答对 ' + first.reading + ' 词',
+  ].filter(Boolean).join(' · ');
 }
 
 // Lead with observed progress. Only independently corrected words can earn
@@ -121,6 +158,8 @@ export function practiceHighlight(recap: PracticeRecap | null) {
     tip = missed.exercise === 'read' || missed.exercise === 'listen'
       ? '过一会儿，试着说出「' + missed.spelling + '」的意思。'
       : '过一会儿，试着拼出「' + missed.meaning + '」的英文。';
+  } else if (correct === total && !recap.roomActivity && !recap.first.independent && recap.first.choice) {
+    tip = '已经认出来了。下次试试合上选项，自己拼一遍。';
   } else if (correct === total) {
     tip = recap.roomActivity ? '去小屋试试刚学会的词吧。' : '挑一个喜欢的词，试着说一句话。';
   } else {

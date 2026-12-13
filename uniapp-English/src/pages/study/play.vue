@@ -23,18 +23,23 @@
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
       <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="'第 ' + (draft.cursor + 1) + ' 题。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
-      <view class="card quiz" :class="{ auditory: audioSpelling, expanded: draft.picked || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
+      <view class="card quiz" :class="{ auditory: audioSpelling, expanded: revealed || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
-          <view v-if="(draft.picked && !assessment) || exercise === 'read'" class="spell">{{ word.spelling }}</view>
+          <view v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</view>
           <view v-else-if="hearing" class="spell ghost">🔊</view>
           <view v-else-if="exercise !== 'context'" class="meaning">{{ word.meaning }}</view>
-          <text v-if="draft.picked && !assessment" class="meaning-line">{{ word.meaning }}</text>
-          <text v-if="draft.picked && !assessment && word.example" class="example">{{ word.example }}</text>
-          <text v-else-if="cloze || spellingHint" class="blank">{{ cloze || '以 ' + spellingHint + ' 开头' }}</text>
-          <button v-if="(draft.picked && !assessment) || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+          <text v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</text>
+          <text v-if="revealed" class="meaning-line">{{ word.meaning }}</text>
+          <text v-if="revealed && word.example" lang="en" class="example">{{ word.example }}</text>
+          <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
+          <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
+          <text v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</text>
+          <text v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</text>
+          <button v-if="revealed || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
+          <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
           <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
-          <button v-if="!assessment && draft.picked && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
+          <button v-if="revealed && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
           <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
           <view class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
         </view>
@@ -52,7 +57,7 @@
             <button :disabled="!typed" @click="removeLetter(true)">清空</button>
           </view>
         </view>
-        <view v-if="typedExercise && !draft.picked" class="write-box">
+        <view v-if="typedExercise && !draft.picked && !preview" class="write-box">
         <input id="study-spelling" v-if="!isTiles" :disabled="!listeningReady" autocapitalize="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" :placeholder="listeningReady ? '输入英文单词' : '先点「听发音」'" @confirm="confirmSpelling" />
         <button class="btn submit" :disabled="!listeningReady || !typed.trim()" @click="choose(typed)">提交</button>
         <button class="btn btn-line" :disabled="!listeningReady" @click="choose('—')">我想不起来</button>
@@ -126,7 +131,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   uni.redirectTo({ url: '/pages/study/result?' + query });
 });
-const { isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
+const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -690,4 +695,13 @@ function back() {
 .quiz.auditory .quiz-art,.quiz.auditory .study-art {display:none}
 .quiz.auditory .quiz-copy,.quiz.auditory .quiz-body {max-width:100%;width:100%}
 @media(max-width:420px){.tile-letters{gap:7px}.tile-key{width:44px;height:46px}.tile-answer{font-size:18px}.quiz.auditory .play{font-size:14px}}
+.quiz .phonetic,.quiz .example-zh,.quiz .initial-hint,.quiz .preview-note {display:block;margin:5px 0;color:#45636b;font-size:15px;line-height:1.55}
+.quiz .phonetic {font-size:17px;color:#396354}
+.quiz .blank {display:block;color:#174f45;font-size:18px;line-height:1.46;overflow-wrap:anywhere}
+.quiz .initial-hint {color:#8a4913;font-weight:700}
+.quiz .play {min-height:44px;max-width:100%;height:auto;white-space:normal;line-height:1.4;box-sizing:border-box;padding:9px 13px}
+.quiz .memory-toggle {background:#fdf6de;color:#714911;border:1px solid #e8ce90;margin:5px 3px}
+.quiz .memory-toggle[aria-expanded="true"] {background:#125d4c;color:white;border-color:#125d4c}
+.quiz .preview-note {color:#69491e;font-size:14px}
+.quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
 </style>

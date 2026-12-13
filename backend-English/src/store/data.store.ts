@@ -25,10 +25,11 @@ import {
   WrongRecord,
 } from '../domain/types';
 import { addDays, shanghaiDate } from '../common/day';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, ReviewState } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   applyRating,
+  type ReviewProof,
   endOfShanghaiDay,
   Rating,
   ratingToCorrect,
@@ -423,6 +424,7 @@ export class DataStore implements OnModuleInit {
         exercise: record.exercise,
         skill: record.skill,
         assisted: record.assisted ?? false,
+        answerSupport: record.answerSupport,
         readingFallback: record.readingFallback ?? false,
         errorKind: record.errorKind,
         diagnosticOnly: record.diagnosticOnly ?? false,
@@ -490,8 +492,10 @@ export class DataStore implements OnModuleInit {
     db: Prisma.TransactionClient = this.prisma,
     correct = rating !== 1,
     now = new Date(),
+    packet?: { previous: ReviewState | null; proof: ReviewProof; exercise: string },
   ): Promise<ReviewStateRecord> {
-    const prev = await this.getReviewState(childId, wordId, db);
+    const prev = packet ? packet.previous : await this.getReviewState(childId, wordId, db);
+    const last = packet ? { lastExercise: packet.exercise, lastExerciseCorrect: correct } : {};
     const next = applyRating(
       prev
         ? {
@@ -503,31 +507,13 @@ export class DataStore implements OnModuleInit {
             lastRating: prev.lastRating as Rating,
           }
         : null,
-      rating, now,
+      rating, now, packet?.proof,
     );
+    const progress = { ...next, ...last, lastStudiedAt: now };
     const row = await db.reviewState.upsert({
       where: { childId_wordId: { childId, wordId } },
-      create: {
-        childId,
-        wordId,
-        box: next.box,
-        intervalDays: next.intervalDays,
-        ease: next.ease,
-        nextReviewAt: next.nextReviewAt,
-        lapses: next.lapses,
-        lastRating: next.lastRating,
-        createdAt: now,
-        lastStudiedAt: now,
-      },
-      update: {
-        box: next.box,
-        intervalDays: next.intervalDays,
-        ease: next.ease,
-        nextReviewAt: next.nextReviewAt,
-        lapses: next.lapses,
-        lastRating: next.lastRating,
-        lastStudiedAt: now,
-      },
+      create: { childId, wordId, createdAt: now, ...progress },
+      update: progress,
     });
 
     if (!correct) {

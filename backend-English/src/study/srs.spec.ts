@@ -38,7 +38,8 @@ describe('typing classroom words and phrases', () => {
     ['can’t', "can't", true], ['cant', "can't", false], ['its', "it's", false],
     ['T‑shirt','T-shirt',true], ['cafe','café',true], ['COLOR','colour',true],
     ['as ... as','as … as',true], ['too to', 'too … to …', true],
-    ['lots of','a lot of / lots of',true], ['…', '…', false], ['—','yes',false],
+    ['everyday', 'every day', false], ['a long', 'along', false], [' post   office ', 'post office', true],
+    ['icecream', 'ice cream', false], ['lots of','a lot of / lots of',true], ['…', '…', false], ['—','yes',false],
   ] as const)('judges %s for %s', (value, target, expected) => {
     expect(judgeZhToEn(value, target)).toBe(expected);
   });
