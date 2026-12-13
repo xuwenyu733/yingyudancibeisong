@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { gradeUnitTest, isUnitTest, openUnitTest } from './unit-test';
 import { StartPracticeDto } from './dto/start-practice.dto';
 import { judgeZhToEn } from './answer-judge';
-import { toPublicWord } from '../common/word';
+import { gradedUsage, toPublicWord } from '../common/word';
 import {
   AttemptRecord,
   ParentUser,
@@ -226,6 +226,16 @@ export class StudyService {
         days,
       );
     }
+    // Post-assessment spelling practice is a regular review. It never
+    // reopens the paper, alters its score or relies on the client for the key.
+    if (dto.focus === 'rewrite') {
+      if (dto.mode !== 'review' || !dto.wordIds?.length || dto.group !== undefined) {
+        throw new BadRequestException('请从已完成的小测或单元测试选择要再写的词。');
+      }
+      const items = await this.queries.retest(child.id, dto.wordIds, dto.unitId);
+      return this.savePractice(child, 'review', '错词再默写',
+        items.map(word => ({ ...word, exercise: 'write', skill: 'spelling', showSpellingHint: false })));
+    }
     const mode = dto.mode ?? 'normal';
     const today = await this.today(parent, now);
     const availableReviews = today.reviewRemaining;
@@ -412,7 +422,7 @@ export class StudyService {
       let reviewSlots = reviewBudget;
       let learnedHits = 0, reviewedHits = 0, correctAnswers = 0, independentCorrect = 0, outsideWindow = 0;
       let uncreditedAnswers = 0, choiceCorrect = 0, hintedCorrect = 0, fallbackCorrect = 0;
-      const assessmentWrongs: Array<{ wordId: string; meaning: string; spelling: string; exercise: 'write'; userAnswer: string }> = [];
+      const assessmentWrongs: Array<{ wordId: string; meaning: string; spelling: string; exercise: 'write'; userAnswer: string; usageCue?: string; answerCue?: string }> = [];
       const records: AttemptRecord[] = [];
       const states: { wordId: string; box: number }[] = [];
       for (const [index, word] of questions.entries()) {
@@ -433,6 +443,7 @@ export class StudyService {
         const firstAnswer = { exercise, skill, assisted, answerSupport, readingFallback, errorKind };
         if (correct) correctAnswers++;
         else if (assessmentDays) assessmentWrongs.push({
+          ...gradedUsage(word, answer.answer),
           wordId: word.id, spelling: word.spelling, meaning: word.meaning, exercise: 'write', userAnswer: answer.answer.trim(),
         });
         const catalogWord = catalog.get(word.id);

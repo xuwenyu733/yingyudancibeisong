@@ -6,11 +6,12 @@ import { schoolPhonetic } from '../data/pep-phonetics';
 // The same spelling can mean different things in different units (e.g.
 // "orange" the fruit and the colour). Only pair an exact editorial match.
 // Preserve the stored textbook, teachers' edits and issued question snapshots.
-const index = new Map<string, { en: string; zh: string; clip?: string }>();
+const index = new Map<string, { en: string; zh: string; clip: string; spoken: string }>();
 const clips = new Set<string>();
-for (const [spelling, meaning, en, zh, clip] of scenes) {
-  if (clip) clips.add(clip);
-  index.set(spelling + '\0' + meaning, { en, zh, clip });
+for (const [spelling, meaning, en, zh, clip, spoken] of scenes) {
+  clips.add(clip);
+  clips.add(spoken);
+  index.set(spelling + '\0' + meaning, { en, zh, clip, spoken });
 }
 
 const usage = new Map(cues.map(([spelling, meaning, cue]) => [spelling + '\0' + meaning, cue]));
@@ -29,6 +30,18 @@ export function schoolUsage(word: Pick<Word, 'id' | 'spelling' | 'meaning' | 'ex
   const key = word.spelling + '\0' + word.meaning;
   if (word.example && index.get(key)?.en !== word.example) return;
   return usage.get(key);
+}
+
+// Call only while grading a completed paper. Keep the reserved clue even
+// if the catalogue changes. A different word is explained only when the
+// submitted text actually matches it and the original clue still agrees.
+export function gradedUsage(word: { spelling: string; meaning: string; usageCue?: string }, answer: string) {
+  if (!word.usageCue) return {};
+  const label = (text: string) => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ').replace(/[’‘ʼ]/g, "'");
+  const canonical = usage.get(word.spelling + '\0' + word.meaning);
+  const other = canonical === word.usageCue ? contrasts.get(word.meaning)?.find(item =>
+    item.spelling !== word.spelling && label(item.spelling) === label(answer)) : undefined;
+  return { usageCue: word.usageCue, ...(other ? { answerCue: other.cue } : {}) };
 }
 
 export function publishedPronunciation(key: string) {
@@ -53,6 +66,6 @@ export function toPublicWord(word: Word) {
     ...(usageCue ? { usageContrasts: contrasts.get(word.meaning)?.filter(row => row.spelling !== word.spelling) } : {}),
     example,
     audioUrl: scene?.clip ? 'pronunciation/' + scene.clip + '.mp3' : wordAudioUrl(word.spelling),
-    ...(scene && example === scene.en ? { exampleZh: scene.zh, exampleAudioUrl: wordAudioUrl(example) } : {}),
+    ...(scene && example === scene.en ? { exampleZh: scene.zh, exampleAudioUrl: 'pronunciation/' + scene.spoken + '.mp3' } : {}),
   };
 }

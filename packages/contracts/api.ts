@@ -12,7 +12,7 @@ export interface Child {
   newWordsPerDay?: number;
 }
 
-export type PracticeFocus = 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units';
+export type PracticeFocus = 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
 export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
 export interface PracticeWord extends Word {
@@ -100,10 +100,17 @@ export interface TodayTask {
   streak: number;
 }
 
+// Explanations for mistakes are available only in a submitted result.
+export interface ScoredSpelling {
+  wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write';
+  usageCue?: string;
+  answerCue?: string;
+}
+
 export interface SessionResult {
   unitTest?: {
     unitId: string; title: string;
-    wrongs: { wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write' }[];
+    wrongs: ScoredSpelling[];
   };
   day?: string;
   nextReview?: ReviewPreview;
@@ -113,7 +120,7 @@ export interface SessionResult {
   choiceCorrect?: number;
   hintedCorrect?: number;
   fallbackCorrect?: number;
-  assessmentWrongs?: { wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write' }[];
+  assessmentWrongs?: ScoredSpelling[];
   outsideWindow?: number;
   uncreditedAnswers?: number;
   mode: 'normal' | 'review';

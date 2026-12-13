@@ -68,6 +68,10 @@ describe('AppController (e2e)', () => {
     const word = toPublicWord(pepWords[0]);
     expect(word.exampleZh).toBeTruthy();
     expect(word.audioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
+    expect(word.exampleAudioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
+    const sentence = await api.get('/api/' + word.exampleAudioUrl).expect(200).expect('Content-Type', /audio\/mpeg/);
+    expect(word.exampleAudioUrl).toContain(createHash('sha256').update(sentence.body).digest('hex').slice(0, 24));
+    expect(word.exampleAudioUrl).not.toBe(word.audioUrl);
     const url = '/api/' + word.audioUrl;
     const response = await api.get(url).expect(200).expect('Content-Type', /audio\/mpeg/);
     const full = response.body as Buffer;
@@ -272,7 +276,22 @@ describe('AppController (e2e)', () => {
       const paper = await post('/study/practice', query);
       const question = paper.words.find((word: {id:string}) => word.id === target.id);
       expect(question).toMatchObject({ meaning: '爸爸', usageCue: '比较正式的称呼', spelling: '', example: '', phonetic: '' });
-      expect(JSON.stringify(paper)).not.toMatch(/father|\bdad\b|usageContrasts|audioUrl|exampleZh|choicePool/i);
+      expect(JSON.stringify(paper)).not.toMatch(/father|\bdad\b|usageContrasts|answerCue|audioUrl|exampleZh|choicePool/i);
+      const submission = {
+        sessionId: paper.sessionId,
+        answers: paper.words.map(({id}: {id:string}) => ({wordId:id, answer:id === target.id ? 'dad' : '—'})),
+      };
+      const result = await post('/study/sessions', submission);
+      const mistakes = result.unitTest?.wrongs ?? result.assessmentWrongs;
+      expect(mistakes.find((item: {wordId:string}) => item.wordId === target.id)).toMatchObject({
+        wordId:target.id, userAnswer:'dad', spelling:'father', usageCue:'比较正式的称呼', answerCue:'在家亲昵地叫爸爸',
+      });
+      expect(result.earnedPoints).toBe(0);
+      const retry = await post('/study/practice', { mode: 'review', focus:'rewrite', wordIds:[target.id, target.id, 'missing'] });
+      expect(retry.words).toMatchObject([{id: target.id, spelling:'father', exercise:'write', skill:'spelling', usageCue:'比较正式的称呼'}]);
+      expect(retry.assessmentDays).toBeUndefined();
+      expect(retry.sessionId).not.toBe(paper.sessionId);
+      expect(await post('/study/sessions', submission)).toEqual(result);
     }
   });
 
@@ -316,6 +335,10 @@ describe('AppController (e2e)', () => {
     await post('/study/practice',query,409);
     expect((await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId]})).body.words).toEqual([]);
     expect(second.id).not.toBe(child.id);
+    const retryOnly = {mode:'review',focus:'rewrite',wordIds:[answers[0].wordId]};
+    expect((await post('/study/practice',retryOnly)).body.words).toEqual([]);
+    await post('/study/practice',{...retryOnly,wordIds:[]},400);
+    await post('/study/practice',{...retryOnly,mode:'normal'},400);
     const foreign = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
     await api.post('/api/study/sessions').auth(foreign,{type:'bearer'}).send({sessionId:a.sessionId,answers}).expect(404);
   });

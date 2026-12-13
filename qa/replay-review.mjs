@@ -49,7 +49,7 @@ function replay(grade, word, position, offline = false, mistakes = false) {
   return prompts;
 }
 
-const stats = { total:0, singleFormat:0, written:0, writtenByThird:0, listening:0, context:0, examples:0, bilingual:0 };
+const stats = { total:0, singleFormat:0, written:0, writtenByThird:0, listening:0, context:0, examples:0, bilingual:0, localAudioPairs:0 };
 const produces = format => ['write', 'context', 'dictation'].includes(format);
 const pad = (n,w) => String(n).padStart(w,'0');
 for (const book of books) {
@@ -67,6 +67,7 @@ for (const book of books) {
       if (path.includes('context')) stats.context++;
       if (word.example) stats.examples++;
       if (word.example && word.exampleZh) stats.bilingual++;
+      if ([word.audioUrl, word.exampleAudioUrl].every(url => /^pronunciation\/[0-9a-f]{24}\.mp3$/.test(url))) stats.localAudioPairs++;
       if (!provided || !process.argv.includes('--observe')) {
         const silent = replay(book.grade,word,index,true);
         assert.ok(silent.some(produces), 'No production with unavailable audio for '+id);
@@ -93,6 +94,7 @@ if (!process.argv.includes('--observe')) {
   assert.equal(stats.total,4796);
   assert.equal(stats.singleFormat,0);
   assert.equal(stats.bilingual,stats.total);
+  assert.equal(stats.localAudioPairs,stats.total);
   assert.ok(stats.context >= 4400);
   assert.equal(stats.written,stats.total);
   assert.equal(stats.listening,stats.total);

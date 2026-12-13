@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import type { ChildProfile } from '../domain/types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { shanghaiDate } from '../common/day';
-import { schoolUsage } from '../common/word';
+import { gradedUsage, schoolUsage } from '../common/word';
 import { judgeZhToEn } from './answer-judge';
 import type { AnswerDto } from './dto/submit-session.dto';
 
@@ -96,6 +96,7 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
     }
     return judgeZhToEn(answer.answer, word.spelling, word.alternatives, word.meaning, true) ? [] : [{
       wordId: word.id, spelling: word.spelling, meaning: word.meaning,
+      ...gradedUsage(word, answer.answer),
       exercise: 'write' as const, userAnswer: answer.answer.trim(),
     }];
   });

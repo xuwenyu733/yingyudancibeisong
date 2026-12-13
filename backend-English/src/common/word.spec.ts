@@ -7,6 +7,9 @@ describe('locally edited school material', () => {
     const current = toPublicWord(read.find(item => item.phonetic === '/riːd/')!);
     const past = toPublicWord(read.find(item => item.phonetic === '/red/')!);
     expect(current.audioUrl).not.toBe(past.audioUrl);
+    expect(current.exampleAudioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
+    expect(past.exampleAudioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
+    expect(current.exampleAudioUrl).not.toBe(past.exampleAudioUrl);
     expect(past.exampleZh).toContain('昨天');
     const source = pepWords.find(item => item.spelling === 'windy')!;
     expect(toPublicWord({ ...source, phonetic: '/ˈwaɪndi/' }).phonetic).toBe('/ˈwɪndi/');

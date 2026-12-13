@@ -16,7 +16,6 @@ const clips = new Map();
 const blocks = new Map();
 for (const [,,,, word, sentence] of scenes) {
   for (const [kind, hash] of [['w', word], ['s', sentence]]) {
-    if (!hash && kind === 's') continue;
     if (!/^[0-9a-f]{24}$/.test(hash)) throw new Error('Invalid clip reference');
     if (!clips.has(hash)) clips.set(hash, kind);
   }

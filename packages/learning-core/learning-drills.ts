@@ -1,7 +1,7 @@
 import type { PracticeExercise, PracticeFocus } from '../contracts/api';
 import type { PracticeDraft } from './practice-storage';
 
-const formats: readonly PracticeFocus[] = ['today','recall','recall30','mistakes','learned','dictation','tiles','unitTest','units'];
+const formats: readonly PracticeFocus[] = ['today','recall','recall30','mistakes','learned','dictation','tiles','unitTest','units','rewrite'];
 export function practiceFocus(value: unknown): PracticeFocus | undefined {
   return formats.find(item => item === value);
 }

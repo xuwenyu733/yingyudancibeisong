@@ -347,10 +347,10 @@ test('listening never pits two spellings of the same recorded sound against each
   assert.equal(matchesPracticeSpelling('kilogramme','kilogram'), true);
 });
 
-test('every school sense has a bilingual scene and a complete content-addressed clip', () => {
+test('every school sense has a bilingual scene and complete content-addressed word and sentence clips', () => {
   const { senses, clips } = checkLearningAssets();
   assert.equal(senses, 3934);
-  assert.ok(clips >= 3500);
+  assert.ok(clips >= 7400);
   // Use actual audio keys as well as IPA. Dr and doctor, for example, have
   // different dictionary transcriptions but the exact same recording.
   const seen = new Map();

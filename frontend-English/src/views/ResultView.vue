@@ -3,7 +3,7 @@ import { useResultAction } from '../utils/today-plan'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../utils/room-lesson'
 import { readResultReceipt, resultOnlyOnPage } from '../utils/practice-storage'
-import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
+import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, retestAction, reviewMistake, reviewPreviewText, type PracticeRecap } from '../utils/practice-recap'
 import { useSessionStore } from '../stores/session'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -39,6 +39,7 @@ const breakdown = computed(() => practiceBreakdown(result.value))
 const correct = computed(() => result.value?.correct ?? Number(route.query.correct))
 const total = computed(() => result.value?.total ?? Number(route.query.total))
 const valid = computed(() => (!('receipt' in route.query) || !!recap.value) && Number.isInteger(correct.value) && Number.isInteger(total.value) && total.value > 0 && correct.value >= 0 && correct.value <= total.value)
+const retest = computed(() => retestAction(recap.value))
 const isAssessment = computed(() => !!result.value?.assessment)
 const assessmentDays = computed(() => result.value?.assessmentDays ?? 7)
 const isReview = computed(() => result.value?.mode === 'review')
@@ -72,7 +73,7 @@ const accuracy = computed(() =>
       <p v-if="recap && route.query.alreadyCompleted === '1'" class="muted" role="status">这组练习已提交，以下是先前保存的结果。</p>
       <p v-if="!recap" class="muted">这条旧链接只有分数。回到首页可查看当前档案的学习记录。</p>
       <p v-if="temporary" class="muted" role="status">练习已经提交。本机空间不足，刷新后可能无法回看这份详情。</p>
-      <p v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</p>
+      <p v-if="highlight && !isAssessment && !result?.unitTest" class="muted">首次作答 · 正确率 {{ accuracy }}%</p>
       <p v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</p>
       <p v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</p>
       <p v-if="firstAnswerText(first)">{{ firstAnswerText(first) }}</p>
@@ -87,11 +88,12 @@ const accuracy = computed(() =>
       <p v-if="isAssessment && result?.outsideWindow" class="muted">其中 {{ result.outsideWindow }} 词在测验窗口结束后答完，周报单独记录。</p>
       <p v-if="nextReview" class="muted next-review">{{ nextReview }}。</p>
       <p v-if="completedActivity" class="muted">小屋任务已完成。</p>
-      <details v-if="recap?.wrongs.length" :key="recap.sessionId" class="mistakes">
+      <details v-if="recap?.wrongs.length" :key="recap.sessionId" :open="!!(isAssessment || result?.unitTest) && recap.wrongs.length <= 3" class="mistakes">
         <summary>看看首答错的 {{ recap.wrongs.length }} 个词</summary>
         <div v-for="item in recap.wrongs" :key="item.wordId + item.exercise" class="mistake">
           <strong lang="en">{{ item.spelling }}</strong> · {{ item.meaning }}
           <div class="muted">{{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</div>
+          <div v-if="reviewMistake(item)" class="fix-suggestion">{{ reviewMistake(item) }}</div>
         </div>
       </details>
       <router-link to="/home" class="btn">完成，回到首页</router-link>
@@ -99,13 +101,14 @@ const accuracy = computed(() =>
         <router-link v-if="activity" class="btn line" :to="{ path: '/partner', query: { activity, returnReceipt: recap?.sessionId }, state: { openRoomForReceipt: recap?.sessionId || '' } }">{{ completedActivity ? '回看小屋任务' : activityLabel(activity) }}</router-link>
         <router-link v-else class="btn line" to="/partner">去伙伴小屋</router-link>
         <button v-if="recap" type="button" class="btn line" @click="again">{{ action.label }}</button>
-        <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',retestReceipt:recap.sessionId}}" class="btn line">{{ result?.unitTest ? '练习测试错词' : '重测这些错词' }}</router-link>
+        <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',focus:retest.focus,retestReceipt:recap.sessionId}}" class="btn line">{{ retest.label }}</router-link>
       </div>
     </div>
   </section>
 </template>
 
 <style scoped>
+.fix-suggestion { display:block; margin-top:5px; font-size:15px; line-height:1.55; color:var(--wq-accent, #18684d); overflow-wrap:anywhere; }
 .result-page {
   min-height: 100vh;
   display: grid;

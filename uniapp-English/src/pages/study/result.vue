@@ -21,7 +21,7 @@
         <text v-if="recap && route.alreadyCompleted === '1'" class="muted balance" role="status">这组练习已提交，以下是先前保存的结果。</text>
         <text v-if="!recap" class="muted">这条旧链接只有分数。回到首页可查看当前档案的学习记录。</text>
         <text v-if="temporary" class="muted balance" role="status">练习已经提交。本机空间不足，刷新后可能无法回看这份详情。</text>
-        <text v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</text>
+        <text v-if="highlight && !isAssessment && !result?.unitTest" class="muted">首次作答 · 正确率 {{ accuracy }}%</text>
         <view v-if="earned > 0" class="earn">+{{ earned }} 商城积分</view>
         <view v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</view>
       <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
@@ -48,8 +48,9 @@
             <text class="muted">{{ item.meaning }}</text>
           </view>
           <text class="muted small">{{ result?.unitTest || isAssessment ? '独立拼写' : modeName(item.exercise) }} · {{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</text>
+          <text v-if="reviewMistake(item)" class="fix-suggestion">{{ reviewMistake(item) }}</text>
         </view>
-        <button class="btn btn-line" @click="retestWrong">{{ result?.unitTest ? '练习测试错词' : '重测这些错词' }}</button>
+        <button class="btn btn-line" @click="retestWrong">{{ retest.label }}</button>
       </view>
 
       <button class="btn btn-line" @click="goPet">{{ completedActivity ? '回看小屋任务' : activity ? activityLabel(activity) : '去伙伴小屋' }}</button>
@@ -65,7 +66,7 @@ import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } fro
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { readResultReceipt, resultOnlyOnPage } from '../../utils/practice-storage';
-import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
+import { checkedFirstEvidence, firstAnswerText, practiceBreakdown, practiceHighlight, retestAction, reviewMistake, reviewPreviewText, type PracticeRecap } from '../../utils/practice-recap';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
 import { takePracticeResultFocus } from '../../utils/practice-result-focus';
@@ -116,6 +117,7 @@ const correct = computed(() => result.value?.correct ?? count('correct'));
 const total = computed(() => result.value?.total ?? count('total'));
 const valid = computed(() => (!('receipt' in route.value) || !!recap.value) && total.value > 0 && correct.value <= total.value);
 const isReview = computed(() => result.value?.mode === 'review');
+const retest = computed(() => retestAction(recap.value));
 const isAssessment = computed(() => !!result.value?.assessment);
 const assessmentDays = computed(() => result.value?.assessmentDays ?? 7);
 const independent = computed(() => result.value?.independentCorrect ?? null);
@@ -145,7 +147,7 @@ function again() {
 function retestWrong() {
   refreshReceipt();
   if (recap.value?.wrongs.length) {
-    uni.redirectTo({ url: '/pages/study/play?mode=review&retestReceipt=' + encodeURIComponent(recap.value.sessionId) });
+    uni.redirectTo({ url: '/pages/study/play?mode=review' + (retest.value.focus ? '&focus=' + retest.value.focus : '') + '&retestReceipt=' + encodeURIComponent(recap.value.sessionId) });
   }
 }
 
@@ -163,6 +165,7 @@ function goPet() {
 </script>
 
 <style scoped>
+.fix-suggestion { display:block; margin-top:5px; font-size:15px; line-height:1.55; color:var(--wq-accent, #18684d); overflow-wrap:anywhere; }
 .page {
   min-height: 100vh;
   display: flex;

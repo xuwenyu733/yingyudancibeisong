@@ -34,7 +34,7 @@ export function checkLearningAssets() {
     }
   }
   const rows = read('pep-scenes-v1.json'), clips = new Set(), errors = [];
-  for (const [word, gloss, en, zh, hash] of rows) {
+  for (const [word, gloss, en, zh, hash, speech] of rows) {
     const key = sense(word, gloss);
     assert.ok(expected.has(key), 'Unknown or duplicate: ' + key);
     if (expected.get(key)) assert.equal(en, expected.get(key), 'Existing example: ' + key);
@@ -42,7 +42,10 @@ export function checkLearningAssets() {
     if (!/^[A-Z].*[.!?]$/.test(en) || !/[\u4e00-\u9fff].*[。？！]$/.test(zh) ||
       /[<>\r\n]/.test(en + zh) || !includesSenseLabel(word, en)) errors.push([word, en]);
     assert.match(hash, /^[a-f0-9]{24}$/, key);
+    assert.match(speech, /^[a-f0-9]{24}$/, key);
+    assert.notEqual(speech, hash, 'Sentence must differ from the word: ' + key);
     clips.add(hash);
+    clips.add(speech);
   }
   assert.deepEqual(errors, []);
   assert.equal(expected.size, 0, 'Incomplete word bank');

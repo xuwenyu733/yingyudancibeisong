@@ -5,7 +5,7 @@ import type { RoomActivity } from './room-lesson';
 
 export type CorrectionSupport = 'independent' | 'choice' | 'hint' | 'reading';
 export interface PracticeCorrection { wordId: string; support: CorrectionSupport; exercise?: PracticeExercise }
-export interface RecapWord { wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string }
+export interface RecapWord { wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; usageCue?: string; answerCue?: string }
 
 export interface PracticeRecap {
   sessionId: string;
@@ -27,21 +27,22 @@ import { matchesPracticeSpelling } from './learning-drills';
 export { matchesPracticeSpelling };
 
 // Only name a single-letter error when that change explains the entire answer.
-export function spellingFeedback(answer: string, expected: string) {
+export function spellingFeedback(answer: string, expected: string, specificOnly = false) {
   // Keep the printed regional form in feedback even when the judge accepts
   // either spelling (colour / color). Select the closest printed alternative.
   const printed = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ');
   const actual = printed(answer);
   const target = expected.split('/').map(printed).sort((a, b) =>
     Math.abs(a.length - actual.length) - Math.abs(b.length - actual.length))[0];
-  if (actual !== target && actual.replace(/ /g, '') === target.replace(/ /g, '')) return '注意分词，正确写法是「' + target + '」。';
+  if (actual === target) return '';
+  if (actual.replace(/ /g, '') === target.replace(/ /g, '')) return '注意分词，正确写法是「' + target + '」。';
   if (actual.replace(/['-]/g, '') === target.replace(/['-]/g, '') && actual !== target) {
     return '看清撇号和连字符，正确写法是「' + target + '」。';
   }
   const start = [...target].findIndex((letter,index) => letter !== actual[index]);
   const i = start === -1 ? target.length : start;
   const place = '第 ' + (i + 1) + ' 个字母';
-  if (!/^[a-z]+$/.test(target) || !/^[a-z]+$/.test(actual)) return '再对照一下正确拼写，注意字母和符号。';
+  if (!/^[a-z]+$/.test(target) || !/^[a-z]+$/.test(actual)) return specificOnly ? '' : '再对照一下正确拼写，注意字母和符号。';
   if (target.length === actual.length + 1 && actual.slice(i) === target.slice(i + 1)) {
     return place + '漏了「' + target[i] + '」，补上再读一遍。';
   }
@@ -54,7 +55,19 @@ export function spellingFeedback(answer: string, expected: string) {
   }
   if (i >= target.length) return '末尾多写了「' + actual.slice(i) + '」，试着去掉它。';
   if (i >= actual.length) return '还差词尾「' + target.slice(i) + '」，读一遍再补上。';
-  return '对照' + place + '，应该写「' + target[i] + '」。';
+  return specificOnly ? '' : '对照' + place + '，应该写「' + target[i] + '」。';
+}
+
+// A child reopening a result needs to know *why* a spelling was rejected.
+// Do not speculate about a printed alternative, a blank, or a choice answer.
+export function reviewMistake(item: RecapWord) {
+  if (!['write', 'dictation', 'context', 'tiles'].includes(item.exercise)) return '';
+  if (item.usageCue) {
+    const contrast = item.answerCue ? item.userAnswer.trim() + '（' + item.answerCue + '）。' : '';
+    return contrast + '本题用 ' + item.spelling + '（' + item.usageCue + '）。';
+  }
+  if (!item.userAnswer || !/^[a-z]+$/i.test(item.userAnswer) || !/^[a-z]+$/i.test(item.spelling)) return '';
+  return spellingFeedback(item.userAnswer, item.spelling, true);
 }
 
 export function practiceEvidence(word: { exercise: PracticeExercise; showSpellingHint?: boolean },
@@ -92,7 +105,11 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
       if (evidence === 'hint') first.hinted++;
       else first[evidence]++;
     } else {
-      wrongs.push({wordId:word.id,spelling:word.spelling,meaning:word.meaning,exercise:word.exercise,userAnswer:response.answer});
+      const contrast = word.usageContrasts?.find(other => matchesPracticeSpelling(response.answer, other.spelling, word.meaning));
+      wrongs.push({
+        wordId:word.id, spelling:word.spelling, meaning:word.meaning, exercise:word.exercise, userAnswer:response.answer,
+        ...(word.usageCue ? {usageCue:word.usageCue} : {}), ...(contrast ? {answerCue:contrast.cue} : {}),
+      });
       wrongWords.set(word.id,word);
     }
   }
@@ -146,7 +163,14 @@ export function firstAnswerText(first: ReturnType<typeof checkedFirstEvidence>) 
 // Lead with observed progress. Only independently corrected words can earn
 // that wording, and delayed assessments must not reveal the answers early.
 export function practiceHighlight(recap: PracticeRecap | null) {
-  if (!recap || recap.result.assessment || recap.result.unitTest) return null;
+  if (!recap) return null;
+  if (recap.result.assessment || recap.result.unitTest) {
+    if (!recap.wrongs.length) return null;
+    return {
+      title: '再试试这 ' + recap.wrongs.length + ' 个词',
+      tip: '先对照答案读一遍，再合上答案自己写。加练不改这次成绩。',
+    };
+  }
   const { total, correct } = recap.result;
   const corrected = recap.evidenceVersion === 2 ? recap.corrected : [];
   const missed = recap.wrongs.find(item => !corrected.includes(item.spelling)) || recap.wrongs[0];
@@ -166,6 +190,13 @@ export function practiceHighlight(recap: PracticeRecap | null) {
     tip = '挑一个没记牢的词，读一遍，再试一次。';
   }
   return { title, tip };
+}
+
+export function retestAction(recap: PracticeRecap | null) {
+  if (recap && (recap.result.assessment || recap.result.unitTest)) {
+    return { focus: 'rewrite' as const, label: '再默写 ' + recap.wrongs.length + ' 个词' };
+  }
+  return { focus: undefined, label: '重测这些错词' };
 }
 
 export function practiceBreakdown(result?: SessionResult) {

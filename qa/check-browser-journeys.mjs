@@ -377,6 +377,78 @@ async function checkEvidenceBreakdown(browser, includePc) {
   }
 }
 
+// Enter from the real home page, with a fresh disposable account, and
+// exercise the difference between a scored test and a spelling retry.
+async function checkSpellingRepair(browser, mobile) {
+  const credentials = { username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID() };
+  const family = await request('/auth/family/register', credentials);
+  const child = await request('/children', { nickname:'回想练习', grade:1, textbookId:'pep-g1a-v1' }, family.token);
+  const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const byText = name => page.getByText(name,{exact:true});
+  const waitFor = endpoint => page.waitForResponse(r => r.url() === apiBase + '/study/' + endpoint
+    && r.request().method() === 'POST' && r.ok()).then(r=>r.json());
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  try {
+    // Prepare the unit through the study service without adding an exam score.
+    const lesson = await request('/study/practice', {focus:'today'}, family.token);
+    assert.equal(lesson.childId, child.id);
+    assert.equal(lesson.words.length, 3);
+    const answers = lesson.words.map(w=>({
+      wordId:w.id, answer:['read','listen'].includes(w.exercise) ? w.meaning : w.spelling,
+    }));
+    const learned = await request('/study/sessions', {sessionId:lesson.sessionId, answers}, family.token);
+    assert.equal(learned.correct, 3);
+    await page.goto(mobile ? mobileUrl + '/#/pages/auth/login' : pcUrl + '/login');
+    await page.locator(mobile ? '#family-username input' : 'input[autocomplete=username]').fill(credentials.username);
+    await page.locator(mobile ? '#family-password input' : 'input[type=password]').fill(credentials.password);
+    await byText('进入学习').click();
+    await page.locator('.hub-card.unitTest').click();
+    const testReady = waitFor('practice');
+    await byText('开始单元测试').click();
+    const exam = await testReady;
+    assert.equal(exam.words.length, 3);
+    assert(exam.words.every(w=>!w.spelling && !w.audioUrl && !w.example && !w.usageContrasts));
+    const marked = waitFor('sessions');
+    for (const [index, question] of exam.words.entries()) {
+      const target = lesson.words.find(w=>w.id===question.id);
+      const answer = target.spelling==='hello' ? 'hlelo' : target.spelling;
+      await page.locator('.write-box input').fill(answer);
+      await byText('提交').click();
+      await byText('答案已记录，交卷后看结果').waitFor();
+      await byText(index===2 ? '交卷' : '下一题').click();
+    }
+    const result = await marked;
+    assert.equal(result.earnedPoints, 0);
+    assert.equal(result.correct, 2);
+    assert.equal(result.unitTest.wrongs.length, 1);
+    await page.getByText(/「le」顺序反了，换成「el」/).waitFor();
+    const retryReady = waitFor('practice');
+    await byText('再默写 1 个词').click();
+    const retry = await retryReady;
+    assert.notEqual(retry.sessionId, exam.sessionId);
+    assert.deepEqual(retry.words.map(w=>[w.spelling,w.exercise]), [['hello','write']]);
+    const input = page.locator('.write-box input');
+    await input.waitFor();
+    assert.equal(await page.locator('.choice:visible').count(), 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), /\bhello\b/i);
+    await input.fill('hello');
+    await byText('提交').click();
+    const practiced = waitFor('sessions');
+    await byText('完成练习').click();
+    assert.equal((await practiced).independentCorrect, 1);
+    await byText('完成，回到首页').click();
+    await page.locator('.hub-card.unitTest').click();
+    await page.locator('.hub-action').filter({hasText:'查看测试成绩'}).click();
+    await byText('答对 2 / 3').waitFor();
+    await page.getByText(/「le」顺序反了，换成「el」/).waitFor();
+    assert.deepEqual(errors, []);
+    console.log((mobile?'H5':'PC') + ' preserved the 2/3 test score after the child independently rewrote the one missed word.');
+  } finally { await closeContext(context); }
+}
+
 async function checkOffline(browser, mobile) {
   const credentials = { username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID() };
   const family = await request('/auth/family/register', credentials);
@@ -437,8 +509,23 @@ async function checkOffline(browser, mobile) {
     await page.waitForURL(/study/);
 
     const listening = new Map();
-    for (const [index, word] of packet.words.entries()) {
-      if (index === 1) await page.reload({waitUntil:'domcontentloaded'});
+    const steps = packet.words.map(word => ({ word, repair:false }));
+    let originalCount = 0;
+    for (let index = 0; index < steps.length; index++) {
+      const { word, repair } = steps[index];
+      if (repair) {
+        // On silent devices a correct reading answer to a listening question
+        // schedules one spelling choice. Count neither a new word nor a hearing hit.
+        await byText('已答 ' + originalCount + ' / ' + packet.words.length + ' 题').waitFor();
+        await page.getByText(/再试一次.*选正确拼写/).first().waitFor();
+        await chooseExperienceAnswer(page, { ...word, exercise:'spell' });
+        await byText('这次从选项里认对了').waitFor();
+        await byText(index === steps.length - 1 ? '完成练习' : '下一题').click();
+        continue;
+      }
+      originalCount++;
+      if (originalCount === 2) await page.reload({waitUntil:'domcontentloaded'});
+      await byText('第 ' + originalCount + ' / ' + packet.words.length + ' 题').waitFor();
       if (word.exercise === 'listen') {
         await byText('听发音').click();
         const clip = word.spelling.toLowerCase() + '.mp3';
@@ -475,11 +562,13 @@ async function checkOffline(browser, mobile) {
         if (assisted) assert(useWebKit, 'Chromium must play the cached recording.');
         await byText(assisted ? '看词答对了' : '答对了').waitFor();
         listening.set(word.id, assisted);
+        if (assisted) steps.splice(Math.min(index + 3, steps.length), 0, { word, repair:true });
       } else await byText('答对了').waitFor();
-      const button = index === packet.words.length-1 ? '完成练习' : '下一题';
+      const button = index === steps.length-1 ? '完成练习' : '下一题';
       await byText(button).click();
     }
     assert.equal(issued, 1, 'reopening the cached media must reuse the same session');
+    assert.equal(originalCount, packet.words.length);
     assert(listening.size,'Sample must include listening.');
     await byText('重试保存').waitFor();
     const walletBefore = await request('/economy/wallet',undefined,family.token);
@@ -513,6 +602,7 @@ async function checkOffline(browser, mobile) {
       }
     } finally { observed.close(); }
     const read = [...listening.values()].filter(Boolean).length;
+    assert.equal(steps.length, packet.words.length + read);
     console.log((mobile?'H5':'PC')+' offline listening '+(listening.size-read)+', assisted reading '+read+'; full MP3s and byte ranges verified.');
     if (!mobile) {
       await byText('去小屋做花园英语任务').click();
@@ -665,6 +755,8 @@ try {
     await checkStaleChildEntries(browser, includePc);
     if (includePc) await checkOffline(browser, false);
     await checkOffline(browser, true);
+    if (includePc) await checkSpellingRepair(browser, false);
+    await checkSpellingRepair(browser, true);
     if (includePc && !useWebKit) await checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice });
   }
   if (onlyFirstProfile || process.env.QA_FIRST_PROFILE_TEST === '1') await checkFirstProfileAfterLostResponse(browser);
