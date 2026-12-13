@@ -152,6 +152,8 @@ export interface PublicStudyWord {
   phonetic: string;
   meaning: string;
   example: string;
+  exampleZh?: string;
+  exampleAudioUrl?: string;
   audioUrl: string;
   queueKind: 'new' | 'review';
   box: number;

@@ -34,6 +34,11 @@ describe('scheduled reviews in China local time', () => {
 });
 
 describe('typing classroom words and phrases', () => {
+  it('distinguishes the noun practice from the verb on both sides of the Atlantic', () => {
+    expect(judgeZhToEn('practise', 'practice', [], '练习（名词）')).toBe(false);
+    expect(judgeZhToEn('practice', 'practise', [], '练习（动词）')).toBe(true);
+  });
+
   it.each([
     ['can’t', "can't", true], ['cant', "can't", false], ['its', "it's", false],
     ['T‑shirt','T-shirt',true], ['cafe','café',true], ['COLOR','colour',true],

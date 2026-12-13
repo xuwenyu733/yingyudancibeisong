@@ -1,0 +1,52 @@
+// The imported edition can differ from dictionary headword pronunciation.
+// Only amend an exact legacy value in the school series. Never rewrite a
+// teacher's replacement, a custom book or a stored practice snapshot.
+const changes = new Map<string, string>([
+  ['re/reɪ/', '/riː/'],
+  ['a/ə/', '/ə, eɪ/'],
+  ['kilometre/ˌkɪˈlɔˌmətɝ/', '/ˈkɪləˌmiːtər/'],
+  ['center/ˈsenɝ/', '/ˈsentər/'],
+  ['windy/ˈwaɪndi/', '/ˈwɪndi/'],
+  ['piano/piːˈænə/', '/piˈænoʊ/'],
+  ['playground/ˈpleɪˌɡraʊn/', '/ˈpleɪɡraʊnd/'],
+  ['next/neks/', '/nekst/'],
+  ['last/læs/', '/læst/'],
+  ['hard-working/ˌhɑrdhˈwɝkɪŋ/', '/ˌhɑrdˈwɝkɪŋ/'],
+  ['thousand/ˈθaʊzən/', '/ˈθaʊzənd/'],
+  ['postcard/ˈpoʊˌskɑrd/', '/ˈpoʊstkɑrd/'],
+  ['pumpkin/ˈpʌmkɪn/', '/ˈpʌmpkɪn/'],
+  ['between/biːtˈwiːn/', '/bɪˈtwiːn/'],
+  ['beside/ˌbiːˈsaɪd/', '/bɪˈsaɪd/'],
+  ['postman/ˈpoʊsmən/', '/ˈpoʊstmən/'],
+  ['video/ˈvɪdiːoʊ/', '/ˈvɪdioʊ/'],
+  ['ear/iːr/', '/ɪr/'],
+  ['hear/hiːr/', '/hɪr/'],
+  ['here/hiːr/', '/hɪr/'],
+  ['tomato/təˈmɑˌtoʊ/', '/təˈmeɪtoʊ/'],
+  ['most/moʊs/', '/moʊst/'],
+  ['around/ɝˈaʊn/', '/əˈraʊnd/'],
+  ['located/ˈloʊˌkeɪd/', '/loʊˈkeɪtɪd/'],
+  ['regular/ˈreɪɡjəlɝ/', '/ˈreɡjəlɝ/'],
+  ['re/reɪ/', '/riː/'],
+  ['international/ˌɪnɝˈnæʃənəl/', '/ˌɪntɝˈnæʃənəl/'],
+  ['center/ˈsenɝ/', '/ˈsentɝ/'],
+  ['emotional/ˈiːˌmoʊʃənəl/', '/ɪˈmoʊʃənəl/'],
+  ['emotion/ˈiːˌmoʊʃən/', '/ɪˈmoʊʃən/'],
+  ['enter/ˈenɝ/', '/ˈentɝ/'],
+  ['dentist/ˈdenɪst/', '/ˈdentɪst/'],
+  ['landscape/ˈlænˌskeɪp/', '/ˈlændskeɪp/'],
+  ['differently/ˈdɪfɝˈentli/', '/ˈdɪfərəntli/'],
+  ['reunion/riːˈunjən/', '/ˌriːˈjuːnjən/'],
+  ['effect/ˈiːfekt/', '/əˈfekt/'],
+  ['plenty/ˈpleni/', '/ˈplenti/'],
+  ['fantasy/ˈfænəsi/', '/ˈfæntəsi/'],
+  ['gentle/ˈdʒenəl/', '/ˈdʒentəl/'],
+  ['adventure/ædˈventʃɝ/', '/ədˈventʃɝ/'],
+  ['gentleman/ˈdʒenəlmən/', '/ˈdʒentəlmən/'],
+  ['gentlemen/ˈdʒenəlmɪn/', '/ˈdʒentəlmən/'],
+  ['reuse/riːˈjus/', '/ˌriːˈjuːz/'],
+]);
+
+export function schoolPhonetic(spelling: string, phonetic: string): string {
+  return changes.get(spelling + phonetic) ?? phonetic;
+}

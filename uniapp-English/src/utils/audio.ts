@@ -1,5 +1,6 @@
 import type { Word } from '../types/api';
-import { audioStartDeadline, playBrowserAudio, stopBrowserAudio } from './browser-audio';
+import { BASE_URL } from '../api/http';
+import { learningAudio, audioStartDeadline, playBrowserAudio, stopBrowserAudio } from './browser-audio';
 
 // #ifndef H5
 let stopNative: (() => void) | undefined;
@@ -14,7 +15,8 @@ export function stopWordAudio() {
   // #endif
 }
 
-export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void) {
+export function playWordAudio(input: Word, unavailable?: () => void, ready?: () => void) {
+  const word = learningAudio(input, BASE_URL);
   // #ifdef H5
   return playBrowserAudio(word, unavailable, ready);
   // #endif

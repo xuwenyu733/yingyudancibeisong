@@ -416,7 +416,7 @@ export class StudyService {
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = reviews.get(word.id) ?? null;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
-          ? judgeZhToEn(answer.answer, word.spelling)
+          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning)
           : answer.answer.trim() === word.meaning.trim();
         if (answer.readingFallback && !['listen', 'dictation', 'tiles'].includes(word.exercise)) throw new BadRequestException('本题无需切换为看词');
         const readingFallback = answer.readingFallback ?? false;

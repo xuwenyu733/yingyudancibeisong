@@ -2,12 +2,13 @@ import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } fro
 import { formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
 import { playBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
-import { practiceChoices } from '../packages/learning-core/practice-choices.ts';
+import { needsSoundCue, practiceChoices, soundContrast } from '../packages/learning-core/practice-choices.ts';
 import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { checkLearningAssets } from './check-learning-assets.mjs';
 import { createPath } from '../pet-house/source-connected/navigation.mjs';
 import {
   ROOM_LESSONS, createRoomLessonState, parseRoomLessonState, currentRoomLessonStep,
@@ -309,4 +310,54 @@ test('rechecks change the cue, preserve a real opportunity to repair typos, and 
     assert.equal(state.steps[1].exercise,want);
     assert.deepEqual(state.answers,[{answer:picked}]);
   }
+});
+
+
+test('listening never pits two spellings of the same recorded sound against each other', () => {
+  const books = JSON.parse(text('backend-English/src/data/pep-v1.json'));
+  let trials = 0;
+  for (const { units, grade } of books) for (const unit of units) {
+    const words = unit.words.map(([spelling, meaning, phonetic]) => ({spelling, meaning, phonetic, unitId:'u'}));
+    for (const target of words) {
+      const rivals = words.filter(w => w.phonetic && w.phonetic === target.phonetic && w.spelling !== target.spelling);
+      if (!rivals.length) continue;
+      for (let i = 0; i < 16; i++) {
+        const set = practiceChoices('repeat'+i, [target], 0, 'meaning', false, '', words, grade);
+        assert.equal(set.length, 4);
+        for (const other of rivals) {
+          if (target.meaning !== other.meaning) assert.ok(!set.includes(other.meaning), target.spelling+' / '+other.spelling);
+        }
+        trials++;
+      }
+    }
+  }
+  assert.ok(trials >= 160);
+  assert.ok(needsSoundCue({ spelling:'hear', meaning:'听到' }));
+  assert.ok(!needsSoundCue({ spelling:'apple', meaning:'苹果' }));
+  assert.ok(!needsSoundCue({ spelling:'hear', meaning:'hear（听）' }));
+  assert.match(soundContrast('here', 'hear'), /听起来很像/);
+  assert.equal(soundContrast('here', 'her'), '');
+  assert.equal(matchesPracticeSpelling('licence','license'), true);
+  assert.equal(matchesPracticeSpelling('kilogramme','kilogram'), true);
+});
+
+test('every school sense has a bilingual scene and a complete content-addressed clip', () => {
+  const { senses, clips } = checkLearningAssets();
+  assert.equal(senses, 3934);
+  assert.ok(clips >= 3500);
+  // Use actual audio keys as well as IPA. Dr and doctor, for example, have
+  // different dictionary transcriptions but the exact same recording.
+  const seen = new Map();
+  for (const [spelling, meaning, , , clip] of JSON.parse(text('backend-English/src/data/pep-scenes-v1.json'))) {
+    const item = { spelling, meaning, unitId: 'test' };
+    const others = seen.get(clip) ?? [];
+    for (const other of others) {
+      if (other.meaning === meaning) continue;
+      assert.ok(!practiceChoices('actual-sound', [item, other], 0, 'meaning', false)
+        .includes(other.meaning), spelling + ' / ' + other.spelling);
+    }
+    seen.set(clip, others.concat(item));
+  }
+  assert.equal(matchesPracticeSpelling('practise', 'practice', '练习（名词）'), false);
+  assert.equal(matchesPracticeSpelling('practice', 'practise', '练习（动词）'), true);
 });

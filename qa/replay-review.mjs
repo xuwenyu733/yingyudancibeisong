@@ -77,6 +77,8 @@ console.log(JSON.stringify(stats,null,2));
 if (!process.argv.includes('--observe')) {
   assert.equal(stats.total,4796);
   assert.equal(stats.singleFormat,0);
+  assert.equal(stats.bilingual,stats.total);
+  assert.ok(stats.context >= 4400);
   assert.equal(stats.written,stats.total);
   assert.equal(stats.listening,stats.total);
   assert.ok(stats.writtenByThird / stats.total >= 0.95);

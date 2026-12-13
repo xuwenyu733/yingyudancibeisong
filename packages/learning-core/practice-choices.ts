@@ -32,7 +32,44 @@ const senses = (meaning: string) => cleanMeaning(meaning).split(/[；;、，,/�
   const normalized = normalize(part).replace(/[。！!]+$/, '');
   return equivalents.get(normalized) ?? normalized;
 }).filter(Boolean);
-const spellings = (word: string) => word.split('/').map(normalize).filter(Boolean);
+// English recordings alone cannot distinguish these textbook targets.
+// Some accents merge additional pairs. Excluding an alternative is safer
+// than ever marking two identical sounds as "right" and "wrong".
+const soundGroups = [
+  'hi high', 'bye buy by', 'i eye', 'an anne ann', 'four for', 'eight ate', 'there their they\'re',
+  'red read reed', 'pear pair', 'no know', 'where wear ware', 'to too two', 'merry mary marry',
+  'here hear', 'aunt ant', 'sun son', 'sea see', 'right write', 'dear deer', 'week weak',
+  'finish finnish', 'way weigh', 'wait weight', 'ferry fairy', 'gym jim', 'rode road', 'would wood',
+  'kilogramme kg kilogram', 'thai tie', 'mat matt', 'sight site', 'through threw', 'piece peace',
+  'purr per', 'bored board', 'role roll', 'honour honor', 'apologize apologise', 'steal steel',
+  'whole hole', 'license licence', 'one won', 'meat meet', 'night knight', 'blue blew',
+  'flower flour', 'new knew', 'mail male', 'die dye', 'hour our', 'past passed', 'break brake',
+  'great grate', 'plain plane', 'sail sale', 'tale tail', 'cell sell', 'allowed aloud', 'weather whether',
+  'whose who\'s', 'be bee', 'bare bear', 'which witch', 'principal principle', 'waste waist',
+  'made maid', 'fair fare', 'fourth forth', 'rain reign rein', 'your you\'re', 'stair stare',
+  'band banned', 'rose rows', 'guest guessed', 'knot not', 'scene seen', 'its it\'s', 'sign sine',
+  'shoe shoo', 'some sum', 'so sew', 'beach beech', 'taught taut', 'tied tide', 'pause paws',
+  'cereal serial', 'sense cents', 'doctor dr', 'gentleman gentlemen', 'centre center',
+  'practise practice', 'dialog dialogue', 'kilometre kilometer km',
+];
+const sounds = new Map(soundGroups.flatMap(group => group.split(' ').map(s => [s, group] as const)));
+export function needsSoundCue(word: Pick<Word, 'spelling' | 'meaning'>) {
+  return !!word.spelling && sounds.has(word.spelling.trim().toLowerCase()) &&
+    !!word.meaning && !/[a-z]/i.test(word.meaning);
+}
+export function soundContrast(input: string, answer: string) {
+  const other = input.trim().toLowerCase(), target = answer.trim().toLowerCase();
+  const group = sounds.get(target);
+  if (group && other !== target && sounds.get(other) === group) {
+    return '这两个词听起来很像。对照词义，这里要写「' + answer + '」。';
+  }
+  return '';
+}
+function spellings(word: string) {
+  const names = word.split('/').map(s => normalize(s).replace(/\.{3}/g, '')).filter(Boolean);
+  const groups = names.flatMap(name => sounds.has(name) ? ['sound:' + sounds.get(name)] : []);
+  return names.concat(groups);
+}
 
 // Stable across refresh and devices. A different seed per word avoids a fixed
 // answer position for each question type, even for non-hex session IDs.

@@ -27,20 +27,25 @@
         <view class="quiz-copy">
           <view v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</view>
           <view v-else-if="hearing" class="spell ghost">🔊</view>
-          <view v-else-if="exercise !== 'context'" class="meaning">{{ word.meaning }}</view>
+          <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</view>
           <text v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</text>
           <text v-if="revealed" class="meaning-line">{{ word.meaning }}</text>
-          <text v-if="revealed && word.example" lang="en" class="example">{{ word.example }}</text>
+          <text v-if="revealed && word.example" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
           <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
           <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
+          <text v-if="soundCue" class="sound-cue" role="status">这里指「{{ soundCue }}」</text>
+          <text v-if="hasGap" class="word-lengths">省略号不用写，前后用空格隔开。</text>
+          <text v-if="wordLengths" class="word-lengths">{{ wordLengths }}</text>
           <text v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</text>
           <text v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</text>
-          <button v-if="revealed || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
-          <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
-          <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
-          <button v-if="revealed && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
-          <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
+          <view class="study-tools" :class="{ previewing: preview }">
+            <button v-if="revealed || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+            <button v-if="revealed && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
+            <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
+            <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
+            <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
+          </view>
           <view class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
         </view>
         <image class="quiz-art" src="/static/illustrations/study-card.png" mode="aspectFit" aria-hidden="true" />
@@ -58,7 +63,7 @@
           </view>
         </view>
         <view v-if="typedExercise && !draft.picked && !preview" class="write-box">
-        <input id="study-spelling" v-if="!isTiles" :disabled="!listeningReady" autocapitalize="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" :placeholder="listeningReady ? '输入英文单词' : '先点「听发音」'" @confirm="confirmSpelling" />
+        <input id="study-spelling" v-if="!isTiles" :disabled="!listeningReady" autocapitalize="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" :placeholder="inputCue" @confirm="confirmSpelling" />
         <button class="btn submit" :disabled="!listeningReady || !typed.trim()" @click="choose(typed)">提交</button>
         <button class="btn btn-line" :disabled="!listeningReady" @click="choose('—')">我想不起来</button>
       </view>
@@ -131,7 +136,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   uni.redirectTo({ url: '/pages/study/result?' + query });
 });
-const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
+const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -659,7 +664,8 @@ function back() {
 
 .study {max-width:820px;margin:0 auto;}
 .bar .muted {color:#385d5b;font-size:13px;flex:none;}
-.bar .tag {height:auto;max-width:38%;padding-block:5px;font-size:12px;}
+.bar .exit { flex:none }
+.bar .tag {height:auto;min-width:0;max-width:48%;padding:5px 7px;font-size:12px;line-height:1.42;text-align:center;text-wrap:balance;overflow-wrap:anywhere}
 .lesson-meter {margin:14px 0 22px;height:8px;background:#cfe6de;}
 .prompt {font-size:clamp(21px,5.8vw,33px);margin:12px 0 16px;}
 .quiz {min-height:clamp(155px,23vh,255px);padding:18px 15px;display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);}
@@ -697,11 +703,23 @@ function back() {
 @media(max-width:420px){.tile-letters{gap:7px}.tile-key{width:44px;height:46px}.tile-answer{font-size:18px}.quiz.auditory .play{font-size:14px}}
 .quiz .phonetic,.quiz .example-zh,.quiz .initial-hint,.quiz .preview-note {display:block;margin:5px 0;color:#45636b;font-size:15px;line-height:1.55}
 .quiz .phonetic {font-size:17px;color:#396354}
+.quiz .example {display:block;line-height:1.52;overflow-wrap:anywhere;margin:6px 0 0;font-size:18px}
+.quiz .example .focusWord {color:#075e49;font-weight:800;background:#d9f5e7;border-radius:4px}
+.quiz .meaning.cloze-cue {font-size:21px;font-weight:750;line-height:1.4;margin:0 0 6px}
+.quiz .sound-cue {display:block;color:#155e4d;font-size:17px;font-weight:700;margin:4px 0 6px}
+.quiz .word-lengths {display:block;font-size:14px;line-height:1.5;color:#496571;margin:4px 0 8px}
 .quiz .blank {display:block;color:#174f45;font-size:18px;line-height:1.46;overflow-wrap:anywhere}
 .quiz .initial-hint {color:#8a4913;font-weight:700}
 .quiz .play {min-height:44px;max-width:100%;height:auto;white-space:normal;line-height:1.4;box-sizing:border-box;padding:9px 13px}
 .quiz .memory-toggle {background:#fdf6de;color:#714911;border:1px solid #e8ce90;margin:5px 3px}
 .quiz .memory-toggle[aria-expanded="true"] {background:#125d4c;color:white;border-color:#125d4c}
 .quiz .preview-note {color:#69491e;font-size:14px}
+.quiz .study-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.quiz .study-tools:empty {display:none}
+.quiz .study-tools .play {margin:0;flex:0 1 auto}
+@media(max-width:540px){
+  .quiz .study-tools.previewing .play {flex:1 1 40%}
+  .quiz .study-tools.previewing .memory-toggle {flex-basis:100%}
+}
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
 </style>

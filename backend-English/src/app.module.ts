@@ -2,6 +2,7 @@ import { Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common
 import type { NextFunction, Request, Response } from 'express';
 import { AdminModule } from './admin/admin.module';
 import { AppController } from './app.controller';
+import { PronunciationController } from './pronunciation/pronunciation.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { ChildrenModule } from './children/children.module';
@@ -26,7 +27,7 @@ import { TextbooksModule } from './textbooks/textbooks.module';
     ReportsModule,
     RemindersModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, PronunciationController],
   providers: [AppService],
 })
 export class AppModule implements NestModule {

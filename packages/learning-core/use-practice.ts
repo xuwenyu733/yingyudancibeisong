@@ -1,5 +1,5 @@
 import { formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
-import { practiceChoices } from './practice-choices';
+import { needsSoundCue, practiceChoices, soundContrast } from './practice-choices';
 import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
@@ -74,7 +74,17 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const preview = computed(() => canPreview.value && !!draft.value?.previewOpen);
   const revealed = computed(() => !assessment.value && (preview.value || !!draft.value?.picked));
   const hearing = computed(() => !preview.value && (audioSpelling.value || exercise.value === 'listen') && !listeningFallback.value);
+  const soundCue = computed(() => {
+    const item = word.value;
+    return hearing.value && audioSpelling.value && !assessment.value && !revealed.value &&
+      draft.value?.audioStarted && item && needsSoundCue(item) ? item.meaning : '';
+  });
   const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context' || audioSpelling.value);
+  const phrase = computed(() => !assessment.value && !!word.value?.spelling.includes(' '));
+  const hasGap = computed(() => phrase.value && !revealed.value && !isTiles.value && typedExercise.value &&
+    /…/.test(word.value?.spelling || ''));
+  const inputCue = computed(() => !listeningReady.value ? '先点「听发音」'
+    : hasGap.value ? '只写固定的英文部分' : phrase.value ? '输入英文短语，词间留空格' : '输入英文单词');
   const prompt = computed(() => preview.value ? '读一读，再合上卡片试试' : assessment.value ? '看中文，独立写出英文'
     : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
     : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
@@ -100,15 +110,26 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked, state.choicePool, state.grade);
   });
   const cloze = computed(() => {
+    if (assessment.value || revealed.value || exercise.value !== 'context') return '';
+    return word.value?.contextPrompt || '';
+  });
+  const wordLengths = computed(() => {
+    if (!cloze.value) return '';
+    const parts = word.value?.spelling.split('/')[0].trim().split(/\s+/) ?? [];
+    const counts = parts.map(part => part.replace(/[^a-z]/gi, '').length);
+    if (!counts.length || counts.includes(0)) return '';
+    const phrase = counts.length > 1 ? counts.length + ' 个词 · ' : '';
+    return phrase + counts.join(' + ') + ' 个字母';
+  });
+  const exampleParts = computed(() => {
     const item = word.value;
-    if (!item || !draft.value || assessment.value || revealed.value) return '';
-    if (exercise.value === 'context' && item.contextPrompt) return item.contextPrompt;
-    if (!item.example || !item.spelling || exercise.value !== 'write') return '';
-    if (item.queueKind === 'review' || currentStep.value?.retry) return '';
-    const head = item.spelling.split('/')[0].trim();
-    const escaped = head.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sentence = item.example.replace(new RegExp('\\b' + escaped + '\\w*\\b', 'gi'), '______');
-    return sentence !== item.example ? sentence : '';
+    if (!revealed.value || !item?.example) return [];
+    const target = item.spelling.split('/')[0].trim();
+    // Render plain text nodes even for custom teacher content. Only mark
+    // whole words, so e.g. "ear" is not picked out of "learn".
+    if (!/^[a-z]+(?:[-' ][a-z]+)*$/i.test(target)) return [{ text: item.example, mark: false }];
+    return item.example.split(new RegExp('\\b(' + target + ')\\b', 'gi'))
+      .map((text, i) => ({ text, mark: i % 2 === 1 })).filter(part => part.text);
   });
   const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && revealed.value ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
   const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked &&
@@ -130,7 +151,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (draft.value.picked === '—') return '可以先看正确答案，再继续下一题。';
     if (exercise.value === 'context') return '读完整句话，看看这里应用「' + expected.value + '」。';
     if (!typedExercise.value && exercise.value !== 'spell') return '你选了「' + draft.value.picked + '」，这个词的意思是「' + expected.value + '」。';
-    return spellingFeedback(draft.value.picked, expected.value);
+    return soundContrast(draft.value.picked, expected.value) || spellingFeedback(draft.value.picked, expected.value);
   });
   function support(state: PracticeDraft): CorrectionSupport {
     const item = word.value;
@@ -249,7 +270,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
     if (!state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
     const correct = assessment.value ? false : exercise.value === 'spell' || typedExercise.value
-      ? matchesPracticeSpelling(answer, expected.value!)
+      ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning)
       : answer === expected.value!.trim();
     state.picked = answer;
     state.correct = correct;
@@ -430,5 +451,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { active = false; resetPracticeAudio(); }
 
-  return { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

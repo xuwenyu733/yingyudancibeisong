@@ -20,7 +20,7 @@ function resolveApiBase() {
   return "http://127.0.0.1:3010/api";
 }
 
-const BASE_URL = resolveApiBase();
+export const BASE_URL = resolveApiBase();
 
 interface RequestOptions {
   method?: "GET" | "POST";

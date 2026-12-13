@@ -1,5 +1,12 @@
 import type { Word } from '../contracts/api';
 
+// Resolve only our content-addressed public clips. Existing absolute links
+// and the same-origin recordings in prepared offline lessons stay intact.
+export function learningAudio(word: Word, apiBase: string): Word {
+  if (!word.audioUrl || !/^pronunciation\/[a-f0-9]{24}\.mp3$/.test(word.audioUrl)) return word;
+  return { ...word, audioUrl: apiBase.replace(/\/+$/, '') + '/' + word.audioUrl };
+}
+
 export const audioStartDeadline = 3800;
 let stopCurrent: (() => void) | undefined;
 
@@ -58,7 +65,9 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
       const voices = engine?.getVoices?.().filter(voice => voice.localService && /^en(?:[-_]|$)/i.test(voice.lang));
       const voice = voices?.find(item => /^en[-_]US$/i.test(item.lang)) ?? voices?.[0];
       if (!voice || !window.SpeechSynthesisUtterance) { fail(); return; }
-      const utterance = new SpeechSynthesisUtterance(word.spelling);
+      // A standalone "read" is normally spoken in the present tense.
+      const spoken = word.spelling.toLowerCase() === 'read' && word.phonetic === '/red/' ? 'red' : word.spelling;
+      const utterance = new SpeechSynthesisUtterance(spoken);
       utterance.voice = voice;
       utterance.lang = voice.lang.replace('_', '-');
       let voiceStarted = false;

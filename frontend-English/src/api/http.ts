@@ -2,7 +2,7 @@ import { requestDeadline } from '../utils/request-policy';
 import { capturePracticeProfile } from '../utils/practice-storage'
 import { requireLearningSession, setLearningToken } from '../utils/learning-session'
 
-const BASE_URL = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:3010/api'
+export const BASE_URL = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:3010/api'
 
 interface RequestOptions {
   method?: 'GET' | 'POST'

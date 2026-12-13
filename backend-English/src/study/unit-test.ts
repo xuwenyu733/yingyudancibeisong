@@ -92,7 +92,7 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
     if (answer.wordId !== word.id || !answer.answer?.trim() || answer.assisted || answer.readingFallback) {
       throw new BadRequestException('测试题目或答案不完整，请回到原来的测试。');
     }
-    return judgeZhToEn(answer.answer, word.spelling, word.alternatives) ? [] : [{
+    return judgeZhToEn(answer.answer, word.spelling, word.alternatives, word.meaning) ? [] : [{
       wordId: word.id, spelling: word.spelling, meaning: word.meaning,
       exercise: 'write' as const, userAnswer: answer.answer.trim(),
     }];

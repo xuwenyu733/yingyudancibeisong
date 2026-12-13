@@ -1,7 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { execFileSync } from 'child_process';
-import { createCipheriv, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from 'crypto';
+import { createHash, createCipheriv, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from 'crypto';
 import { existsSync, mkdtempSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { basename, join } from 'path';
 import request from 'supertest';
@@ -10,6 +10,8 @@ import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { resolveCorsOptions } from '../src/common/cors';
+import { toPublicWord } from '../src/common/word';
+import { pepWords } from '../src/data/pep-catalog';
 import { adminAuthSecret, validateEnv } from '../src/common/env';
 import { DEV_ADMIN_CREDENTIALS, hashPassword } from '../src/admin/password';
 import { WalletService } from '../src/economy/wallet.service';
@@ -59,6 +61,31 @@ describe('AppController (e2e)', () => {
 
   afterEach(async () => {
     await app?.close();
+  });
+
+  it('serves just the requested school recording with safe range handling and immutable names', async () => {
+    const api = request(app.getHttpServer());
+    const word = toPublicWord(pepWords[0]);
+    expect(word.exampleZh).toBeTruthy();
+    expect(word.audioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
+    const url = '/api/' + word.audioUrl;
+    const response = await api.get(url).expect(200).expect('Content-Type', /audio\/mpeg/);
+    const full = response.body as Buffer;
+    expect(full.length).toBeGreaterThan(1000);
+    expect(word.audioUrl).toContain(createHash('sha256').update(full).digest('hex').slice(0, 24));
+    await api.head(url).expect(200).expect('Content-Length', String(full.length));
+    const head = await api.get(url).set('Range', 'bytes=0-1').expect(206)
+      .expect('Content-Range', 'bytes 0-1/' + full.length).expect('Content-Length', '2');
+    expect(head.body).toEqual(full.subarray(0, 2));
+    const last = await api.get(url).set('Range', 'bytes=-3').expect(206);
+    expect(last.body).toEqual(full.subarray(-3));
+    await api.get(url).set('Range', 'bytes=' + full.length + '-').expect(416)
+      .expect('Content-Range', 'bytes */' + full.length);
+    await api.get(url).set('If-Range', '"old"').set('Range','bytes=0-7').expect(200)
+      .expect('Content-Length', String(full.length));
+    await api.get(url).set('If-None-Match', response.headers.etag).expect(304);
+    await api.get('/api/pronunciation/000000000000000000000000.mp3').expect(404);
+    await api.get('/api/pronunciation/w00.mp3').expect(404);
   });
 
   it('emits production browser permissions only for the configured source', async () => {

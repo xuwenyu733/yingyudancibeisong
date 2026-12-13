@@ -20,6 +20,7 @@ const variant: Readonly<Record<string, string>> = {
   organisation: 'organization', organise: 'organize', realise: 'realize', humour: 'humor',
   behaviour: 'behavior', honour: 'honor', labour: 'labor', programme: 'program', maths: 'math',
   grey: 'gray', mum: 'mom', apologise: 'apologize', dialogue: 'dialog',
+  licence: 'license', kilogramme: 'kilogram',
 };
 export function normalizeSpelling(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
@@ -27,7 +28,10 @@ export function normalizeSpelling(value: string) {
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
     .replace(/\s+/g, ' ').trim();
 }
-export function matchesPracticeSpelling(value: string, expected: string) {
+export function matchesPracticeSpelling(value: string, expected: string, meaning = '') {
+  // 'practice' is also a US verb. 'practise' is never the noun.
+  if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
+    /^practise$/i.test(value.normalize('NFKC').trim())) return false;
   const input = normalizeSpelling(value);
   if (!input || !/[a-z0-9]/.test(input)) return false;
   return expected.split('/').some(form => input === normalizeSpelling(form)) ||

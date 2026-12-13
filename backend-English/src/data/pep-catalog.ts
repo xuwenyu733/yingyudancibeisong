@@ -1,4 +1,5 @@
 import catalog from './pep-v1.json';
+import { schoolPhonetic } from './pep-phonetics';
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { Textbook, Unit, Word } from '../domain/types';
@@ -19,7 +20,8 @@ for (const { units, ...book } of catalog) {
     const id = book.id + '-u' + pad(i + 1, 2);
     pepUnits.push({ id, textbookId: book.id, title, order: i + 1, free: true });
     words.forEach(([spelling, meaning, phonetic, example = ''], j) => {
-      pepWords.push({ id: id + '-w' + pad(j + 1, 3), unitId: id, spelling, meaning, phonetic, example });
+      pepWords.push({ id: id + '-w' + pad(j + 1, 3), unitId: id, spelling, meaning,
+        phonetic: schoolPhonetic(spelling, phonetic), example });
     });
   });
 }
