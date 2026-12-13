@@ -1,0 +1,110 @@
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import type { Prisma, PracticeSession } from '@prisma/client';
+import { createHash } from 'crypto';
+import type { ChildProfile } from '../domain/types';
+import type { PrismaService } from '../prisma/prisma.service';
+import { shanghaiDate } from '../common/day';
+import { judgeZhToEn } from './answer-judge';
+import type { AnswerDto } from './dto/submit-session.dto';
+
+const PREFIX = 'unit-test:';
+const MAX_QUESTIONS = 40;
+type TestWord = { id: string; meaning: string; spelling: string; alternatives?: string[] };
+type Paper = { title: string; unitId: string; questions: TestWord[] };
+
+// The database primary key is also the reservation. A refresh, another tab or
+// a second device gets the same paper. Never trust a client-side "finished" flag.
+function sessionKey(childId: string, unitId: string) {
+  const hex = createHash('sha256').update(JSON.stringify([PREFIX, childId, unitId])).digest('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), '4' + hex.slice(13, 16), 'a' + hex.slice(17, 20), hex.slice(20, 32)].join('-');
+}
+
+export const isUnitTest = (mode: string) => mode.startsWith(PREFIX);
+
+export async function unitTestSummary(db: PrismaService, childId: string) {
+  const rows = await db.practiceSession.findMany({
+    where: { childId, mode: { startsWith: PREFIX } },
+    select: { mode: true, result: true },
+  });
+  return new Map(rows.map(({ mode, result }) => {
+    const score = result ? JSON.parse(result) as { correct: number; total: number; day: string } : null;
+    return [mode.slice(PREFIX.length), score
+      ? { status: 'done' as const, correct: score.correct, total: score.total, day: score.day }
+      : { status: 'started' as const }];
+  }));
+}
+
+function packet(row: PracticeSession, child: ChildProfile, unitId: string) {
+  if (row.childId !== child.id || row.mode !== PREFIX + unitId) throw new NotFoundException('没有找到这份单元测试');
+  const { title, questions } = JSON.parse(row.questions) as Paper;
+  return {
+    childId: child.id, sessionId: row.id, grade: child.grade, title, unitTest: true,
+    // Keep answers, phonetics and example sentences on the server until grading.
+    words: row.result ? [] : questions.map(({ id, meaning }) => ({
+      id, unitId, meaning, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
+    })),
+    ...(row.result ? { completedTest: JSON.parse(row.result) } : {}),
+  };
+}
+
+export async function openUnitTest(db: PrismaService, child: ChildProfile, unitId: string) {
+  const id = sessionKey(child.id, unitId);
+  const prior = await db.practiceSession.findUnique({ where: { id } });
+  if (prior) return packet(prior, child, unitId);
+  const unit = await db.unit.findUnique({
+    where: { id: unitId },
+    select: {
+      title: true,
+      words: {
+        where: { retired: false }, orderBy: { id: 'asc' },
+        select: { id: true, spelling: true, meaning: true,
+          reviewStates: { where: { childId: child.id }, select: { wordId: true } } },
+      },
+    },
+  });
+  if (!unit?.words.length) throw new NotFoundException('这个单元还没有可测试的单词。');
+  const left = unit.words.filter(item => !item.reviewStates.length).length;
+  if (left) throw new ConflictException('再学 ' + left + ' 个新词，就能做这次单元测试。');
+  const meanings = new Map<string, string[]>();
+  for (const { spelling, meaning } of unit.words) {
+    const group = meanings.get(meaning) ?? [];
+    group.push(spelling);
+    meanings.set(meaning, group);
+  }
+  const questions = unit.words.map(({ id: wordId, spelling, meaning }) => ({
+    id: wordId, spelling, meaning, alternatives: meanings.get(meaning)?.filter(value => value !== spelling),
+    rank: createHash('sha256').update(JSON.stringify([id, wordId])).digest('hex'),
+  })).sort((a, b) => a.rank.localeCompare(b.rank)).slice(0, MAX_QUESTIONS)
+    .map(({ id, spelling, meaning, alternatives }) => ({ id, spelling, meaning, alternatives }));
+  const paper: Paper = { unitId, title: '单元测试 · ' + unit.title, questions };
+  const row = await db.practiceSession.upsert({
+    where: { id }, update: {},
+    create: { id, childId: child.id, mode: PREFIX + unitId, questions: JSON.stringify(paper) },
+  });
+  return packet(row, child, unitId);
+}
+
+export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeSession, answers: AnswerDto[], dailyLimit: number, now: Date) {
+  const { questions, title, unitId } = JSON.parse(row.questions) as Paper;
+  if (!questions.length || answers.length !== questions.length) throw new BadRequestException('请先完成全部测试题。');
+  const wrongs = questions.flatMap((word, index) => {
+    const answer = answers[index];
+    if (answer.wordId !== word.id || !answer.answer?.trim() || answer.assisted || answer.readingFallback) {
+      throw new BadRequestException('测试题目或答案不完整，请回到原来的测试。');
+    }
+    return judgeZhToEn(answer.answer, word.spelling, word.alternatives) ? [] : [{
+      wordId: word.id, spelling: word.spelling, meaning: word.meaning,
+      exercise: 'write' as const, userAnswer: answer.answer.trim(),
+    }];
+  });
+  // Assessment is separate from a learning attempt. Do not double-count words,
+  // rewrite the spaced schedule or pay another set of rewards.
+  const total = questions.length, correct = total - wrongs.length, day = shanghaiDate(now);
+  const result = {
+    day, total, correct, accuracy: Math.round(100 * correct / total), mode: 'review' as const,
+    unitTest: { unitId, title, wrongs }, independentCorrect: correct, earnedPoints: 0, retryWords: wrongs.length,
+    dailyLimit, studiedToday: await db.studyAttempt.count({ where: { childId: row.childId, day, diagnosticOnly: false, recallAssessment: false } }),
+  };
+  await db.practiceSession.update({ where: { id: row.id }, data: { result: JSON.stringify(result) } });
+  return result;
+}

@@ -87,7 +87,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
   const life=createLifeClient({fetcher:access.fetcher,getRoom:()=>roomController,getTransport:()=>transport});
   lifePanel=createLifePanel({client:life,lessonAccountKey:access.identity.accountKey,lessonChildId:access.childId,allowHouseholdPractice:true,onLessonEvidence:lessonEvidence,getApi:()=>roomController?.api,onWarehouse:()=>document.querySelector('.pet-room-view .room-shop__storage-trigger')?.click(),onInvite:()=>friends.open('friends'),onDesign:async code=>{const opened=await roomController?.api.openDesignPanel('copy');if(!opened?.ok)return;const input=document.querySelector('.design-overlay input[aria-label="4位装修码"]');if(input){input.value=code;for(const button of document.querySelectorAll('.design-overlay button'))if(button.textContent==='查看装修')button.click();}}});
   const designs={publish:async roomId=>{const saved=await transport?.flush();if(!saved?.ok)throw new Error('请先同步装修再发布');return request('publish',{roomId});},get:code=>request(code)};
-   demoRoom=startDemo({onlineAccount:access.identity.accountKey,roomCanvas:canvas,demo:false,initialPoints:0,pointsLabel:'学习积分',designService:designs,economyService,
+   demoRoom=startDemo({onlineAccount:access.identity.accountKey,roomCanvas:canvas,demo:false,initialPoints:0,pointsLabel:'小屋积分',designService:designs,economyService,
     extraApi:{openSyncBackups:()=>showDatabaseBackups({storageKey:access.identity.accountKey,getApi:()=>roomController?.api,flush:()=>transport.flush(),beforeRestore:()=>transport.verifyCurrent()}),getAvailableAgeModes:()=>capabilities.juniorStyle?['kindergarten','primary','junior']:['kindergarten','primary'],getSocialIdentity:()=>client.identity,openFriends:()=>friends.open(),inviteFriends:()=>friends.open('friends'),openLife:tab=>lifePanel.open(tab),getLifeState:()=>life.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
     openStorage:async input=>{const prepared=preparedStorage;preparedStorage=null;transport=await prepared||await connectStorage(input);return transport;},
     onGraphicsUnavailable:()=>{roomController=null;access.attach(null);graphics.show('unavailable');},
@@ -99,7 +99,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
       note.setAttribute('role','status');
       note.style.cssText='position:fixed;inset: auto 6% 26%;margin:auto;width:fit-content;max-width:88%;padding:10px 14px;background:#25483e;color:white;border-radius:14px;z-index:2020;pointer-events:none;font-size:14px';
       document.body.append(note);
-      note.textContent='学习积分还在路上，下次进屋会再核对。可以先布置小屋。';
+      note.textContent='小屋积分还在路上，下次进屋会再核对。可以先布置小屋。';
       setTimeout(()=>note.remove(),6500);
      }
      if(room.api.getState().ready&&graphics.recovering)graphics.restored();

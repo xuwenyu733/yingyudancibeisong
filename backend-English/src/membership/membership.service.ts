@@ -1,16 +1,12 @@
 import {
   BadRequestException,
-  ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomBytes, randomUUID } from 'crypto';
 import { OrderRecord, ParentUser } from '../domain/types';
 import { WechatPayService } from '../pay/wechat-pay.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DataStore } from '../store/data.store';
-import { CreateOrderDto } from './dto/create-order.dto';
 
 @Injectable()
 export class MembershipService {
@@ -19,24 +15,6 @@ export class MembershipService {
     private readonly wechatPay: WechatPayService,
     private readonly prisma: PrismaService,
   ) {}
-
-  async plans() {
-    const overrides = await this.store.listPlanOverrides();
-    const map = new Map(overrides.map((item) => [item.planId, item]));
-    const items = this.store.plans.map((plan) => {
-      const over = map.get(plan.id);
-      if (!over) return plan;
-      return {
-        id: over.planId,
-        name: over.name,
-        price: over.price,
-        days: over.days,
-        highlight: over.highlight,
-        desc: over.desc,
-      };
-    });
-    return { items };
-  }
 
   async status(parent: ParentUser) {
     const membership = await this.store.getMembership(parent.id);
@@ -49,8 +27,8 @@ export class MembershipService {
       planId: active ? (membership?.planId ?? null) : null,
       planName: active ? (membership?.planName ?? plan?.name ?? null) : null,
       endAt: active ? (membership?.endAt ?? null) : null,
-      wechatPayReady: this.wechatPay.isConfigured(),
-      allowMock: process.env.NODE_ENV !== 'production' && !this.wechatPay.isConfigured(),
+      wechatPayReady: false,
+      allowMock: false,
     };
   }
 
@@ -64,92 +42,6 @@ export class MembershipService {
   async getOrder(parent: ParentUser, orderId: string) {
     const order = await this.requireOwnOrder(parent, orderId);
     return this.toPublicOrder(order);
-  }
-
-  async createOrder(parent: ParentUser, dto: CreateOrderDto) {
-    const plan = (await this.plans()).items.find((item) => item.id === dto.planId);
-    if (!plan) throw new NotFoundException('套餐不存在');
-    if (
-      (dto.expectedPrice !== undefined && dto.expectedPrice !== plan.price) ||
-      (dto.expectedDays !== undefined && dto.expectedDays !== plan.days) ||
-      (dto.expectedName !== undefined && dto.expectedName !== plan.name)
-    ) {
-      throw new ConflictException('套餐信息已更新，请重新确认价格和有效期。');
-    }
-
-    const outTradeNo = `WQ${Date.now()}${randomBytes(3).toString('hex')}`;
-    const useWechat = this.wechatPay.isConfigured();
-    if (!useWechat && process.env.NODE_ENV === "production") throw new ForbiddenException("正式支付暂不可用");
-
-    const order: OrderRecord = {
-      id: randomUUID(),
-      parentId: parent.id,
-      planId: plan.id,
-      planName: plan.name,
-      planDays: plan.days,
-      amount: plan.price,
-      status: 'pending',
-      outTradeNo,
-      channel: useWechat ? 'wechat' : 'mock',
-      prepayId: null,
-      transactionId: null,
-      paidAt: null,
-      createdAt: new Date().toISOString(),
-    };
-
-    let payParams: Record<string, string> | null = null;
-    if (useWechat) {
-      try {
-        const prepay = await this.wechatPay.createJsapiPrepay({
-          outTradeNo,
-          description: `单词闯关-${plan.name}`,
-          amountFen: plan.price,
-          openid: parent.openid,
-        });
-        order.prepayId = prepay.prepayId;
-        payParams = prepay.payParams as unknown as Record<string, string>;
-      } catch (error) {
-        // 真实微信失败时仍落单，便于排查；客户端可走补单或改 mock（非生产）
-        order.channel = 'mock';
-        if (process.env.NODE_ENV === 'production') {
-          throw error;
-        }
-      }
-    }
-
-    await this.store.saveOrder(order);
-
-    return {
-      orderId: order.id,
-      outTradeNo: order.outTradeNo,
-      amount: order.amount,
-      planName: order.planName,
-      planDays: order.planDays,
-      planId: order.planId,
-      status: order.status,
-      channel: order.channel,
-      payMode: order.channel === 'wechat' && payParams ? 'wechat' : 'mock',
-      allowMock:
-        order.channel === 'mock' && process.env.NODE_ENV !== 'production',
-      payParams,
-      wechatPayReady: this.wechatPay.isConfigured(),
-    };
-  }
-
-  async mockPay(parent: ParentUser, orderId: string) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new ForbiddenException('正式环境请走微信支付');
-    }
-
-    const order = await this.requireOwnOrder(parent, orderId);
-    if (order.channel !== 'mock') throw new ForbiddenException('请通过原支付渠道完成订单');
-    if (order.status === 'paid') return this.status(parent);
-
-    await this.markPaid(order, {
-      transactionId: `mock_${order.id.slice(0, 8)}`,
-      channel: 'mock',
-    });
-    return this.status(parent);
   }
 
   /** 主动查单补单（用户支付后轮询） */

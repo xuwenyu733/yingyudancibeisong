@@ -15,6 +15,7 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   let started = false;
   let active = true;
   let usingSpeech = false;
+  let localUrl: string | undefined;
 
   function pauseMedia() {
     const element = media;
@@ -22,6 +23,7 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
     if (!element) return;
     element.onended = element.onerror = null;
     element.pause();
+    if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = undefined; }
   }
 
   function cancel() {
@@ -80,17 +82,49 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
     } catch { fail(); }
   }
 
+  function playRecording(src: string, fallback: () => void) {
+    const audio = new Audio(src);
+    media = audio;
+    const failed = () => { if (active && media === audio) fallback(); };
+    audio.onerror = failed;
+    audio.onended = () => { if (media === audio) cancel(); };
+    timer = window.setTimeout(failed, audioStartDeadline);
+    void audio.play().then(() => { if (media === audio) playing(); }, failed);
+  }
+
+  // A browser may reject a media range request even when a complete lesson MP3
+  // is cached. Retry only a same-origin course file from this app's own cache.
+  async function retryPreparedAudio() {
+    if (!active || started || !word.audioUrl || !window.caches) { tryLocalVoice(); return; }
+    try {
+      const url = new URL(word.audioUrl, window.location.href);
+      const path = /^(.*\/)(?:static\/)?course-packs\/[a-z0-9_./-]+\.mp3$/i.exec(url.pathname);
+      if (url.origin !== window.location.origin || !path || url.search || url.hash) { tryLocalVoice(); return; }
+      window.clearTimeout(timer);
+      pauseMedia();
+      timer = window.setTimeout(tryLocalVoice, 1800);
+      const base = path[1].endsWith('/static/') ? path[1].slice(0, -7) : path[1];
+      const cached = await window.caches.match(url.href, { cacheName: 'wq-course-assets-v1:' + url.origin + base });
+      const blob = cached?.status === 200 ? await cached.blob() : undefined;
+      if (!active || usingSpeech) return;
+      if (!blob?.size || blob.size > 4 * 1024 * 1024 || (blob.type && !/^(audio\/|application\/octet-stream)/i.test(blob.type))) {
+        tryLocalVoice(); return;
+      }
+      window.clearTimeout(timer);
+      localUrl = URL.createObjectURL(blob);
+      playRecording(localUrl, tryLocalVoice);
+    } catch {
+      if (!media && localUrl) { URL.revokeObjectURL(localUrl); localUrl = undefined; }
+      tryLocalVoice();
+    }
+  }
+
   stopCurrent = cancel;
   try {
     // Some browsers enumerate installed voices asynchronously on the first call.
     try { window.speechSynthesis?.getVoices?.(); } catch { /* media still works */ }
-    const audio = new Audio(word.audioUrl ||
-      'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2');
-    media = audio;
-    audio.onerror = tryLocalVoice;
-    audio.onended = () => { if (media === audio) cancel(); };
-    timer = window.setTimeout(tryLocalVoice, audioStartDeadline);
-    void audio.play().then(() => { if (media === audio) playing(); }, tryLocalVoice);
-  } catch { tryLocalVoice(); }
+    playRecording(word.audioUrl ||
+      'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2', retryPreparedAudio);
+  } catch { void retryPreparedAudio(); }
   return cancel;
 }

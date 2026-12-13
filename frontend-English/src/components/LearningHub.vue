@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { nextTick, onUnmounted, watch } from 'vue';
+import { useLearningHub, type HubPanel, type HubQuery } from '../utils/use-learning-hub';
+import type { Textbook, TodayTask } from '../types/api';
+const props = defineProps<{ plan: TodayTask; books: Textbook[]; mistakes?: number; status: 'loading' | 'ready' | 'failed' }>();
+const emit = defineEmits<{ (event: 'start', query: HubQuery): void; (event: 'retry'): void }>();
+const { active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
+  search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
+  reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
+  flip, load, clear, launch } = useLearningHub(props, query => emit('start', query));
+watch(() => [active.value, unit.value?.id, unit.value?.learnedCount, props.plan.child?.id], () => void load(), { flush: 'sync' });
+onUnmounted(clear);
+function toggle(panel: HubPanel) {
+  if (active.value === panel) active.value = undefined;
+  else {
+    show(panel);
+    void nextTick(() => {
+      if (active.value !== panel) return;
+      // Opening a card should also expose its controls, even on a short screen.
+      const hub = document.getElementById('learning-hub');
+      const top = hub?.querySelector('.hub-content')?.getBoundingClientRect().top;
+      if (top !== undefined && top + 335 > window.innerHeight - 70) {
+        hub?.scrollIntoView({block:'start'});
+      }
+    });
+  }
+}
+defineExpose({ show });
+</script>
+
+<template>
+  <section id="learning-hub" class="learning-hub" aria-label="复习与单元测试">
+    <div class="hub-actions">
+      <button v-for="item in actions" :key="item.id" type="button" class="hub-card"
+        :class="[item.id, { chosen: active === item.id }]" :aria-expanded="active === item.id" @click="toggle(item.id)">
+        <span class="hub-symbol"><img alt="" :src="'/illustrations/learn-' + item.id + '.svg'" /></span>
+        <span class="hub-info"><span class="hub-name">{{ item.name }}</span><span class="hub-note">{{ item.note }}</span></span>
+      </button>
+    </div>
+    <div v-if="active" class="card hub-content">
+      <div class="hub-head">
+        <span class="hub-title">{{ title }}</span>
+        <button type="button" class="hub-link" @click="active = undefined">收起 ↑</button>
+      </div>
+      <div v-if="active === 'learned' && (due || wrong)" class="hub-shortcuts">
+        <button v-if="due" type="button" class="hub-action" @click="launch('due')">复习今天到期的 {{ due }} 词</button>
+        <button v-if="wrong" type="button" class="hub-action pale" @click="launch('mistakes')">只练错词（{{ wrong }} 词）</button>
+      </div>
+      <div v-if="status === 'loading'" class="hub-tip" role="status">正在整理词书…</div>
+      <div v-else-if="status === 'failed'" class="hub-tip" role="status">
+        词书暂时没加载出来。<button type="button" class="hub-link" @click="emit('retry')">重新加载</button>
+      </div>
+      <template v-else>
+        <input v-if="active === 'units'" class="hub-search" type="text" aria-label="搜索词书或单元" placeholder="搜索词书、出版社或单元" v-model="search" />
+        <div v-if="!book" class="hub-tip" role="status">{{ search ? '没有找到，换个关键词试试。' : active === 'units' || active === 'unitTest' ? '这本词书暂时没有单元。' : '还没有学过的单词。先完成上面的新词任务，再来这里练习吧。' }}</div>
+        <template v-else>
+          <div class="hub-selects">
+            <label class="hub-field">词书
+              <select aria-label="选择复习词书" :value="bookIndex" @change="pickBook(Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="(name, index) in bookLabels" :key="index" :value="index">{{ name }}</option>
+              </select>
+            </label>
+            <label v-if="unit" class="hub-field">单元
+              <select aria-label="选择单元" :value="unitIndex" @change="pickUnit(Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="(name, index) in unitLabels" :key="index" :value="index">{{ name }}</option>
+              </select>
+            </label>
+            <label v-if="groupLabels.length > 1" class="hub-field">词组
+              <select aria-label="选择词组" :value="group" @change="pickGroup(Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="(name, index) in groupLabels" :key="index" :value="index">{{ name }}</option>
+              </select>
+            </label>
+          </div>
+          <div v-if="!unit" class="hub-tip">这本词书还没有单元，换一本试试。</div>
+          <template v-else-if="active === 'units' || active === 'unitTest'">
+            <div v-if="active === 'unitTest'" class="hub-tip">
+              <span v-if="test?.status === 'done'">已完成 · 答对 {{ test.correct }} / {{ test.total }} 题。可以回看成绩和练习错词。</span>
+              <span v-else-if="test?.status === 'started'">这次测试还没交卷。继续作答，交卷后可以查看成绩。</span>
+              <span v-else-if="canTest">看中文写英文，{{ unit.wordCount > 40 ? '从本单元 ' + unit.wordCount + ' 个词中抽取 40 题' : '共 ' + unit.wordCount + ' 题' }}。每个单元只交卷一次，交卷后看答案。</span>
+              <span v-else>学完这个单元就能测试。还剩 {{ remaining }} 个新词。</span>
+            </div>
+            <div v-else class="hub-tip">本单元已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词。这里只选本次练习，不会更换家长设置的教材。</div>
+            <div class="hub-shortcuts">
+              <button v-if="active === 'unitTest' && canTest" class="hub-action" type="button" @click="launch('unitTest')">{{ testLabel }}</button>
+              <button v-else-if="nextCount" class="hub-action" type="button" @click="launch('units')">学习本单元 {{ nextCount }} 个新词</button>
+              <button v-if="active === 'units' && canTest" class="hub-action pale" type="button" @click="show('unitTest', unit.id)">{{ test?.status === 'done' ? '查看单元成绩' : '去单元测试' }}</button>
+              <button v-if="unit.learnedCount" class="hub-action pale" type="button" @click="show('learned', unit.id)">复习本单元</button>
+            </div>
+            <div v-if="remaining && !nextCount && !test" class="hub-tip">今天的新词目标已完成，明天再学吧。</div>
+          </template>
+          <div v-else-if="loading" class="hub-tip" role="status">正在读取学过的词…</div>
+          <div v-else-if="error" class="hub-tip" role="alert">{{ error }}<button type="button" class="hub-link" @click="load">重试</button></div>
+          <div v-else-if="!batch.length" class="hub-tip">这个单元暂时没有学过的词，换个单元试试。</div>
+          <template v-else>
+            <div class="hub-tip" v-if="active !== 'learned'">{{ active === 'dictation' ? '先听发音，再用键盘写出英文。' : '先听发音，再按顺序点字母。点错了可以撤回。' }}可以多听几遍。</div>
+            <div class="hub-shortcuts">
+              <button type="button" class="hub-action" @click="launch(active)">{{ active === 'learned' ? '开始复习' : active === 'dictation' ? '开始听写' : '开始拼词' }} · {{ batch.length }} 个词</button>
+              <button v-if="active === 'learned'" class="hub-link" type="button" :aria-pressed="cover" @click="cover = !cover; revealed = []">{{ cover ? '显示全部释义' : '遮住中文，试试自己想' }}</button>
+            </div>
+            <div class="hub-tip" v-if="batch.length > reviewLeft">今天还可计入 {{ reviewLeft }} 个复习词，其余只作巩固，不重复发积分。</div>
+            <div v-if="active === 'learned'" class="hub-words">
+              <button v-for="item in batch" :key="item.id" type="button" class="hub-word"
+                :disabled="!cover" :aria-pressed="!cover || revealed.includes(item.id)" @click="flip(item.id)">
+                <span class="hub-english">{{ item.spelling }}</span>
+                <span>{{ cover && !revealed.includes(item.id) ? '点一下看中文' : item.meaning }}</span>
+              </button>
+            </div>
+          </template>
+        </template>
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped src="../../../packages/design-system/learning-hub.css"></style>

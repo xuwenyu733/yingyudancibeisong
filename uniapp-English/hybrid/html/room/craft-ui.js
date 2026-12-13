@@ -16,7 +16,7 @@ export function createCraftView({container,data,filter='all',setFilter,perform,n
   const ingredients=el('div',null,copy,'craft-materials');for(const item of needs){const n=el('span',`${lifeItemName(item.id)} ${item.have}/${item.need}`,ingredients);n.dataset.enough=String(!item.missing);n.title=`需要${item.need}份，已有${item.have}份`;}
   if(!have&&!recover&&!goal.unlocked)el('p',`解锁小目标：${goal.label}（${goal.current}/${goal.need}）`,copy,'craft-goal');
   else if(!have&&!recover&&missing.length)el('p','还缺 '+missing.map(x=>`${lifeItemName(x.id)} × ${x.missing}`).join('、'),copy,'craft-goal');
-  else el('p',have?'每件家具都能在装修时自由摆放。':recover?'制作记录还在，不再消耗材料。':'确认制作后才扣材料，不使用学习积分。',copy,'craft-goal');
+  else el('p',have?'每件家具都能在装修时自由摆放。':recover?'制作记录还在，不再消耗材料。':'确认制作后才扣材料，不使用小屋积分。',copy,'craft-goal');
   const actions=el('div',null,copy,'craft-actions');
   if(have)button(placed.has(b.id)?'调整这件家具':'摆进房间并调整',()=>placeFurniture(b.id),actions,'craft-primary');
   else if(recover)button('免费找回家具',()=>perform({type:'craft',id:b.id}),actions,'craft-primary');

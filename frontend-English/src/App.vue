@@ -16,8 +16,6 @@ const avatar = ref(resolveAvatar())
 
 const links = [
   { to: '/home', label: '今日冒险', icon: 'home' },
-  { to: '/library', label: '单词地图', icon: 'book' },
-  { to: '/wrong', label: '复习小站', icon: 'review' },
   { to: '/partner', label: '我的伙伴', icon: 'pet' },
   { to: '/parent', label: '家长中心', icon: 'parent' },
 ] as const

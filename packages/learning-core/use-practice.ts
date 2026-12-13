@@ -1,3 +1,4 @@
+import { formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
 import { practiceChoices } from './practice-choices';
 import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
@@ -6,12 +7,12 @@ import type { PracticeExercise, SessionResult } from '../contracts/api';
 import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
 import { learningSessionIsCurrent } from './learning-session';
 import { coursePracticeRequest, courseTrackSuffix, decorateCoursePacket, loadCourseCatalog, type CourseId } from '@client/utils/course-packs';
-import { matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
+import { testReceipt, matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
 import { playWordAudio } from '@client/utils/audio';
 import { errorMessage } from '@client/utils/format';
 
 type PracticeRequest = Parameters<typeof startPractice>[0];
-const captions: Record<PracticeExercise, string> = { read: '看单词，选中文', listen: '听发音，选中文', spell: '看中文，选正确拼写', write: '看提示，写出英文', context: '读句子，填入合适的单词' };
+const captions: Record<PracticeExercise, string> = { dictation: '听发音，写出单词', tiles: '听发音，按顺序点字母', read: '看单词，选中文', listen: '听发音，选中文', spell: '看中文，选正确拼写', write: '看提示，写出英文', context: '读句子，填入合适的单词' };
 const expressions: Record<string, string> = {
   learn: 'learn → learned → learning · learn English（学英语）',
   study: 'study → studies → studied · study for a test（为考试学习）',
@@ -56,17 +57,39 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   let loadedProfile = capturePracticeProfile();
   const paused = ref(false);
   const canResume = ref(false);
-  const assessment = computed(() => draft.value?.assessmentDays ?? (request.focus === 'recall' ? 7 : request.focus === 'recall30' ? 30 : undefined));
+  const assessment = computed(() => draft.value?.unitTest || (draft.value?.assessmentDays ?? (request.focus === 'recall' ? 7 : request.focus === 'recall30' ? 30 : undefined)));
   let track = '';
   let request: PracticeRequest = { mode: 'normal' };
   let originalRequest = request;
   const title = ref('单词练习');
   const currentStep = computed(() => draft.value?.steps[draft.value.cursor]);
   const word = computed(() => currentStep.value && draft.value?.words[currentStep.value.word]);
-  const exercise = computed<PracticeExercise>(() => listeningFallback.value ? 'read' : word.value?.exercise ?? 'read');
-  const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context');
-  const prompt = computed(() => assessment.value ? '看中文，独立写出英文' : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
+  const exercise = computed<PracticeExercise>(() => {
+    const kind = word.value?.exercise ?? 'read';
+    return listeningFallback.value && kind === 'listen' ? 'read' : kind;
+  });
+  const isTiles = computed(() => exercise.value === 'tiles');
+  const audioSpelling = computed(() => isTiles.value || exercise.value === 'dictation');
+  const hearing = computed(() => (audioSpelling.value || exercise.value === 'listen') && !listeningFallback.value);
+  const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context' || audioSpelling.value);
+  const prompt = computed(() => assessment.value ? '看中文，独立写出英文'
+    : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
+    : exercise.value === 'listen' && (draft.value?.grade ?? 9) <= 2 ? '听发音，选图或词义' : captions[exercise.value]);
   const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
+  const tiles = computed(() => isTiles.value && word.value && draft.value
+    ? letterBank(word.value.spelling, draft.value.sessionId + ':' + draft.value.cursor, typed.value) : []);
+  const tileAnswer = computed(() => formatTileAnswer(word.value?.spelling ?? '', typed.value));
+  function addLetter(id: number) {
+    const tile = tiles.value[id];
+    if (!tile || tile.used || !listeningReady.value || !checkProfile() || draft.value?.picked) return;
+    typed.value += tile.letter;
+    persist();
+  }
+  function removeLetter(all = false) {
+    if (!isTiles.value || !checkProfile() || draft.value?.picked) return;
+    typed.value = all ? '' : [...typed.value].slice(0, -1).join('');
+    persist();
+  }
   const options = computed(() => {
     const state = draft.value, step = currentStep.value;
     if (!state || !step || typedExercise.value) return [];
@@ -87,7 +110,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && draft.value?.picked ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
   const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked && !draft.value.assisted && exercise.value === 'spell' && (word.value?.showSpellingHint ?? draft.value.grade <= 2));
   const spellingHint = computed(() => draft.value?.assisted ? word.value?.spelling.slice(0, 1) : '');
-  const listeningReady = computed(() => exercise.value !== 'listen' || !!draft.value?.audioStarted || !!draft.value?.picked);
+  const listeningReady = computed(() => !hearing.value || !!draft.value?.audioStarted || !!draft.value?.picked);
   const courseImage = (choice: string) => (draft.value?.grade ?? 9) <= 2 && ['read', 'listen'].includes(exercise.value)
     ? draft.value?.words.find(item => item.meaning === choice)?.courseImage : undefined;
   function pictureStyle(choice: string) {
@@ -109,10 +132,11 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   }
   const answerFeedback = computed(() => {
     const state = draft.value;
-    if (assessment.value) return '答案已记录';
+    if (assessment.value) return draft.value?.unitTest ? '答案已记录，交卷后看结果' : '答案已记录';
     if (!state?.correct) return wrongHint.value;
     const kind = support(state);
-    if (kind === 'reading') return '看词答对了';
+    if (kind === 'reading') return audioSpelling.value ? '看中文答对了' : '看词答对了';
+    if (isTiles.value) return '拼对了！';
     if (kind === 'hint') return '借助提示答对了';
     if (kind === 'choice' && currentStep.value?.retry) return '这次从选项里认对了';
     return currentStep.value?.retry ? '这次自己答对了' : '答对了';
@@ -152,12 +176,12 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     loadedProfile = profile;
     originalRequest = next;
     request = coursePracticeRequest(next, prepareId);
-    track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + courseTrackSuffix(prepareId);
+    track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + (next.group ? ':group:' + next.group : '') + courseTrackSuffix(prepareId);
     resolvedSession = '';
     loading.value = true; error.value = ''; draft.value = null;
     try {
       const saved = readPractice(track, true);
-      if (saved) {
+      if (saved && (!saved.unitTest || saved.waitingForSync)) {
         if (prepareId && !saved.courseId) saved.courseId = prepareId;
         draft.value = saved;
         typed.value = saved.typed || '';
@@ -174,13 +198,33 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       const catalog = prepared ? [] : await loadCourseCatalog().catch(() => []);
       if (!active || serial !== sequence) return;
       requirePracticeProfile(profile);
-      const raw = prepared || await startPractice(request);
+      // A test can be completed on another device. Check the server before
+      // resuming, but keep a local unfinished paper usable on a network failure.
+      const raw = prepared || await startPractice(request).catch(error => {
+        if (saved?.unitTest && request.focus === 'unitTest' && (error as { status?: number })?.status == null) return saved;
+        throw error;
+      });
       if (!active || serial !== sequence) return;
       requirePracticeProfile(profile);
       if (profile.childId && raw.childId !== profile.childId) throw new Error('题组与当前孩子不一致，请重新进入。');
+      if (raw.completedTest?.unitTest && raw.unitTest) {
+        const recap = testReceipt(raw.sessionId, raw.childId, raw.completedTest);
+        if (rememberPracticeRecap(recap)) forgetPractice(track, raw.childId, raw.sessionId);
+        else holdResultForPage(recap);
+        resolvedSession = raw.sessionId;
+        onResult(recap.result, recap, true);
+        return;
+      }
+      if (raw.unitTest && saved?.unitTest && saved.sessionId === raw.sessionId) {
+        draft.value = saved;
+        title.value = saved.title;
+        typed.value = saved.typed || '';
+        checkSettled();
+        return;
+      }
       const pack = catalog.find(item => item.id === lesson) ||
         catalog.find(item => item.words.some(entry => raw.words.some(word => word.id === entry.id)));
-      const packet = pack ? decorateCoursePacket(raw, pack) : raw;
+      const packet = pack && !raw.unitTest ? decorateCoursePacket(raw, pack) : raw;
       if (!selectedPracticeChild()) {
         rememberPracticeChild(packet.childId);
         loadedProfile = capturePracticeProfile();
@@ -196,19 +240,19 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   function choose(value: string) {
     if (!checkProfile()) return;
     const state = draft.value, step = currentStep.value, item = word.value;
-    const answer = value.trim();
-    if (!state || !step || !item || state.picked || !answer || !expected.value || !listeningReady.value) return;
-    const correct = exercise.value === 'spell' || typedExercise.value
-      ? matchesPracticeSpelling(answer, expected.value)
-      : answer === expected.value.trim();
+    const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
+    if (!state || !step || !item || state.picked || !answer || (!expected.value && !state.unitTest) || !listeningReady.value) return;
+    const correct = state.unitTest ? false : exercise.value === 'spell' || typedExercise.value
+      ? matchesPracticeSpelling(answer, expected.value!)
+      : answer === expected.value!.trim();
     state.picked = answer;
     state.correct = correct;
     if (!step.retry) {
-      state.answers[step.word] = { wordId: item.id, answer, ...(item.exercise === 'listen' && listeningFallback.value ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
-      if (!correct && !assessment.value) state.steps.splice(Math.min(state.cursor + 3, state.steps.length), 0, { word: step.word, retry: true });
+      state.answers[step.word] = { wordId: item.id, answer, ...(listeningFallback.value ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
     } else if (correct && !assessment.value) {
       (state.corrections ??= []).push({wordId:item.id,support:support(state)});
     }
+    scheduleRecheck(state, correct, !!state.assisted || !!state.readingFallbackNow);
     persist();
   }
 
@@ -318,9 +362,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       state.cursor === cursor && practiceProfileIsCurrent(profile);
     const cancel = playWordAudio(example ? { ...item, spelling: item.example, audioUrl: item.exampleAudioUrl } : item, () => {
       if (!current()) return;
-      if (!example && exercise.value === 'listen' && !state.picked) {
+      if (!example && hearing.value && !state.picked) {
         useReading();
-        audioNotice.value = '暂时播不了，这题改成看词作答。';
+        audioNotice.value = audioSpelling.value ? '声音暂时播不了，这题可以看中文继续。' : '暂时播不了，这题改成看词作答。';
       }
       else audioNotice.value = example
         ? '例句暂时播不了，可以先读句子，稍后再听。'
@@ -328,7 +372,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     }, () => {
       if (!current()) return;
       audioNotice.value = '';
-      if (!example && exercise.value === 'listen') {
+      if (!example && hearing.value) {
         state.audioStarted = true;
         persist();
       }
@@ -347,7 +391,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   }
 
   function useReading() {
-    if (checkProfile() && exercise.value === 'listen' && draft.value && !draft.value.picked) {
+    if (checkProfile() && hearing.value && draft.value && !draft.value.picked) {
       resetPracticeAudio(); listeningFallback.value = true; draft.value.readingFallbackNow = true; persist();
     }
   }
@@ -368,5 +412,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { active = false; resetPracticeAudio(); }
 
-  return { draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, currentStep, exercise, prompt, expected, options, cloze, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

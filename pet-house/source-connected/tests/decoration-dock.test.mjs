@@ -179,6 +179,53 @@ test('decoration bottom dock and collapse interactions in Chromium', { skip: !pl
       assert.deepEqual(await page.evaluate(() => [fixture.calls.place.length, fixture.decoration.active, fixture.decoration.dragging]), [0, false, false]);
     }));
 
+    await t.test('short mobile frames keep the inspector scrollable, the dock separate and every footer action tappable', () => pageFor(async page => {
+      // The full product loads the toolbar and responsive styles, plus the two
+      // design-code controls injected by the estate. A bare room has neither.
+      await page.addStyleTag({ content: await readFile(resolve(project, 'styles.css'), 'utf8') });
+      await page.evaluate(() => {
+        const group = document.createElement('div');
+        group.className = 'design-open-buttons';
+        for (const name of ['分享装修码', '输入装修码']) {
+          const button = document.createElement('button');
+          button.className = 'edit-button';
+          button.textContent = name;
+          group.append(button);
+        }
+        fixture.view.root.querySelector('.edit-actions').prepend(group);
+      });
+      for (const [width, height] of [[568, 275], [667, 330], [844, 345], [812, 470], [320, 523], [390, 799]]) {
+        const state = await page.evaluate(([width, height]) => {
+          const host = document.querySelector('#host');
+          host.style.width = width + 'px';
+          host.style.height = height + 'px';
+          const root = fixture.view.root;
+          const dock = root.querySelector('.storage-strip');
+          const box = dock.getBoundingClientRect();
+          const panel = root.querySelector('[data-room-control="decoration-panel"]').getBoundingClientRect();
+          const body = root.querySelector('.decoration-panel__body');
+          body.scrollTop = 55;
+          const actions = [...root.querySelectorAll('.edit-actions button')];
+          const hit = b => {
+            const r = b.getBoundingClientRect();
+            return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          };
+          return {
+            roomForEdits: body.clientHeight >= 70 && (body.scrollHeight <= body.clientHeight || body.scrollTop > 0),
+            separate: panel.right <= box.left || panel.bottom <= box.top,
+            filters: [...dock.querySelectorAll('.storage-strip__filter')].every(hit),
+            buttons: actions.length === 4 && actions.every(hit),
+            singleLine: actions.every(b => {
+              const r = document.createRange();
+              r.selectNodeContents(b);
+              return r.getClientRects().length === 1;
+            }),
+          };
+        }, [width, height]);
+        assert.deepEqual(state, { roomForEdits:true, separate:true, filters:true, buttons:true, singleLine:true }, width + '×' + height);
+      }
+    }));
+
     await t.test('280px embedded room keeps the single-row dock and collapsed actions within its bounds', () => pageFor(async page => {
       await page.locator(control('toggle-decoration-panel')).click();
       const result = await page.evaluate(() => {

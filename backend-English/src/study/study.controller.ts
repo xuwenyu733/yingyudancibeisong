@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
@@ -14,7 +14,12 @@ export class StudyController {
 
   @Get('study/today')
   today(@CurrentUser() parent: ParentUser) {
-    return this.studyService.today(parent);
+    return this.studyService.home(parent);
+  }
+
+  @Get('study/learned/:unitId')
+  learned(@CurrentUser() parent: ParentUser, @Param('unitId') unitId: string) {
+    return this.studyService.learned(parent, unitId);
   }
 
   @Get('study/review')

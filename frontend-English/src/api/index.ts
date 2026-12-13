@@ -1,12 +1,9 @@
-import { offerRequest } from '../utils/membership-display';
 import type {
   Child,
-  CreatedOrder,
-  MembershipStatus,
-  Plan,
   PublicUser,
   SessionResult,
   PracticePacket,
+  PracticeFocus,
   PracticeAnswer,
   Textbook,
   ReminderSendResult,
@@ -93,7 +90,7 @@ export function fetchUnitWords(unitId: string) {
   return request<{ words: Word[] }>(`/units/${unitId}/words`)
 }
 
-export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30' | 'mistakes'; wordIds?: string[] }) {
+export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string; focus?: PracticeFocus; wordIds?: string[]; group?: number }) {
   return request<PracticePacket>('/study/practice', { method: 'POST', data });
 }
 
@@ -118,25 +115,14 @@ export function fetchWeekly() {
   return request<WeeklyReport>('/reports/weekly')
 }
 
-export function fetchPlans() {
-  return request<{ items: Plan[] }>('/membership/plans', { auth: false })
+export function updateDailyGoal(childId: string, newWordsPerDay: number) {
+  return request<Child>('/children/' + encodeURIComponent(childId) + '/daily-goal', {
+    method: 'POST', data: { newWordsPerDay }, learningChildId: childId,
+  });
 }
 
-export function fetchMembership() {
-  return request<MembershipStatus>('/membership/status', { learningChildId: '' })
-}
-
-export function createOrder(plan: Plan) {
-  return request<CreatedOrder>('/membership/orders', {
-    method: 'POST',
-    data: offerRequest(plan),
-  })
-}
-
-export function mockPay(orderId: string) {
-  return request<MembershipStatus>(`/membership/orders/${orderId}/mock-pay`, {
-    method: 'POST',
-  })
+export function fetchLearnedWords(unitId: string) {
+  return request<{childId: string; items: Word[]}>('/study/learned/' + encodeURIComponent(unitId));
 }
 
 export function fetchReminder() {

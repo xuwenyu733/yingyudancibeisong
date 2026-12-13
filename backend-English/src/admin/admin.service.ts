@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { PLANS } from '../data/seed';
 import { WalletService } from '../economy/wallet.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DataStore } from '../store/data.store';
@@ -12,7 +11,6 @@ import { AdminAuthService } from './admin-auth.service';
 import {
   CreateAdminDto,
   UpdateAdminDto,
-  UpsertPlanDto,
   UpsertShopItemDto,
   UpsertTaskDto,
   UpsertTextbookDto,
@@ -200,7 +198,7 @@ export class AdminService {
         textbookId: dto.textbookId,
         title: dto.title,
         order: dto.order,
-        free: dto.free,
+        free: true,
       },
     });
   }
@@ -569,46 +567,6 @@ export class AdminService {
   async deleteTask(id: string) {
     await this.prisma.dailyTaskDef.delete({ where: { id } });
     return { ok: true };
-  }
-
-  // ---- plans ----
-  async listPlans() {
-    const overrides = await this.prisma.planOverride.findMany();
-    const map = new Map(overrides.map((item) => [item.planId, item]));
-    return PLANS.map((plan) => {
-      const over = map.get(plan.id);
-      if (!over) return { ...plan, overridden: false };
-      return {
-        id: over.planId,
-        name: over.name,
-        price: over.price,
-        days: over.days,
-        highlight: over.highlight,
-        desc: over.desc,
-        overridden: true,
-      };
-    });
-  }
-
-  async upsertPlan(dto: UpsertPlanDto) {
-    return this.prisma.planOverride.upsert({
-      where: { planId: dto.planId },
-      create: {
-        planId: dto.planId,
-        name: dto.name,
-        price: dto.price,
-        days: dto.days,
-        highlight: dto.highlight,
-        desc: dto.desc,
-      },
-      update: {
-        name: dto.name,
-        price: dto.price,
-        days: dto.days,
-        highlight: dto.highlight,
-        desc: dto.desc,
-      },
-    });
   }
 
   // ---- admins ----

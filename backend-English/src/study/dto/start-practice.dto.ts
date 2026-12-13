@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsInt, Min, Max, IsArray, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class StartPracticeDto {
   @IsOptional()
@@ -11,8 +11,14 @@ export class StartPracticeDto {
   unitId?: string;
 
   @IsOptional()
-  @IsIn(['today', 'recall', 'recall30', 'mistakes'])
-  focus?: 'today' | 'recall' | 'recall30' | 'mistakes';
+  @IsIn(['today', 'recall', 'recall30', 'mistakes', 'dictation', 'tiles', 'unitTest', 'learned', 'units'])
+  focus?: 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units';
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(9999)
+  group?: number;
 
   @IsOptional()
   @IsArray()

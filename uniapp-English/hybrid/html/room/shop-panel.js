@@ -1,4 +1,5 @@
 /** 独立商店视图；只使用传入的 room API，不访问存储或修改场景对象。商店面板在首次打开时加载样式。 */
+import {checkInReward} from './profile.mjs';
 import {SURFACE_CATALOG} from './surface-catalog.mjs';
 import {drawSurfaceIllustration,decorateShopIllustration,drawBuiltinIllustration} from './shop-art.mjs';
 import {PRODUCT_PREVIEW_INFO} from './product-previews.mjs';
@@ -231,7 +232,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
       record.track.hidden=true;record.button.hidden=true;record.art.hidden=false;
       record.count.textContent='每人同时只养一只';
       if(current){record.title.textContent=`当前伙伴 · ${current.name||current.sku}`;record.hint.textContent='这就是陪伴你的唯一伙伴，装扮和成长都会一直保存。';}
-      else{record.title.textContent='还没有自己的伙伴';record.hint.textContent='选一位喜欢的伙伴，用学习积分请它入住你的小屋吧～';}
+      else{record.title.textContent='还没有自己的伙伴';record.hint.textContent='选一位喜欢的伙伴，用小屋积分请它入住你的小屋吧～';}
       const target=current||products[0];
       if(record.sku!==target.sku){record.art.replaceChildren();illustration(record.art,target.sku,target);record.sku=target.sku;}
       return;
@@ -338,17 +339,20 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   expansion.insertBefore(switchBox,areaCompare);
   expansion.insertBefore(roomArt,tierSteps);
   const points=panels.get('points');el('div','room-shop__points-mark','',points);icon(points.firstChild,'coin');
-  el('h3','room-shop__points-title',demo?'学习奖励体验':'学习，攒下每一点进步',points);
-  el('p','room-shop__points-copy',demo?`这里的${label}用于体验兑换。下面的学习奖励每天各可模拟一次。`:`在 App 中完成新词学习、复习和签到后，${label}会自动记入账户。`,points);
+  el('h3','room-shop__points-title',demo?'学习奖励体验':'我的小屋积分',points);
+  el('p','room-shop__points-copy',demo?`这里的${label}用于体验兑换。下面的学习奖励每天各可模拟一次。`:'学单词的奖励会同步到小屋，可以换家具、换伙伴、扩建。这里的余额和学习商城分开使用。',points);
   const rewards=el('div','room-shop__rewards',undefined,points),rewardButtons=[];
+  let dailyRate,dailyHint;
   for(const reward of [{key:'learned',name:'新学 10 词',amount:100,description:'新词学习，每词 10 分',input:{learned:10}},{key:'reviewed',name:'复习 10 词',amount:50,description:'温故知新，每词 5 分',input:{reviewed:10}},{key:'check-in',name:'每日签到',amount:20,description:'每天回来，积累一点进步',input:{checkIn:true}}]){
-    const row=el('div','room-shop__reward',undefined,rewards),copy=el('div','',undefined,row);el('strong','',demo?reward.name:reward.key==='learned'?'学习新词':reward.key==='reviewed'?'复习单词':'每日签到',copy);el('small','',reward.description,copy);
+    const row=el('div','room-shop__reward',undefined,rewards),copy=el('div','',undefined,row);el('strong','',demo?reward.name:reward.key==='learned'?'学习新词':reward.key==='reviewed'?'复习单词':'小屋签到',copy);const hint=el('small','',reward.description,copy);
     if(demo){const button=el('button','room-shop__reward-button',`+${reward.amount}`,row);button.type='button';button.dataset.shopReward=reward.key;rewardButtons.push({button,reward});button.addEventListener('click',()=>{
       const eventId=`demo-${reward.key}:${localDate()}`;
       void act(()=>api.creditLearning({...reward.input,eventId}),result=>{if(result.ok)claimed.add(eventId);});
-    },listen);}else el('span','room-shop__reward-rate',reward.key==='check-in'?'+20':reward.key==='learned'?'+10 / 词':'+5 / 词',row);
+    },listen);}else if(reward.key==='check-in'){
+      dailyRate=el('span','room-shop__reward-rate','',row);dailyHint=hint;
+    }else el('span','room-shop__reward-rate',reward.key==='learned'?'+10 / 词':'+5 / 词',row);
   }
-  el('p','room-shop__footnote',demo?'体验积分仅用于当前演示；实际积分由 App 学习记录发放。':'积分与家具会随账户保存。持续学习，小屋会慢慢长大。',points);
+  el('p','room-shop__footnote',demo?'体验积分仅用于当前演示；实际积分由 App 学习记录发放。':'「我的伙伴」页的签到和任务只增加商城积分。在小屋签到只增加小屋积分。',points);
   // v2.8.2 仓库：已购买但收进仓库的家具（不占房间），可随时重新摆回。
   const storage=panels.get('storage'),storageGrid=el('div','room-shop__grid',undefined,storage);
   const storageEmpty=el('p','room-shop__storage-empty','仓库还是空的。去「屋内家具」收起一件，再来这里就能摆回去。',storage);
@@ -395,8 +399,9 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
       return category==='flooring'&&current.owned?.includes(product.sku)?api.applyFlooring(product.sku):api.purchaseFurniture(product.sku,requestId('purchase',product.sku));
     // 心愿达成庆祝（清单29）：心愿目标被成功带回家时放小派对（此时心愿表尚未刷新）。
     },result=>{if(result?.ok&&!result.unchanged&&wish.targets&&Object.values(wish.targets).includes(product.sku)){try{api.celebrateParty?.();feedback={text:'心愿达成！你也太棒啦～',tone:'success'};}catch{}}});},listen);
-    if(typeof api.beginFurnitureTrial==='function'){const trial=el('button','room-shop__trial','放进家里试试',card);trial.type='button';trial.dataset.trialSku=product.sku;trial.addEventListener('click',()=>{close();void api.beginFurnitureTrial(product.sku).then(result=>{if(!result?.ok){feedback={text:result?.message||'暂时无法试摆',tone:'error'};open();}});},listen);}
-    const quantity=el('small','room-shop__quantity','',card),copyButton=el('button','room-shop__copy','再兑换一件',card);copyButton.type='button';copyButton.dataset.copySku=product.sku;
+    name.id=`${id}-product-${product.sku}`;
+    if(typeof api.beginFurnitureTrial==='function'){const trial=el('button','room-shop__trial','放进家里试试',card);trial.type='button';trial.dataset.trialSku=product.sku;trial.setAttribute('aria-describedby',name.id);trial.addEventListener('click',()=>{close();void api.beginFurnitureTrial(product.sku).then(result=>{if(!result?.ok){feedback={text:result?.message||'暂时无法试摆',tone:'error'};open();}});},listen);}
+    const quantity=el('small','room-shop__quantity','',card),copyButton=el('button','room-shop__copy','再兑换一件',card);copyButton.type='button';copyButton.dataset.copySku=product.sku;copyButton.setAttribute('aria-describedby',name.id);
     copyButton.addEventListener('click',()=>{void act(()=>api.purchaseFurnitureCopy(product.sku,requestId('purchase-copy',product.sku)));},listen);
     const record={card,name,description,price,button,badge,wishButton,quantity,copyButton};cards.set(product.sku,record);return record;
   }
@@ -412,6 +417,12 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     if(renderKey===lastRenderKey)return;
     // v2.17/F4：当前筛选下每个分类可见的 sku 集合（null=不筛选，全部展示）。
     const visibleSkus=(category,products,ownedSet)=>{const view=views.get(category);if(!view)return null;return new Set(applyCatalogView(products,{search:view.search.value,sort:view.sort.value,unownedOnly:view.unowned.checked,owned:sku=>ownedSet.has(sku)}).map(product=>product.sku));};
+    if(dailyRate){
+      const profile=api.getProfile?.()?.profile;
+      const amount=profile?.todayChecked?checkInReward(profile.streakDays).points:profile?.todayReward?.points;
+      dailyRate.textContent=Number.isFinite(amount)?'+'+amount:'首日 +3';
+      dailyHint.textContent=profile?.todayChecked?'今天已签到，奖励已计入小屋。':'连续签到，奖励会增加。';
+    }
     walletLabel.textContent=label;balanceText.textContent=format(balance);balanceButton.setAttribute('aria-label',`${label} ${format(balance)}，查看积分说明`);
     trigger.disabled=state.lifecycle==='disposed';dialog.setAttribute('aria-busy',String(pending||!!current.busy));
     const catalog=Array.isArray(current.catalog)?current.catalog:[],present=new Set();
@@ -527,7 +538,8 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
       if(product.category==='flooring')continue;
       presentStored.add(sku);
       const item=storageCards.get(sku)||makeStorageCard(product);
-      item.name.textContent=product.name||sku;
+      item.name.textContent=product.name||'家具';
+      item.button.setAttribute('aria-label','摆回房间，'+item.name.textContent);
       item.button.disabled=!!reason||!!product.expired;item.button.title=product.expired?'限时已结束，收藏与获得记录会保留':reason;
     }
     for(const [sku,item] of storageCards)if(!presentStored.has(sku)){item.card.remove();storageCards.delete(sku);}

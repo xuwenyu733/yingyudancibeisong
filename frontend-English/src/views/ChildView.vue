@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bookLabel } from '../utils/learning-copy'
+import { bookLabel, isStudyBook } from '../utils/learning-copy'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createChild, fetchTextbooks } from '../api'
@@ -27,7 +27,7 @@ const route = useRoute()
 const primaryGrades = [1, 2, 3, 4, 5, 6]
 const juniorGrades = [7, 8, 9]
 const gradeOptions = computed(() => (stage.value === 'junior' ? juniorGrades : primaryGrades))
-const gradeBooks = computed(() => books.value.filter((item) => item.grade === grade.value))
+const gradeBooks = computed(() => books.value.filter((item) => item.grade === grade.value && isStudyBook(item)))
 const selectedAvatar = computed(
   () => AVATAR_OPTIONS.find((item) => item.id === avatarId.value) || AVATAR_OPTIONS[0],
 )
@@ -182,7 +182,7 @@ onMounted(() => {
             {{ goal }}词
           </button>
         </div>
-        <p class="hint">免费体验每天最多学 10 个新词。目标高于 10 个时，会按当天可学的数量安排。</p>
+        <p class="hint">建档后，家长可以把每天的新词目标调整为 1–30 个。复习另算。</p>
 
         <button class="btn block" :disabled="loading || loadingBooks || !!bookError" @click="submit">
           {{ loading ? '保存中...' : '创建档案，开始冒险' }}

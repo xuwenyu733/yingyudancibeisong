@@ -1,6 +1,7 @@
 import type { RoomEvidence, RoomEvidenceRejection } from './room-lesson';
 import type { CourseId } from '@client/utils/course-packs';
-import type { PracticeAnswer, PracticePacket, SessionResult } from '../contracts/api';
+import { practiceFocus, practiceGroup } from './learning-drills';
+import type { PracticeAnswer, PracticePacket, PracticeFocus, SessionResult } from '../contracts/api';
 import { practiceRecap, validPracticeReceipt, type PracticeCorrection, type PracticeRecap } from './practice-recap';
 import { captureLearningSession, requireLearningSession, type LearningSession } from './learning-session';
 import { isSampleCourseId } from './course-samples';
@@ -10,7 +11,7 @@ import { read, write, remove, keys } from '@client/utils/platform-storage';
 
 export interface PracticeDraft extends PracticePacket {
   courseId?: CourseId;
-  steps: { word: number; retry: boolean }[];
+  steps: { word: number; retry: boolean; round?: number; streak?: number }[];
   cursor: number;
   answers: PracticeAnswer[];
   picked: string;
@@ -307,7 +308,7 @@ export type PracticeReturn = {
   title: string;
   position: number;
   total: number;
-  query: { mode: 'normal' | 'review'; unitId?: string; focus?: 'today' | 'recall' | 'recall30' | 'mistakes'; course?: CourseId; retestReceipt?: string };
+  query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestReceipt?: string };
   isDaily: boolean;
   waiting: boolean;
 };
@@ -320,10 +321,11 @@ export function latestPracticeToContinue(): PracticeReturn | null {
     for (const key of keys()) {
       if (!key.startsWith(prefix)) continue;
       const track = key.slice(prefix.length);
-      const [signature, course] = track.split(':sample:');
+      const [section, course] = track.split(':sample:');
+      const [signature, group] = section.split(':group:');
       const [mode, unitId, focus, words, extra] = signature.split('|');
       if (extra !== undefined || words === undefined || (mode !== 'review' && mode !== 'normal') ||
-        (focus && focus !== 'today' && focus !== 'recall' && focus !== 'recall30' && focus !== 'mistakes') || (course && !isSampleCourseId(course))) continue;
+        (focus && !practiceFocus(focus)) || (course && !isSampleCourseId(course))) continue;
       const draft = readPractice(track);
       if (!draft || !draft.steps[draft.cursor]) continue;
       const typed = typeof draft.typed === 'string' && draft.typed.trim();
@@ -338,7 +340,7 @@ export function latestPracticeToContinue(): PracticeReturn | null {
         draft.courseId === 'garden-v1' || draft.courseId === 'science-v1' ? draft.courseId : undefined;
       latest = { at, practice: {
         title: draft.title || '上次练习', position: draft.cursor + 1, total: draft.steps.length,
-        query: { mode, unitId: unitId || undefined, focus: focus === 'today' || focus === 'recall' || focus === 'recall30' || focus === 'mistakes' ? focus : undefined, course: savedCourse, retestReceipt: retestReceipt || undefined },
+        query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestReceipt: retestReceipt || undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
       } };
     }

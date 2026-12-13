@@ -89,3 +89,8 @@
  .room-language-prompt,.room-language-feedback{font-size:13px}
  .room-language-feedback{min-height:0}
 }
+
+@container room-life (max-width: 400px) {
+  .life-header { gap: 8px; padding-inline: 12px; }
+  .life-header h2 { font-size: clamp(16px, 5cqw, 19px); }
+}

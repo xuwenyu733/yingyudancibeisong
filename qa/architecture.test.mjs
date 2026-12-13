@@ -1,5 +1,5 @@
 import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
-import { chinaDateTime, checkoutMode, offerRequest, orderMatchesOffer, orderStatusLabel } from '../packages/learning-core/membership-display.ts';
+import { formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
 import { playBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
 import { practiceChoices } from '../packages/learning-core/practice-choices.ts';
@@ -191,8 +191,8 @@ test('local voice can take over mid-recording without a false timeout, duplicate
 test('book labels and search keep editions distinct without repeating the grade', () => {
   const sample = {id:'demo-g3a',name:'演示词库 · 三年级上',publisher:'自建示例',volume:'上册',grade:3,units:[{title:'第 1 单元 · 打招呼'}]};
   assert.equal(bookTitle(sample),'三年级上册');
-  assert.equal(bookLabel(sample),'三年级上册 · 示例词书');
-  for (const word of ['三年级上册', '示例词书', '自建示例','打招呼']) assert.equal(matchesBook(sample,word),true);
+  assert.equal(bookLabel(sample),'三年级上册 · 旧词书 · 可复习');
+  for (const word of ['三年级上册', '旧词书 · 可复习', '自建示例','打招呼']) assert.equal(matchesBook(sample,word),true);
   assert.equal(matchesBook(sample,'下册'),false);
   assert.equal(bookLabel({...sample,id:'school',name:'校本英语上册', publisher:'春芽小学'}),'校本英语上册 · 春芽小学');
   assert.equal(bookLabel({...sample,name:'校园英语',publisher:'班级一组'}),'校园英语 · 班级一组 · 上册');
@@ -204,20 +204,81 @@ test('book labels and search keep editions distinct without repeating the grade'
   assert.equal(activityHeight(27,54),'36px');
 });
 
-test('checkout labels require a known mode and the accepted amount, term and title', () => {
-  assert.equal(checkoutMode(null),'unavailable');
-  assert.equal(checkoutMode({wechatPayReady:false}),'unavailable');
-  assert.equal(checkoutMode({wechatPayReady:false,allowMock:true}),'mock');
-  assert.equal(checkoutMode({wechatPayReady:true,allowMock:true}),'mini-only');
-  assert.equal(checkoutMode({wechatPayReady:true},true),'wechat');
-  const plan={id:'month',name:'月计划',price:1234,days:31};
-  const order={planId:plan.id,amount:plan.price,planName:plan.name,planDays:plan.days};
-  assert.deepEqual(offerRequest(plan), {planId:'month',expectedName:'月计划',expectedPrice:1234,expectedDays:31});
-  assert.equal(orderMatchesOffer(order,plan),true);
-  for(const mismatch of [{amount:2345},{planName:'新计划'},{planDays:30},{planId:'term'},{amount:undefined}]) {
-    assert.equal(orderMatchesOffer({...order,...mismatch},plan),false);
+test('retired screens are not selling plans or duplicating the home menu', () => {
+  const mobile = JSON.parse(text('uniapp-English/src/pages.json'));
+  assert.deepEqual(mobile.tabBar.list.map(item => item.text), ['今日冒险', '我的伙伴', '家长中心']);
+  assert.ok(!mobile.pages.some(item => /^pages\/(library|wrong|member)\//.test(item.path)));
+  const routes = text('frontend-English/src/router/index.ts');
+  for (const path of ['member','library','wrong']) {
+    assert.ok(routes.includes("path: '/" + path + "', redirect: '/home"));
   }
-  assert.equal(orderStatusLabel('closed','wechat'),'已关闭');
-  assert.equal(orderStatusLabel('paid','mock'),'已模拟开通');
-  assert.equal(chinaDateTime('2026-12-31T16:01:00Z'),'2027-01-01 00:01');
+});
+
+test('spelling tiles keep repeated letters usable and stable after a refresh', () => {
+  const tiles = letterBank('hello', 'a', 'hel');
+  assert.equal(tiles.length, 5);
+  assert.deepEqual(tiles, letterBank('hello', 'a', 'hel'));
+  assert.deepEqual(tiles.filter(t => !t.used).map(t => t.letter).sort(), ['l', 'o']);
+  assert.notEqual(tiles.map(t => t.letter).join(''), 'hello');
+});
+
+test('mistakes reappear after two intervening words, with a second unassisted check for older words', () => {
+  const state = { words: [{queueKind:'review'}, {}, {}, {}], cursor: 0,
+    steps: [0,1,2,3].map(word => ({ word, retry:false })) };
+  scheduleRecheck(state, false, false);
+  assert.deepEqual(state.steps.map(s => s.word), [0,1,2,0,3]);
+  state.cursor = 3;
+  scheduleRecheck(state, true, false);
+  assert.equal(state.steps[5].streak, 1);
+  state.cursor = 5;
+  scheduleRecheck(state, true, false);
+  assert.equal(state.steps.length, 6);
+  for (const key of ['unitTest', 'assessmentDays']) {
+    const assessment = {...state, [key]:true, cursor:0};
+    scheduleRecheck(assessment, false, false);
+    assert.equal(assessment.steps.length, 6);
+  }
+});
+
+test('published school books cover each semester with playable spelling in original row order', () => {
+  const books = JSON.parse(text('backend-English/src/data/pep-v1.json'));
+  assert.equal(new Set(books.map(book => book.id)).size, books.length);
+  for (let grade = 1; grade <= 9; grade++) {
+    for (const volume of ['上册', '下册']) {
+      assert.ok(books.some(book => book.grade === grade && book.volume === volume), grade + volume);
+    }
+  }
+  let units = 0, entries = 0;
+  for (const book of books) {
+    assert.ok(book.id.startsWith('pep-g' + book.grade));
+    for (const unit of book.units) {
+      units++;
+      const seen = new Set();
+      assert.ok(unit.title && unit.words.length > 0, book.name);
+      for (const [head, sense] of unit.words) {
+        entries++;
+        const key = head.trim().toLowerCase();
+        const where = [book.id, unit.title, head].join(' ');
+        assert.ok(key && !seen.has(key) && /\p{Script=Han}/u.test(sense), where);
+        seen.add(key);
+        const answer = key.split('/')[0].normalize('NFD').replace(/[^a-z0-9]/g, '');
+        const tiles = letterBank(head, where, '');
+        assert.deepEqual(tiles.map(x => x.letter).sort(), [...answer].sort(), where);
+        assert.equal(matchesPracticeSpelling(formatTileAnswer(head, answer), head), true, where);
+        assert.equal(matchesPracticeSpelling('', head), false, where);
+        assert.ok(letterBank(head, where, answer).every(x => x.used), where);
+      }
+    }
+  }
+  assert.deepEqual([books.length, units, entries], [24, 157, 4796]);
+});
+
+test('spelling drills restore punctuation, accept regional spellings and reject extra letters', () => {
+  assert.equal(formatTileAnswer('T-shirt', 'tshirt'), 't-shirt');
+  assert.equal(formatTileAnswer("I’m fine.", 'imfine'), "i’m fine.");
+  assert.ok(matchesPracticeSpelling("I'm fine", 'I’m fine.'));
+  assert.ok(matchesPracticeSpelling('color', 'colour'));
+  assert.ok(!matchesPracticeSpelling('colourr', 'colour'));
+  assert.equal(formatTileAnswer("what's up", 'what'), 'what');
+  assert.equal(formatTileAnswer("what's up", 'whats'), "what's");
 });

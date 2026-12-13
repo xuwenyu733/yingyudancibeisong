@@ -8,6 +8,7 @@ import {stripPreviewSource,stripFilterMatch} from './strip-thumb.mjs';
 import {createTouchHold} from './touch-hold.mjs';
 import {createTransformGesture,gestureTransform} from './gesture-helper.mjs';
 import {FURNITURE} from './layout.js';
+import {BUILTIN_STORAGE,furnitureProduct} from './economy.mjs';
 
 /** 装修控制器：输入/UI/可视化独立于业务状态；所有摆放都经layout-manager事务提交。
  * onStoreItem(id)：把选中的商店家具收回仓库（由宿主房间 API 完成；返回结果对象）。
@@ -15,7 +16,7 @@ import {FURNITURE} from './layout.js';
  * getStorage()：返回已拥有家具 [{id/sku, name, furnitureId?, stored?, ...}]；兼容仅含仓库的旧宿主。
  * onUnstoreItem(key, {x,z}?)：第二参数为拖入落点，宿主须先校验位置再提交仓库事务。
  */
-export function createDecoration({canvas,scene,camera,furniture,manager,prepare,onEvent=()=>{},uiRoot,persistLayout=true,onStoreItem=null,onUnstoreItem=null,getStorage=null,getRoomSize=()=>({width:8.8,depth:8.2}),getAppearance=()=>null,onWallColor=null,onFlooring=null,onCollectAll=null,onResetLayout=null,debug=false,groups=null}) {
+export function createDecoration({canvas,scene,camera,furniture,manager,prepare,onEvent=()=>{},onPanelResize=()=>{},uiRoot,persistLayout=true,onStoreItem=null,onUnstoreItem=null,getStorage=null,getRoomSize=()=>({width:8.8,depth:8.2}),getAppearance=()=>null,onWallColor=null,onFlooring=null,onCollectAll=null,onResetLayout=null,debug=false,groups=null}) {
   const doc=canvas.ownerDocument,win=doc.defaultView;
   const abort=new win.AbortController(),options={signal:abort.signal};
   if(!uiRoot?.querySelector)throw new TypeError('装修UI需要独立的uiRoot');
@@ -128,7 +129,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     // 每次拾取前刷新，保证 raycast 命中最新位置与旋转（v2.8 修复花盆点不中）。
     for(const root of roots)root.updateMatrixWorld(true);
     const ids=[];for(const hit of ray.intersectObjects(roots,true)){let root=hit.object;while(root&&!manager.definitions[root.userData.furnitureId])root=root.parent;const id=root?.userData.furnitureId;if(id&&!ids.includes(id))ids.push(id);}
-    if(event.type==='pointerdown'){overlap.replaceChildren();overlap.hidden=ids.length<2;for(const id of ids){const option=doc.createElement('option');option.value=id;option.textContent=manager.definitions[id].label||id;overlap.append(option);}overlap.value=ids.includes(selected)?selected:ids[0]||'';}
+    if(event.type==='pointerdown'){overlap.replaceChildren();overlap.hidden=ids.length<2;for(const id of ids){const option=doc.createElement('option');option.value=id;option.textContent=furnitureLabel(id);overlap.append(option);}overlap.value=ids.includes(selected)?selected:ids[0]||'';}
     return ids.includes(selected)?selected:ids[0]||null;
   }
   function updatePlacementState() {
@@ -173,7 +174,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     const d=manager.definitions[selected],root=furniture.get(selected);
     lockButton.hidden=!d;lockButton.disabled=!active||!d||trading||Boolean(drag||gestureSession);lockButton.textContent=locked(selected)?'解除固定':'固定位置';
     findSpot.disabled=!active||!d||locked(selected)||trading||Boolean(drag||gestureSession||dockDrag?.started);
-    name.textContent=d?d.label||selected:'点一件家具，陪我一起布置吧～';rotate.disabled=!d||locked(selected)||d.draggable===false||trading||Boolean(drag||gestureSession||dockDrag?.started);
+    name.textContent=d?furnitureLabel(selected):'点一件家具，陪我一起布置吧～';rotate.disabled=!d||locked(selected)||d.draggable===false||trading||Boolean(drag||gestureSession||dockDrag?.started);
     rotate.textContent=root?.userData.wallHanging?(Math.abs(root.rotation.y-Math.PI/2)<.1?'换到后墙':'换到左墙'):'旋转90°';
     $('finish-decoration').disabled=trading;$('cancel-decoration').disabled=trading;
     if(collectAll)collectAll.disabled=trading||!active||typeof onCollectAll!=='function';if(resetLayout)resetLayout.disabled=trading||!active||typeof onResetLayout!=='function';
@@ -197,7 +198,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if($('custom-wall-color'))$('custom-wall-color').disabled=trading;
     if($('reset-flooring'))$('reset-flooring').disabled=trading||!appearance?.flooring;
     selectionList.replaceChildren();
-    for(const [id,d]of Object.entries(manager.definitions)){if(d.draggable===false||!furniture.has(id))continue;const b=doc.createElement('button');b.type='button';b.textContent=(selection.has(id)?'✓ ':'')+(locked(id)?'🔒 ':'')+(d.label||id);b.setAttribute('aria-pressed',String(selection.has(id)));b.disabled=trading;b.addEventListener('click',()=>select(id),options);selectionList.append(b);}
+    for(const [id,d]of Object.entries(manager.definitions)){if(d.draggable===false||!furniture.has(id))continue;const b=doc.createElement('button');b.type='button';b.textContent=(selection.has(id)?'✓ ':'')+(locked(id)?'🔒 ':'')+(furnitureLabel(id));b.setAttribute('aria-pressed',String(selection.has(id)));b.disabled=trading;b.addEventListener('click',()=>select(id),options);selectionList.append(b);}
     for(const b of groupActions.children)b.disabled=trading||!selection.size;
     const previewing=Boolean(blueprint);
     for(const control of [lockButton,findSpot,rotate,storeBtn,$('finish-decoration'),collectAll,resetLayout,$('custom-wall-color'),$('reset-flooring'),...groupActions.children,...selectionList.children,...($('wall-colors')?.querySelectorAll('button')||[])])if(previewing&&control)control.disabled=true;
@@ -218,6 +219,11 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     togglePanel.setAttribute('aria-expanded',String(!collapsed));togglePanel.textContent=collapsed?'展开设置':'收起设置';
     togglePanel.setAttribute('aria-label',collapsed?'展开装修设置':'收起装修设置');
   }
+  function furnitureLabel(id) {
+    const key=id.startsWith('shop-')?id.slice(5):id;
+    return storageMeta.get(key)?.name || BUILTIN_STORAGE.find(item=>item.id===id)?.name ||
+      furnitureProduct(key)?.name || manager.definitions[id]?.label || '家具';
+  }
   function itemId(key) {return storageMeta.get(key)?.furnitureId||(furniture.has(key)?key:`shop-${key}`);}
   async function enter() {
     if(disposed||active||pending||trading)return false;
@@ -235,7 +241,9 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     active=true;entry.hidden=true;panel.hidden=false;uiRoot.dataset.roomDecorating='true';setCollapsed(collapsed);
     canvas.setAttribute('aria-label','装修中的房间。双指缩放视野，单指拖动家具。底部家具栏可点击选中或向上拖入。R旋转，Esc取消当前拖动或装修。');
     refreshStorageStrip(); // v2.8.2 进入装修即显示底部「我的仓库」卡片条
-    say('底部左右浏览家具；点击选中或自动摆放，向上拖入可指定位置');fillInspector();onEvent('decoration-mode',{active:true});return true;
+    // The persistent inspector and gallery already explain the gesture.
+    // A second floating hint here would hide the save actions on phones.
+    feedback.hidden=true;fillInspector();onEvent('decoration-mode',{active:true});return true;
   }
   function cancelDrag(message='已取消这次拖动') {
     touchHold.cancel();
@@ -324,7 +332,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   async function storeSelected() {
     if(blueprint){say('请先确认或取消组合预览。');return;}
     if(disposed||trading||!active||!selected||locked(selected)||drag||gestureSession||dockDrag||typeof onStoreItem!=='function')return;
-    const id=selected,label=manager.definitions[id]?.label||id;
+    const id=selected,label=furnitureLabel(id);
     const token=generation;trading=true;fillInspector();refreshStorageStrip();
     try{const result=await onStoreItem(id);if(disposed||token!==generation)return;
       if(result?.ok){select(null);clearHistory();say(`已把${label}收回仓库，可随时从仓库重新摆放`);}
@@ -335,7 +343,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   async function placeFromStorage(key,placement=null) {
     if(blueprint){say('请先确认或取消组合预览。');return;}
     if(disposed||trading||!active||drag||typeof onUnstoreItem!=='function')return;
-    const meta=storageMeta.get(key),label=meta?.name||key;
+    const meta=storageMeta.get(key),label=meta?.name||furnitureLabel(itemId(key));
     const token=generation;trading=true;fillInspector();refreshStorageStrip();
     try{const result=await onUnstoreItem(key,placement||undefined);if(disposed||token!==generation)return;
       if(result?.ok){clearHistory();const id=itemId(key);if(furniture.has(id))select(id);say(`已摆放${label}，可继续拖动或旋转`);}
@@ -378,21 +386,22 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
           // click until a new pointer gesture; keyboard activation still works.
           if(ignoreClickKey===key){ignoreClickKey=null;if(e.detail>0)return;}
           if(previewBlocked()||disposed||!active||trading||drag||gestureSession||dockDrag)return;
-          const id=itemId(key);if(furniture.has(id)){select(id);say(`已选中${storageMeta.get(key)?.name||key}，可直接拖动或旋转`);}
+          const id=itemId(key);if(furniture.has(id)){select(id);say(`已选中${furnitureLabel(id)}，可直接拖动或旋转`);}
           else void placeFromStorage(key);
         },options);
         card.addEventListener('pointerdown',e=>startDockDrag(e,key,card),options);
         storageRow.append(card);stripCards.set(key,card);
       }
-      const cap=card.querySelector('.storage-strip__caption');if(cap)cap.textContent=item.name||key;
+      const label=item.name||furnitureLabel(itemId(key));
+      const cap=card.querySelector('.storage-strip__caption');if(cap)cap.textContent=label;
       setStripMark(card,item);
       const placed=furniture.has(itemId(key));
       card.hidden=!stripFilterMatch(stripFilter,{placed,wall:Boolean(item.category==='wall'||(item.furnitureId&&manager.definitions[item.furnitureId]?.wallHanging)||furniture.get(itemId(key))?.userData.wallHanging)});
       card.dataset.placed=String(placed);card.disabled=trading||Boolean(blueprint);
       card.setAttribute('aria-pressed',String(Boolean(selected&&itemId(key)===selected)));
       card.querySelector('.storage-strip__status').textContent=placed?'房间':'仓库';
-      card.title=placed?`选择${item.name||key}，或拖动卡片调整位置`:`点击自动摆放${item.name||key}，或向上拖到房间内`;
-      card.setAttribute('aria-label',`${item.name||key}，${placed?'已在房间，点击选中':'在仓库，点击摆放或向上拖入'}`);
+      card.title=placed?`选择${label}，或拖动卡片调整位置`:`点击自动摆放${label}，或向上拖到房间内`;
+      card.setAttribute('aria-label',`${label}，${placed?'已在房间，点击选中':'在仓库，点击摆放或向上拖入'}`);
     }
   }
   function overCanvas(e) {
@@ -437,7 +446,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     }
     ghost.style.left=`${Math.max(8,Math.min(r.width-120,e.clientX-r.left-56))}px`;
     ghost.style.top=`${Math.max(8,Math.min(r.height-54,e.clientY-r.top-54))}px`;
-    ghost.dataset.valid=String(valid&&Boolean(current.before));ghost.textContent=`${storageMeta.get(current.key)?.name||current.key} · ${valid?(current.before?'松手摆放':'松手检查并摆放'):'移到房间空位'}`;
+    ghost.dataset.valid=String(valid&&Boolean(current.before));ghost.textContent=`${furnitureLabel(itemId(current.key))} · ${valid?(current.before?'松手摆放':'松手检查并摆放'):'移到房间空位'}`;
     canvas.style.cursor=valid?'grabbing':'not-allowed';
   }
   function clearDockDrag() {
@@ -536,7 +545,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   if($('wall-colors')&&typeof onWallColor==='function')for(const paint of WALL_PAINTS){const button=doc.createElement('button');button.type='button';button.dataset.wallColor=paint.id;button.style.background=`#${paint.color.toString(16).padStart(6,'0')}`;button.title=paint.name;button.setAttribute('aria-label',paint.name);button.addEventListener('click',()=>changeFinish(()=>onWallColor(paint.id)),options);$('wall-colors').append(button);}
   $('custom-wall-color')?.addEventListener('change',e=>{if(typeof onWallColor==='function')void changeFinish(()=>onWallColor(e.target.value));},options);
   $('reset-flooring')?.addEventListener('click',()=>{if(typeof onFlooring==='function')void changeFinish(()=>onFlooring(null));},options);
-  togglePanel?.addEventListener('click',()=>setCollapsed(!collapsed),options);
+  togglePanel?.addEventListener('click',()=>{setCollapsed(!collapsed);onPanelResize();},options);
   storageRow?.addEventListener('wheel',event=>{
     const {deltaMode,deltaX,deltaY}=event;
     if(event.ctrlKey||event.metaKey||Math.abs(deltaX)>=Math.abs(deltaY))return;

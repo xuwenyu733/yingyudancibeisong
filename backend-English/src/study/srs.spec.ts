@@ -1,0 +1,45 @@
+import { applyRating, endOfShanghaiDay, REVIEW_GAPS } from './srs';
+import { judgeZhToEn } from './answer-judge';
+
+describe('scheduled reviews in China local time', () => {
+  const time = new Date('2026-12-12T15:59:10Z');
+
+  it('introduces tomorrow, advances only at the due date and caps long intervals', () => {
+    let state = applyRating(null, 3, time);
+    expect(state.intervalDays).toBe(1);
+    expect(state.nextReviewAt.getTime()).toBeGreaterThan(endOfShanghaiDay('2026-12-12').getTime());
+    expect(applyRating(state, 3, new Date(+time + 12000))).toEqual(state);
+    const intervals = [state.intervalDays];
+    for (let i = 1; i <= REVIEW_GAPS.length; i++) {
+      state = applyRating(state, 3, state.nextReviewAt);
+      intervals.push(state.intervalDays);
+    }
+    expect(intervals).toEqual([1, 2, 4, 7, 15, 30, 60, 60]);
+    expect(state.box).toBe(7);
+    expect(state.lapses).toBe(0);
+  });
+
+  it('uses the whole due day, not the same hour, and brings assisted and missed words back', () => {
+    const initial = applyRating(null, 3, time);
+    const due = applyRating(initial, 3, new Date('2026-12-12T16:00:03Z'));
+    expect(due.intervalDays).toBe(2);
+    const partial = applyRating(due, 2, due.nextReviewAt);
+    expect(partial).toMatchObject({ box: 1, intervalDays: 1, lapses: 0 });
+    const miss = applyRating(due, 1, due.nextReviewAt);
+    expect(miss).toMatchObject({ box: 1, intervalDays: 1, lapses: 1 });
+    const early = applyRating(miss, 3, new Date(+due.nextReviewAt + 12000));
+    expect(early.box).toBe(1);
+    expect(early.nextReviewAt).toEqual(miss.nextReviewAt);
+  });
+});
+
+describe('typing classroom words and phrases', () => {
+  it.each([
+    ['can’t', "can't", true], ['cant', "can't", false], ['its', "it's", false],
+    ['T‑shirt','T-shirt',true], ['cafe','café',true], ['COLOR','colour',true],
+    ['as ... as','as … as',true], ['too to', 'too … to …', true],
+    ['lots of','a lot of / lots of',true], ['…', '…', false], ['—','yes',false],
+  ] as const)('judges %s for %s', (value, target, expected) => {
+    expect(judgeZhToEn(value, target)).toBe(expected);
+  });
+});

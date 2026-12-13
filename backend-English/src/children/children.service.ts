@@ -7,6 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { toPublicChild, ParentUser } from '../domain/types';
+import { currentCatalogId } from '../data/pep-catalog';
 import { DataStore } from '../store/data.store';
 import { CreateChildDto } from './dto/create-child.dto';
 
@@ -99,20 +100,27 @@ export class ChildrenService {
     if (!child || child.parentId !== parent.id) {
       throw new NotFoundException('找不到这个孩子档案');
     }
-    const book = await this.store.findTextbook(textbookId);
+    const book = await this.store.findTextbook(currentCatalogId(textbookId) ?? textbookId);
     if (!book) throw new NotFoundException('教材不存在');
     if (book.grade !== child.grade) {
       throw new BadRequestException('教材年级与孩子档案不一致');
     }
-    child.textbookId = book.id;
-    await this.store.saveChild(child);
-    return toPublicChild(child);
+    const saved = await this.store.updateLearningPlan(parent.id, childId, { textbookId: book.id });
+    if (!saved) throw new NotFoundException('找不到这个孩子档案');
+    return toPublicChild(saved);
+  }
+
+  async updateGoal(parent: ParentUser, childId: string, newWordsPerDay: number) {
+    const saved = await this.store.updateLearningPlan(parent.id, childId, { newWordsPerDay });
+    if (!saved) throw new NotFoundException('找不到这个孩子档案');
+    return toPublicChild(saved);
   }
 
   private async resolveTextbookId(grade: number, textbookId?: string) {
     const textbooks = await this.store.listTextbooks();
     if (textbookId) {
-      const book = textbooks.find((item) => item.id === textbookId);
+      const requested = currentCatalogId(textbookId);
+      const book = textbooks.find((item) => item.id === requested);
       if (!book) throw new NotFoundException('教材不存在');
       if (book.grade !== grade) {
         throw new BadRequestException('教材年级与所选年级不一致');

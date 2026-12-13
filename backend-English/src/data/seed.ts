@@ -1,9 +1,9 @@
 import { Plan, Textbook, Unit, Word } from '../domain/types';
 
-/** 演示词库，上线前换成自有版权词表，不要直接搬教材原文。 */
+/** 保留旧示例的 ID，已完成的练习、个人错词和离线草稿仍能找回。主词书见 pep-catalog.ts。 */
 export const LIMITS = {
-  freeDaily: 10,
-  memberDaily: 30,
+  defaultDaily: 10,
+  maxDaily: 30,
 };
 
 export const PLANS: Plan[] = [
@@ -580,7 +580,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     name: '沙发靠左摆',
     category: 'furniture',
     price: 120,
-    desc: '把沙发挪到靠窗一侧',
+    desc: '把沙发往左挪到后墙边。请留出空位并解锁沙发。',
     roomAction: {
       type: 'furniture-transform',
       furnitureId: 'sofa',
@@ -594,7 +594,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     name: '矮桌居中',
     category: 'furniture',
     price: 80,
-    desc: '木质矮桌摆到房间中央',
+    desc: '把矮桌摆到当前楼层中央。请留出空位并解锁矮桌。',
     roomAction: {
       type: 'furniture-transform',
       furnitureId: 'table',
@@ -607,7 +607,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     name: '暖光夜灯预设',
     category: 'decor',
     price: 60,
-    desc: '进入房间时自动打开暖光',
+    desc: '打开台灯时，房间会亮起柔和的琥珀色暖光。在背包里可以关闭。',
     roomAction: { type: 'decor-flag', flag: 'lampOn', enabled: true },
   },
   {
@@ -615,7 +615,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     name: '樱花粉滤镜',
     category: 'outfit',
     price: 150,
-    desc: '身体偏粉（占位换装）',
+    desc: '给伙伴换上柔和的樱花粉毛色，保留原来的花纹和表情。',
     roomAction: { type: 'outfit', outfitId: 'pink', tint: '#f3b6c8' },
   },
   {
@@ -623,7 +623,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     name: '薄荷绿滤镜',
     category: 'outfit',
     price: 150,
-    desc: '身体偏青绿（占位换装）',
+    desc: '给伙伴换上清新的薄荷绿毛色，保留原来的花纹和表情。',
     roomAction: { type: 'outfit', outfitId: 'mint', tint: '#9fd6c2' },
   },
   {

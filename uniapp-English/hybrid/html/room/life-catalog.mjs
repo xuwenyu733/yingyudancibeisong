@@ -48,6 +48,16 @@ export const LIFE_CATALOG=Object.freeze({
  ],
  themes:[{id:'forest',name:'森林阅读'},{id:'stars',name:'星空探险'},{id:'sweet',name:'甜甜童话'},{id:'original',name:'我的原创'}],
 });
-export const lifeItemName=id=>LIFE_CATALOG.materials[id]||LIFE_CATALOG.market.find(x=>x.id===id)?.name||id;
+export const lifeItemName=id=>id==='stars'?'小屋星星':LIFE_CATALOG.materials[id]||LIFE_CATALOG.market.find(x=>x.id===id)?.name||id;
 export function careerLevel(xp){return [0,5,15,30,60].filter(x=>xp>=x).length;}
 export function currentLifeOrder(state){const recipe=LIFE_CATALOG.recipes[state.orderSerial%3];return {id:'order-'+state.orderSerial,recipe:recipe.id,name:recipe.name,npc:['小鹿','月亮兔','小松鼠'][state.orderSerial%3],reward:{stars:5,wood:2,cloth:1}};}
+
+export function careerGoalHint(task,progress,xp){
+ const left=Math.max(0,task.need-progress),xpLeft=Math.max(0,task.xp-xp);
+ const goal={
+  crafted:'再制作 '+left+' 件家具',sets:'再集齐 '+left+' 套主题家具',
+  harvested:'再收获 '+left+' 份作物',watered:'再浇水 '+left+' 次',
+  cooked:'再做 '+left+' 份料理',delivered:'再送 '+left+' 份订单',
+ }[task.stat];
+ return [left&&(goal||'进度还差 '+left),xpLeft&&'还差 '+xpLeft+' 点经验'].filter(Boolean).join('，');
+}

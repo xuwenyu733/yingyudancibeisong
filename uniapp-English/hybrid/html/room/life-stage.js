@@ -38,7 +38,7 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
   resetControls();const row=node('div',null,controls,'life-stage-tabs');
   for(let i=0;i<3;i++){const b=button('种植格 '+(i+1),()=>{selected=selection.slot=i;renderGardenControls();},row);b.setAttribute('aria-pressed',String(i===selected));}
   const p=data.state.plots[selected];
-  if(suggestedCrop)node('p','这份料理需要'+lifeItemName(suggestedCrop)+'，'+(p?.crop===suggestedCrop?'这里已经种着，成熟后就能收获。':!p?'可以在这块空地种下它。':'先收获成熟作物，空出一格再种。'),controls,'life-crop-goal');
+  if(suggestedCrop)node('p','',controls,'life-crop-goal');
   node('strong','第 '+(selected+1)+' 格 · '+(p?C.crops.find(c=>c.id===p.crop)?.name:'等待播种'),controls);
   if(!p){
    node('p','挑一包种子，开启这块花坛的小故事。',controls);
@@ -51,7 +51,7 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
    const actions=node('div',null,controls,'garden-care-actions');
    const water=button(p.watered?'✓ 已经浇过水':'给小苗浇水',()=>perform({type:'water',slot:selected}),actions);water.dataset.unavailable=String(p.watered);water.disabled=p.watered;
    const harvest=button('收获成熟作物',()=>perform({type:'harvest',slot:selected}),actions);harvest.dataset.stageHarvest='true';
-   node('small',p.watered?'这次可收获3份，慢慢等它长大就好。':'浇水后多收获一份，成熟后不会枯萎。',controls,'garden-gentle-note');
+   node('small','',controls,'garden-gentle-note');
   }
   if(!p&&!C.crops.some(c=>data.state.seeds[c.id]>0))button('去材料铺买种子',()=>navigate('garden',{sub:'market'}));
   status.textContent='点花坛或上方编号切换 · 每一次照料都会保存';updateGarden();
@@ -60,7 +60,20 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
   const p=data.state.plots[selected],seconds=p?Math.max(0,Math.ceil((p.readyAt-now())/1000)):0;
   const timer=controls.querySelector('[data-stage-timer]'),text=seconds?'再等 '+(seconds>=60?Math.floor(seconds/60)+'分 ':'')+seconds%60+'秒，就可以收获啦':'成熟啦，把这份小收获装进口袋吧';
   if(timer&&timer.textContent!==text)timer.textContent=text;
-  const progress=controls.querySelector('.garden-growth'),percent=p?Math.min(100,Math.round(growth(p)*100)):0;
+  if(suggestedCrop){
+   const goal=controls.querySelector('.life-crop-goal');
+   const action=!p?'可以在这块空地种下它。':p.crop!==suggestedCrop?'先收获成熟作物，空出一格再种。'
+    :seconds?'这里已经种着，成熟后就能收获。':'现在可以收获，带去厨房啦！';
+   const message='这份料理需要'+lifeItemName(suggestedCrop)+'，'+action;
+   if(goal&&goal.textContent!==message)goal.textContent=message;
+  }
+  if(p){
+   const note=controls.querySelector('.garden-gentle-note');
+   const hint=seconds>0?(p.watered?'已浇水，成熟后能收获 3 份。':'浇水后多收获一份，成熟后不会枯萎。')
+     :(p.watered?'已浇水，现在能收获 3 份。':'现在能收获 2 份。先浇水，还能多收一份。');
+   if(note&&note.textContent!==hint)note.textContent=hint;
+  }
+  const progress=controls.querySelector('.garden-growth'),percent=p?(seconds?Math.min(99,Math.floor(growth(p)*100)):100):0;
   if(progress&&progress.getAttribute('aria-valuenow')!==String(percent)){progress.setAttribute('aria-valuenow',String(percent));progress.firstElementChild.style.width=percent+'%';}
   const h=controls.querySelector('[data-stage-harvest]');if(h){h.dataset.unavailable=String(seconds>0);h.disabled=seconds>0||isBusy();}
   for(let i=0;i<plants.length;i++){const plant=plants[i];if(plant){const g=growth(data.state.plots[i]);plant.scale.setScalar(.35+g*.65);plant.rotation.y=reducedMotion?0:Math.sin(t*.7+i)*.035;}targets[i].material=mat(i===selected?'#d8bd85':'#bd986d');}

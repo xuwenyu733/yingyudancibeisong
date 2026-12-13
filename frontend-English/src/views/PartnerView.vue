@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { activityLabel, recordRoomEvidence, roomActivity, roomTaskCompleted, syncRoomEvidence, type RoomActivity } from '../utils/room-lesson'
+import { activityLabel, recordRoomEvidence, roomActivity, roomTaskCompleted, syncRoomEvidence } from '../utils/room-lesson'
 import { capturePracticeProfile, practiceProfileIsCurrent, readPracticeRecap, type PracticeProfile } from '../utils/practice-storage'
 import { validPracticeReceipt } from '../utils/practice-recap'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,7 +17,6 @@ const closeButton = ref<HTMLButtonElement>()
 let pending: AbortController | undefined
 let roomOrigin = ''
 let boundChild = ''
-let boundActivity: RoomActivity | undefined
 let boundProfile: PracticeProfile | undefined
 const requestedActivity = computed(() => roomActivity(route.query.activity))
 const returnReceipt = computed(() => !sharedDesign.value && requestedActivity.value &&
@@ -45,7 +44,6 @@ function detachRoom() {
   loading.value = false
   roomUrl.value = ''
   boundChild = ''
-  boundActivity = undefined
   boundProfile = undefined
   reportStatus.value = ''
 }
@@ -90,12 +88,13 @@ async function openRoom() {
       throw new Error(message ? data.message.trim().slice(0, 240) : '暂时无法进入小屋，请稍后重试')
     }
     base.searchParams.set('host', '1')
+    // Skip the cached entry from the previous cache-first room worker.
+    base.searchParams.set('roomShell', '18')
     base.searchParams.set('roomApi', base.origin)
     if (sharedDesign.value) base.searchParams.set('design', sharedDesign.value)
     else if (activity) base.searchParams.set('activity', activity)
     if (selected && selected !== data.childId) throw new Error('档案刚发生切换，请重新打开小屋。')
     boundChild = data.childId
-    boundActivity = sharedDesign.value ? undefined : activity
     base.hash = new URLSearchParams({ roomTicket: data.ticket, roomChild: boundChild, ...(data.rewardPending === true ? { roomPending: "1" } : {}) }).toString()
     roomUrl.value = base.href
     // An iframe load event also fires for network errors. Wait for the room's own startup message.
@@ -141,7 +140,9 @@ function receive(event: MessageEvent) {
   if (event.data.event === 'room-access-exit') { void closeRoom(); return }
   if (event.data.event === 'host-credits-applied' || event.data.event === 'room-lesson-completed') clearEntryHint()
   if (event.data.event === 'room-lesson-completed') {
-    reportStatus.value = recordRoomEvidence(event.data.detail, boundChild, boundActivity)
+    // The entry activity chooses the first lesson only. Children can switch
+    // to another registered activity without leaving this verified frame.
+    reportStatus.value = recordRoomEvidence(event.data.detail, boundChild)
       ? '任务记录已保存，联网后会同步到家长周报。' : '任务记录暂时无法保存。'
   }
 }
@@ -182,7 +183,7 @@ onUnmounted(() => {
       <div>
         <div class="tag green">伙伴小屋</div>
         <h2>回家看看你的伙伴</h2>
-        <p class="muted">用学习积分添置家具，布置房间，也可以邀请好友来做客。</p>
+        <p class="muted">学习奖励会同步为小屋积分，用来换家具、换伙伴。小屋签到和学习商城签到分开计算。</p>
         <div class="actions">
           <button ref="enter" class="btn" type="button" :disabled="loading" @click="openRoom">{{ enterLabel }}</button>
         </div>

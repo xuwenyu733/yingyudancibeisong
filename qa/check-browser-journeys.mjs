@@ -159,10 +159,10 @@ async function checkStaleChildEntries(browser, includePc) {
   const entries = [
     { pc:'parent', mobile:'parent/index', endpoint:'/reports/weekly', text:'这一周的学习足迹' },
     { pc:'report', mobile:'report/index', endpoint:'/reports/weekly', text:'恢复后的孩子的学习周报' },
-    { pc:'wrong', mobile:'wrong/index', endpoint:'/study/review', text:'暂时没有待复习的单词' },
+    { pc:'home?section=review', mobile:'home/index?section=review', endpoint:'/wrong-words' },
     { pc:'home', mobile:'home/index', endpoint:'/reports/weekly' },
-    { pc:'library', mobile:'library/index', endpoint:'/study/today' },
-    { pc:'member', mobile:'member/index', endpoint:'/membership/status', familyScoped:true },
+    { pc:'home?section=units', mobile:'home/index?section=units', endpoint:'/study/today' },
+    { pc:'home', mobile:'home/index', endpoint:'/textbooks' },
   ];
   const failures = [];
   for (const mobile of includePc ? [false, true] : [true]) {

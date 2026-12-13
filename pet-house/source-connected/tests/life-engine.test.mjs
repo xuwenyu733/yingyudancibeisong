@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newLifeState,applyLifeAction,validateLifeState} from '../life-engine.mjs';
-import {LIFE_CATALOG as C,currentLifeOrder} from '../life-catalog.mjs';
+import {LIFE_CATALOG as C,currentLifeOrder,careerGoalHint,lifeItemName} from '../life-catalog.mjs';
 const now=Date.UTC(2026,10,6),context={now,owned:[],placed:['table','lamp','floor-pot'],photoCount:0};
 const act=(state,action,extra={})=>applyLifeAction(state,action,{...context,...extra});
 test('starter packs are isolated and a rejected operation never mutates input',()=>{const a=newLifeState(),b=newLifeState();a.inventory.wood=0;const before=JSON.stringify(a);assert.throws(()=>act(a,{type:'craft',id:'reading-shelf'}));assert.equal(JSON.stringify(a),before);assert.equal(b.inventory.wood,8);});
@@ -20,3 +20,40 @@ test('career tasks unlock a hat and trophy once, and wearing an unearned job hat
 test('story choices and requirements are persisted and cannot skip a chapter',()=>{let s=newLifeState();assert.throws(()=>act(s,{type:'story-next',choice:'skip'}));s=act(s,{type:'story-next',choice:C.chapters[0].steps[0].choices[0]}).state;assert.throws(()=>act(s,{type:'story-next'}));s.quests.welcome={accepted:true,completed:true};s=act(s,{type:'story-next'}).state;assert.throws(()=>act(s,{type:'story-next'}));const last=act(s,{type:'story-next'},{photoCount:1});assert.equal(last.state.story.chapter,1);assert.equal(last.state.story.choices.length,1);assert.equal(last.gifts.length,1);});
 test('restoring earlier room decoration can recover awarded objects without reissuing materials',()=>{let s=act(newLifeState(),{type:'accept-quest',id:'welcome'}).state;s=act(s,{type:'claim-quest',id:'welcome'}).state;s=act(s,{type:'craft',id:'clover-planter'}).state;const recovered=act(s,{type:'restore-rewards'});assert.deepEqual(recovered.state,s);assert.deepEqual(recovered.grants,['clover-planter']);assert.equal(recovered.gifts[0].id,'life-quest-welcome');});
 test('corrupt stored life data is rejected rather than replaced with a new starter pack',()=>{const s=newLifeState();s.inventory.wood=-1;assert.throws(()=>validateLifeState(s));const missing=newLifeState();delete missing.stats.crafted;assert.throws(()=>validateLifeState(missing));});
+
+test('career help agrees with each task goal and shows each missing requirement independently',()=>{
+ const order=C.careerTasks.find(task=>task.id==='chef-order');
+ assert.equal(careerGoalHint(order,1,7),'再送 2 份订单，还差 1 点经验');
+ assert.equal(careerGoalHint(order,3,7),'还差 1 点经验');
+ assert.equal(careerGoalHint(order,2,9),'再送 1 份订单');
+ assert.equal(lifeItemName('stars'),'小屋星星');
+ for(const task of C.careerTasks){
+  const s=newLifeState();s.job=task.job;
+  for(const n of [task.need-1,task.need,task.need+1])for(const xp of [task.xp-1,task.xp]){
+   s.stats[task.stat]=n;s.xp[task.job]=xp;
+   const hint=careerGoalHint(task,n,xp),take=()=>act(s,{type:'claim-career',id:task.id});
+   if(n<task.need||xp<task.xp){
+    assert.ok(hint);assert.throws(take,/目标或职业经验还不足/);
+   }else{assert.equal(hint,'');assert.ok(take().state.careerClaims.includes(task.id));}
+  }
+ }
+});
+
+test('only intermediate chapters promise another story, and the final souvenir is not repeated',()=>{
+ let s=newLifeState();
+ s.quests.welcome={accepted:true,completed:true};
+ Object.assign(s.stats,{harvested:3,delivered:1,crafted:1,sets:1});
+ for(const [i,chapter]of C.chapters.entries()){
+  let result;
+  for(const step of chapter.steps){
+   result=act(s,{type:'story-next',choice:step.choices?.[0]},{photoCount:1});
+   s=result.state;
+  }
+  assert.equal(result.gifts.length,1);
+  assert.equal(result.message.includes('新的故事'),i<C.chapters.length-1);
+  if(i===C.chapters.length-1)assert.match(result.message,/全部故事都完成啦/);
+ }
+ const replay=act(s,{type:'story-next'},{photoCount:1});
+ assert.equal(replay.gifts.length,0);assert.equal(replay.state.stars,s.stars);
+ assert.doesNotMatch(replay.message,/新的故事/);
+});

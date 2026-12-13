@@ -3,5 +3,5 @@
 const boundedStudyRequests = new Set(['/study/practice', '/study/sessions', '/study/context-evidence']);
 
 export function requestDeadline(path: string, method: 'GET' | 'POST' = 'GET') {
-  return method === 'GET' || boundedStudyRequests.has(path) ? 12_000 : undefined;
+  return method === 'GET' || boundedStudyRequests.has(path) || path.endsWith('/daily-goal') ? 12_000 : undefined;
 }

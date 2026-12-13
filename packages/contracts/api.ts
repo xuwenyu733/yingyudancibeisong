@@ -12,7 +12,8 @@ export interface Child {
   newWordsPerDay?: number;
 }
 
-export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context';
+export type PracticeFocus = 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units';
+export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
 export interface PracticeWord extends Word {
   exercise: PracticeExercise;
@@ -25,6 +26,8 @@ export interface PracticeWord extends Word {
 export interface PracticePacket {
   sessionId: string; childId: string; grade: number; title: string; words: PracticeWord[];
   assessmentDays?: 7 | 30;
+  unitTest?: boolean;
+  completedTest?: SessionResult;
   preparedLesson?: string;
   courseVersion?: number;
 }
@@ -40,7 +43,7 @@ export interface Word {
   audioUrl?: string;
   /** new=新词 review=到期复习 */
   queueKind?: "new" | "review";
-  /** 0=未学 1-5=五格 */
+  /** 0 为未学，1–7 为复习进度。 */
   box?: number;
   nextReviewAt?: string | null;
 }
@@ -52,6 +55,8 @@ export interface UnitView {
   free: boolean;
   locked: boolean;
   wordCount: number;
+  learnedCount?: number;
+  unitTest?: { status: 'started' } | { status: 'done'; total: number; correct: number; day: string };
 }
 
 export interface Textbook {
@@ -78,16 +83,21 @@ export interface TodayTask {
   studiedToday: number;
   dailyLimit: number;
   remaining: number;
+  introducedToday?: number;
   newLimit?: number;
   newRemaining?: number;
   reviewLimit?: number;
   reviewDue?: number;
   reviewRemaining?: number;
+  courseWords?: Array<{ id: string; unitId: string; review: boolean }>;
   streak: number;
-  member: boolean;
 }
 
 export interface SessionResult {
+  unitTest?: {
+    unitId: string; title: string;
+    wrongs: { wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write' }[];
+  };
   day?: string;
   nextReview?: ReviewPreview;
   assessment?: boolean;
@@ -102,7 +112,6 @@ export interface SessionResult {
   accuracy: number;
   studiedToday: number;
   dailyLimit: number;
-  member: boolean;
   boxes?: { wordId: string; box: number }[];
   earnedPoints?: number;
   balance?: number;
@@ -145,61 +154,6 @@ export interface WeeklyReport {
   streak: number;
   wrongTop: { spelling: string; meaning: string; wrongCount: number }[];
   daily: { date: string; count: number }[];
-}
-
-export interface Plan {
-  id: "month" | "term";
-  name: string;
-  price: number;
-  days: number;
-  highlight: boolean;
-  desc: string;
-}
-
-export interface MembershipStatus {
-  allowMock?: boolean;
-  active: boolean;
-  planId: string | null;
-  planName: string | null;
-  endAt: string | null;
-  wechatPayReady?: boolean;
-}
-
-export interface CreatedOrder {
-  planName?: string | null;
-  planDays?: number | null;
-  orderId: string;
-  outTradeNo?: string | null;
-  amount: number;
-  planId: string;
-  status: string;
-  channel?: "mock" | "wechat";
-  payMode?: "mock" | "wechat";
-  allowMock?: boolean;
-  payParams?: {
-    timeStamp: string;
-    nonceStr: string;
-    package: string;
-    signType: string;
-    paySign: string;
-    appId?: string;
-  } | null;
-  wechatPayReady?: boolean;
-  /** @deprecated 兼容旧字段 */
-  devPay?: boolean;
-}
-
-export interface MembershipOrder {
-  planDays?: number;
-  id: string;
-  planId: string;
-  planName: string;
-  amount: number;
-  status: string;
-  channel: string;
-  outTradeNo: string | null;
-  paidAt: string | null;
-  createdAt: string;
 }
 
 export interface ReminderStatus {

@@ -4,7 +4,7 @@ import {SURFACE_CATALOG,WALL_PAINTS} from './surface-catalog.mjs';
 import {giftProduct} from './gift-catalog.mjs';
 
 /**
- * 单账户、单键的同步学习积分账本。积分、产权、房级、布局一次写入，成功后才更新内存。
+ * 单账户、单键的同步小屋积分账本。积分、产权、房级、布局一次写入，成功后才更新内存。
  * 这是客户端原型账本；正式排位/付费项目应由宿主服务端验证学习事件与账户交易。
  */
 export const SHOP_CATALOG = Object.freeze([
@@ -37,7 +37,7 @@ export const ROOM_TIERS = Object.freeze([
 // 场景层按 id 分派重建：sofa/table/lamp 走 GLB 加载，其余走 decor 构件。
 export const BUILTIN_STORAGE = Object.freeze([
   Object.freeze({id:'sofa',name:'大沙发'}),
-  Object.freeze({id:'table',name:'书桌'}),
+  Object.freeze({id:'table',name:'矮桌'}),
   Object.freeze({id:'lamp',name:'小台灯'}),
   Object.freeze({id:'rug',name:'大地毯'}),
   Object.freeze({id:'lamp-cabinet',name:'小柜子'}),
@@ -122,7 +122,19 @@ function inputCopy(input,allowed){
 function parseAccount(raw){
   if(typeof raw!=='string'||bytes(raw)>MAX_ACCOUNT_BYTES)fail('INVALID_STATE','账户存档过大或不是 JSON 文本');
   let account;try{account=copyJSON(JSON.parse(raw));}catch{fail('INVALID_STATE','账户存档损坏，请由宿主恢复');}
-  onlyKeys(account,['version','balance','roomLevel','maxRoomLevel','owned','stored','layout','layouts','claims','totalSpent','petOwned','activePet','appearance'],'INVALID_STATE');
+  onlyKeys(account,['version','balance','roomLevel','maxRoomLevel','owned','stored','layout','layouts','claims','totalSpent','petOwned','activePet','appearance','studyStyle'],'INVALID_STATE');
+  if(own(account,'studyStyle')){
+    const style=account.studyStyle;
+    onlyKeys(style,['revision','outfit','night','table','sofa'],'INVALID_STATE');
+    if(!natural(style.revision)||style.revision<1||!['default','mint','pink'].includes(style.outfit)||typeof style.night!=='boolean')
+      fail('INVALID_STATE','学习商城装扮记录无效');
+    for(const id of ['table','sofa']){
+      const command=style[id];if(!command)continue;
+      onlyKeys(command,['version','roomId'],'INVALID_STATE');
+      if(!natural(command.version)||command.version<1||command.version>style.revision||!/^room-[1-6]$/.test(command.roomId))
+        fail('INVALID_STATE','摆设记录无效');
+    }
+  }
   if(account.version!==1||!natural(account.balance)||!natural(account.roomLevel)||!ROOM_TIERS[account.roomLevel])fail('INVALID_STATE','账户版本、积分或房屋等级无效');
   // Older saves can have already switched down. Recover paid unlocks from
   // structurally valid expansion receipts instead of forgetting them.
@@ -137,7 +149,11 @@ function parseAccount(raw){
   if(!natural(account.totalSpent))account.totalSpent=0;
   if(!Array.isArray(account.owned)||new Set(account.owned).size!==account.owned.length||account.owned.some(sku=>!furnitureProduct(sku)&&!giftProduct(sku)))fail('INVALID_STATE','家具产权存档无效');
   if(!own(account,'appearance'))account.appearance={wallColor:'cream',flooring:null};
-  onlyKeys(account.appearance,['wallColor','flooring'],'INVALID_STATE');
+  onlyKeys(account.appearance,['wallColor','flooring','presetReceipts'],'INVALID_STATE');
+  if(own(account.appearance,'presetReceipts')){
+    onlyKeys(account.appearance.presetReceipts,['table','sofa'],'INVALID_STATE');
+    if(!Object.values(account.appearance.presetReceipts).every(natural))fail('INVALID_STATE','摆设应用记录无效');
+  }
   if(!validWallColor(account.appearance.wallColor)||!(account.appearance.flooring===null||(CATALOG.get(account.appearance.flooring)?.category==='flooring'&&account.owned.includes(account.appearance.flooring))))fail('INVALID_STATE','墙面或地砖存档无效');
   // 旧账户无宠物字段时保留全部家具、积分与布局，补发默认伙伴。
   if(!own(account,'petOwned'))account.petOwned=[DEFAULT_PET];
@@ -315,7 +331,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       const input=optionsCopy(options);
       if(replay(candidate,input.requestId,'purchase',sku))return {unchanged:true};
       if(candidate.owned.includes(sku))fail('ALREADY_OWNED','你已经拥有这件家具');
-      const item=furnitureProduct(sku);if(candidate.balance<item.price)fail('INSUFFICIENT_POINTS','学习积分不足');
+      const item=furnitureProduct(sku);if(candidate.balance<item.price)fail('INSUFFICIENT_POINTS','小屋积分不足');
       candidate.balance-=item.price;candidate.owned.push(sku);candidate.totalSpent+=item.price;
       if(item.category==='flooring')candidate.appearance.flooring=sku;
       if(own(input,'layout'))applyLayoutInput(candidate,input);
@@ -344,7 +360,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
     return transaction('expand',candidate=>{
       const input=optionsCopy(options);if(replay(candidate,input.requestId,'expand'))return {unchanged:true};
       const tier=ROOM_TIERS[candidate.maxRoomLevel+1];if(!tier)fail('MAX_ROOM_LEVEL','房屋已经扩建到最高等级');
-      if(candidate.balance<tier.price)fail('INSUFFICIENT_POINTS','学习积分不足');
+      if(candidate.balance<tier.price)fail('INSUFFICIENT_POINTS','小屋积分不足');
       candidate.balance-=tier.price;candidate.totalSpent+=tier.price;
       // v2.17：先保存扩建前的房型布置；新房型第一次进入时沿用当前布置。
       const previous=candidate.roomLevel;
@@ -393,7 +409,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       // 宠物产权列表始终只有当前陪伴的一只；重复兑换当前伙伴视为已拥有。
       if(candidate.activePet===sku)return {unchanged:true,code:'ALREADY_OWNED',message:'这只宠物正在陪伴你'};
       const item=PETS.get(sku);
-      if(candidate.balance<item.price)fail('INSUFFICIENT_POINTS','学习积分不足');
+      if(candidate.balance<item.price)fail('INSUFFICIENT_POINTS','小屋积分不足');
       candidate.balance-=item.price;candidate.totalSpent+=item.price;
       candidate.petOwned=[sku];candidate.activePet=sku;
       if(input.requestId!==undefined)candidate.claims.requests.push({id:input.requestId,operation:'purchase-pet',sku});
@@ -428,7 +444,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       if(candidate.claims.learning.includes(eventId))return {unchanged:true,code:'ALREADY_CLAIMED',message:'此学习事件已领取积分'};
       const earned=learned*10+reviewed*5+(checkIn?20:0);
       if(!earned)fail('EMPTY_LEARNING','此学习事件没有可领取的积分');
-      candidate.balance+=earned;candidate.claims.learning.push(eventId);return {message:`已获得${earned}学习积分`};
+      candidate.balance+=earned;candidate.claims.learning.push(eventId);return {message:`已获得${earned}小屋积分`};
     });
   }
     // 幂等扣减（v2.7/batch1，补签卡等消耗积分用）：eventId 去重，余额不足拒绝，不产生负余额。
@@ -438,12 +454,21 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       if(!validId(copy.eventId))fail('INVALID_EVENT_ID','扣减编号需要非空短字符串');
       if(!natural(copy.points)||copy.points<1||copy.points>100000)fail('INVALID_SPEND','扣减积分需为 1–100000 的整数');
       if(candidate.claims.spends.some(item=>item.id===copy.eventId))return {unchanged:true,code:'ALREADY_APPLIED',message:'此扣减已入账'};
-      if(candidate.balance<copy.points)fail('INSUFFICIENT_POINTS','学习积分不足');
+      if(candidate.balance<copy.points)fail('INSUFFICIENT_POINTS','小屋积分不足');
       candidate.balance-=copy.points;candidate.claims.spends.push({id:copy.eventId,points:copy.points});
       return {message:`已扣除 ${copy.points} 积分`};
     });
   }
-  function setLayout(layout){return transaction('layout',candidate=>{candidate.layout=layoutCopy(layout);if(candidate.layouts)candidate.layouts[String(candidate.roomLevel)]=candidate.layout;return {message:'装修布局已保存'};});}
+  function setLayout(layout,presetId){return transaction('layout',candidate=>{
+    candidate.layout=layoutCopy(layout);
+    if(candidate.layouts)candidate.layouts[String(candidate.roomLevel)]=candidate.layout;
+    if(presetId){
+      const command=candidate.studyStyle?.[presetId];
+      if(!['table','sofa'].includes(presetId)||!command)fail('INVALID_STATE','摆设记录已变化，请重新进屋');
+      candidate.appearance.presetReceipts={...candidate.appearance.presetReceipts,[presetId]:command.version};
+    }
+    return {message:'装修布局已保存'};
+  });}
   function setAppearance(patch){return transaction('appearance',candidate=>{
     const input=inputCopy(patch,['wallColor','flooring']);
     if(own(input,'wallColor')){if(!validWallColor(input.wallColor))fail('INVALID_COLOR','请选择墙面颜色');candidate.appearance.wallColor=input.wallColor;}

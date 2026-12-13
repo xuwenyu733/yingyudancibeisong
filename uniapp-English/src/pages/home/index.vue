@@ -8,7 +8,7 @@
       </view>
       <view class="meta">
         <text class="meta-item chip">📅 {{ streakMessage(task?.streak) }}</text>
-        <text class="meta-item chip">⭐ {{ player.points }} 积分</text>
+        <text class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
         <text class="meta-item parent" role="button" @click="goParent">家长入口</text>
       </view>
     </view>
@@ -43,14 +43,16 @@
       <view class="card hero wq-lesson-hero">
         <view class="hero-plan">
           <view class="hero-copy">
-            <text class="tag green">{{ shortTitle.tag }}</text>
-            <view class="heading">{{ dailyHeading(task, canStart) || shortTitle.title }}</view>
+            <text class="tag green">{{ dueCount ? "今日任务" : localDraft ? "上次练习" : task?.textbook?.name || shortTitle.tag }}</text>
+            <text v-if="!taskHeading && (task?.textbook || localDraft) && shortTitle.number" class="unit-prefix">{{ shortTitle.number }}</text>
+            <view class="heading">{{ taskHeading || shortTitle.title }}</view>
             <view class="muted goal-line">
               <text>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
-              <text v-if="canStart" class="estimate">预计 {{ dueCount ? '1–2' : '3–5' }} 分钟</text>
+              <text v-if="canStart" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.words.length || 1) }}</text>
             </view>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
-            <button class="btn action wq-start" @click="start">{{ startLabel }}</button>
+            <button v-if="!canStart && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
+            <button v-else class="btn action wq-start" @click="start">{{ startLabel }}</button>
           </view>
           <image class="hero-art" aria-hidden="true" mode="aspectFit"
             :src="isJunior ? '/static/illustrations/home-junior.png' : '/static/illustrations/home-primary.png'" />
@@ -61,25 +63,24 @@
         </view>
       </view>
 
+      <view id="hub-anchor">
+        <LearningHub v-if="task?.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
+          :status="routeStatus" :mistakes="wrongCount" @start="startFromHub" @retry="loadRoute" />
+      </view>
       <view class="card route">
-        <view class="route-title">{{ isJunior ? "学习路线" : "我的冒险路线" }}</view>
-        <view
-          v-for="(unit, index) in routeUnits"
-          :key="unit.id"
-          class="route-item"
-          :class="{
-            current: task?.unit?.id === unit.id,
-            locked: unit.locked,
-          }"
-        >
-          <text class="dot">{{ unit.locked ? "🔒" : index + 1 }}</text>
-          <view>
-            <text class="unit-name">
-              {{ unit.title }}
-            </text>
-            <text class="muted">{{ unit.locked ? "待解锁" : unit.wordCount + " 词" }}</text>
-          </view>
+        <view class="route-header">
+          <view class="route-title">{{ isJunior ? "学习路线" : "我的冒险路线" }}</view>
+          <button class="pick-book" @click="showHub('units')">按词书选单元</button>
         </view>
+        <button v-for="(unit, index) in routeUnits" :key="unit.id"
+          class="route-item" :class="{ current: task?.unit?.id === unit.id }" @click="showHub('units', unit.id)">
+          <text class="dot">{{ index + 1 }}</text>
+          <view class="unit-detail">
+            <text class="unit-name">{{ unit.title }}</text>
+            <text class="muted">已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</text>
+          </view>
+          <text aria-hidden="true">›</text>
+        </button>
         <view v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</view>
         <view v-else-if="routeStatus === 'failed' || (task?.textbook && !currentBook)">
           <view class="muted" role="status">{{ canStart ? '路线暂时没加载出来，今天的练习可以照常做。' : '路线暂时没加载出来，请再试一次。' }}</view>
@@ -87,31 +88,6 @@
         </view>
         <text v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</text>
       </view>
-
-      <view class="modules">
-        <view class="card module" role="button" @click="canStart ? start() : goLibrary()">
-          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/story-book.svg" />
-          <text class="mod-title">{{ canStart ? '今日练习' : '单词地图' }}</text>
-          <text v-if="canStart" class="muted">新词 {{ newToday }}/{{ dailyGoal }}</text>
-          <text v-else class="muted">按单元找词</text>
-        </view>
-        <view class="card module" role="button" @click="goWrong">
-          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/rewind.svg" />
-          <text class="mod-title">复习小站</text>
-          <text class="muted">{{ reviewBadge(dueCount, wrongCount) }}</text>
-        </view>
-        <view v-if="isJunior" class="card module" role="button" @click="goReport">
-          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/steps.svg" />
-          <text class="mod-title">近 7 天练习</text>
-          <text class="muted">{{ weekly ? weekly.studiedCount + ' 词次' : '查看周报' }}</text>
-        </view>
-        <view v-else class="card module" role="button" @click="goPet">
-          <image class="icon" mode="aspectFit" aria-hidden="true" src="/static/illustrations/cabin.svg" />
-          <text class="mod-title">伙伴小屋</text>
-          <text class="muted">学习赚积分，装扮小屋</text>
-        </view>
-      </view>
-
       <view v-if="isJunior" class="card">
         <view class="heading sm">我的学习节奏</view>
         <view v-if="weekly" class="bars" aria-label="近 7 天每天练习的词次">
@@ -150,22 +126,25 @@
 
 
     </template>
-    <CoursePacks :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
+    <CoursePacks ref="shelf" @review="showHub('learned')" :plan="task" :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
     <BrandBar :child-text="brandChildText" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { streakMessage, activityHeight } from "../../utils/learning-copy";
-import { dailyHeading, reviewBadge, studyAction, compactHeading } from '../../utils/today-plan';
+import { streakMessage, activityHeight, studyMinutes } from "../../utils/learning-copy";
+import { dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
+import LearningHub from '../../components/LearningHub.vue';
+import type { HubPanel, HubQuery } from '../../utils/use-learning-hub';
 import CoursePacks from '../../components/CoursePacks.vue';
 import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
 import { reviewPreviewText } from '../../utils/practice-recap';
 import { studyDay, untilNextStudyDay } from '../../utils/study-day';
-import { computed, ref } from "vue";
+import { takeSection } from '../../utils/home-section';
+import { computed, nextTick, ref, watch } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { fetchChildren, fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from "../../api";
 import type { Textbook, TodayTask, WeeklyReport } from "../../types/api";
@@ -176,6 +155,30 @@ import { errorMessage, gradeLabel } from "../../utils/format";
 
 const player = usePlayerStore();
 const task = ref<TodayTask | null>(null);
+const hub = ref<InstanceType<typeof LearningHub> | null>(null);
+function showHub(panel: HubPanel, id?: string) {
+  if (!stillShown(shownPlan)) return;
+  hub.value?.show(panel, id);
+  void nextTick(() => {
+    // #ifdef H5
+    document.getElementById('learning-hub')?.scrollIntoView({ block: 'start' });
+    // #endif
+    // #ifndef H5
+    uni.pageScrollTo({ selector: '#hub-anchor', duration: 0 });
+    // #endif
+  });
+}
+let launching = false;
+function startFromHub(query: HubQuery) {
+  if (launching || !stillShown(shownPlan)) return;
+  launching = true;
+  const location = Object.entries(query).filter(([, v]) => !!v).map(([k, v]) => k + '=' + encodeURIComponent(v!)).join('&');
+  uni.navigateTo({ url: '/pages/study/play?' + location, complete: () => { launching = false; } });
+}
+const shelf = ref<InstanceType<typeof CoursePacks> | null>(null);
+function startTheme() {
+  if (stillShown(shownPlan)) shelf.value?.startSuggestion()
+}
 const books = ref<Textbook[]>([]);
 const weekly = ref<WeeklyReport | null>(null);
 const wrongCount = ref<number>();
@@ -193,9 +196,9 @@ const brandChildText = computed(() => {
 });
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7);
 const dailyGoal = computed(() => task.value?.newLimit ?? task.value?.dailyLimit ?? 0);
-const newToday = computed(() => task.value?.newRemaining === undefined
+const newToday = computed(() => task.value?.introducedToday ?? (task.value?.newRemaining === undefined
   ? task.value?.studiedToday ?? 0
-  : Math.max(0, dailyGoal.value - task.value.newRemaining));
+  : Math.max(0, dailyGoal.value - task.value.newRemaining)));
 const progress = computed(() =>
   dailyGoal.value ? Math.min(100, Math.round(100 * newToday.value / dailyGoal.value)) + '%' : '0%',
 );
@@ -232,7 +235,8 @@ const unitTitle = computed(() =>
     : task.value?.unit?.title || "今天一起学单词",
 );
 const startLabel = computed(() => studyAction(task.value, localDraft.value));
-const shortTitle = computed(() => compactHeading(unitTitle.value));
+const taskHeading = computed(() => dailyHeading(task.value, canStart.value));
+const shortTitle = computed(() => compactHeading(localDraft.value?.title || unitTitle.value));
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id;
   return books.value.find((item) => item.id === id) || null;
@@ -269,19 +273,19 @@ function checkStudyDay() {
 }
 
 const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading');
-let routeOwner: ReturnType<typeof capturePracticeProfile> | undefined;
+let routeRevision = 0;
 
 async function loadRoute() {
+  const serial = ++routeRevision;
   const version = loadVersion;
   const profile = capturePracticeProfile();
-  const current = () => version === loadVersion && practiceProfileIsCurrent(profile);
+  const current = () => serial === routeRevision && version === loadVersion && practiceProfileIsCurrent(profile);
   routeStatus.value = 'loading';
   books.value = [];
   try {
     const result = await fetchTextbooks();
     if (!current()) return;
     books.value = result.items;
-    routeOwner = profile;
     routeStatus.value = 'ready';
   } catch {
     if (current()) routeStatus.value = 'failed';
@@ -310,7 +314,7 @@ async function load() {
   try {
     await fetchChildren();
     if (!current()) return;
-    if (!routeOwner || !practiceProfileIsCurrent(routeOwner) || routeStatus.value !== 'ready' || !books.value.length) void loadRoute();
+    void loadRoute();
     const profile = capturePracticeProfile();
     const stillSelected = () => current() && practiceProfileIsCurrent(profile);
     refreshPractice();
@@ -323,7 +327,7 @@ async function load() {
       void fetchWrongWords().then(result => { if (latest() && stillSelected()) wrongCount.value = result.items.length; }).catch(() => {});
       try {
         const result = await fetchToday();
-        if (latest()) {
+        if (latest() && stillSelected()) {
           shownPlan = capturePracticeProfile();
           task.value = result;
           errorText.value = '';
@@ -336,6 +340,7 @@ async function load() {
       refreshPractice();
       if (submitted) {
         void player.refreshWallet().catch(() => undefined);
+        void loadRoute();
         void readPlan();
       }
     });
@@ -365,7 +370,7 @@ function openRecap() {
 
 function start() {
   if (!stillShown(task.value ? shownPlan : shownPractice)) return;
-  if (!canStart.value) { if (task.value?.studiedToday) goWrong(); else goLibrary(); return; }
+  if (!canStart.value) { showHub(task.value?.studiedToday ? 'learned' : 'units'); return; }
   uni.navigateTo({ url: "/pages/study/play?focus=today" + (dueCount.value ? "&mode=review" : "") });
 }
 
@@ -380,13 +385,10 @@ function goCreate() {
   uni.navigateTo({ url: "/pages/child/create" });
 }
 
-function goLibrary() { uni.switchTab({ url: "/pages/library/index" }); }
-function goWrong() {
-  uni.switchTab({ url: "/pages/wrong/index" });
-}
-function goPet() {
-  uni.switchTab({ url: "/pages/pet/index" });
-}
+watch(hub, component => {
+  const pending = component && takeSection();
+  if (pending) showHub(pending);
+}, { flush: 'post' });
 function goParent() {
   uni.switchTab({ url: "/pages/parent/index" });
 }
@@ -401,7 +403,7 @@ function connectivityChanged(event: { isConnected: boolean }) {
 // #ifdef H5
 function storageChanged(event: StorageEvent) {
   if (!active) return;
-  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' || event.key === 'wq-daily-goal-change' ||
     event.key === 'wq-practice-recap-v1:' + shownPractice.account + ':' + shownPractice.childId ||
     event.key.startsWith('wq-practice-child:')) void load();
   else refreshPractice();
@@ -654,6 +656,8 @@ onHide(() => {
   }
 .hero-plan {display:grid;grid-template-columns:minmax(0,54fr) minmax(0,46fr);align-items:center;}
 .hero-copy {min-width:0;position:relative;z-index:1;}
+.hero-copy .unit-prefix {display:block;color:var(--wq-accent);font-size:14px;line-height:1.45;font-weight:700;margin-top:6px;}
+.hero-copy .unit-prefix + .heading {margin-top:1px;}
 .hero-copy .heading {text-wrap:balance;overflow-wrap:anywhere;color:var(--wq-ink);line-height:1.25;font-size:clamp(21px,5.8vw,33px);}
 .hero-copy .tag {white-space:normal;max-width:100%;box-sizing:border-box;background:#fffefa;color:var(--wq-accent);height:auto;padding:4px 9px;}
 .hero-art {display:block;width:122%;margin-left:-7%;height:clamp(140px,41vw,265px);mix-blend-mode:multiply;pointer-events:none;}
@@ -687,4 +691,10 @@ onHide(() => {
 .goal-box .mod-title {font-size:13px;}
 .report-link {display:flex;align-items:center;justify-content:center;min-height:40px;line-height:1.4;margin:0;background:transparent;color:#086052;font-size:13px;font-weight:700;padding:3px 6px;}
 .report-link::after {border:0;}
+.route-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pick-book{font-size:14px;color:#09674b;background:#e4f6ec;margin:0;line-height:44px;min-height:44px;font-weight:650;padding:0 11px;border-radius:14px}
+.route-item{width:100%;box-sizing:border-box;text-align:left;line-height:1.45;color:#18364b;background:#f8fbf9;padding:10px;margin:8px 0 0;border-radius:15px}
+.unit-detail{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}
+.route-item .unit-name{font-size:16px}
+.route-item::after,.pick-book::after{border:0}
 </style>

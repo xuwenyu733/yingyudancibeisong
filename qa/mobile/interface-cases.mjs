@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 export async function registerInterfaceChecks(check, { desktop, api, book, unit, words }) {
   const size = desktop ? {width:1366,height:820} : {width:320,height:640};
   const activate = async locator => desktop ? locator.press('Enter') : locator.tap();
-  const units = Array.from({length:7}, (_,i) => i === 5 ? unit :
-    {...unit,id:'map-unit-'+i, title:'单元 '+(i+1), order:i+1, locked:i===6});
+  const units = Array.from({length:7}, (_,i) => i === 5 ? {...unit, learnedCount:0} :
+    {...unit,id:'map-unit-'+i, title:'单元 '+(i+1), order:i+1, locked:false, free:true, learnedCount:0});
   const currentBook = {...book,units};
   const library = {
     ...size,
@@ -14,57 +14,56 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
       if (key === '/study/today') return {json:{...api[key],textbook:currentBook}};
     },
   };
-  await check('active-map-unit-outside-first-four', async (page,go) => {
-    await go(desktop ? 'library' : 'library/index');
-    const active = page.locator('.map .node.active');
-    await active.waitFor();
-    assert.equal(await page.locator('.map .node').count(),4);
-    assert((await active.innerText()).includes(unit.title));
-    await page.locator('.search input').fill('没有这本书');
-    await activate(page.getByText('清除筛选',{exact:true}));
-    await active.waitFor();
-    await page.waitForFunction(()=>document.querySelector('.search input')?.value === '',null,{timeout:1600});
-    await activate(active);
+  async function showBooks(page,go) {
+    await go(desktop ? 'home' : 'home/index');
+    await activate(page.locator('.pick-book'));
+    await page.locator('.hub-selects select').first().waitFor();
+  }
+  await check('home-finds-active-unit-outside-first-four', async (page,go) => {
+    await showBooks(page,go);
+    const picker=page.locator('.hub-field select').nth(1);
+    await page.waitForFunction(()=>document.querySelectorAll('.hub-field select')[1]?.options.length===7);
+    assert.equal(await picker.evaluate(el=>el.selectedIndex),5);
+    const input=page.locator(desktop ? 'input.hub-search' : '.hub-search input');
+    await input.fill('没有这本书');
+    await page.getByText(/没有找到，换个关键词/).waitFor();
+    await input.fill(unit.title);
+    await picker.locator('option').first().waitFor({state:'attached'});
+    assert.equal(await picker.locator('option').count(),1);
+    await activate(page.locator('.hub-action').first());
     await page.waitForURL(url=>url.href.includes('unitId='+unit.id));
     await page.locator('.choices').waitFor();
   }, library);
 
-  await check('locked-map-uses-parent-entry', async (page,go) => {
-    await go(desktop ? 'library' : 'library/index');
-    await activate(page.locator('.map .node.locked'));
-    await page.waitForURL(url=>url.href.includes('/parent'));
-    assert(!page.url().includes('/study'));
+  await check('last-unit-opens-without-a-payment-step', async (page,go) => {
+    await showBooks(page,go);
+    await page.locator('.hub-field select').nth(1).selectOption({index:6});
+    await activate(page.locator('.hub-action').first());
+    await page.waitForURL(url=>url.href.includes('unitId=map-unit-6'));
+    assert(!page.url().includes('/parent'));
   }, library);
 
   await check('recall-reveals-one-word-at-a-time-without-submitting', async (page,go) => {
     const submissions = [];
-    page.on('request',request=>{
+    page.on('request', request => {
       if(request.method()==='POST' && request.url().includes('/study/')) submissions.push(request.url());
     });
-    await go(desktop ? 'wrong' : 'wrong/index');
-    if (!desktop) {
-      const first = page.locator('.review-picker .review-row').first();
-      await first.tap();
-      await page.getByText('返回词书',{exact:true}).waitFor();
-      await first.tap();
-    }
-    const toggle = page.locator('.cover-toggle');
+    await go(desktop ? 'home' : 'home/index');
+    await activate(page.locator('.hub-card.learned'));
+    const toggle = page.getByText(/遮住中文|显示全部释义/);
     await activate(toggle);
-    const labels = page.locator('.reveal');
+    const labels = page.locator('.hub-word').filter({hasText:'点一下看中文'});
     await labels.first().waitFor();
     assert.equal(await labels.count(),words.length);
-    const flip = page.locator(desktop ? '.word-list .flip' : '.word.review-row').first();
+    const flip = page.locator('.hub-word').first();
     await activate(flip);
-    await flip.locator('.muted').waitFor();
-    assert.equal(await labels.count(),words.length - 1);
-    const meaning = await flip.locator('.muted').innerText();
-    assert(words.some(w=>w.meaning===meaning));
+    await flip.getByText(words[0].meaning,{exact:true}).waitFor();
+    assert.equal(await labels.count(),words.length-1);
     await activate(flip);
-    await flip.locator('.reveal').waitFor();
     assert.equal(await labels.count(),words.length);
     await activate(toggle);
-    await labels.first().waitFor({state:'hidden'});
-    assert.equal(await page.locator(desktop ? '.word-list li .muted' : '.word.review-row .muted').count(),words.length);
+    assert.equal(await labels.count(),0);
+    assert.equal(await page.locator('.hub-word').count(),words.length);
     assert.deepEqual(submissions,[]);
   },size);
 

@@ -13,18 +13,6 @@
       }
     },
     {
-      "path": "pages/library/index",
-      "style": {
-        "navigationStyle": "custom"
-      }
-    },
-    {
-      "path": "pages/wrong/index",
-      "style": {
-        "navigationStyle": "custom"
-      }
-    },
-    {
       "path": "pages/pet/index",
       "style": {
         "navigationStyle": "custom"
@@ -80,12 +68,6 @@
       }
     },
     {
-      "path": "pages/member/index",
-      "style": {
-        "navigationStyle": "custom"
-      }
-    },
-    {
       "path": "pages/report/index",
       "style": {
         "navigationStyle": "custom",
@@ -113,18 +95,6 @@
         "text": "今日冒险",
         "iconPath": "static/tab/home-v2.png",
         "selectedIconPath": "static/tab/home-v2-on.png"
-      },
-      {
-        "pagePath": "pages/library/index",
-        "text": "单词地图",
-        "iconPath": "static/tab/book-v2.png",
-        "selectedIconPath": "static/tab/book-v2-on.png"
-      },
-      {
-        "pagePath": "pages/wrong/index",
-        "text": "复习小站",
-        "iconPath": "static/tab/wrong-v2.png",
-        "selectedIconPath": "static/tab/wrong-v2-on.png"
       },
       {
         "pagePath": "pages/pet/index",

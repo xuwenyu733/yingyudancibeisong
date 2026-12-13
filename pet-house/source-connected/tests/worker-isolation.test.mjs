@@ -35,3 +35,30 @@ test('the entry page defers room styles and external worker registration',async(
  assert.doesNotMatch(entry.slice(0,verification),/demo-app|economy-client|life-ui|visitor-ui|prepareRoomPage\?\./);
  assert.match(entry.slice(verification),/import\('\.\/demo-app\.js'\)/);
 });
+
+test('an upgraded room opens the live entry and uses only the unscoped index as offline fallback',async()=>{
+  const [html,source]=await Promise.all(['index.html','sw.js'].map(name=>readFile(new URL('../'+name,import.meta.url),'utf8')));
+  const revision=/quality-(\d+)'/.exec(source)[1];
+  assert.ok(html.includes('&amp;shell='+revision+'"'));
+  const handlers={},origin='https://room.example',puts=[],matches=[];
+  let online=true;
+  const cache={
+    put:async(name,value)=>puts.push([name,await value.text()]),
+    match:async name=>{matches.push(name);return new Response('offline shell');},
+  };
+  vm.runInNewContext(source,{
+    URL,self:{registration:{scope:origin+'/room/'},location:{origin},addEventListener:(key,f)=>handlers[key]=f},
+    caches:{open:async()=>cache},fetch:async()=>{if(!online)throw Error('offline');return new Response('new shell',{headers:{'content-type':'text/html'}});},
+  });
+  const load=async()=>{
+    let result;
+    handlers.fetch({request:{method:'GET',mode:'navigate',url:origin+'/room/?host=1&roomHostId=visit'},respondWith(p){result=p;}});
+    return (await result).text();
+  };
+  assert.equal(await load(),'new shell');
+  assert.deepEqual(puts,[['./index.html','new shell']]);
+  assert.deepEqual(matches,[]);
+  online=false;
+  assert.equal(await load(),'offline shell');
+  assert.deepEqual(matches,['./index.html']);
+});

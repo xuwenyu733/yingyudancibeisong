@@ -1,4 +1,4 @@
-// Isolated PC/H5 purchase and item controls. All network requests are intercepted, including POSTs.
+// Isolated point shop and inventory controls. All network requests are intercepted, including POSTs.
 import assert from 'node:assert/strict';
 import { resolve, relative, isAbsolute } from 'node:path';
 import { chromium, devices } from 'playwright';
@@ -14,12 +14,11 @@ const browser = await chromium.launch({executablePath:process.env.QA_CHROMIUM_EX
 test.after(() => browser.close());
 
 for (const [mobile,path,button] of [
-  [false,'member','模拟开通套餐'], [true,'member','模拟开通套餐'],
   [true,'shop','兑换 · 10'], [true,'bag','应用到房间'],
 ]) {
   const root = resolve(mobile ? process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'
                               : process.env.QA_PC_DIST || 'frontend-English/dist');
-  for (const scenario of ['sibling','account','before-storage-event',...path==='member'?['late-order']:[]]) {
+  for (const scenario of ['sibling','account','before-storage-event',...path==='shop'?['open-confirmation','confirm-before-event','cancel-offer']:[]]) {
     test((mobile?'H5':'PC') + ' ' + path + ' protects actions during ' + scenario, async t=>{
       const context = await browser.newContext({
         ...mobile ? devices['Pixel 7'] : {viewport:{width:1320,height:810}},serviceWorkers:'block',
@@ -27,9 +26,7 @@ for (const [mobile,path,button] of [
           {name:'wq_token',value:token},{name:key,value:'first'},
         ]}]},
       });
-      const release = Promise.withResolvers();
-      const firstOrder = Promise.withResolvers();
-      t.after(async () => { release.resolve(); await context.close(); });
+      t.after(() => context.close());
       let selected = 'first';
       const posts=[];
       const errors=[];
@@ -39,21 +36,12 @@ for (const [mobile,path,button] of [
         if(req.method()==='OPTIONS')return route.fulfill({headers,status:204});
         if(req.method()==='POST'){
           posts.push([url.pathname,req.headers()['x-learning-child']]);
-          if(url.pathname==='/api/membership/orders'){
-            assert.deepEqual(req.postDataJSON(),{planId:'test',expectedName:'套餐'+selected,expectedPrice:123,expectedDays:40});
-            firstOrder.resolve();
-            if(scenario==='late-order') await release.promise;
-            return route.fulfill({headers,json:{allowMock:true,orderId:'fixture-only',channel:'mock',payMode:'mock',planId:'test',planDays:40,planName:'套餐'+selected,amount:123}});
-          }
           return route.fulfill({headers,status:409,json:{message:'fixture-only'}});
         }
         if(url.pathname.startsWith('/api/')){
           const item={id:'chair',name:'座椅'+selected,desc:'模拟',category:'furniture',price:10};
           const api={
             '/api/children':{currentChildId:selected,items:['first','second'].map(id=>({id,nickname:id,grade:3}))},
-            '/api/membership/status':{active:true,allowMock:true,wechatPayReady:false,planName:'订单'+selected,endAt:'2030-01-01'},
-            '/api/membership/plans':{items:[{id:'test',name:'套餐'+selected,days:40,highlight:selected==='second',price:123,desc:'模拟'}]},
-            '/api/membership/orders':{items:[{id:'old',planName:'记录'+selected,status:'paid',amount:123,channel:'模拟',createdAt:'2026-01-01T00:00'}]},
             '/api/economy/shop':{balance:40,items:[item]},
             '/api/economy/inventory':{balance:40,items:[{...item,owned:true}]},
           };
@@ -71,18 +59,41 @@ for (const [mobile,path,button] of [
       p.setDefaultTimeout(3000);
       p.on('pageerror',err=>errors.push(err.message));
       await b.goto(origin+'/switch');
-      await p.goto(origin+(mobile?'/#/pages/'+path+'/index':'/member'));
+      await p.goto(origin+'/#/pages/'+path+'/index');
       await p.bringToFront();
-      const actionFor=(child)=>p.getByText(path==='member' ? button+child : button,{exact:true});
+      const actionFor=()=>p.getByText(button,{exact:true});
       const action=actionFor('first');
       await action.waitFor();
-      if(scenario==='late-order'){
+      if(scenario==='cancel-offer'){
+        for (const width of [320,390]) {
+          await p.setViewportSize({width,height:width===320?568:844});
+          await action.tap();
+          const confirm=p.getByText('确认兑换',{exact:true});
+          await confirm.waitFor();
+          assert.match(await p.locator('#shop-offer').innerText(),/还剩 30 分/);
+          const bounds=await confirm.boundingBox();
+          assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width+1&&bounds.y+bounds.height<=p.viewportSize().height+1);
+          await p.getByText('再想想',{exact:true}).tap();
+          await action.waitFor();
+          assert(await confirm.isHidden());
+          await action.tap();
+          await confirm.waitFor();
+          await p.getByText('房间装饰',{exact:true}).tap();
+          await p.getByText('家具摆放',{exact:true}).tap();
+          await action.waitFor();
+          assert(await confirm.isHidden());
+          assert.deepEqual(posts,[]);
+        }
+      }
+      if(scenario==='open-confirmation'||scenario==='confirm-before-event'){
         await action.click();
-        await Promise.race([firstOrder.promise,p.waitForTimeout(1000)]);
-        assert.deepEqual(posts,[['/api/membership/orders','first']]);
+        await p.getByText('确认兑换',{exact:true}).waitFor();
+        assert.deepEqual(posts,[]);
       }
       selected='second';
-      if(scenario==='before-storage-event') {
+      if(scenario==='confirm-before-event') {
+        await p.getByText('确认兑换',{exact:true}).evaluate((el,k)=>{localStorage.setItem(k,'second');el.click();},key);
+      } else if(scenario==='before-storage-event') {
         await action.evaluate((el,k)=>{localStorage.setItem(k,'second');el.click();},key);
       } else {
         await b.evaluate(({key,scenario,nextToken})=>{
@@ -93,24 +104,30 @@ for (const [mobile,path,button] of [
           } else localStorage.setItem(key,'second');
         },{key,scenario,nextToken});
       }
-      release.resolve();
       await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       if(scenario==='before-storage-event') {
         assert.deepEqual(posts,[],'stale controls must never post as a sibling');
       }
       const reload=p.getByText('重新加载当前档案',{exact:true});
       await reload.waitFor({timeout:1500});
-      assert(!/套餐first|座椅first|记录first|订单first/.test(await p.locator('body').innerText()));
-      assert.equal(posts.length,scenario==='late-order'?1:0);
+      if(scenario==='open-confirmation'||scenario==='confirm-before-event'){
+        assert(await p.getByText('确认兑换',{exact:true}).isHidden(),'old offer must close on profile change');
+        assert.deepEqual(posts,[],'a stale confirmation may not charge either child');
+      }
+      assert(!/座椅first/.test(await p.locator('body').innerText()));
+      assert.equal(posts.length,0);
       assert(await action.isHidden());
       await reload.click();
-      await p.getByText((path==='member'?'套餐':'座椅')+'second',{exact:true}).waitFor();
+      await p.getByText('座椅second',{exact:true}).waitFor();
       const newAction=actionFor('second');
       await newAction.waitFor();
-      if(path==='member')await p.getByText('有效期 40 天',{exact:true}).waitFor();
       if(scenario==='sibling'||scenario==='account'){
         const request=p.waitForRequest(r=>r.method()==='POST');
         await newAction.click();
+        if(path==='shop'){
+          assert.deepEqual(posts,[],'the offer must wait for confirmation');
+          await p.getByText('确认兑换',{exact:true}).click();
+        }
         const headers = (await request).headers();
         assert.equal(headers['x-learning-child'],'second');
         assert.equal(headers.authorization,'Bearer '+(scenario==='account'?nextToken:token));

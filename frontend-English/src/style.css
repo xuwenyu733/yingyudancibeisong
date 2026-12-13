@@ -163,18 +163,6 @@ a {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath fill='black' d='M3 19L9 7l2.2 3.8L14.5 4 21 19H3z'/%3E%3Cpath fill='black' d='M14.5 4v-2.2l3.2 1.2-3.2 1.4V4z'/%3E%3C/svg%3E");
 }
 
-/* 单词地图 · 打开书 */
-.nav-icon[data-icon='book'] {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath stroke='black' stroke-width='2' d='M4 5.5h7.5v13H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 5.5z'/%3E%3Cpath stroke='black' stroke-width='2' d='M12.5 5.5H20a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-7.5v-13z'/%3E%3Cpath stroke='black' stroke-width='1.8' d='M6.2 9.2h3.2M6.2 12h3.2M6.2 14.8h3.2M14.6 9.2h3.2M14.6 12h3.2M14.6 14.8h3.2'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath stroke='black' stroke-width='2' d='M4 5.5h7.5v13H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 5.5z'/%3E%3Cpath stroke='black' stroke-width='2' d='M12.5 5.5H20a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-7.5v-13z'/%3E%3Cpath stroke='black' stroke-width='1.8' d='M6.2 9.2h3.2M6.2 12h3.2M6.2 14.8h3.2M14.6 9.2h3.2M14.6 12h3.2M14.6 14.8h3.2'/%3E%3C/svg%3E");
-}
-
-/* 复习小站 · 循环打勾 */
-.nav-icon[data-icon='review'] {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath stroke='black' stroke-width='2.2' stroke-linecap='round' d='M20 8a8 8 0 1 0 1.2 6'/%3E%3Cpath fill='black' d='M20 4.2l2.6 4.2H17.4L20 4.2z'/%3E%3Cpath stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M8.2 12.2l2.4 2.4 5-5.2'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath stroke='black' stroke-width='2.2' stroke-linecap='round' d='M20 8a8 8 0 1 0 1.2 6'/%3E%3Cpath fill='black' d='M20 4.2l2.6 4.2H17.4L20 4.2z'/%3E%3Cpath stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='M8.2 12.2l2.4 2.4 5-5.2'/%3E%3C/svg%3E");
-}
-
 /* 我的伙伴 · 狐狸 */
 .nav-icon[data-icon='pet'] {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M5.2 8.2L7.8 2.5 10.4 7.2l1.6-.4 1.6.4 2.6-4.7 2.6 5.7c1.4 1.2 2.2 2.9 2.2 4.8A7 7 0 0 1 12 19.8 7 7 0 0 1 5 13c0-1.9.8-3.6 2.2-4.8z'/%3E%3Ccircle cx='9.2' cy='11.2' r='1.1' fill='white'/%3E%3Ccircle cx='14.8' cy='11.2' r='1.1' fill='white'/%3E%3Cellipse cx='12' cy='14.2' rx='2.4' ry='1.8' fill='white'/%3E%3C/svg%3E");
@@ -436,7 +424,7 @@ h3 {
     inset: auto 0 0;
     z-index: 20;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 3px;
     padding: 6px clamp(6px, 2vw, 18px) calc(6px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--line);

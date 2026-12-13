@@ -1,8 +1,7 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, GoneException, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
-import { CreateOrderDto } from './dto/create-order.dto';
 import { MembershipService } from './membership.service';
 
 @Controller('membership')
@@ -11,7 +10,7 @@ export class MembershipController {
 
   @Get('plans')
   plans() {
-    return this.membershipService.plans();
+    return { items: [] };
   }
 
   @Get('status')
@@ -32,16 +31,11 @@ export class MembershipController {
     return this.membershipService.getOrder(parent, id);
   }
 
-  @Post('orders')
+  // Retain historical receipts and reconciliation, but never initiate new payments.
+  @Post(['orders', 'orders/:id/mock-pay'])
   @UseGuards(AuthGuard)
-  createOrder(@CurrentUser() parent: ParentUser, @Body() dto: CreateOrderDto) {
-    return this.membershipService.createOrder(parent, dto);
-  }
-
-  @Post('orders/:id/mock-pay')
-  @UseGuards(AuthGuard)
-  mockPay(@CurrentUser() parent: ParentUser, @Param('id') id: string) {
-    return this.membershipService.mockPay(parent, id);
+  closed() {
+    throw new GoneException('所有单元已开放，无需购买。');
   }
 
   @Post('orders/:id/sync')

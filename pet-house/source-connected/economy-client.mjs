@@ -32,6 +32,7 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
   if(!room?.api?.getState().ready||!transport)return fail('NOT_READY','房间还没准备好，请稍后再试');
   if(room.api.hasUnsavedDrawing?.())return fail('UNSAVED_DRAWING','先保存手绘，再进行兑换');
   busy=true;
+  let restorePanels=false;
   const wasShop=!!doc?.querySelector('.room-shop[data-open="true"]'),wasProfile=!!doc?.querySelector('.room-profile:not([hidden])');
   const shopTab=doc?.querySelector('.room-shop__tab[aria-selected="true"]')?.dataset.shopTab;
   setRoomInteractivity(doc,room.api,'economy',true);
@@ -59,14 +60,26 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
     if(!placed.ok)result.message='兑换成功，家具已放入仓库。'+(placed.message||'整理出空位后就能摆放');
     else {const layoutSaved=await transport.flush();if(!layoutSaved.ok)result.message='兑换成功，摆放尚未同步；请保留此页面并重试保存';}
    }
-   if(wasShop){doc?.querySelector('.room-shop__trigger')?.click();if(shopTab)doc?.querySelector(`[data-shop-tab="${shopTab}"]`)?.click();}
-   if(wasProfile)doc?.querySelector('.room-profile-level')?.click();
+   // reloadFromStorage mounted fresh controls. Restore them after releasing the
+   // transaction so the new shop does not snapshot a stale busy flag.
+   restorePanels=wasShop||wasProfile;
    const status=doc?.getElementById('database-sync-status');if(status)status.textContent=result.message||'操作已保存';
    const answer={...result,state:room.api.getShop?.(),balance:room.api.getShop?.().balance};
    if(callerKey){completed.set(callerKey,{scope,result:{...answer,home:undefined}});if(completed.size>100)completed.delete(completed.keys().next().value);}
    return answer;
   }catch(error){return {...fail(error.code||'ECONOMY_NETWORK',error.message||'尚未确认服务器结果，请重试同一项；不会重复扣分'),...(error.code==='SYNC_CONFLICT'&&error.recovery?{recovery:error.recovery}:{})};}
-  finally{busy=false;setRoomInteractivity(doc,getRoom()?.api||room.api,'economy',false);}
+  finally{
+   busy=false;
+   const current=getRoom()?.api;
+   setRoomInteractivity(doc,current||room.api,'economy',false);
+   if(restorePanels&&current===room.api){
+    if(wasShop&&!doc?.querySelector('.room-shop[data-open="true"]')){
+     doc?.querySelector('.room-shop__trigger')?.click();
+     if(shopTab)doc?.querySelector(`[data-shop-tab="${shopTab}"]`)?.click();
+    }
+    if(wasProfile&&!doc?.querySelector('.room-profile:not([hidden])'))doc?.querySelector('.room-profile-level')?.click();
+   }
+  }
  }
  return {execute,get busy(){return busy;}};
 }

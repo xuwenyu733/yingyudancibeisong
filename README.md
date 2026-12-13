@@ -6,7 +6,7 @@
 
 | 模块 | 是什么 | 端口 | 启动方式 |
 |---|---|---|---|
-| backend-English | 后端：登录/闯关/积分/会员/支付 | 3010 | 根目录 `npm run dev:server` |
+| backend-English | 学习服务、账号、词库、复习排程和积分 | 3010 | 根目录 `npm run dev:server` |
 | frontend-English | 电脑端网页 | 5174 | 根目录 `npm run dev:frontend` |
 | admin-English | 运营后台 | 5181 | 根目录 `npm run dev:admin` |
 | uniapp-English | 手机网页版 H5 | 5173 | 根目录 `npm --prefix uniapp-English run dev:h5` |
@@ -59,7 +59,8 @@
 
 ### 内容和家长设置
 
-- 二年级「小小花园」与七年级「校园科学小组」是项目自编主题词书样板，供内容复审和试用。现有示例与孩子选书继续可用。
+- 一至九年级可在家长中心选择教材，按孩子设置每日 1～30 个新词。详见[分册清单、教材来源与复习规则](docs/人教版分册题库.md)。
+- 「今日冒险」提供复习已学单词、听写、听音拼词和每单元一次的测试。全部单元开放，保留历史订单供核对。原演示书按年级和册别对应到新目录，原学习记录保留。自编主题课包仍可选。
 - 家长中心可用家庭账号和密码生成一次性恢复码。密码重置后会撤销旧学习会话，原档案保留。请在忘记密码前保存恢复码。
 - 启用新版小屋数据表后，孩子的自由私聊默认关闭，两个家庭都可在家长中心授权。好友与参观不需要开启私聊。运营人员可用本机 MySQL 管理配置执行 `npm run moderate:chat -- pending`，查看待办编号。用 `npm run moderate:chat -- inspect <消息编号>` 查看对应举报，用 `npm run moderate:chat -- resolve <消息编号> reviewed` 或 `dismissed` 更新结果。结案前设置 `PET_ROOM_MODERATOR_ID`，系统会保存处理人员和时间。
 

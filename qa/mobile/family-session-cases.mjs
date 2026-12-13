@@ -32,7 +32,7 @@ function fixture(key, request, { child, older, normalToday }) {
     return {json:{currentChildId:active.id,items:[active]}};
   }
   if (key === '/study/today') {
-    return {json:second ? {...normalToday,child:older,unit:{...normalToday.unit,title:'第二个家庭的课程'}} : normalToday};
+    return {json:second ? {...normalToday,child:older,reviewDue:0,unit:{...normalToday.unit,title:'第二个家庭的课程'}} : normalToday};
   }
 }
 

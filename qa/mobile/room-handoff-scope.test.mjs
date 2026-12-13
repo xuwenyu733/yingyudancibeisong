@@ -96,8 +96,8 @@ function fixture(platform = 'APP-PLUS') {
   const storageAdapter = run(loadApp('utils/platform-storage.ts'));
   const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
   const courses = run(loadCore('course-samples'));
-  const recap = run(loadCore('practice-recap'), {'./course-samples':courses});
-  const practice = run(loadCore('practice-storage'), {'@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
+  const recap = run(loadCore('practice-recap'), {'./learning-drills':run(loadCore('learning-drills'), {}), './course-samples':courses});
+  const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const contracts = run(contract);
   const player = {
     hydrate() {},
@@ -224,13 +224,18 @@ test('closing WeChat WebView may still deliver its own last batch while the boun
   const client = fixture('MP-WEIXIN');
   const current = await client.show('child-a');
   client.callbacks.onHide();
-  const results = { attemptId:'final-attempt' };
+  const results = { attemptId:'final-attempt', activity:'garden' };
+  const nextLesson = { attemptId:'second-attempt', activity:'home-lounge' };
   client.page.onMessage({ detail:{ data:[
     { hostId:'other-1', event:'room-lesson-completed',detail:{ attemptId:'stale-attempt' } },
     { hostId:current, event:'room-lesson-completed', detail:results },
+    { hostId:current, event:'room-lesson-completed', detail:nextLesson },
     { hostId:current, event:'host-credits-applied', detail:{eventIds:[eventId]} },
   ] } });
-  assert.deepEqual(client.evidence,[{value:results,child:'child-a',activity:'garden'}]);
+  assert.deepEqual(client.evidence,[
+    {value:results,child:'child-a',activity:undefined},
+    {value:nextLesson,child:'child-a',activity:undefined},
+  ],'the initial room destination cannot restrict the next lesson in the same verified WebView');
   assert.deepEqual(client.credits,[eventId]);
 });
 
@@ -268,8 +273,8 @@ function desktopFixture() {
   const storageAdapter = run(loadDesktop('utils/platform-storage.ts'));
   const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
   const courses = run(loadCore('course-samples'));
-  const recap = run(loadCore('practice-recap'), {'./course-samples':courses});
-  const practice = run(loadCore('practice-storage'), {'@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
+  const recap = run(loadCore('practice-recap'), {'./learning-drills':run(loadCore('learning-drills'), {}), './course-samples':courses});
+  const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const componentExports = '\nexport { openRoom, receive, roomUrl, frame, errorText };';
   const page = run(partnerPage + componentExports, {
     vue:{ computed:callback => ({get value() { return callback(); }}), nextTick:() => Promise.resolve(),

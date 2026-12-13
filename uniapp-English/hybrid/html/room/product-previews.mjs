@@ -13,7 +13,7 @@ const furniture=[
   ['candy-tree','糖果小树','奶油陶盆与糖饰',[0x88b9a0,0xe5aa8e,0xe8c471]],
 ].map(([sku,name,finish,colors])=>({sku,name,category:'furniture',finish,colors}));
 const builtin=[
-  ['sofa','大沙发','软包与抱枕'],['table','书桌','圆角木作'],['lamp','小台灯','暖光灯饰'],['rug','大地毯','织物与流苏'],
+  ['sofa','大沙发','软包与抱枕'],['table','矮桌','圆角木作'],['lamp','小台灯','暖光灯饰'],['rug','大地毯','织物与流苏'],
   ['lamp-cabinet','小柜子','木柜与黄铜'],['plant-shelf','花架','木艺绿植'],['wall-pictures','装饰画','双联画框'],
   ['floor-pot','地面盆栽','陶盆绿植'],['ottoman-a','软凳A','奶油软垫'],['ottoman-b','软凳B','薄荷软垫'],['front-fence','前栅栏','奶油木栅'],
 ].map(([sku,name,finish])=>({sku,name,category:sku==='rug'?'flooring':sku==='wall-pictures'?'wall':'builtin',finish,colors:[0xe8c38b,0xfff1d1,0xa7c77b]}));

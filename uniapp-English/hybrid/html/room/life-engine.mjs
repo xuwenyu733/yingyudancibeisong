@@ -47,7 +47,12 @@ export function applyLifeAction(input,action,context){
    for(const challenge of HOME_CHALLENGES)if(s.adventures.completed[challenge.id])gift('challenge-'+challenge.id,challenge.gift,challenge.kind);
    result.message='已核对领取过的家具和纪念摆件，没有重复增加星星或材料';break;
   }
-  case 'accept-quest':{if(!has(C.quests,action.id))fail('没有这个装修委托');s.quests[action.id]??={accepted:true,completed:false};result.message='委托已接取，布置好当前楼层后回来验收';break;}
+  case 'accept-quest':{
+   const q=has(C.quests,action.id);if(!q)fail('没有这个装修委托');
+   s.quests[q.id]??={accepted:true,completed:false};
+   const ready=q.drawing?context.hasDrawing:q.requires.every(id=>placed.has(id));
+   result.message=s.quests[q.id].completed?'这份委托已经完成':ready?'委托已接取，条件都满足啦！点「验收并领奖」吧。':'委托已接取，布置好当前楼层后回来验收';break;
+  }
   case 'claim-quest':{
    const q=has(C.quests,action.id);if(!q||!s.quests[q.id])fail('请先接取这个委托');if(s.quests[q.id].completed){result.message='这个委托已经领取过奖励';break;}
    if(q.drawing?!context.hasDrawing:!q.requires.every(id=>placed.has(id)))fail('当前楼层还没有达到委托条件，请把要求的物品从仓库摆出来');
@@ -81,7 +86,7 @@ export function applyLifeAction(input,action,context){
    const chapter=C.chapters[s.story.chapter],step=chapter?.steps[s.story.step];if(!step){result.message='三个故事章节都已完成';break;}
    if(step.choices){if(!step.choices.includes(action.choice))fail('请选择一句想对邻居说的话');s.story.choices.push({chapter:chapter.id,step:s.story.step,choice:action.choice});}
    else if(step.require==='quest'&&!s.quests[step.id]?.completed||step.require==='photo'&&(context.photoCount||0)<step.need||step.require==='stat'&&s.stats[step.stat]<step.need)fail('先完成这一步的小目标，再回来继续故事');
-   s.story.step++;if(s.story.step===chapter.steps.length){s.story.completed.push(chapter.id);s.story.chapter++;s.story.step=0;give({stars:4,wood:2,cloth:2});gift('story-'+chapter.id,chapter.gift,chapter.kind);result.message='本章完成！新的故事和纪念摆件已解锁';}else result.message='故事进度已经保存';break;
+   s.story.step++;if(s.story.step===chapter.steps.length){s.story.completed.push(chapter.id);s.story.chapter++;s.story.step=0;give({stars:4,wood:2,cloth:2});gift('story-'+chapter.id,chapter.gift,chapter.kind);result.message=s.story.chapter===C.chapters.length?'全部故事都完成啦！去仓库看看纪念摆件吧。':'本章完成！新的故事和纪念摆件已解锁';}else result.message='故事进度已经保存';break;
   }
   default:fail('不支持这项生活操作');
  }

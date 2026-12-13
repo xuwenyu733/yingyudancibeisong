@@ -5,21 +5,30 @@ import { coverForCourse, type CoursePack } from '../utils/course-packs';
 import { selectedPracticeChild } from '../utils/practice-storage';
 import { useCourseShelf } from '../utils/course-shelf';
 
-const props = defineProps<{ grade?: number; childId?: string; receipt?: string }>();
-const { packs, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare } = useCourseShelf(props);
+import type { TodayTask } from '../types/api';
+
+const emit = defineEmits<{ (event: 'review'): void }>();
+const props = defineProps<{ grade?: number; childId?: string; receipt?: string; plan?: TodayTask | null }>();
+const { packs, offers, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare } = useCourseShelf(props);
 onMounted(load);
 onShow(() => { opening.value = false; void refresh(); });
 watch(() => props.childId, reset);
 watch(() => props.receipt, () => { void refresh(); });
 
 function start(pack: CoursePack) {
-  if (opening.value || changing.value || props.childId !== selectedPracticeChild()) return;
+  if (opening.value || changing.value || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
   opening.value = true;
   uni.navigateTo({
     url: '/pages/study/play?course=' + pack.id + '&unitId=' + encodeURIComponent(pack.unitId),
     complete: () => { opening.value = false; },
   });
 }
+function goReview() { emit('review'); }
+function startSuggestion() {
+  const pack = suggested.value;
+  if (pack) start(pack);
+}
+defineExpose({ suggested, startSuggestion });
 </script>
 
 <template>
@@ -28,11 +37,15 @@ function start(pack: CoursePack) {
     <view v-for="pack in packs" :key="pack.id" class="course-row" :data-course-id="pack.id">
       <view class="course-intro">
         <image class="course-cover" :src="coverForCourse(pack)" mode="aspectFill" aria-hidden="true" />
-        <view class="course-copy"><text class="course-name">{{ pack.title }}</text><text class="muted">{{ pack.description }}</text><text class="muted course-size">{{ pack.words.length }} 个词{{ pack.sample ? ' · 体验课' : '' }}</text></view>
+        <view class="course-copy"><text class="course-name">{{ pack.title }}</text><text class="muted">{{ pack.description }}</text><text class="muted course-size">{{ pack.words.length }} 个词{{ pack.sample ? ' · 短练习' : '' }}</text></view>
       </view>
-      <text v-if="ready.includes(pack.id)" class="pack-ready">可离线学习 · 答案联网后补交</text>
+      <text v-if="offers[pack.id]" class="muted offer" role="status">{{ offers[pack.id]?.label }}</text>
+        <text v-else-if="ready.includes(pack.id)" class="pack-ready">可离线学习 · 答案联网后补交</text>
       <text v-else-if="prepared.includes(pack.id)" class="muted" role="status">{{ checking ? '正在检查离线课…' : '进度已保存，联网后可以补齐音频和图片。' }}</text>
-      <view class="course-actions">
+      <view v-if="offers[pack.id]?.blocked" class="course-actions">
+        <button class="btn btn-line" @click="goReview">回顾学过的词</button>
+      </view>
+      <view v-else class="course-actions">
         <button class="btn" :disabled="opening || !!changing" @click="start(pack)">{{ unfinished.includes(pack.id) ? '继续本课' : ready.includes(pack.id) ? '进入离线课' : prepared.includes(pack.id) ? '继续本课' : '开始本课' }}</button>
         <button v-if="!ready.includes(pack.id) && !(checking && prepared.includes(pack.id))" class="btn btn-line" :disabled="opening || !!changing" @click="prepare(pack)">{{ changing === pack.id ? '正在准备…' : prepared.includes(pack.id) ? '补齐音频和图片' : '准备离线课' }}</button>
       </view>
@@ -63,4 +76,5 @@ function start(pack: CoursePack) {
 .course-copy .course-size {font-weight:600; color:#316758;}
 .course-actions {gap:8px;}
 .course-actions .btn {font-size:14px;margin:0;padding:7px 6px;flex:1 1 112px;}
+.course-packs .offer { display:block; color:#386658; margin-top:5px; line-height:1.5; }
 </style>

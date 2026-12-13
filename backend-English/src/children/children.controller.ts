@@ -4,6 +4,7 @@ import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
 import { ChildrenService } from './children.service';
 import { CreateChildDto } from './dto/create-child.dto';
+import { UpdateDailyGoalDto } from './dto/update-daily-goal.dto';
 import { UpdateChildTextbookDto } from './dto/update-child-textbook.dto';
 
 @Controller('children')
@@ -24,6 +25,11 @@ export class ChildrenController {
   @Post(':id/current')
   select(@CurrentUser() parent: ParentUser, @Param('id') id: string) {
     return this.childrenService.select(parent, id);
+  }
+
+  @Post(':id/daily-goal')
+  updateDailyGoal(@CurrentUser() parent: ParentUser, @Param('id') id: string, @Body() dto: UpdateDailyGoalDto) {
+    return this.childrenService.updateGoal(parent, id, dto.newWordsPerDay);
   }
 
   @Post(':id/textbook')

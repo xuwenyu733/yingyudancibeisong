@@ -54,9 +54,9 @@
       </view>
 
       <text class="label">学习词书</text>
-      <picker mode="selector" :range="volumeLabels" :value="volumeIndex" @change="onVolume">
+      <OptionPicker label="学习教材" :range="volumeLabels" :value="volumeIndex" @change="onVolume">
         <view class="field picker">{{ volumeLabels[volumeIndex] || "当前年级暂无教材" }}</view>
-      </picker>
+      </OptionPicker>
 
       <text class="label">每天的新词目标</text>
       <view class="pills">
@@ -71,7 +71,7 @@
           {{ goal }}词
         </button>
       </view>
-      <text class="hint">免费体验每天最多学 10 个新词。目标高于 10 个时，会按当天可学的数量安排。</text>
+      <text class="hint">建档后，家长可以把每天的新词目标调整为 1–30 个。复习另算。</text>
       <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
 
       <button class="btn submit" :disabled="loading" @click="submit">
@@ -107,7 +107,8 @@
 </template>
 
 <script setup lang="ts">
-import { bookLabel } from "../../utils/learning-copy";
+import OptionPicker from "../../components/OptionPicker.vue";
+import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { computed, ref, watch } from "vue";
 import { onShow, onLoad } from "@dcloudio/uni-app";
 import { createChild, fetchTextbooks } from "../../api";
@@ -145,7 +146,7 @@ const selectedAvatar = computed(
 const gradeValue = computed(() =>
   stage.value === "junior" ? gradeIndex.value + 7 : gradeIndex.value + 1,
 );
-const gradeBooks = computed(() => books.value.filter((item) => item.grade === gradeValue.value));
+const gradeBooks = computed(() => books.value.filter((item) => item.grade === gradeValue.value && isStudyBook(item)));
 const volumeLabels = computed(() =>
   gradeBooks.value.map((item) => bookLabel(item)),
 );
@@ -200,7 +201,7 @@ async function submit() {
       uni.setStorageSync("wq_goal_"+child.id, dailyGoal.value);
       uni.setStorageSync("wq_stage", stage.value);
     } catch { /* Optional preferences must not trigger a second creation. */ }
-    uni.switchTab({ url: fromParent.value ? "/pages/parent/index" : "/pages/home/index" });
+    uni.switchTab({ url: "/pages/home/index" });
   } catch (error) {
     submitError.value = errorMessage(error);
   } finally {

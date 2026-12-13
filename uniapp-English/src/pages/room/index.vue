@@ -2,7 +2,7 @@
   <view class="room-page">
     <view class="bar" :style="barStyle">
       <button class="page-back" :aria-label="fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
-      <text class="title" role="status">{{ slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
+      <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
         <!-- #ifdef APP-PLUS -->
         <button class="back ghost" @click="toggleOrientation">横竖切换</button>
@@ -25,7 +25,7 @@
         :key="handoff?.hostId"
         class="frame"
         :src="roomSrc"
-        title="杏橘狐学习小屋"
+        title="我的学习小屋"
         allow="autoplay; fullscreen"
         allowfullscreen
       />
@@ -35,7 +35,8 @@
       <web-view v-if="roomSrc" :key="handoff?.hostId" class="frame" :src="roomSrc" @message="onMessage" @error="roomLoadFailed" />
       <!-- #endif -->
 
-      <view v-if="tip" class="tip" :class="{ fade: tipFading }" @click="dismissTip">
+      <!-- Keep transient feedback in the header. The live room has controls along every edge. -->
+      <view v-if="tip && !roomSrc" class="tip" role="status">
         {{ tip }}
       </view>
     </view>
@@ -119,8 +120,8 @@ function handleCreditsApplied(room: NonNullable<typeof handoff>, detail: unknown
     room.pendingIds = room.pendingIds.filter(id => !acknowledged.has(id));
   }
   if (!pageActive) return;
-  if (room.pendingIds.length) showTip("部分奖励还在同步，下次进入小屋会继续。");
-  else showTip(`已同步学习奖励（${acknowledged.size} 条），可在房内商店兑换。`);
+  if (room.pendingIds.length) showTip("部分奖励下次进屋继续同步");
+  else showTip(`学习奖励已同步 · ${acknowledged.size} 条`);
 }
 
 /** App：把原生子 webview 顶下去，露出自定义薄荷绿顶栏 */
@@ -273,8 +274,10 @@ function acceptRoomMessage(value: unknown) {
   if (!message) return false;
   clearEntryHint();
   if (message.event === "room-lesson-completed") {
-    const recorded = recordRoomEvidence(message.detail, room.childId, activity);
-    if (pageActive) showTip(recorded ? "任务记录已保存，联网后会同步。" : "暂时无法保存任务记录。");
+    // Validate the lesson completed in the current handoff, including follow-up
+    // activities selected in the same visit after the requested lesson.
+    const recorded = recordRoomEvidence(message.detail, room.childId);
+    if (pageActive) showTip(recorded ? "已存到本机，联网后同步" : "暂时无法保存任务记录。");
   } else if (message.event === "host-credits-applied") {
     handleCreditsApplied(room, message.detail);
   } else {
@@ -292,6 +295,12 @@ function onMessage(event: { detail?: { data?: unknown[] } }) {
 }
 
 // #ifdef H5
+// A tab switch can unmount this page without onHide, hashchange or
+// another resize. Read the destination on the next task, after uni routes.
+function scheduleOrientationCheck() {
+  setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
+}
+
 function onWindowMessage(event: MessageEvent) {
   const frame = document.querySelector(".room-page iframe") as HTMLIFrameElement | null;
   if (!frame || event.source !== frame.contentWindow || !roomSrc.value || event.origin !== new URL(roomSrc.value, location.href).origin) return;
@@ -329,6 +338,7 @@ onUnmounted(() => {
   clearTipTimer();
   roomOrientation.leave();
   // #ifdef H5
+  scheduleOrientationCheck();
   window.removeEventListener("message", onWindowMessage);
   window.removeEventListener("storage", checkRoomProfile);
   window.removeEventListener("focus", checkRoomProfile);
@@ -339,7 +349,7 @@ onUnmounted(() => {
 
 onShow(() => {
   // #ifdef H5
-  setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
+  scheduleOrientationCheck();
   // #endif
   roomOrientation.enter();
   void syncRoomEvidence();
@@ -360,7 +370,7 @@ onShow(() => {
 onHide(() => {
   clearEntryHint();
   // #ifdef H5
-  setTimeout(() => window.dispatchEvent(new Event("learning-route-change")), 0);
+  scheduleOrientationCheck();
   // #endif
   pageActive = false;
   clearLayoutTimer();
@@ -469,13 +479,14 @@ onHide(() => {
   background: rgba(255, 249, 235, 0.94);
   border: 1px solid rgba(214, 184, 140, 0.55);
   box-shadow: 0 6px 18px rgba(70, 50, 20, 0.12);
-  transition: opacity 0.28s ease, transform 0.28s ease;
+  pointer-events: none;
 }
-
-.tip.fade {
-  opacity: 0;
-  transform: translateY(6px);
+.bar .title-feedback {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
+.bar .title-feedback.fade { opacity: 0; transition: opacity 0.28s ease; }
 @media (orientation: landscape) and (max-height: 500px) {
   .bar { padding-right: max(10px, env(safe-area-inset-right)); padding-left: max(10px, env(safe-area-inset-left)); gap: 6px; }
   .back { height: 28px; line-height: 28px; font-size: 11px; }

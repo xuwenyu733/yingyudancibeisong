@@ -12,7 +12,7 @@
     <template v-else>
       <view class="card top">
         <image class="bag-art" src="/static/illustrations/cabin.svg" aria-hidden="true" mode="aspectFit" />
-        <text class="muted">当前积分</text><text class="points">{{ player.points }}</text>
+        <text class="muted">商城积分</text><text class="points">{{ player.points }}</text>
       </view>
 
       <view v-if="loading" class="card">加载中...</view>
@@ -39,12 +39,14 @@
           >
             {{ item.equipped ? "穿戴中" : "穿戴" }}
           </button>
-          <button v-else class="btn btn-line" :disabled="working || item.equipped" @click="updateItem(item.id,false)">
-            {{ item.equipped ? "已标记应用" : "应用到房间" }}
+          <button v-else-if="item.id === 'lamp-night' && item.equipped" class="btn btn-line" :disabled="working" @click="updateItem(item.id,false,false)">关闭暖光预设</button>
+          <button v-else class="btn btn-line" :disabled="working" @click="updateItem(item.id,false)">
+            {{ item.equipped ? "重新应用到房间" : "应用到房间" }}
           </button>
         </view>
       </view>
 
+      <text v-if="!loading && !errorText && player.ownedItems.length" class="muted">下次进屋时应用。家具只移动一次，重新应用不扣分。</text>
       <button class="btn room-btn" @click="goRoom">进入房间查看效果</button>
     </template>
   </view>
@@ -66,12 +68,12 @@ const loading = ref(false);
 const working = ref(false);
 const errorText = ref("");
 
-async function updateItem(id: string, outfit: boolean) {
+async function updateItem(id: string, outfit: boolean, enabled = true) {
   const profile = action();
   if (!profile || loading.value || errorText.value || working.value) return;
   working.value = true;
   try {
-    const result = outfit ? await player.equipOutfit(id) : await player.applyOwnedDecor(id);
+    const result = outfit ? await player.equipOutfit(id) : await player.applyOwnedDecor(id, enabled);
     if (current(profile)) uni.showToast({ title: result.message, icon: "none" });
   } finally { if (current(profile)) working.value = false; }
 }

@@ -25,7 +25,12 @@ export function memoryCaption(memory,options={}){
   return [memory.by||'你',when,source,age.daysHeld===null?'':`到家第 ${age.daysHeld} 天`].filter(Boolean).join(' · ')+'。';
 }
 
-export function createCompanionPanel({root,api}={}){
+// The protected entry supplies the verified child's room key. Never adopt the
+// unscoped legacy diary, even when a browser currently has only one profile.
+export function moodDiaryKey(owner){
+  return typeof owner==='string' && owner.trim() ? 'pet-room-mood-diary:v2:'+owner : null;
+}
+export function createCompanionPanel({root,api,diaryOwner}={}){
   if(!root?.ownerDocument||!api)throw new TypeError('伙伴手册需要房间根节点与 API');
   const doc=root.ownerDocument,win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal};
   let disposed=false,opened=false,companion=null,returnFocus=null,activeTab='home',signature='',collectionSignature='',selectedFurniture='',busy=false;
@@ -128,25 +133,60 @@ export function createCompanionPanel({root,api}={}){
   const holidayCard=card(garden);create('strong','','接下来有什么节日？',holidayCard);const holidayText=create('p','companion-holiday-countdown','',holidayCard);
   const moodCard=card(garden);create('strong','','现在小屋的心情',moodCard);const moodText=create('p','companion-room-mood','',moodCard);
   // 今天的心情日记（清单73）：点一个表情记下今天的心情，攒成一周的心情小点点。本机保存，不上传、不改存档。
-  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);const diaryHint=create('p','companion-help','轻轻点一个表情，把今天的心情收进小本本～',diaryCard);
+  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);const diaryHint=create('p','companion-help','选一个表情，心情只记在这台设备上。',diaryCard);
   const diaryRow=create('div','companion-mood-row',null,diaryCard);const diaryStatus=create('p','companion-mood-today','',diaryCard);diaryStatus.setAttribute('role','status');
-  const diaryCurve=create('div','companion-mood-curve',null,diaryCard);let diaryKey='pet-room-mood-diary';
+  const diaryCurve=create('div','companion-mood-curve',null,diaryCard);
+  const diaryKey=moodDiaryKey(diaryOwner);
+  const diaryButtons=new Map();
+  let unsavedMood=null;
+  diaryCurve.setAttribute('role','list');
+  diaryCurve.setAttribute('aria-label','最近七天的心情');
   const DIARY_FACES=[['happy','😄','很开心'],['smile','😊','开心'],['ok','😐','还好'],['sad','😢','有点低落'],['cry','😭','想抱抱']];
-  function diaryDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
-  function readDiary(){try{return JSON.parse(win.localStorage?.getItem(diaryKey)||'{}')||{};}catch{return {};}}
-  function writeDiary(map){try{win.localStorage?.setItem(diaryKey,JSON.stringify(map));}catch{/* 本机记忆失败也不影响游玩 */}}
-  function renderDiaryCurve(){
-    const map=readDiary(),today=diaryDate(),days=[];
-    for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;days.push({key,face:map[key]});}
-    diaryCurve.replaceChildren();
-    for(const day of days){const dot=create('span','companion-mood-dot',day.face?day.face:'·',diaryCurve);dot.title=day.key+(day.face?` · ${DIARY_FACES.find(f=>f[0]===day.face)?.[1]||''}`:'');dot.dataset.filled=String(!!day.face);if(day.key===today)dot.dataset.today='true';}
-    const todayFace=map[today];diaryStatus.textContent=todayFace?`今天：${DIARY_FACES.find(f=>f[0]===todayFace)?.[2]||'还好'}。一周的心情都在小点点里～`:'今天还没记心情呢，来点一个吧。';
+  function diaryDate(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+  function readDiary(){
+    if(!diaryKey)return {};
+    const saved=JSON.parse(win.localStorage.getItem(diaryKey)||'{}');
+    if(!saved || typeof saved!=='object' || Array.isArray(saved))throw new Error('心情记录暂时无法读取');
+    return saved;
   }
-  for(const [face,emoji,label] of DIARY_FACES){const b=create('button','companion-mood-face',emoji,diaryRow);b.type='button';b.dataset.face=face;b.setAttribute('aria-label',label);b.addEventListener('click',()=>{const map=readDiary();map[diaryDate()]=face;writeDiary(map);renderDiaryCurve();},listen);}
+  function renderDiaryCurve(){
+    let map={};
+    try{map=readDiary();}catch{}
+    const now=new Date(),today=diaryDate(now);
+    if(unsavedMood?.date===today)map[today]=unsavedMood.face;
+    diaryCurve.replaceChildren();
+    for(let i=6;i>=0;i--){
+      const d=new Date(now);
+      d.setDate(now.getDate()-i);
+      const key=diaryDate(d),face=DIARY_FACES.find(item=>item[0]===map[key]);
+      const dot=create('span','companion-mood-dot',face?.[1]||'·',diaryCurve);
+      const label=`${d.getMonth()+1}月${d.getDate()}日，${face?.[2]||'未记录'}`;
+      dot.title=label;
+      dot.setAttribute('role','listitem');dot.setAttribute('aria-label',label);
+      dot.dataset.filled=String(Boolean(face));if(key===today)dot.dataset.today='true';
+    }
+    const choice=DIARY_FACES.find(item=>item[0]===map[today]);
+    for(const [id,b]of diaryButtons)b.setAttribute('aria-pressed',String(id===choice?.[0]));
+    diaryStatus.textContent=choice?'今天：'+choice[2]+'。'+(unsavedMood?.date===today?'暂时没能存到设备上，点表情可以再试一次。':''):'今天还没记心情呢，来点一个吧。';
+  }
+  for(const [face,emoji,label] of DIARY_FACES){
+    const b=create('button','companion-mood-face',emoji,diaryRow);
+    b.type='button';b.dataset.face=face;b.setAttribute('aria-label',label);diaryButtons.set(face,b);
+    b.addEventListener('click',()=>{
+      const date=diaryDate();
+      unsavedMood={date,face};
+      if(diaryKey)try{
+        const map=readDiary();map[date]=face;
+        win.localStorage.setItem(diaryKey,JSON.stringify(map));
+        unsavedMood=null;
+      }catch{}
+      renderDiaryCurve();
+    },listen);
+  }
   renderDiaryCurve();
   const activityCard=card(garden);title(activityCard,'一起做点真正的小事','收获作物、制作点心，分享给唯一的伙伴；成长纪念会自动保存。');
   for(const [tab,label]of [['pet','陪伙伴玩一会儿'],['garden','去我的小花园'],['memories','翻开成长纪念册']]){const b=create('button','companion-primary',label,activityCard);b.addEventListener('click',()=>{close();api.openLife?.(tab);},listen);}
-  const diaryDetails=create('details','companion-quiet-details',null,garden);create('summary','','心情和小故事 · 想看时再翻开',diaryDetails);diaryDetails.append(diaryCard);
+  const diaryDetails=create('details','companion-quiet-details',null,garden);create('summary','','心情和小故事 · 想看时再翻开',diaryDetails);diaryDetails.append(diaryCard);diaryDetails.addEventListener('toggle',()=>{if(diaryDetails.open)renderDiaryCurve();},listen);
   const fableCard=card(diaryDetails);create('strong','','本月童话',fableCard);const fableText=create('p','companion-monthly-fable','',fableCard);
   const windowCard=card(diaryDetails);create('strong','','窗外现在',windowCard);const windowText=create('p','companion-window','',windowCard);
   // 派对模式（清单97）：一键小热闹，不花积分、不改存档。
@@ -188,7 +228,7 @@ export function createCompanionPanel({root,api}={}){
   const replayTour=create('button','','再听一次布置小提示',parents);replayTour.addEventListener('click',()=>{close();tutorial.start();},listen);
   function selectTab(id){activeTab=id;for(const[key,section]of sections)section.hidden=key!==id;for(const[key,button]of tabButtons){button.setAttribute('aria-selected',String(key===id));button.tabIndex=key===id?0:-1;}if(id==='collection')renderCollection(true);}
   tabs.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const keys=[...tabButtons.keys()];let index=keys.indexOf(activeTab);if(event.key==='Home')index=0;else if(event.key==='End')index=keys.length-1;else index=(index+(event.key==='ArrowRight'?1:-1)+keys.length)%keys.length;event.preventDefault();selectTab(keys[index]);tabButtons.get(keys[index]).focus();},listen);
-  function open(){if(disposed||opened)return;returnFocus=activeElementFor(root);opened=true;panel.hidden=false;trigger.setAttribute('aria-expanded','true');tutorial.pause();refresh(true);closeButton.focus({preventScroll:true});}
+  function open(){if(disposed||opened)return;returnFocus=activeElementFor(root);opened=true;panel.hidden=false;renderDiaryCurve();trigger.setAttribute('aria-expanded','true');tutorial.pause();refresh(true);closeButton.focus({preventScroll:true});}
   function close(){if(disposed)return;opened=false;panel.hidden=true;trigger.setAttribute('aria-expanded','false');tutorial.resume();if(returnFocus?.isConnected)returnFocus.focus?.({preventScroll:true});else trigger.focus({preventScroll:true});returnFocus=null;}
   trigger.addEventListener('click',()=>opened?close():open(),listen);closeButton.addEventListener('click',close,listen);
   doc.addEventListener('keydown',event=>{if(event.key==='Escape'&&opened&&panel.contains(activeElementFor(root))){event.preventDefault();close();}},listen);

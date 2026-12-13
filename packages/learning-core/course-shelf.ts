@@ -4,7 +4,24 @@ import { courseMatchesGrade } from './course-samples';
 import { courseDraft } from './course-preparation';
 import { capturePracticeProfile, practiceProfileIsCurrent, readPreparedLesson, selectedPracticeChild } from './practice-storage';
 
-export function useCourseShelf(props: { grade?: number; childId?: string }) {
+import type { TodayTask } from '../contracts/api';
+
+export function courseOffer(pack: CoursePack, task?: TodayTask | null) {
+  if (!task?.courseWords || task.newRemaining == null || task.reviewRemaining == null) return;
+  const ids = pack.sample ? new Set(pack.words.map(word => word.id)) : null;
+  const words = task.courseWords.filter(word => word.unitId === pack.unitId && (!ids || ids.has(word.id)));
+  const known = words.filter(word => word.review).length;
+  const fresh = Math.min(words.length - known, task.newRemaining);
+  const review = Math.min(known, task.reviewRemaining);
+  const parts = [fresh && ('新学 ' + fresh + ' 词'), review && ('复习 ' + review + ' 词')].filter(Boolean);
+  const reason = !words.length ? '这节课暂时不可用，请换一课。'
+    : !task.newRemaining && !task.reviewRemaining ? '今天的新词和复习目标都完成啦！'
+    : !task.newRemaining && known < words.length ? '今天的新词目标已达成，明天再来学这课吧。'
+    : '今天的复习已完成，明天再来吧。';
+  return { fresh, review, blocked: !parts.length, label: parts.length ? '本次可' + parts.join('、') : reason };
+}
+
+export function useCourseShelf(props: { grade?: number; childId?: string; plan?: TodayTask | null }) {
   const all = ref<CoursePack[]>([]);
   const changing = ref<CoursePack['id']>();
   const prepared = ref<string[]>([]);
@@ -17,6 +34,20 @@ export function useCourseShelf(props: { grade?: number; childId?: string }) {
   let preparationVersion = 0;
   const packs = computed(() => all.value.filter(pack =>
     courseMatchesGrade(pack.id, props.grade) || prepared.value.includes(pack.id) || unfinished.value.includes(pack.id)));
+
+  // Prepared lessons already have a server packet and must remain usable
+  // through a goal change, offline refresh or a delayed submission.
+  const offers = computed(() => {
+    const result: Record<string, ReturnType<typeof courseOffer>> = {};
+    if (!props.childId || props.plan?.child?.id !== props.childId) return result;
+    for (const pack of packs.value) {
+      if (!prepared.value.includes(pack.id) && !unfinished.value.includes(pack.id)) {
+        result[pack.id] = courseOffer(pack, props.plan);
+      }
+    }
+    return result;
+  });
+  const suggested = computed(() => packs.value.find(pack => offers.value[pack.id]?.fresh));
 
   async function refresh() {
     const version = ++refreshVersion;
@@ -52,7 +83,7 @@ export function useCourseShelf(props: { grade?: number; childId?: string }) {
   }
 
   async function prepare(pack: CoursePack) {
-    if (changing.value || opening.value || props.childId !== selectedPracticeChild()) return;
+    if (changing.value || opening.value || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
     const version = ++preparationVersion;
     const profile = capturePracticeProfile();
     changing.value = pack.id;
@@ -71,5 +102,5 @@ export function useCourseShelf(props: { grade?: number; childId?: string }) {
       }
     }
   }
-  return { packs, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare };
+  return { packs, offers, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare };
 }

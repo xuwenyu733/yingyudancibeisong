@@ -20,7 +20,7 @@ export const CATALOG: ShopItem[] = [
     name: "沙发靠左摆",
     category: "furniture",
     price: 120,
-    desc: "把沙发挪到靠窗一侧",
+    desc: "把沙发往左挪到后墙边。请留出空位并解锁沙发。",
     roomAction: {
       type: "furniture-transform",
       furnitureId: "sofa",
@@ -34,7 +34,7 @@ export const CATALOG: ShopItem[] = [
     name: "矮桌居中",
     category: "furniture",
     price: 80,
-    desc: "木质矮桌摆到房间中央",
+    desc: "把矮桌摆到当前楼层中央。请留出空位并解锁矮桌。",
     roomAction: {
       type: "furniture-transform",
       furnitureId: "table",
@@ -47,7 +47,7 @@ export const CATALOG: ShopItem[] = [
     name: "暖光夜灯预设",
     category: "decor",
     price: 60,
-    desc: "进入房间时自动打开暖光",
+    desc: "打开台灯时，房间会亮起柔和的琥珀色暖光。在背包里可以关闭。",
     roomAction: { type: "decor-flag", flag: "lampOn", enabled: true },
   },
   {
@@ -55,7 +55,7 @@ export const CATALOG: ShopItem[] = [
     name: "樱花粉滤镜",
     category: "outfit",
     price: 150,
-    desc: "仓鼠身体偏粉（占位换装，后续可换真衣服模型）",
+    desc: "给伙伴换上柔和的樱花粉毛色，保留原来的花纹和表情。",
     roomAction: { type: "outfit", outfitId: "pink", tint: "#f3b6c8" },
   },
   {
@@ -63,7 +63,7 @@ export const CATALOG: ShopItem[] = [
     name: "薄荷绿滤镜",
     category: "outfit",
     price: 150,
-    desc: "仓鼠身体偏青绿（占位换装）",
+    desc: "给伙伴换上清新的薄荷绿毛色，保留原来的花纹和表情。",
     roomAction: { type: "outfit", outfitId: "mint", tint: "#9fd6c2" },
   },
   {

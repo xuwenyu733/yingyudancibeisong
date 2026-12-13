@@ -1,30 +1,55 @@
 <script setup lang="ts">
-import { bookLabel, streakMessage, activityHeight } from '../utils/learning-copy'
-import { dailyHeading, reviewBadge, studyAction } from '../utils/today-plan'
+import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils/learning-copy'
+import { dailyHeading, studyAction } from '../utils/today-plan'
 import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
+import LearningHub from '../components/LearningHub.vue';
+import type { HubPanel, HubQuery } from '../utils/use-learning-hub';
 import CoursePacks from '../components/CoursePacks.vue'
 import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
 import { reviewPreviewText } from '../utils/practice-recap'
 import { studyDay, untilNextStudyDay } from '../utils/study-day'
 import { useSessionStore } from '../stores/session'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchChildren, fetchTextbooks, fetchToday, fetchWeekly, fetchWrongWords } from '../api'
 import type { Textbook, TodayTask, WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 
 const task = ref<TodayTask | null>(null)
+const hub = ref<InstanceType<typeof LearningHub> | null>(null);
+function showHub(panel: HubPanel, id?: string) {
+  if (!stillShown(shownPlan)) return;
+  hub.value?.show(panel, id);
+  void nextTick(() => document.getElementById('learning-hub')?.scrollIntoView({ block: 'start' }));
+}
+let launching = false;
+function startFromHub(query: HubQuery) {
+  if (launching || !stillShown(shownPlan)) return;
+  launching = true;
+  void router.push({ path:'/study', query }).finally(() => { launching = false; });
+}
+const shelf = ref<InstanceType<typeof CoursePacks> | null>(null)
+function startTheme() {
+  if (stillShown(shownPlan)) shelf.value?.startSuggestion()
+}
 const books = ref<Textbook[]>([])
 const weekly = ref<WeeklyReport | null>(null)
 const wrongCount = ref<number>()
 const errorText = ref('')
 const router = useRouter()
+const route = useRoute()
+watch([hub, () => route.query.section], ([component, section]) => {
+  if (!component || (section !== 'review' && section !== 'units')) return
+  showHub(section === 'review' ? 'learned' : 'units')
+  void router.replace('/home')
+}, { flush: 'post' })
 const session = useSessionStore()
 
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7)
 const newToday = computed(() => {
   if (!task.value) return 0
+  if (task.value.introducedToday != null) return task.value.introducedToday
   return task.value.newRemaining === undefined
     ? task.value.studiedToday
     : Math.max(0, task.value.dailyLimit - task.value.newRemaining)
@@ -96,19 +121,19 @@ function checkStudyDay() {
 }
 
 const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading')
-let routeOwner: ReturnType<typeof capturePracticeProfile> | undefined
+let routeRevision = 0;
 
 async function loadRoute() {
+  const serial = ++routeRevision;
   const version = loadVersion
   const profile = capturePracticeProfile()
-  const current = () => version === loadVersion && practiceProfileIsCurrent(profile)
+  const current = () => serial === routeRevision && version === loadVersion && practiceProfileIsCurrent(profile)
   routeStatus.value = 'loading'
   books.value = []
   try {
     const result = await fetchTextbooks()
     if (!current()) return
     books.value = result.items
-    routeOwner = profile
     routeStatus.value = 'ready'
   } catch {
     if (current()) routeStatus.value = 'failed'
@@ -132,7 +157,7 @@ async function load() {
   try {
     await fetchChildren()
     if (!inView()) return
-    if (!routeOwner || !practiceProfileIsCurrent(routeOwner) || routeStatus.value !== 'ready' || !books.value.length) void loadRoute()
+    void loadRoute()
     const profile = capturePracticeProfile()
     const current = () => inView() && practiceProfileIsCurrent(profile)
     refreshPractice()
@@ -144,7 +169,7 @@ async function load() {
       void fetchWrongWords().then(result => { if (latest() && current()) wrongCount.value = result.items.length }).catch(() => {})
       try {
         const today = await fetchToday()
-        if (latest()) {
+        if (latest() && current()) {
           shownPlan = capturePracticeProfile()
           task.value = today
           errorText.value = ''
@@ -155,7 +180,7 @@ async function load() {
     void syncPendingPractice().then(submitted => {
       if (!current()) return
       refreshPractice()
-      if (submitted) void readPlan()
+      if (submitted) { void loadRoute(); void readPlan() }
     })
     await readPlan()
   } catch (error) {
@@ -164,7 +189,7 @@ async function load() {
 }
 
 function onStorage(event: StorageEvent) {
-  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' ||
+  if (!practiceProfileIsCurrent(shownPractice) || event.key === null || event.key === 'wq_token' || event.key === 'wq-daily-goal-change' ||
     event.key === 'wq-practice-recap-v1:' + shownPractice.account + ':' + shownPractice.childId ||
     event.key.startsWith('wq-practice-child:')) void load()
   else refreshPractice()
@@ -199,7 +224,7 @@ function startRecall(days: 7 | 30) {
 
 function start() {
   if (!stillShown(task.value ? shownPlan : shownPractice)) return
-  if (!canStart.value) { void router.push(task.value?.studiedToday ? '/wrong' : '/library'); return }
+  if (!canStart.value) { showHub(task.value?.studiedToday ? 'learned' : 'units'); return; }
   void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
 }
 
@@ -258,22 +283,23 @@ function openRecap() {
       <div class="top-row">
         <div class="card hero wq-lesson-hero">
           <div class="hero-copy">
-            <span class="tag green">{{ task?.textbook ? bookLabel(task.textbook) : '今日任务' }}</span>
+            <span class="tag green">{{ dueCount ? '今日任务' : localDraft ? '上次练习' : task?.textbook ? bookLabel(task.textbook) : '今日任务' }}</span>
             <h2>
               {{
-                dailyHeading(task, canStart) || (isJunior
+                dailyHeading(task, canStart) || localDraft?.title || (isJunior
                   ? task?.unit?.title || '今日单词练习'
                   : task?.unit?.title || '今天一起学单词')
               }}
             </h2>
             <p class="muted">
               今日新词目标 {{ dailyGoal }} 个，已学 {{ newToday }} 个
-              <span v-if="(task?.child?.newWordsPerDay || 0) > dailyGoal">（个人目标 {{ task?.child?.newWordsPerDay }} 个）</span>
+
             </p>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
             <div class="hero-actions">
-              <button class="btn wq-start" @click="start">{{ ctaLabel }}</button>
-              <p v-if="canStart" class="muted motto">预计 {{ task?.reviewDue ? "1–2" : "3–5" }} 分钟</p>
+              <button v-if="!canStart && shelf?.suggested" class="btn wq-start" @click="startTheme">去主题课学新词</button>
+              <button v-else class="btn wq-start" @click="start">{{ ctaLabel }}</button>
+              <p v-if="canStart" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.words.length || 1) }}</p>
             </div>
           </div>
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
@@ -289,19 +315,15 @@ function openRecap() {
           </div>
           <div class="route-scroll" tabindex="0" aria-label="单元列表" role="region">
             <ol>
-              <li
-                v-for="(unit, index) in routeUnits"
-                :key="unit.id"
-                :class="{
-                  current: task?.unit?.id === unit.id,
-                  locked: unit.locked,
-                }"
-              >
-                <span class="dot">{{ unit.locked ? '🔒' : index + 1 }}</span>
-                <div>
-                  <strong>{{ unit.title }}</strong>
-                  <small>{{ unit.locked ? '待解锁' : unit.wordCount + ' 词' }}</small>
-                </div>
+              <li v-for="(unit, index) in routeUnits" :key="unit.id" :class="{ current: task?.unit?.id === unit.id }">
+                <button class="route-select" type="button" @click="showHub('units', unit.id)">
+                  <span class="dot">{{ index + 1 }}</span>
+                  <span class="unit-details">
+                    <strong>{{ unit.title }}</strong>
+                    <small>已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</small>
+                  </span>
+                  <span aria-hidden="true">›</span>
+                </button>
               </li>
             </ol>
             <p v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</p>
@@ -311,54 +333,18 @@ function openRecap() {
             </div>
             <p v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</p>
           </div>
-            <button
-              v-if="task && !task.member"
-              class="member"
-              @click="router.push('/library')"
-            >
-              去单词地图
-            </button>
+          <button type="button" class="pick-book" @click="showHub('units')">按词书选单元</button>
         </aside>
       </div>
 
-      <div class="modules">
-        <button class="card module" type="button" @click="canStart ? start() : router.push('/library')">
-          <img class="icon" alt="" src="/illustrations/story-book.svg" />
-          <strong>{{ canStart ? '今日练习' : '单词地图' }}</strong>
-          <span v-if="canStart">{{ newToday }} / {{ dailyGoal }} 个新词</span>
-          <span v-else>按单元找词</span>
-        </button>
-        <button class="card module" type="button" @click="router.push('/wrong')">
-          <img class="icon" alt="" src="/illustrations/rewind.svg" />
-          <strong>复习小站</strong>
-          <span>{{ reviewBadge(dueCount, wrongCount) }}</span>
-        </button>
-        <button
-          v-if="isJunior"
-          class="card module"
-          type="button"
-          @click="router.push('/report')"
-        >
-          <img class="icon" alt="" src="/illustrations/steps.svg" />
-          <strong>近 7 天练习</strong>
-          <span>{{ weekly ? weeklyCount + ' 词次' : '查看周报' }}</span>
-        </button>
-        <button
-          v-else
-          class="card module"
-          type="button"
-          @click="router.push('/partner')"
-        >
-          <img class="icon" alt="" src="/illustrations/cabin.svg" />
-          <strong>伙伴小屋</strong>
-          <span>学习赚积分，装扮小屋</span>
-        </button>
-      </div>
+      <LearningHub v-if="task.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
+        :status="routeStatus" :mistakes="wrongCount" @start="startFromHub" @retry="loadRoute" />
 
       <div v-if="isJunior" class="card rhythm">
         <div class="row">
           <div>
             <h3>学习节奏</h3>
+            <router-link class="link" to="/report">查看学习周报 ›</router-link>
             <p class="muted">每天的练习词次</p>
           </div>
           <div class="goal-box">
@@ -396,7 +382,7 @@ function openRecap() {
         </div>
       </div>
     </div>
-    <CoursePacks :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
+    <CoursePacks ref="shelf" @review="showHub('learned')" :plan="task" :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
   </section>
 </template>
 
@@ -476,7 +462,7 @@ function openRecap() {
   margin: 0;
 }
 
-.member {
+.pick-book {
   margin-top: 12px;
 }
 
@@ -661,7 +647,7 @@ li small {
 .top { align-items:center; }
 .top h1 {font-size:clamp(26px,2.2vw,37px);}
 .top p {margin:4px 0;}
-.top .parent, .member, .link {min-height:40px;display:inline-flex;align-items:center;justify-content:center;}
+.top .parent, .pick-book, .link {min-height:40px;display:inline-flex;align-items:center;justify-content:center;}
 .parent {padding-inline:12px;border-radius:12px;background:#fff;border:1px solid var(--line);}
 .hero {position:relative;
   padding:clamp(22px,2.3vw,36px);grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px 0;overflow:hidden;}
@@ -682,7 +668,7 @@ li small {
 .route li {padding:12px;align-items:center;}
 .route li.current {background:#e7f8ed;color:#125543;}
 .route .dot {width:32px;height:32px;flex:none;}
-.member {align-self:flex-start;font:inherit;font-size:14px;font-weight:700;color:var(--brand-dark);padding:0 12px;border:1px solid #c6e3dc;border-radius:12px;background:#fff;}
+.pick-book {align-self:flex-start;font:inherit;font-size:14px;font-weight:700;color:var(--brand-dark);padding:0 12px;border:1px solid #c6e3dc;border-radius:12px;background:#fff;}
 .module {min-width:0;padding:20px;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:14px;color:var(--ink);border:1px solid #d6e8ef;}
 .module .icon {grid-row:1/3;width:54px;height:54px;background:#e7f4ff;border-radius:18px;padding:6px;}
 .module:nth-child(2) .icon {background:#f3edff;}
@@ -732,6 +718,13 @@ li small {
 .route .route-scroll {flex:1 1 auto;}
 .route .route-scroll:focus-visible {outline:2px solid var(--wq-accent);outline-offset:2px;}
 .route li>div {min-width:0;overflow-wrap:anywhere;}
-.route .member {min-height:42px;margin-top:10px;}
+.route .pick-book {min-height:42px;margin-top:10px;}
 .bar-col strong {font-size:13px;color:var(--wq-ink);}
+.route ol li {padding:0;}
+.route-select{display:flex;gap:12px;align-items:center;text-align:left;color:inherit;background:transparent;border:0;width:100%;font:inherit;min-height:56px;padding:10px;cursor:pointer;border-radius:15px}
+.route-select:hover {background:#ebf8ef}
+.route-select .unit-details{flex:1;min-width:0;overflow-wrap:anywhere}
+.route-select .unit-details small{display:block;color:#46635c}
+.route-select > span:last-child{font-size:22px;color:#297760}
+.pick-book{cursor:pointer}
 </style>

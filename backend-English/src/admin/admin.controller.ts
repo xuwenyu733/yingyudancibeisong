@@ -19,7 +19,6 @@ import {
   AdminLoginDto,
   CreateAdminDto,
   UpdateAdminDto,
-  UpsertPlanDto,
   UpsertShopItemDto,
   UpsertTaskDto,
   UpsertTextbookDto,
@@ -206,17 +205,6 @@ export class AdminController {
   @Roles('SUPER_ADMIN')
   deleteTask(@Param('id') id: string) {
     return this.admin.deleteTask(id);
-  }
-
-  @Get('plans')
-  plans() {
-    return this.admin.listPlans();
-  }
-
-  @Post('plans')
-  @Roles('SUPER_ADMIN')
-  upsertPlan(@Body() dto: UpsertPlanDto) {
-    return this.admin.upsertPlan(dto);
   }
 
   @Get('admins')

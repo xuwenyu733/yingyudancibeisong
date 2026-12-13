@@ -7,7 +7,7 @@ import type {
   OrderRow,
   PageResult,
   ParentRow,
-  PlanRow,
+
   ShopItem,
   TaskDef,
   Textbook,
@@ -153,21 +153,6 @@ export function upsertTask(data: TaskDef) {
 
 export function deleteTask(id: string) {
   return request<{ ok: boolean }>(`/admin/tasks/${id}`, { method: 'DELETE' })
-}
-
-export function fetchPlans() {
-  return request<PlanRow[]>('/admin/plans')
-}
-
-export function upsertPlan(data: {
-  planId: string
-  name: string
-  price: number
-  days: number
-  highlight: boolean
-  desc: string
-}) {
-  return request('/admin/plans', { method: 'POST', data })
 }
 
 export function fetchAdmins() {

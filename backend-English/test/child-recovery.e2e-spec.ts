@@ -82,7 +82,7 @@ describe('Child creation request recovery (e2e)', () => {
     const { account, api } = await register();
     const other = (await register()).account;
     const db = app.get(PrismaService);
-    const books = await db.textbook.findMany({ where: { grade: 3 }, take: 2 });
+    const books = await db.textbook.findMany({ where: { grade: 3, id: { startsWith: 'pep-g3' } }, orderBy: { id: 'asc' }, take: 2 });
     expect(books).toHaveLength(2);
     const body = { nickname: '小小', grade: 3, textbookId: books[0].id, requestId: randomUUID() };
     const create = (token: string, fields: object) => api.post('/api/children').auth(token, { type: 'bearer' }).send(fields);

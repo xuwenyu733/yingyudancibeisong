@@ -12,7 +12,7 @@ export class StudyQueries {
     if (take <= 0) return [];
     const rows = await this.db.reviewState.findMany({
       where: { childId, nextReviewAt: { lte: endOfShanghaiDay(day) }, word: { retired: false } },
-      orderBy: [{ box: 'asc' }, { nextReviewAt: 'asc' }, { wordId: 'asc' }],
+      orderBy: [{ nextReviewAt: 'asc' }, { box: 'asc' }, { wordId: 'asc' }],
       select: { word: true, box: true, nextReviewAt: true }, take,
     });
     return rows.map(({ word, box, nextReviewAt }) => ({
@@ -39,7 +39,7 @@ export class StudyQueries {
   async optional(childId: string, day: string, unitId?: string) {
     const rows = await this.db.reviewState.findMany({
       where: {
-        childId, box: { lte: 2 }, nextReviewAt: { gt: endOfShanghaiDay(day) },
+        childId, nextReviewAt: { gt: endOfShanghaiDay(day) },
         word: { retired: false, ...(unitId ? { unitId } : {}) },
       },
       orderBy: [{ nextReviewAt: 'asc' }, { wordId: 'asc' }],
@@ -48,6 +48,35 @@ export class StudyQueries {
     return rows.map(({ word, box, nextReviewAt }) => ({
       ...toPublicWord(word), box, nextReviewAt: nextReviewAt.toISOString(), queueKind: 'review' as const,
     }));
+  }
+
+  // Unlike the due queue, this includes mastered words and has no daily cut-off.
+  async learned(childId: string, unitId: string) {
+    const rows = await this.db.reviewState.findMany({
+      where: { childId, word: { unitId, retired: false } },
+      orderBy: { wordId: 'asc' },
+      select: { word: true, box: true, nextReviewAt: true },
+    });
+    return rows.map(({ word, box, nextReviewAt }) => ({
+      ...toPublicWord(word), box, nextReviewAt: nextReviewAt.toISOString(), queueKind: 'review' as const,
+    }));
+  }
+
+
+  // A child's own retest may include a word outside the first 40 due reviews.
+  // Its quota is still enforced at settlement. Do not drop a missed word
+  // just because its scheduled review has not come up in today's queue yet.
+  async retest(childId: string, ids: string[], unitId?: string) {
+    const rows = await this.db.reviewState.findMany({
+      where: { childId, wordId: { in: ids }, word: { retired: false, ...(unitId ? { unitId } : {}) } },
+      select: { word: true, box: true, nextReviewAt: true },
+    });
+    const byId = new Map(rows.map(row => [row.word.id, row]));
+    return [...new Set(ids)].flatMap(id => {
+      const row = byId.get(id);
+      return row ? [{ ...toPublicWord(row.word), box: row.box,
+        nextReviewAt: row.nextReviewAt.toISOString(), queueKind: 'review' as const }] : [];
+    });
   }
 
   async wrong(childId: string) {

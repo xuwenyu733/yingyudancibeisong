@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { practiceFocus, practiceGroup } from '../utils/learning-drills';
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isCourseId } from '../utils/course-packs';
@@ -22,7 +23,7 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
     query: { receipt: recap.sessionId, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice
+const { isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -101,14 +102,14 @@ onMounted(() => {
   const retest = route.query.retestReceipt
   const wordIds = retest === undefined ? undefined : readPracticeRecap(typeof retest === 'string' ? retest : '')?.wrongs.map(item => item.wordId)
   if ((retest !== undefined || route.query.retest === '1') && !wordIds?.length) { retestUnavailable.value = true; return }
-  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: focus === 'recall' || focus === 'recall30' || focus === 'today' || focus === 'mistakes' ? focus : undefined, wordIds }, isCourseId(course) ? course : undefined)
+  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: practiceFocus(focus), group: practiceGroup(route.query.group), wordIds }, isCourseId(course) ? course : undefined)
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
   window.removeEventListener('pageshow', practice.checkProfile)
   document.removeEventListener('visibilitychange', practice.checkProfile)
   window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.resumePending); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
-function back() { void router.push(review && route.query.focus !== 'today' ? '/wrong' : '/home') }
+function back() { void router.push(review && route.query.focus !== 'today' ? '/home?section=review' : '/home') }
 </script>
 
 <template>
@@ -133,32 +134,44 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
         <div>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</div>
         <button class="btn line" type="button" @click="persist">重新保存进度</button>
       </aside>
-      <div v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。<button class="btn line" type="button" @click="router.push('/wrong')">回到复习小站</button></div>
+      <div v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。<button class="btn line" type="button" @click="back">回到今日冒险</button></div>
       <div v-else-if="loading" class="card" role="status">正在加载本组练习…</div>
       <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
         <h1 ref="promptHeading" class="prompt" tabindex="-1" :aria-label="'第 ' + (draft.cursor + 1) + ' / ' + draft.steps.length + ' 题。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
-        <div class="card quiz">
+        <div class="card quiz" :class="{ auditory: audioSpelling }">
           <div class="quiz-body"><div>
             <div v-if="(draft.picked && !assessment) || exercise === 'read'" class="spell">{{ word.spelling }}</div>
-            <div v-else-if="exercise === 'listen'" class="spell ghost">🔊</div>
+            <div v-else-if="hearing" class="spell ghost">🔊</div>
             <div v-else-if="exercise !== 'context'" class="meaning">{{ word.meaning }}</div>
             <p v-if="draft.picked && !assessment" class="meaning-line">{{ word.meaning }}</p>
-            <p v-if="draft.picked && !assessment" class="muted example">{{ word.example }}</p>
+            <p v-if="draft.picked && !assessment && word.example" class="muted example">{{ word.example }}</p>
             <p v-else-if="cloze || spellingHint" class="muted">{{ cloze || '以 ' + spellingHint + ' 开头' }}</p>
-            <button v-if="(draft.picked && !assessment) || exercise === 'listen' || exercise === 'read'" class="play" type="button" @click="replay">听发音</button>
+            <button v-if="(draft.picked && !assessment) || hearing || exercise === 'read'" class="play" type="button" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
             <p v-if="!assessment && expression" class="muted">{{ expression }}</p>
             <button v-if="canShowHint" class="play" type="button" @click="showQuestionHelp($event, showHint, true)">看首字母提示</button>
             <button v-if="!assessment && draft.picked && word.exampleAudioUrl" class="play" type="button" @click="replayExample">听例句</button>
-            <button v-if="exercise === 'listen' && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">音频播不了？看词作答</button>
+            <button v-if="hearing && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
             <p class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</p>
           </div></div>
           <img class="study-art" src="/illustrations/study-card.webp" alt="" />
         </div>
+
+        <div v-if="isTiles && !draft.picked" class="tiles-box">
+          <div class="tile-answer" aria-live="polite">{{ tileAnswer || (listeningReady ? '点字母，拼出单词' : '先点「听发音」') }}</div>
+          <div class="tile-letters">
+            <button type="button" v-for="tile in tiles" :key="tile.id" class="tile-key"
+              :disabled="tile.used || !listeningReady" @click="addLetter(tile.id)">{{ tile.letter }}</button>
+          </div>
+          <div class="tile-edit">
+            <button type="button" :disabled="!typed" @click="removeLetter()">撤回一个</button>
+            <button type="button" :disabled="!typed" @click="removeLetter(true)">清空</button>
+          </div>
+        </div>
         <form v-if="typedExercise && !draft.picked" class="write-box" @submit.prevent="answer(typed, true)">
-          <input ref="spellingInput" v-model="typed" @input="persist" type="text" class="write-input" aria-label="英文拼写" maxlength="200" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="输入英文单词" />
-          <button class="btn" type="submit" :disabled="!typed.trim()" @click.prevent="answer(typed, $event.detail === 0)">提交</button>
-          <button class="btn line" type="button" @click="answer('—', $event.detail === 0)">我想不起来</button>
+          <input ref="spellingInput" v-if="!isTiles" :disabled="!listeningReady" v-model="typed" @input="persist" type="text" class="write-input" aria-label="英文拼写" maxlength="200" autocapitalize="off" spellcheck="false" autocomplete="off" :placeholder="listeningReady ? '输入英文单词' : '先点「听发音」'" />
+          <button class="btn" type="submit" :disabled="!listeningReady || !typed.trim()" @click.prevent="answer(typed, $event.detail === 0)">提交</button>
+          <button class="btn line" type="button" :disabled="!listeningReady" @click="answer('—', $event.detail === 0)">我想不起来</button>
         </form>
         <div v-else-if="options.length" class="choices">
           <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="answer(option, $event.detail === 0)">
@@ -167,7 +180,7 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
         </div>
         <footer v-if="draft.picked" class="foot" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }">
           <div id="question-feedback" role="status" :class="assessment ? 'muted' : draft.correct ? 'ok' : 'bad'">{{ answerFeedback }}</div>
-          <button ref="nextButton" class="btn next" type="button" :aria-disabled="saving" aria-describedby="question-feedback" @click="advance">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? '完成练习' : '下一题' }}</button>
+          <button ref="nextButton" class="btn next" type="button" :aria-disabled="saving" aria-describedby="question-feedback" @click="advance">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? (draft.unitTest ? '交卷' : '完成练习') : '下一题' }}</button>
         </footer>
         <p v-if="error" class="error" role="status">{{ error }}</p>
       </template>
@@ -450,4 +463,17 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/w
 .write-box {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
 .write-input {grid-column:1/-1;}
 @media (max-width:700px){.study{padding:16px;}.quiz{padding:20px;min-height:145px;} .choices{grid-template-columns:1fr;} .choice{min-height:60px;font-size:17px;} .prompt{font-size:24px;} .bar{margin-bottom:18px;} }
+
+.tiles-box {display:grid;gap:10px;margin:14px auto 0;max-width:650px}
+.tile-answer {background:white;border:2px dashed #8ac8b2;color:#165b4b;border-radius:16px;min-height:50px;font-size:21px;line-height:1.4;font-weight:700;text-align:center;padding:10px;overflow-wrap:anywhere}
+.tile-letters,.tile-edit {display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.tile-edit button,.tile-key {margin:0;padding:0 14px;min-height:44px;border:1px solid #badcd1;background:#f3fbf7;color:#185749;font-size:15px;font-weight:650;line-height:1.2;border-radius:12px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.tile-key {width:46px;height:50px;padding:0;background:#fff;color:#153e4b;border-color:#a3cbbf;box-shadow:0 3px 0 #a9d5c5;font-size:23px}
+.tile-key:disabled,.tile-key[disabled],.tile-edit button:disabled,.tile-edit button[disabled]{opacity:.5;box-shadow:none}
+.tile-key::after,.tile-edit button::after{border:0}
+.quiz.auditory {min-height:135px;padding-block:14px;grid-template-columns:minmax(0,1fr)}
+.quiz.auditory .spell.ghost {font-size:40px}
+.quiz.auditory .quiz-art,.quiz.auditory .study-art {display:none}
+.quiz.auditory .quiz-copy,.quiz.auditory .quiz-body {max-width:100%;width:100%}
+@media(max-width:420px){.tile-letters{gap:7px}.tile-key{width:44px;height:46px}.tile-answer{font-size:18px}.quiz.auditory .play{font-size:14px}}
 </style>

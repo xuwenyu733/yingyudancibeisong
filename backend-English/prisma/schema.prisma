@@ -147,6 +147,7 @@ model InventoryItem {
   childId   String
   itemId    String
   equipped  Boolean  @default(false)
+  presetVersion Int  @default(0)
   createdAt DateTime @default(now())
   child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
   item      ShopItem @relation(fields: [itemId], references: [id], onDelete: Cascade)

@@ -33,16 +33,31 @@ export function judgeEnToZh(userInput: string, definitionZh: string): boolean {
   return full.includes(answer) && answer.length >= 2;
 }
 
-/** 汉译英：拼写与目标词（或同义可接受词）一致 */
-export function judgeZhToEn(
-  userInput: string,
-  word: string,
-  alsoAccept: string[] = [],
-): boolean {
-  const input = userInput.trim().toLowerCase().replace(/\s+/g, "");
-  if (!input) return false;
-  const heads = [word, ...alsoAccept].map((w) => wordHead(w).toLowerCase().replace(/\s+/g, ''));
-  return userInput.trim() === word.trim() || heads.includes(input);
+// Normalize input-method punctuation and common UK/US variants. Keep apostrophes
+// and hyphens meaningful (it's ≠ its). In a phrase, … is a slot, not a letter.
+const variant: Readonly<Record<string, string>> = {
+  colour: 'color', favourite: 'favorite', neighbour: 'neighbor', neighbourhood: 'neighborhood',
+  centre: 'center', theatre: 'theater', metre: 'meter', kilometre: 'kilometer', litre: 'liter',
+  practise: 'practice', travelling: 'traveling', travelled: 'traveled', traveller: 'traveler',
+  organisation: 'organization', organise: 'organize', realise: 'realize', humour: 'humor',
+  behaviour: 'behavior', honour: 'honor', labour: 'labor', programme: 'program', maths: 'math',
+  grey: 'gray', mum: 'mom', apologise: 'apologize', dialogue: 'dialog',
+};
+export function normalizeSpelling(value: string) {
+  return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').replace(/\./g, '')
+    .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
+    .replace(/\s+/g, '');
+}
+export function matchesPracticeSpelling(value: string, expected: string) {
+  const input = normalizeSpelling(value);
+  if (!input || !/[a-z0-9]/.test(input)) return false;
+  return expected.split('/').some(form => input === normalizeSpelling(form)) ||
+    (expected.includes('/') && input === normalizeSpelling(expected));
+}
+
+export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = []): boolean {
+  return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate));
 }
 
 function escapeRegExp(s: string): string {

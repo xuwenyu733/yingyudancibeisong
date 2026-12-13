@@ -13,5 +13,6 @@ export function toPublicWord(word: Word) {
     meaning: word.meaning,
     example: word.example,
     audioUrl: wordAudioUrl(word.spelling),
+    ...(word.example && word.id.startsWith('pep-g') ? {exampleAudioUrl: wordAudioUrl(word.example)} : {}),
   };
 }

@@ -22,9 +22,8 @@ export interface PracticeRecap {
 
 export const validPracticeReceipt = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-const normalizeSpelling = (value: string) => value.trim().toLowerCase().replace(/\s+/g, '');
-export const matchesPracticeSpelling = (value: string, expected: string) =>
-  value.trim() === expected.trim() || normalizeSpelling(value) === normalizeSpelling(expected.split('/')[0]);
+import { matchesPracticeSpelling, normalizeSpelling } from './learning-drills';
+export { matchesPracticeSpelling };
 
 // Only name a single-letter error when that change explains the entire answer.
 export function spellingFeedback(answer: string, expected: string) {
@@ -51,18 +50,26 @@ export function practiceEvidence(word: { exercise: PracticeExercise; showSpellin
   answer: { readingFallback?: boolean; assisted?: boolean }): CorrectionSupport {
   if (answer.readingFallback) return 'reading';
   if (answer.assisted) return 'hint';
-  if (word.exercise === 'spell') return 'choice';
+  if (word.exercise === 'spell' || word.exercise === 'tiles') return 'choice';
   return word.showSpellingHint ? 'hint' : 'independent';
 }
 
+export function testReceipt(sessionId: string, childId: string, result: SessionResult): PracticeRecap {
+  if (!result.unitTest) throw new Error('没有找到单元测试记录。');
+  return { sessionId, childId, completedAt: Date.now(), result, evidenceVersion: 2,
+    first: { independent: result.correct, hinted: 0, reading: 0 },
+    corrected: [], wrongs: result.unitTest.wrongs };
+}
+
 export function practiceRecap(draft: PracticeDraft, result: SessionResult): PracticeRecap {
+  if (result.unitTest) return testReceipt(draft.sessionId, draft.childId, result);
   const first = { independent:0, choice:0, hinted:0, reading:0 };
   const wrongs: RecapWord[] = [];
   const wrongWords = new Map<string, PracticeDraft['words'][number]>();
   for (const [index,word] of draft.words.entries()) {
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
-    const correct = ['spell','write','context'].includes(word.exercise)
+    const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
       ? matchesPracticeSpelling(response.answer,word.spelling) : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
@@ -102,7 +109,7 @@ export function checkedFirstEvidence(recap: PracticeRecap | null, correct: numbe
 // Lead with observed progress. Only independently corrected words can earn
 // that wording, and delayed assessments must not reveal the answers early.
 export function practiceHighlight(recap: PracticeRecap | null) {
-  if (!recap || recap.result.assessment) return null;
+  if (!recap || recap.result.assessment || recap.result.unitTest) return null;
   const { total, correct } = recap.result;
   const corrected = recap.evidenceVersion === 2 ? recap.corrected : [];
   const missed = recap.wrongs.find(item => !corrected.includes(item.spelling)) || recap.wrongs[0];
@@ -123,7 +130,7 @@ export function practiceHighlight(recap: PracticeRecap | null) {
 }
 
 export function practiceBreakdown(result?: SessionResult) {
-  if (!result || result.assessment) return '';
+  if (!result || result.assessment || result.unitTest) return '';
   const { introduced, practicedReviews, learned, reviewed, total, correct } = result;
   const parts: string[] = [];
   if (typeof introduced === 'number' && typeof practicedReviews === 'number') {

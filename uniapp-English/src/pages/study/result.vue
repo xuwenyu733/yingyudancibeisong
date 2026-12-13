@@ -8,7 +8,7 @@
     <template v-else>
       <view class="card result">
         <text v-if="!recap" class="kicker">旧版成绩预览</text>
-        <text v-else class="kicker">{{ isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</text>
+        <text v-else class="kicker">{{ result?.unitTest ? result.unitTest.title : isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</text>
         <view v-if="highlight" id="practice-highlight" class="highlight">
           <image class="progress-art" src="/static/illustrations/study-card.png" mode="aspectFit" aria-hidden="true" />
           <view class="progress-copy">
@@ -22,19 +22,20 @@
         <text v-if="!recap" class="muted">这条旧链接只有分数。回到首页可查看当前档案的学习记录。</text>
         <text v-if="temporary" class="muted balance" role="status">练习已经提交。本机空间不足，刷新后可能无法回看这份详情。</text>
         <text v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</text>
-        <view v-if="earned > 0" class="earn">+{{ earned }} 积分</view>
-        <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
+        <view v-if="earned > 0" class="earn">+{{ earned }} 商城积分</view>
+        <view v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</view>
+      <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
         <text v-if="isAssessment && independent !== null" class="muted balance">首答独立答对 {{ independent }} 词</text>
         <text v-if="isAssessment && outside" class="muted balance">其中 {{ outside }} 词在测验窗口结束后答完，周报单独记录。</text>
-        <text v-if="first && correct > 0" class="muted balance">首答独立答对 {{ first.independent }} 词<text v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</text><text v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</text><text v-if="first.reading"> · 看词补答对 {{ first.reading }} 词</text></text>
+        <text v-if="first && correct > 0" class="muted balance">首答独立答对 {{ first.independent }} 词<text v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</text><text v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</text><text v-if="first.reading"> · 改看提示后答对 {{ first.reading }} 词</text></text>
         <text v-if="recap?.correctionCounts?.choice" class="muted balance">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</text>
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
-        <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时看词补答对 {{ recap.correctionCounts.reading }} 词</text>
+        <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</text>
         <text v-if="uncredited" class="muted balance">其中 {{ uncredited }} 题已保存为巩固练习。</text>
         <text v-if="breakdown" class="muted balance">{{ breakdown }}</text>
         <text v-if="nextReview" class="muted balance next-review">{{ nextReview }}。</text>
-        <text v-if="earned > 0" class="muted balance">积分可在伙伴小屋兑换家具。</text>
-        <text v-if="balance >= 0" class="muted balance">本组结算后积分 {{ balance }}</text>
+        <text v-if="earned > 0" class="muted balance">进屋时会同步同额小屋积分，两边可以分开使用。</text>
+        <text v-if="balance >= 0" class="muted balance">本组结算后商城积分 {{ balance }}</text>
         <text v-if="completedActivity" class="muted balance">小屋任务已完成。</text>
         <button class="btn action" @click="home">完成，回到首页</button>
       </view>
@@ -46,9 +47,9 @@
             <text class="spell">{{ item.spelling }}</text>
             <text class="muted">{{ item.meaning }}</text>
           </view>
-          <text class="muted small">{{ modeName(item.exercise) }} · {{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</text>
+          <text class="muted small">{{ result?.unitTest || isAssessment ? '独立拼写' : modeName(item.exercise) }} · {{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</text>
         </view>
-        <button class="btn btn-line" @click="retestWrong">重测这些错词</button>
+        <button class="btn btn-line" @click="retestWrong">{{ result?.unitTest ? '练习测试错词' : '重测这些错词' }}</button>
       </view>
 
       <button class="btn btn-line" @click="goPet">{{ completedActivity ? '回看小屋任务' : activity ? activityLabel(activity) : '去伙伴小屋' }}</button>
@@ -58,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import { returnToReview } from '../../utils/home-section';
 import { useResultAction } from '../../utils/today-plan';
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../../utils/room-lesson';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
@@ -128,7 +130,7 @@ const first = computed(() => checkedFirstEvidence(recap.value,correct.value));
 
 function modeName(exercise: string) {
   const names: Record<string, string> = {
-    read: '看词选义', listen: '听音选义', spell: '选拼写', write: '看提示拼写', context: '情境拼写',
+    read: '看词选义', listen: '听音选义', dictation: '单词听写', tiles: '听音拼词', spell: '选拼写', write: '看提示拼写', context: '情境拼写',
   };
   return names[exercise] || exercise;
 }
@@ -136,7 +138,7 @@ function modeName(exercise: string) {
 function again() {
   const target = followUp.destination();
   if (target === 'home') home();
-  else if (target === 'unitReview') uni.switchTab({ url: '/pages/wrong/index' });
+  else if (target === 'unitReview') returnToReview();
   else uni.redirectTo({ url: '/pages/study/play?focus=today' + (target === 'dailyReview' ? '&mode=review' : '') });
 }
 

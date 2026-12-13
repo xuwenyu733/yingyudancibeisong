@@ -32,7 +32,7 @@ function settlement() {
   };
 }
 
-async function answerThreeQuestions(page) {
+async function answerWithRechecks(page) {
   await page.locator('.choice').filter({hasText:firstWrong}).tap();
   await page.getByText('下一题',{exact:true}).tap();
   await page.getByText('看首字母提示',{exact:true}).tap();
@@ -41,6 +41,11 @@ async function answerThreeQuestions(page) {
   await page.getByText('下一题',{exact:true}).tap();
   await page.locator('.choice').filter({hasText:privateMeaning}).tap();
   await page.getByText('这次自己答对了',{exact:true}).waitFor();
+  // Asking for a hint also schedules another try. Only the two original
+  // answers belong in the server submission, including after reloading.
+  await page.getByText('下一题',{exact:true}).tap();
+  await page.locator('.choice').filter({hasText:/pond$/}).tap();
+  await page.getByText('这次从选项里认对了',{exact:true}).waitFor();
 }
 
 export async function registerLearningCloseout(check, dependencies) {
@@ -54,7 +59,7 @@ export async function registerLearningCloseout(check, dependencies) {
   await check('scoped-closeout-first-score-correction-reload-then-due-review', async (page,go) => {
     await go('home/index');
     await page.getByText('先复习 1 个词',{exact:true}).tap();
-    await answerThreeQuestions(page);
+    await answerWithRechecks(page);
     await page.getByText('完成练习',{exact:true}).tap();
     await page.getByText('答对 1 / 2',{exact:true}).waitFor();
     await page.getByText('首答独立答对 0 词 · 借提示答对 1 词',{exact:true}).waitFor();
@@ -105,7 +110,7 @@ export async function registerLearningCloseout(check, dependencies) {
     const second = await page.context().newPage();
     await second.goto(page.url());
     await second.getByText('第 1 / 2 题',{exact:true}).waitFor();
-    await answerThreeQuestions(page);
+    await answerWithRechecks(page);
     await page.getByText('完成练习',{exact:true}).tap();
     await second.getByText('这组练习已提交，以下是先前保存的结果。',{exact:true}).waitFor();
     await second.getByText('答对 1 / 2',{exact:true}).waitFor();
@@ -129,7 +134,7 @@ export async function registerLearningCloseout(check, dependencies) {
   await check('prior-family-and-legacy-retest-never-show-private-word-or-call-practice', async (page,go) => {
     await go('home/index');
     await page.getByText('先复习 1 个词',{exact:true}).tap();
-    await answerThreeQuestions(page);
+    await answerWithRechecks(page);
     await page.getByText('完成练习',{exact:true}).tap();
     await page.waitForURL(/study\/result/);
     await page.locator('.wrong-row').getByText(privateMeaning,{exact:true}).waitFor();

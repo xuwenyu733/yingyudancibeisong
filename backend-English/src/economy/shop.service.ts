@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from './wallet.service';
 
@@ -21,7 +22,7 @@ export class ShopService {
     const owned = await this.prisma.inventoryItem.findMany({
       where: { childId },
     });
-    const ownedSet = new Set(owned.map((row) => row.itemId));
+    const itemsById = new Map(owned.map((row) => [row.itemId, row]));
     return {
       balance: await this.wallet.getBalance(childId),
       items: items.map((item) => ({
@@ -31,7 +32,8 @@ export class ShopService {
         price: item.price,
         desc: item.desc,
         roomAction: safeJson(item.roomAction),
-        owned: ownedSet.has(item.id),
+        owned: itemsById.has(item.id),
+        equipped: itemsById.get(item.id)?.equipped ?? false,
       })),
     };
   }
@@ -40,46 +42,25 @@ export class ShopService {
     const item = await this.prisma.shopItem.findUnique({ where: { id: itemId } });
     if (!item || !item.active) throw new NotFoundException('商品不存在');
 
-    const existing = await this.prisma.inventoryItem.findUnique({
-      where: { childId_itemId: { childId, itemId } },
-    });
-    if (existing && item.price > 0) {
+    // Spending, ownership and outfit selection share a transaction. A retried
+    // purchase cannot leave a debit without the item or reset a newer outfit.
+    return this.prisma.$transaction(async db => {
+      const key = { childId_itemId: { childId, itemId } };
+      const existing = await db.inventoryItem.findUnique({ where: key });
+      if (existing && item.price > 0) {
+        const current = await db.wallet.findUnique({ where: { childId } });
+        return { alreadyOwned: true, balance: current?.balance ?? 0, item: this.toPublicItem(item, true) };
+      }
+      const paid = await this.wallet.debit({
+        childId, eventId: `buy:${childId}:${itemId}`, amount: item.price, reason: `兑换 ${item.name}`,
+      }, db);
+      await db.inventoryItem.upsert({ where: key, create: { childId, itemId }, update: {} });
+      if (item.category === 'outfit') await this.activate(db, childId, itemId, true);
       return {
-        alreadyOwned: true,
-        balance: await this.wallet.getBalance(childId),
-        item: this.toPublicItem(item, true),
+        alreadyOwned: !!existing, applied: paid.applied, balance: paid.balance,
+        inventoryId: `${childId}:${itemId}`, item: this.toPublicItem(item, true),
       };
-    }
-
-    const eventId = `buy:${childId}:${itemId}`;
-    const paid = await this.wallet.debit({
-      childId,
-      eventId,
-      amount: item.price,
-      reason: `兑换 ${item.name}`,
     });
-
-    const row = await this.prisma.inventoryItem.upsert({
-      where: { childId_itemId: { childId, itemId } },
-      create: {
-        childId,
-        itemId,
-        equipped: item.category === 'outfit' && item.price === 0,
-      },
-      update: {},
-    });
-
-    if (item.category === 'outfit') {
-      await this.equipOutfit(childId, itemId);
-    }
-
-    return {
-      alreadyOwned: false,
-      applied: paid.applied,
-      balance: paid.balance,
-      inventoryId: `${row.childId}:${row.itemId}`,
-      item: this.toPublicItem(item, true),
-    };
   }
 
   async listInventory(childId: string) {
@@ -98,38 +79,43 @@ export class ShopService {
     };
   }
 
-  async equip(childId: string, itemId: string) {
-    const row = await this.prisma.inventoryItem.findUnique({
-      where: { childId_itemId: { childId, itemId } },
-      include: { item: true },
-    });
-    if (!row) throw new BadRequestException('还没有这个物品，先去商城兑换吧');
-
-    if (row.item.category === 'outfit') {
-      await this.equipOutfit(childId, itemId);
-    } else {
-      await this.prisma.inventoryItem.update({
-        where: { childId_itemId: { childId, itemId } },
-        data: { equipped: true },
-      });
-    }
-
+  async equip(childId: string, itemId: string, enabled = true) {
+    await this.prisma.$transaction(db => this.activate(db, childId, itemId, enabled));
     return this.listInventory(childId);
   }
 
-  private async equipOutfit(childId: string, itemId: string) {
-    const outfits = await this.prisma.inventoryItem.findMany({
-      where: { childId, item: { category: 'outfit' } },
-      select: { itemId: true },
-    });
-    for (const outfit of outfits) {
-      await this.prisma.inventoryItem.update({
-        where: {
-          childId_itemId: { childId, itemId: outfit.itemId },
-        },
-        data: { equipped: outfit.itemId === itemId },
+  private async activate(db: Prisma.TransactionClient, childId: string, itemId: string, enabled: boolean) {
+    const where = { childId_itemId: { childId, itemId } };
+    const row = await db.inventoryItem.findUnique({ where, include: { item: true } });
+    if (!row) throw new BadRequestException('还没有这个物品，先去商城兑换吧');
+    if (!enabled && itemId !== 'lamp-night') throw new BadRequestException('这个物品不能关闭');
+    if (row.item.category === 'outfit') {
+      await db.inventoryItem.updateMany({
+        where: { childId, item: { category: 'outfit' }, equipped: true, NOT: { itemId } },
+        data: { equipped: false },
       });
     }
+    const last = await db.inventoryItem.aggregate({ where: { childId }, _max: { presetVersion: true } });
+    await db.inventoryItem.update({
+      where, data: { equipped: enabled, presetVersion: (last._max.presetVersion ?? 0) + 1 },
+    });
+  }
+
+  // The room receives only named, owned presets. Never send arbitrary catalog
+  // transforms or balance changes through this channel.
+  async roomStyle(childId: string) {
+    const rows = await this.prisma.inventoryItem.findMany({
+      where: { childId, presetVersion: { gt: 0 } },
+      select: { itemId: true, equipped: true, presetVersion: true },
+      orderBy: [{ presetVersion: 'desc' }, { itemId: 'asc' }],
+    });
+    if (!rows.length) return undefined;
+    const active = (id: string) => rows.find(row => row.itemId === id && row.equipped)?.presetVersion ?? 0;
+    const outfit = rows.find(row => row.equipped && ['outfit-pink', 'outfit-mint', 'outfit-default'].includes(row.itemId));
+    return {
+      revision: rows[0].presetVersion, outfit: outfit?.itemId.slice(7) ?? 'default',
+      night: !!active('lamp-night'), table: active('table-center'), sofa: active('sofa-left'),
+    };
   }
 
   private toPublicItem(

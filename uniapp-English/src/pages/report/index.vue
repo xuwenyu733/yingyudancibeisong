@@ -61,7 +61,7 @@
         <text>{{ word.spelling }} · {{ word.meaning }}</text>
         <text class="count">答错 {{ word.wrongCount }} 次</text>
       </view>
-      <text class="muted">以前的错词可以在复习小站继续练。</text>
+      <text class="muted">在「今日冒险」里点「复习学过的单词」，就能再练以前的错词。</text>
     </view>
 
     <canvas

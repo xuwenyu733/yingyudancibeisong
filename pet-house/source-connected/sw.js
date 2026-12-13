@@ -5,7 +5,7 @@
  */
 const ROOM_PATH = new URL(self.registration.scope).pathname;
 const ROOM_SCOPE = ROOM_PATH === '/' ? '' : '@' + ROOM_PATH;
-const CACHE = 'pet-room-v2420-quality-13' + ROOM_SCOPE;
+const CACHE = 'pet-room-v2420-quality-18' + ROOM_SCOPE;
 const ownRoomCache = name => name.startsWith('pet-room-v') &&
   (ROOM_SCOPE ? name.endsWith(ROOM_SCOPE) : !name.includes('@'));
 const ROOM_AUDIO = ['water','pick','put','share','dry','compare','record','explain','transfer-water','transfer-put']
@@ -101,7 +101,7 @@ const SHELL = [
   './design-plan.mjs',
   './companion-tutorial.css',
   './moving-ceremony.css',
-  './bootstrap.js?v=2.42.0&bridge=2&gate=1',
+  './bootstrap.js?v=2.42.0&bridge=2&gate=1&shell=18',
   './creative-ui.css',
   './social.css',
   './visitor.css',
@@ -138,6 +138,22 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/database')) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    // A new entry must see its matching shell before any unversioned modules.
+    // Do not accumulate a copy of index.html for every unique embedded visit.
+    if (request.mode === 'navigate') {
+      try {
+        const response = await fetch(request);
+        if (response.ok && response.headers.get('content-type')?.includes('text/html') &&
+            (url.pathname === ROOM_PATH || url.pathname === ROOM_PATH + 'index.html')) {
+          await cache.put('./index.html', response.clone()).catch(() => {});
+        }
+        return response;
+      } catch (error) {
+        const fallback = await cache.match('./index.html');
+        if (fallback) return fallback;
+        throw error;
+      }
+    }
     const range = isRoomAudio(url) ? request.headers.get('range') : null;
     const cached = await cache.match(range ? url.href : request);
     if (range && cached) {
@@ -164,17 +180,8 @@ self.addEventListener('fetch', event => {
       }).catch(() => { /* 离线时忽略网络失败 */ });
       return cached;
     }
-    try {
-      const response = await fetch(request);
-      if (response.ok && response.status !== 206) await cache.put(request, response.clone()).catch(() => {});
-      return response;
-    } catch (error) {
-      // 离线且未缓存时，导航请求回退到首页壳
-      if (request.mode === 'navigate') {
-        const fallback = await cache.match('./index.html');
-        if (fallback) return fallback;
-      }
-      throw error;
-    }
+    const response = await fetch(request);
+    if (response.ok && response.status !== 206) await cache.put(request, response.clone()).catch(() => {});
+    return response;
   })());
 });

@@ -25,6 +25,12 @@ const clamp=v=>Math.max(0,Math.min(1,Number.isFinite(v)?v:0));
 const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
 const prefixFor=sku=>sku.split('-').map(s=>s[0].toUpperCase()+s.slice(1)).join('');
 
+export function petCoatOptions(outfit,options={}){
+  const coat=outfit==='mint'?{fur:'#60d8b3',shade:'#349875',furShade:'#349875'}:
+    outfit==='pink'?{fur:'#ff9ebc',shade:'#cc6588',furShade:'#cc6588'}:null;
+  return coat?{...options,palette:{...options.palette,...coat}}:options;
+}
+
 export function createPetCharacter(sku='apricot-fox',options={}){
   if(sku==='apricot-fox')return createOriginalFox(options);
   const entry=PET_MODELS.find(item=>item.sku===sku);if(!entry)throw new RangeError(`未知宠物模型：${sku}`);

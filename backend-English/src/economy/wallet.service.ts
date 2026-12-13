@@ -63,59 +63,41 @@ export class WalletService {
     eventId: string;
     amount: number;
     reason: string;
-  }): Promise<{ balance: number; applied: boolean; delta: number }> {
+  }, tx?: Prisma.TransactionClient): Promise<{ balance: number; applied: boolean; delta: number }> {
     const amount = Math.floor(params.amount);
-    if (amount < 0) throw new BadRequestException('扣款金额无效');
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new BadRequestException('扣款金额无效');
 
-    const existing = await this.prisma.walletLedger.findUnique({
-      where: { eventId: params.eventId },
-    });
-    if (existing) {
-      return {
-        balance: existing.balanceAfter,
-        applied: false,
-        delta: existing.delta,
-      };
+    if (!tx) return this.prisma.$transaction(db => this.debit(params, db));
+    const previous = await tx.walletLedger.findUnique({ where: { eventId: params.eventId } });
+    if (previous && previous.childId !== params.childId) throw new BadRequestException('兑换记录与当前孩子不匹配');
+    if (previous || amount === 0) {
+      const current = await tx.wallet.findUnique({ where: { childId: params.childId } });
+      return { balance: current?.balance ?? 0, applied: false, delta: previous?.delta ?? 0 };
     }
-
-    if (amount === 0) {
-      const balance = await this.getBalance(params.childId);
-      return { balance, applied: false, delta: 0 };
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const dup = await tx.walletLedger.findUnique({
-        where: { eventId: params.eventId },
-      });
-      if (dup) {
-        return { balance: dup.balanceAfter, applied: false, delta: dup.delta };
-      }
-
-      const wallet = await tx.wallet.upsert({
-        where: { childId: params.childId },
-        create: { childId: params.childId, balance: 0 },
-        update: {},
-      });
-      if (wallet.balance < amount) {
-        throw new BadRequestException('积分不够啦，再去背几个词吧');
-      }
-      const balance = wallet.balance - amount;
-      await tx.wallet.update({
-        where: { childId: params.childId },
-        data: { balance },
-      });
-      await tx.walletLedger.create({
-        data: {
-          id: randomUUID(),
-          childId: params.childId,
-          eventId: params.eventId,
-          delta: -amount,
-          balanceAfter: balance,
-          reason: params.reason,
-        },
-      });
-      return { balance, applied: true, delta: -amount };
+    const wallet = await tx.wallet.upsert({
+      where: { childId: params.childId },
+      create: { childId: params.childId, balance: 0 },
+      update: {},
     });
+    if (wallet.balance < amount) {
+      throw new BadRequestException('积分不够啦，再去背几个词吧');
+    }
+    const balance = wallet.balance - amount;
+    await tx.wallet.update({
+      where: { childId: params.childId },
+      data: { balance },
+    });
+    await tx.walletLedger.create({
+      data: {
+        id: randomUUID(),
+        childId: params.childId,
+        eventId: params.eventId,
+        delta: -amount,
+        balanceAfter: balance,
+        reason: params.reason,
+      },
+    });
+    return { balance, applied: true, delta: -amount };
   }
 
   async listRoomCredits(childId: string, after: number) {

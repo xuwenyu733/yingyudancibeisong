@@ -285,3 +285,98 @@ html[data-room-landscape-layout] .pet-room-view .studio-guide-nudge {
     min-height:44px;
   }
 }
+/* 外层小屋状态浮标不能盖住手册的标题和返回键。 */
+body:has(.pet-room-view .companion-panel:not([hidden])) :is(.social-sync-status,.pet-room-nameplate){visibility:hidden}
+/* Five actions need their own row, even on PC where the inspector stays narrow. */
+.pet-room-view .decoration-panel__selection {
+  display:grid;
+  grid-template-columns: .85fr .85fr 1.15fr 1.2fr 1.2fr;
+  column-gap:4px;
+  row-gap:4px;
+}
+.pet-room-view .decoration-panel__selection [data-room-control="selected-name"] {
+  grid-column:1 / -1;
+  min-width:0;
+  line-height:1.35;
+}
+.pet-room-view .decoration-panel__selection .edit-button {
+  min-width:0;
+  padding-inline:2px;
+  white-space:nowrap;
+}
+body:has(.pet-room-view [data-room-control="decoration-panel"]:not([hidden])) :is(.social-sync-status[data-state="synced"],.pet-room-nameplate) {
+  visibility:hidden;
+}
+
+/* Allow the four footer actions to share space by label length. */
+.pet-room-view .edit-actions:has(.design-open-buttons) {
+  display:grid;
+  grid-template-columns:5fr 5fr 3.2fr 4.4fr;
+  gap:4px;
+}
+.pet-room-view .edit-actions .design-open-buttons { display:contents; }
+.pet-room-view .edit-actions button {
+  min-width:0;
+  padding-inline:2px;
+  min-height:40px;
+  line-height:1.35;
+  text-wrap:balance;
+}
+/* A shallow room cannot fit the controls, a scrollable inspector and the
+   storage strip stacked vertically. Give the inspector its own column. */
+@container pet-room (min-width:480px) and (max-height:510px) {
+  .pet-room-view :is([data-room-control="decoration-panel"],.storage-strip,[data-room-control="edit-feedback"]) {
+    --edit-left:max(8px,env(safe-area-inset-left));
+    --edit-width:min(320px,51%);
+    --edit-end:calc(var(--edit-left) + var(--edit-width) + 8px);
+  }
+  .pet-room-view[data-room-decorating] [data-room-control="decoration-panel"] {
+    left:var(--edit-left);
+    top:max(8px,env(safe-area-inset-top));
+    width:var(--edit-width);
+    max-height:calc(100% - max(8px,env(safe-area-inset-top)) - max(8px,env(safe-area-inset-bottom)));
+    padding:8px;
+    gap:6px;
+  }
+  .pet-room-view .decoration-panel__selection { padding-top:4px; }
+  .pet-room-view .storage-strip {
+    left:var(--edit-end);
+    right:max(8px,env(safe-area-inset-right));
+    --room-decor-dock-height:118px;
+  }
+  .pet-room-view .storage-strip__head { padding-inline:6px; gap:4px; justify-content:space-between; min-height:36px; padding-block:4px; }
+  .pet-room-view .storage-strip__hint { display:none; }
+  .pet-room-view .storage-strip__filter { padding-inline:6px; }
+  .pet-room-view .storage-strip__card { flex-basis:clamp(112px,30%,155px); }
+  .pet-room-view[data-room-decorating=true] [data-room-control="edit-feedback"] {
+    left:var(--edit-end);
+    max-width:calc(100% - var(--edit-end) - max(8px,env(safe-area-inset-right)));
+    transform:none;
+    bottom:calc(118px + 10px + max(6px,env(safe-area-inset-bottom)));
+  }
+}
+@container pet-room (min-width:480px) and (max-width:700px) and (max-height:510px) {
+  .pet-room-view .storage-strip__title::before,.pet-room-view .storage-strip__count { display:none; }
+  .pet-room-view .storage-strip__title { font-size:12px; }
+}
+@container pet-room (min-width:480px) and (max-width:560px) and (max-height:510px) {
+  .pet-room-view .storage-strip__filter { padding-inline:4px; }
+  .pet-room-view .decoration-panel__header { gap:3px; }
+  .pet-room-view .decoration-panel__header .edit-button { padding-inline:4px; }
+  .pet-room-view .edit-actions button { font-size:11px; }
+}
+/* Very small embedded views still need a scroll route to every control. */
+@container pet-room (max-width:479px) and (max-height:470px) {
+  .pet-room-view[data-room-decorating] [data-room-control="decoration-panel"] {
+    padding:5px;
+    gap:4px;
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    touch-action:pan-y;
+  }
+  .pet-room-view .decoration-panel__body { flex:none; overflow:visible; }
+  .pet-room-view .edit-actions { position:sticky; bottom:0; background:var(--room-bg,#fff9eb); }
+}
+@container pet-room (max-width:620px) {
+  .pet-room-view:has(.studio-play-panel:not([hidden])) .room-hud-right { visibility:hidden; }
+}

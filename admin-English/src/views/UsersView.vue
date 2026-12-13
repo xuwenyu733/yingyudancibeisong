@@ -184,7 +184,7 @@ async function doCredit() {
               <th>openid</th>
               <th>孩子数</th>
               <th>订单数</th>
-              <th>会员到期</th>
+
             </tr>
           </thead>
           <tbody>
@@ -193,7 +193,7 @@ async function doCredit() {
               <td>{{ p.openid }}</td>
               <td>{{ p.childrenCount }}</td>
               <td>{{ p.ordersCount }}</td>
-              <td>{{ p.memberUntil || '—' }}</td>
+
             </tr>
             <tr v-if="!parents.length">
               <td colspan="5" class="hint">暂无数据</td>

@@ -12,23 +12,31 @@
     <template v-else>
       <view class="card top">
         <image class="bag-art" src="/static/illustrations/cabin.svg" aria-hidden="true" mode="aspectFit" />
-        <text class="muted">当前积分</text>
+        <text class="muted">商城积分</text>
         <view class="points">{{ player.points }}</view>
       </view>
 
+      <text class="muted wallet-note">在这里兑换摆放方案和外观。家具方案需要在背包里应用，不会增加一件新家具。小屋商店另用小屋积分。</text>
       <view class="tabs">
         <button
           v-for="tab in tabs"
           :key="tab.id"
           class="tab" :aria-pressed="category === tab.id"
           :class="{ on: category === tab.id }"
-          @click="category = tab.id"
+          @click="selectTab(tab.id)"
         >
           {{ tab.label }}
         </button>
       </view>
 
-      <view v-if="loading" class="card">商城加载中...</view>
+      <view v-if="!loading && !errorText && list.length && category !== 'furniture'" class="card look-guide">
+        <text class="name">{{ category === 'outfit' ? '同一只云朵兔，试试三种毛色' : '同一间小屋，看看灯光变化' }}</text>
+        <image class="look-image" mode="widthFix" :src="category === 'outfit' ? '/static/illustrations/shop-coats.jpg' : '/static/illustrations/shop-lights.jpg'"
+          :aria-label="category === 'outfit' ? '云朵兔原色、薄荷绿、樱花粉对比' : '正常开灯和暖光夜灯对比'" />
+        <view class="look-names" v-if="category === 'outfit'"><text>原色</text><text>薄荷绿</text><text>樱花粉</text></view>
+        <view class="look-names" v-else><text>普通灯光</text><text>暖光夜灯</text></view>
+      </view>
+      <view v-if="loading" class="card">商城加载中…</view>
       <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">重新加载商品</button></view>
       <view v-else-if="!list.length" class="card">这个分类暂时没有商品</view>
       <view v-for="item in list" :key="item.id" class="card item">
@@ -40,9 +48,19 @@
           </view>
           <view class="price">{{ item.price ? item.price + " 积分" : "免费" }}</view>
         </view>
-        <button
+        <view v-if="offer && offer.id === item.id" id="shop-offer" class="offer"
+          aria-live="polite" @keydown.esc="cancelOffer">
+          <text class="name">兑换「{{ item.name }}」？</text>
+          <text>花 {{ item.price }} 商城积分，兑换后还剩 {{ player.points - item.price }} 分。</text>
+          <text class="muted">{{ offerDetail(item) }}</text>
+          <view class="offer-actions">
+            <button class="btn btn-line" @click="cancelOffer">再想想</button>
+            <button class="btn" :disabled="buying || item.price > player.points" @click="confirmOffer(item)">确认兑换</button>
+          </view>
+        </view>
+        <button v-else
           class="btn"
-          :disabled="buying || item.equipped || (item.owned && item.price > 0) || item.price > player.points"
+          :disabled="buying || (item.equipped && item.category === 'outfit') || (!item.owned && item.price > player.points)"
           @click="buy(item)"
         >
           {{ buttonText(item) }}
@@ -54,8 +72,8 @@
 
 <script setup lang="ts">
 import { shopArt, shopDescription } from "../../utils/shop-art";
-import { computed, ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { computed, ref, nextTick, shallowRef, watch } from "vue";
+import { onHide, onShow } from "@dcloudio/uni-app";
 import { CATEGORY_LABEL, type ShopCategory } from "../../data/catalog";
 import type { ShopGoods } from "../../types/api";
 import { usePlayerStore } from "../../stores/player";
@@ -69,6 +87,18 @@ const category = ref<ShopCategory>("furniture");
 const loading = ref(false);
 const errorText = ref("");
 const buying = ref(false);
+// Keep the offer inside its owning page. A platform modal can outlive a child switch.
+type ShopProfile = NonNullable<ReturnType<typeof action>>;
+const offer = shallowRef<{ id: string; price: number; profile: ShopProfile }>();
+function cancelOffer() {
+  offer.value = undefined;
+}
+onHide(cancelOffer);
+watch(changed, cancelOffer);
+function selectTab(id: ShopCategory) {
+  cancelOffer();
+  category.value = id;
+}
 const tabs = (Object.keys(CATEGORY_LABEL) as ShopCategory[]).map((id) => ({
   id,
   label: CATEGORY_LABEL[id],
@@ -79,9 +109,9 @@ const list = computed(() =>
 );
 
 function buttonText(item: ShopGoods) {
-  if (item.equipped) return "已装备";
+  if (item.equipped && item.category === "outfit") return "已装备";
   if (!item.owned && item.price > player.points) return `还差 ${item.price-player.points} 积分`;
-  if (item.owned && item.price > 0) return "已拥有";
+  if (item.owned && item.price > 0) return "已拥有 · 去背包";
   if (item.category === "outfit" && item.price === 0) return "装备原色";
   return `兑换 · ${item.price}`;
 }
@@ -95,9 +125,41 @@ function goBack() {
   uni.switchTab({ url: "/pages/pet/index" });
 }
 
-async function buy(item: ShopGoods) {
+function offerDetail(item: ShopGoods) {
+  if (item.category === "furniture") return "这是摆放方案。空间不足时保留原布局，整理后可以免费再试。";
+  return item.category === "decor" ? "兑换后从背包开启，进屋时生效。" : "兑换后自动穿戴，可随时恢复原色。";
+}
+
+function buy(item: ShopGoods) {
   const profile = action();
   if (!profile || loading.value || errorText.value || buying.value) return;
+  cancelOffer();
+  if (item.owned && item.price > 0) {
+    uni.navigateTo({ url: "/pages/bag/index" });
+    return;
+  }
+  if (item.price === 0) return redeem(item, profile);
+  if (item.price > player.points) return;
+  offer.value = { id: item.id, price: item.price, profile };
+  // #ifdef H5
+  void nextTick(() => {
+    const panel = document.getElementById("shop-offer");
+    panel?.scrollIntoView({ block: "nearest" });
+    panel?.querySelector<HTMLElement>("uni-button,button")?.focus({ preventScroll: true });
+  });
+  // #endif
+}
+
+function confirmOffer(item: ShopGoods) {
+  const pending = offer.value;
+  if (!pending || pending.id !== item.id || !current(pending.profile)) return;
+  cancelOffer();
+  if (item.price !== pending.price || item.owned || item.price > player.points) return;
+  return redeem(item, pending.profile);
+}
+
+async function redeem(item: ShopGoods, profile: ShopProfile) {
+  if (buying.value || loading.value || !current(profile)) return;
   buying.value = true;
   try {
     const result = await player.redeem(item);
@@ -109,6 +171,7 @@ async function buy(item: ShopGoods) {
 
 function load() {
   if (!ensureLogin()) return;
+  cancelOffer();
   const profile = bind();
   buying.value = false;
   errorText.value = "";
@@ -209,4 +272,13 @@ onShow(() => {
   .item .product-image {grid-row:1 / 3;}
   .item .price {grid-column:2;max-width:none;text-align:left;}
 }
+.wallet-note { display:block; line-height:1.55; padding:6px 10px 0; }
+.look-guide { display:flex; flex-direction:column; gap:8px; text-align:center; }
+.look-image { width:100%; max-width:540px; align-self:center; border-radius:16px; background:#f6f0dd; }
+.look-names { display:flex; width:100%; max-width:540px; align-self:center; color:#2f604c; font-size:14px; font-weight:650; }
+.look-names text { flex:1; }
+.offer { display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:16px; background:#ecf8ef; color:#184a41; line-height:1.5; }
+.offer .name { margin:0; }
+.offer-actions { display:flex; gap:8px; }
+.offer-actions .btn { flex:1; min-width:0; min-height:44px; margin:0; padding:6px 2px; font-size:clamp(14px,4vw,17px); }
 </style>

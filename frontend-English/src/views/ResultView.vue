@@ -46,7 +46,7 @@ const nextReview = computed(() => reviewPreviewText(result.value?.nextReview))
 const first = computed(() => checkedFirstEvidence(recap.value,correct.value))
 function again() {
   const target = followUp.destination()
-  if (target === 'home' || target === 'unitReview') void router.push(target === 'home' ? '/home' : '/wrong')
+  if (target === 'home' || target === 'unitReview') void router.push(target === 'home' ? '/home' : '/home?section=review')
   else void router.push({ path:'/study', query:{ focus:'today', mode:target === 'dailyReview' ? 'review' : undefined } })
 }
 const accuracy = computed(() =>
@@ -62,7 +62,7 @@ const accuracy = computed(() =>
     </div>
     <div v-else class="card result">
       <div v-if="!recap" class="kicker">旧版成绩预览</div>
-      <div v-else class="kicker">{{ isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</div>
+      <div v-else class="kicker">{{ result?.unitTest ? result.unitTest.title : isAssessment ? assessmentDays + ' 天记忆小测完成' : isReview ? '复习完成' : '本关完成' }}</div>
       <div v-if="highlight" id="practice-highlight" class="highlight">
         <img src="/illustrations/study-card.webp" alt="" />
         <div><strong>{{ highlight.title }}</strong><div class="tip">{{ highlight.tip }}</div></div>
@@ -73,14 +73,16 @@ const accuracy = computed(() =>
       <p v-if="!recap" class="muted">这条旧链接只有分数。回到首页可查看当前档案的学习记录。</p>
       <p v-if="temporary" class="muted" role="status">练习已经提交。本机空间不足，刷新后可能无法回看这份详情。</p>
       <p v-if="highlight" class="muted">首次作答 · 正确率 {{ accuracy }}%</p>
+      <p v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</p>
       <p v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</p>
-      <p v-if="first && correct > 0">首答独立答对 {{ first.independent }} 词<span v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</span><span v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</span><span v-if="first.reading"> · 看词补答对 {{ first.reading }} 词</span></p>
+      <p v-if="first && correct > 0">首答独立答对 {{ first.independent }} 词<span v-if="first.choice"> · 选择辨认 {{ first.choice }} 词</span><span v-if="first.hinted"> · 借提示答对 {{ first.hinted }} 词</span><span v-if="first.reading"> · 改看提示后答对 {{ first.reading }} 词</span></p>
       <p v-if="recap?.correctionCounts?.choice" class="muted">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</p>
       <p v-if="recap?.correctionCounts?.hint" class="muted">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</p>
-      <p v-if="recap?.correctionCounts?.reading" class="muted">再试时看词补答对 {{ recap.correctionCounts.reading }} 词</p>
+      <p v-if="recap?.correctionCounts?.reading" class="muted">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</p>
       <p v-if="breakdown">{{ breakdown }}</p>
       <p v-if="result?.uncreditedAnswers" class="muted">其中 {{ result.uncreditedAnswers }} 题已保存为巩固练习。</p>
-      <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 积分</p>
+      <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 商城积分</p>
+      <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="muted">进屋时会同步同额小屋积分，两边可以分开使用。</p>
       <p v-if="isAssessment && result?.independentCorrect != null" class="muted">首答独立答对 {{ result.independentCorrect }} 词</p>
       <p v-if="isAssessment && result?.outsideWindow" class="muted">其中 {{ result.outsideWindow }} 词在测验窗口结束后答完，周报单独记录。</p>
       <p v-if="nextReview" class="muted next-review">{{ nextReview }}。</p>
@@ -97,7 +99,7 @@ const accuracy = computed(() =>
         <router-link v-if="activity" class="btn line" :to="{ path: '/partner', query: { activity, returnReceipt: recap?.sessionId }, state: { openRoomForReceipt: recap?.sessionId || '' } }">{{ completedActivity ? '回看小屋任务' : activityLabel(activity) }}</router-link>
         <router-link v-else class="btn line" to="/partner">去伙伴小屋</router-link>
         <button v-if="recap" type="button" class="btn line" @click="again">{{ action.label }}</button>
-        <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',retestReceipt:recap.sessionId}}" class="btn line">重测这些错词</router-link>
+        <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',retestReceipt:recap.sessionId}}" class="btn line">{{ result?.unitTest ? '练习测试错词' : '重测这些错词' }}</router-link>
       </div>
     </div>
   </section>

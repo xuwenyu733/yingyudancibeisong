@@ -1,4 +1,5 @@
 import { shanghaiDate } from '../common/day';
+import { REVIEW_GAPS } from './srs';
 import { wordHead } from './answer-judge';
 
 export const DAY_MS = 86_400_000;
@@ -7,15 +8,15 @@ export const ASSESSMENT_WINDOW_MS = 2 * DAY_MS;
 export const LEARNING_SKILLS = ['meaning', 'listening', 'spelling', 'context'] as const;
 export type AssessmentDays = (typeof ASSESSMENT_DAYS)[number];
 export type LearningSkill = (typeof LEARNING_SKILLS)[number];
-export type Exercise = 'read' | 'listen' | 'spell' | 'write' | 'context';
+export type Exercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type ErrorKind = 'skipped' | 'meaning' | 'listening' | 'spelling' | 'letter-order' | 'word-form' | 'context';
 
 const exerciseSkills: Record<Exercise, LearningSkill> = {
-  read: 'meaning', listen: 'listening', spell: 'spelling', write: 'spelling', context: 'context',
+  read: 'meaning', listen: 'listening', dictation: 'spelling', tiles: 'spelling', spell: 'spelling', write: 'spelling', context: 'context',
 };
 
 export function skillFor(exercise: Exercise, readingFallback = false): LearningSkill {
-  return readingFallback ? 'meaning' : exerciseSkills[exercise];
+  return readingFallback && exercise === 'listen' ? 'meaning' : exerciseSkills[exercise];
 }
 
 export function makeContextPrompt(spelling: string, example?: string | null) {
@@ -78,7 +79,7 @@ export function updateSkill(
   } else if (!assisted) {
     if (firstIndependentToday || independentStreak === 0) independentStreak += 1;
     lastIndependentAt = now;
-    step = [1, 2, 4, 7, 14, 30][Math.min(independentStreak, 5)];
+    step = REVIEW_GAPS[Math.min(independentStreak, REVIEW_GAPS.length) - 1];
   }
   return { independentStreak, lastIndependentAt, lastAt: now, dueAt: new Date(now.getTime() + step * DAY_MS) };
 }

@@ -5,7 +5,7 @@ import {createCraftView} from './craft-ui.js';
 import {createLifeStage} from './life-stage.js';
 import {createRoomLanguageView} from './room-language-ui.js';
 import {isRoomLesson,ROOM_LESSONS} from './room-language-lesson.mjs';
-import {LIFE_CATALOG as C,lifeItemName,careerLevel,currentLifeOrder} from './life-catalog.mjs';
+import {LIFE_CATALOG as C,lifeItemName,careerLevel,careerGoalHint,currentLifeOrder} from './life-catalog.mjs';
 import {drawLifePhoto,photoJpeg,exportLifePhoto,LIFE_PHOTO_PHRASES,lifePhotoPhrase} from './life-photo.mjs';
 const TABS=[['home','今天'],['lesson','英语情境'],['pet','我的伙伴'],['memories','成长纪念'],['quests','创作挑战'],['sets','家具图册'],['craft','蓝图制作'],['photo','摄影室'],['garden','种植园'],['gallery','好友展厅'],['kitchen','厨房订单'],['story','邻里故事'],['career','职业']];
 const GROUPS=[['home','小屋生活',['home']],['lesson','英语情境',['lesson']],['quests','创作工坊',['quests','sets','craft','career']],['garden','小花园',['garden']],['kitchen','小厨房',['kitchen']],['pet','我的伙伴',['pet']],['photo','作品与纪念',['photo','memories','gallery']],['story','邻里故事',['story']]];
@@ -13,7 +13,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  const win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal};let disposed=false,opened=false,busy=false,active='home',data=null,gallery=null,galleryTail=null,favorites=false,sub='plots',photoMode='capture',photoImage=null,photoGeneration=0,returnFocus=null,loadGeneration=0;
  const el=(tag,text,parent,cls)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;if(tag==='button')n.type='button';parent?.append(n);return n;};
  const shade=el('section',null,doc.body,'room-life-shade');shade.hidden=true;shade.setAttribute('role','dialog');shade.setAttribute('aria-modal','true');shade.setAttribute('aria-label','小屋生活');
- const panel=el('div',null,shade,'room-life-panel'),header=el('header',null,panel,'life-header'),heading=el('div',null,header),title=el('h2','小屋生活',heading),summary=el('small','材料和进度两层共用 · 小屋星星与学习积分分开',heading);
+ const panel=el('div',null,shade,'room-life-panel'),header=el('header',null,panel,'life-header'),heading=el('div',null,header),title=el('h2','小屋生活',heading),summary=el('small','材料和进度两层共用 · 小屋星星与小屋积分分开',heading);
  const exit=el('button','关闭',header,'life-close');exit.setAttribute('aria-label','关闭小屋生活');const tabs=el('nav',null,panel,'life-tabs');tabs.setAttribute('aria-label','小屋生活功能');
  const toolbar=el('div',null,panel,'life-toolbar'),body=el('div',null,panel,'life-body');
  body.tabIndex=0;body.setAttribute('role','region');body.setAttribute('aria-label','生活内容，可滚动');
@@ -48,7 +48,9 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  function pause(value){const inactive=setRoomInteractivity(doc,getApi(),'life',value);win.dispatchEvent(new win.CustomEvent('room-access-pause',{detail:{paused:inactive}}));}
  async function perform(action,prepare,{photoDraft,afterSave}={}){
   if(busy||disposed)return;
-  busy=true;setBusy();let shared=null;
+  const neighborAction=action.type==='accept-quest'||action.type==='claim-quest';
+  const restoreFocus=neighborAction&&doc.activeElement?.matches?.(':focus-visible');
+  busy=true;setBusy();let shared=null,neighborSaved=false;
   try{
    const harvested=action.type==='harvest'?data?.state.plots[action.slot]?.crop:null;
    await prepare?.();const result=await client.act(action,{photoDraft});afterSave?.(result);if(disposed)return;
@@ -60,15 +62,26 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     try{while(gallery.nextPage<loaded&&gallery.nextPage<gallery.pages)await fetchGalleryPage(gallery);}
     catch(error){gallery.error=error.message;}
    }
-   render();return result;
+   render();neighborSaved=neighborAction;return result;
   }catch(error){if(!disposed){if(error.recoveredState){data=received(error.recoveredState);render();}say(error.message,true);}}
-  finally{busy=false;if(!disposed){setBusy();if(shared){close();getApi()?.playWithPet?.('snack',{recipe:shared});}pause(opened);maybeLoadGallery();}}
+  finally{busy=false;if(!disposed){setBusy();
+    if(neighborSaved&&opened&&active==='quests'){
+     const row=[...body.querySelectorAll('[data-neighbor-quest]')].find(n=>n.dataset.neighborQuest===action.id);
+     if(row){
+      const target=row.querySelector('button:enabled')||row;
+      if(restoreFocus)target.focus({preventScroll:true});
+      target.scrollIntoView({block:'nearest',inline:'nearest'});
+     }
+    }
+    if(shared){close();getApi()?.playWithPet?.('snack',{recipe:shared});}pause(opened);maybeLoadGallery();}}
  }
  function setBusy(){panel.dataset.busy=String(busy);for(const b of panel.querySelectorAll('button'))b.disabled=busy||b.dataset.unavailable==='true';for(const input of panel.querySelectorAll('input,select'))input.disabled=busy||(input.dataset.photoDraftPicker==='true'&&photoQuota);}
  function markUnavailable(b,disabled){b.dataset.unavailable=String(disabled);b.disabled=busy||disabled;return b;}
  function navButtons(label,rows,value,changed){const chosen=select(toolbar,label,rows,value);chosen.addEventListener('change',()=>{body.scrollTop=0;changed(chosen.value);},{signal:renderEvents.signal});}
  function render(){
-  if(disposed||!opened)return;renderEvents.abort();renderEvents=new win.AbortController();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();const scrollTop=body.scrollTop;galleryTail=null;toolbar.replaceChildren();body.replaceChildren();body.className='life-body';for(const [id,b]of tabButtons)b.setAttribute('aria-selected',String(GROUPS.find(g=>g[0]===id)?.[2].includes(active)));
+  if(disposed||!opened)return;renderEvents.abort();renderEvents=new win.AbortController();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();const scrollTop=body.scrollTop;
+  const neighborsOpen=active==='quests'&&body.querySelector('.life-neighbor-quests')?.open;
+  galleryTail=null;toolbar.replaceChildren();body.replaceChildren();body.className='life-body';for(const [id,b]of tabButtons)b.setAttribute('aria-selected',String(GROUPS.find(g=>g[0]===id)?.[2].includes(active)));
   panel.dataset.lifePage=active;
   if(active==='lesson'){
     body.classList.add('life-one');
@@ -85,7 +98,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     return;
   }
   if(!data){if(active==='photo'&&photoImage&&photoScope){renderPhoto();setBusy();}else card('正在连接','稍等一下，伙伴正在翻开生活记录。');return;}
-  panel.dataset.lifePage=active;panel.dataset.ageMode=getApi()?.getCompanion?.().companion?.ageMode||'kindergarten';const s=data.state;title.textContent=(panel.dataset.ageMode==='junior'?'创作工作室 · ':'小屋生活 · ')+'星星 '+s.stars;summary.textContent='生活星星不扣学习积分 · 两层进度共用 · '+(data.activeRoomId==='room-2'?'二楼':'一楼');
+  panel.dataset.lifePage=active;panel.dataset.ageMode=getApi()?.getCompanion?.().companion?.ageMode||'kindergarten';const s=data.state;title.textContent=(panel.dataset.ageMode==='junior'?'创作工作室 · ':'小屋生活 · ')+lifeItemName('stars')+' '+s.stars;summary.textContent='买材料不扣小屋积分 · 两层共用 · '+(data.activeRoomId==='room-2'?'二楼':'一楼');
   const group=GROUPS.find(g=>g[2].includes(active));if(group?.[2].length>1){const row=el('div',null,toolbar,'life-subtabs');for(const id of group[2]){const b=button(row,TABS.find(x=>x[0]===id)[1],()=>navigate(id));b.dataset.lifeSubtab=id;b.setAttribute('aria-pressed',String(id===active));}}
   const owned=new Set(data.ownedFurniture),placed=new Set(data.placedFurniture);
   if(['home','pet','memories'].includes(active)){
@@ -101,10 +114,17 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    body.classList.add('life-one');adventureView=createAdventureView({container:body,mode:active,data,getApi,perform,navigate,close,say});
   }else if(active==='quests'){
    body.classList.add('life-one');adventureView=createAdventureView({container:body,mode:'quests',data,getApi,perform,navigate,close,say});
-   const legacy=el('details',null,body,'life-neighbor-quests');el('summary','邻里委托 · 帮邻居做一件小事',legacy);
+   const legacy=el('details',null,body,'life-neighbor-quests');legacy.open=!!neighborsOpen;el('summary','邻里委托 · 帮邻居做一件小事',legacy);
    button(toolbar,'找回已领奖品',()=>perform({type:'restore-rewards'}));
    el('span','布置当前楼层后验收；重复领奖不会重复发放。',toolbar);button(toolbar,'去仓库摆放',()=>{close();onWarehouse?.();});
-   C.quests.forEach(q=>{const done=!!s.quests[q.id]?.completed,accepted=!!s.quests[q.id],n=card(q.npc+' · '+q.name,q.text,legacy);if(q.requires)el('p',q.requires.map(id=>(placed.has(id)?'✓ ':'○ ')+(C.blueprints.find(x=>x.id===id)?.name||({table:'书桌',lamp:'台灯','floor-pot':'地面盆栽'})[id]||id)).join(' · '),n,'life-checks');el('small','奖励：'+materials(q.reward)+' · '+q.gift,n);markUnavailable(button(n,done?'已完成':accepted?'验收并领奖':'接取委托',()=>perform({type:accepted?'claim-quest':'accept-quest',id:q.id})),done);});
+   C.quests.forEach(q=>{
+    const done=!!s.quests[q.id]?.completed,accepted=!!s.quests[q.id];
+    const n=card(q.npc+' · '+q.name,q.text,legacy);
+    n.dataset.neighborQuest=q.id;n.tabIndex=-1;
+    if(q.requires)el('p',q.requires.map(id=>(placed.has(id)?'✓ ':'○ ')+(C.blueprints.find(x=>x.id===id)?.name||({table:'矮桌',lamp:'台灯','floor-pot':'地面盆栽'})[id]||'家具')).join(' · '),n,'life-checks');
+    el('small','奖励：'+materials(q.reward)+' · '+q.gift,n);
+    button(n,done?'已完成':accepted?'验收并领奖':'接取委托',()=>perform({type:accepted?'claim-quest':'accept-quest',id:q.id}),{disabled:done});
+   });
   }else if(active==='sets'){
    el('span','图册按拥有的家具点亮，不消耗已有家具。',toolbar);
    C.sets.forEach(set=>{const n=card(set.name);for(const id of set.items)el('p',(owned.has(id)?'✓ ':'○ ')+(C.blueprints.find(x=>x.id===id)?.name||id),n,'life-set-item');const done=s.sets.includes(set.id);el('small','集齐奖励：'+set.gift+'、5颗小屋星星和2份星砂',n);markUnavailable(button(n,done?'奖励已领取':'领取套装奖励',()=>perform({type:'claim-set',id:set.id})),done||!set.items.every(x=>owned.has(x)));});
@@ -119,7 +139,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     stage=createLifeStage({container:body,kind:'garden',data,perform,isBusy:()=>busy,selection:stageSelection,navigate,art:getApi()?.getCompanion?.().companion?.roomArt});
    }
    else if(sub==='market')C.market.forEach(item=>{const n=card(item.name,'每份 '+item.price+' 颗小屋星星');const amount=select(n,'购买'+item.name+'数量',[[1,'1份'],[3,'3份'],[5,'5份']],1);button(n,'购买材料',()=>perform({type:'buy-material',id:item.id,quantity:Number(amount.value)}));});
-   else{body.classList.add('life-one');const n=card('我的材料包','小屋星星只用于生活玩法，不消耗学习积分。'),grid=el('div',null,n,'life-inventory');for(const [id,count]of Object.entries(s.inventory))el('span',lifeItemName(id)+' × '+count,grid);for(const crop of C.crops)el('span',crop.name+'种子 × '+s.seeds[crop.id],grid);}
+   else{body.classList.add('life-one');const n=card('我的材料包','小屋星星只用于生活玩法，不消耗小屋积分。'),grid=el('div',null,n,'life-inventory');for(const [id,count]of Object.entries(s.inventory))el('span',lifeItemName(id)+' × '+count,grid);for(const crop of C.crops)el('span',crop.name+'种子 × '+s.seeds[crop.id],grid);}
   }else if(active==='kitchen'){
    navButtons('厨房页面',[['recipes','做料理'],['orders','邻居订单'],['inventory','查看食材']],['recipes','orders','inventory'].includes(sub)?sub:'recipes',v=>{sub=v;render();});
    button(toolbar,'和伙伴分享',()=>navigate('pet'));
@@ -132,7 +152,18 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   }else if(active==='career'){
    navButtons('当前职业',[["",'选择一个职业'],...C.jobs.map(x=>[x.id,x.emoji+x.name])],s.job||'',v=>{if(v)void perform({type:'choose-job',id:v});});const job=C.jobs.find(x=>x.id===s.job);
    if(!job){body.classList.add('life-one');card('每一种喜欢，都能成为小职业','选择小设计师、小园艺师或小厨师；可以随时切换，各职业进度不会丢。');}
-   else{el('span',job.name+' Lv.'+careerLevel(s.xp[job.id])+' · 经验 '+s.xp[job.id],toolbar);if(s.outfits.includes(job.id))button(toolbar,'穿戴职业帽',()=>perform({type:'wear-career',id:job.id}));C.careerTasks.filter(x=>x.job===job.id).forEach(task=>{const n=card(task.name,'进度 '+s.stats[task.stat]+' / '+task.need+' · 职业经验需 '+task.xp);el('p','首个专属委托解锁职业帽和奖杯，后续领取材料与小屋星星。',n,'life-help');const done=s.careerClaims.includes(task.id);markUnavailable(button(n,done?'已领取':'领取职业奖励',()=>perform({type:'claim-career',id:task.id})),done);});}
+   else{
+    const xp=s.xp[job.id];
+    el('span',job.name+' Lv.'+careerLevel(xp)+' · 经验 '+xp,toolbar);
+    if(s.outfits.includes(job.id))button(toolbar,'穿戴职业帽',()=>perform({type:'wear-career',id:job.id}));
+    C.careerTasks.filter(x=>x.job===job.id).forEach(task=>{
+     const done=s.careerClaims.includes(task.id),progress=s.stats[task.stat];
+     const n=card(task.name,'进度 '+Math.min(progress,task.need)+' / '+task.need+' · 职业经验 '+xp+' / '+task.xp);
+     const missing=careerGoalHint(task,progress,xp);
+     el('p',done?'这份奖励已放进小屋。':missing?missing+'。':'达标啦，可以领取奖励了！',n,'life-help');
+     button(n,done?'已领取':missing?'暂未达标':'领取职业奖励',()=>perform({type:'claim-career',id:task.id}),{disabled:done||!!missing});
+    });
+   }
   }else if(active==='photo')renderPhoto();
   else if(active==='gallery')renderGallery();
   body.scrollTop=scrollTop;tick();setBusy();maybeLoadGallery();

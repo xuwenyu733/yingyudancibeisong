@@ -8,6 +8,19 @@ const hash=x=>createHash('sha256').update(x).digest('hex');
 const parse=x=>typeof x==='string'?JSON.parse(x):x;
 class BeijingDate extends Date {getFullYear(){return new Date(this.getTime()+8*3600000).getUTCFullYear();}getMonth(){return new Date(this.getTime()+8*3600000).getUTCMonth();}getDate(){return new Date(this.getTime()+8*3600000).getUTCDate();}}
 const schemas={visit:[],purchase:['sku'],'purchase-pet':['sku'],'select-pet':['sku'],expand:[],'set-room-level':['level'],'create-room':['name','template'],'apply-design':['code','buyMissing','expectedFingerprint'],'check-in':[],'makeup-check-in':[],'redeem-secret':['code'],'claim-learning':['eventId'],'restore-decoration':['archive']};
+// Only this server-side learning response can introduce a preset into the bank.
+// Positions, scales, model URLs and arbitrary client input never cross the bridge.
+export function reconcileRoomStyle(previous,value,roomId){
+ if(!value||!Number.isSafeInteger(value.revision)||value.revision<1||value.revision<=(previous?.revision||0)||
+    typeof value.night!=='boolean'||!['default','mint','pink'].includes(value.outfit))return previous;
+ const style={revision:value.revision,night:value.night,outfit:value.outfit};
+ for(const id of ['table','sofa']){
+  const version=value[id];
+  if(!Number.isSafeInteger(version)||version<0||version>style.revision)return previous;
+  if(version)style[id]=previous?.[id]?.version===version?previous[id]:{version,roomId};
+ }
+ return style;
+}
 export async function createEconomicAuthority(pool,{repository,validate,sourceRoot,clock=Date.now,learningApi='http://127.0.0.1:3010/api',learningIdentityNamespace=learningApi,learningFetcher=fetch,persistentCursor=false}={}){
  const load=x=>import(pathToFileURL(resolve(sourceRoot,x)).href);
  const [{createEstateStore},{createEconomy,furnitureProduct},{createProfile,previousDay},{createCompanionStore},{giftSku}]=await Promise.all(['estate-state.mjs','economy.mjs','profile.mjs','companion-state.mjs','gift-catalog.mjs'].map(load));
@@ -94,7 +107,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     if(wallet.ledger.length>128||wallet.nextCursor!==next||typeof wallet.hasMore!=='boolean'||(wallet.hasMore&&next===after))throw fail('学习流水页无效','LEARNING_UNVERIFIED');
    }
    const rows=persistentCursor?wallet.ledger:wallet.ledger.filter(validRow).slice(0,30);
-   if(!rows.length)return {ok:true,credited};
+   if(!rows.length&&!wallet.roomStyle)return {ok:true,credited};
    const now=valueNow(),c=await pool.getConnection();
    try{
     await c.beginTransaction();
@@ -116,8 +129,17 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
      ctx=context(account,ctx.map,null,now);
      changed++;
     }
-    if(changed){
-     settle(ctx,now);
+    const previousStyle=ctx.economy.getState().studyStyle;
+    const style=reconcileRoomStyle(previousStyle,wallet.roomStyle,ctx.room);
+    if(style!==previousStyle){
+     const storage=ctx.estate.storageForRoom(ctx.room),key=account+'-account-v1';
+     const raw=JSON.parse(storage.getItem(key));
+     raw.studyStyle=style;
+     storage.setItem(key,JSON.stringify(raw));
+     ctx=context(account,ctx.map,null,now);
+    }
+    if(changed||style!==previousStyle){
+     if(changed)settle(ctx,now);
      const saved=await repository.saveWithin(c,account,home.revision,Object.fromEntries(ctx.map),{trustedAuthority:true});
      if(!saved.ok)throw fail(saved.message,saved.code);
     }

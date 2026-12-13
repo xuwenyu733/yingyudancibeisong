@@ -64,8 +64,9 @@ export async function registerSwipeChecks(check, {desktop, child, unit, useWebKi
     await page.locator('.choices').waitFor();
   }, size);
   await check('text-editing-and-losing-focus',async (page,go)=>{
-    await go(desktop ? 'library' : 'library/index');
-    const input=page.locator('.search input').first();
+    await showHome(page,go);
+    await page.locator('.pick-book').click();
+    const input=page.locator(desktop ? 'input.hub-search' : '.hub-search input').first();
     await input.fill('garden');
     const top=await scrollY(page);
     await drag(page,...await center(input),-60);

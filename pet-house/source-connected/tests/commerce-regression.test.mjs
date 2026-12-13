@@ -76,7 +76,7 @@ async function fixture(t,{storage=memory(),balance=1000,now=()=>new Date()}={}){
     return Promise.resolve(root);
   }
   for(const [id,config] of Object.entries(FURNITURE))await loadFurniture(id,config);
-  const context={THREE,economy,profile,companionStore,initialAccount,scene,furniture,furnitureDefinitions,interactive,solidMaterial,materialCache:materials,
+  const context={THREE,economy,profile,companionStore,initialAccount,studyStyle:initialAccount.studyStyle,petOptions:{},scene,furniture,furnitureDefinitions,interactive,solidMaterial,materialCache:materials,
     createShopFurniture,giftProduct,giftCatalog,giftSku,createWallHanging,compatibleRoomLayout,buildDecorItem,loadFurniture,furnitureProduct,inventoryCatalog,SHOP_CATALOG,ROOM_TIERS,STORAGE_CATALOG,WATER_TARGETS,FURNITURE,placementOrder,applyRoomTier,petNavigationBounds,createPetCharacter,
     furnitureActivityKind,planFurnitureActivity,options:{},reducedMotion:false,disposed:false,lifecycle:'ready',commerceBusy:false,decoration:{active:false,pending:false,dragging:false,refresh(){}},
     prepareDecoration:()=>true,setTimeout,clearTimeout,resolveSeat(){},updateStatus(){},celebrateNewBadges(){},resize(){},schedule(){},syncCompanion(){},syncAppearance(){},feel:null,fx:null,defaultRoomLayout:null,

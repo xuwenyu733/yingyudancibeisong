@@ -30,7 +30,7 @@ const child = { id:'fixture-child', nickname:'小小单词探险家', grade:2, n
 const older = { ...child, id:'fixture-older', nickname:'初中探险家', grade:7, textbookId:'original-g7-science-v1' };
 const manifest = JSON.parse(await readFile(resolve(directory, desktopPreview ? 'course-packs/manifest.json' : 'static/course-packs/manifest.json'),'utf8'));
 const lesson = manifest.lessons[0];
-const unit = { id:lesson.unitId, title:'在花园里', order:1, free:true, locked:false, wordCount:8 };
+const unit = { id:lesson.unitId, title:'在花园里', order:1, free:true, locked:false, wordCount:8, learnedCount:lesson.words.length };
 const book = { id:child.textbookId, name:'小小花园英语词书', publisher:'测试出版社', grade:2, volume:'上册', units:[unit] };
 const junior = { ...book, id:older.textbookId, name:'校园科学英语词书', grade:7 };
 const words = lesson.words.map(word => ({ ...word, unitId:unit.id, exercise:'read', wrongCount:1 }));
@@ -48,6 +48,7 @@ const api = {
   '/study/practice':packet,
   '/study/review':{needChild:false,words,totalWrong:words.length},
   '/wrong-words':{items:words},
+  ['/study/learned/'+unit.id]:{childId:child.id, items:words},
   '/textbooks':{items:[book,junior]},
   [`/units/${unit.id}/words`]:{words},
   '/reports/weekly':weekly,
@@ -55,9 +56,6 @@ const api = {
   '/economy/missions':{day:'2026-12-11',balance:36,checkIn:{done:false,streak:1,reward:10,rewardPreview:10},tasks:[]},
   '/economy/shop':{balance:36,items:[shop]},
   '/economy/inventory':{balance:36,items:[{...shop,owned:true}]},
-  '/membership/plans':{items:[{id:'month',name:'月度会员',price:1200,days:30,desc:'用于布局测试的套餐',highlight:true}]},
-  '/membership/status':{active:false,allowMock:true,wechatPayReady:false,planId:null,planName:null,endAt:null},
-  '/membership/orders':{items:[]},
   '/reminders/status':{enabled:false,accepted:false},
   '/auth/options':{browserEnabled:false},
 };
@@ -72,13 +70,10 @@ const pages = [
   ['onboarding','auth/login','进入学习','.family-form',false],
   ['profile','child/create?from=parent','📋 创建学习档案','.form'],
   ['today','home/index','我的冒险路线','.hero'],
-  ['library','library/index','选一本单词书，开启新地图 ☀','.search'],
-  ['review','wrong/index','选择复习词书','.review-picker'],
   ['partner','pet/index','学习赚积分，装扮伙伴小屋','.hero'],
   ['guardian','parent/index','切换孩子','.child-card'],
   ['store','shop/index','测试小木椅','.card.item'],
   ['bag','bag/index','测试小木椅','.room-btn'],
-  ['membership','member/index','月度会员','.plan-row'],
   ['report','report/index','学习周报','.page-head'],
   ['practice',`study/play?unitId=${unit.id}`,'看单词，选中文','.choices'],
   ['result','study/result?correct=4&total=4&earned=6','答对 4 / 4','.card.result'],
@@ -185,8 +180,18 @@ async function checkViewports() {
         const size = await control.boundingBox();
         const widths = await page.evaluate(() => ({
           document:document.documentElement.scrollWidth, body:document.body.scrollWidth, available:window.innerWidth,
+          overflow:document.body.scrollWidth > window.innerWidth + 1
+            ? [...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right > window.innerWidth + 1)
+              .slice(-7).map(el=>[el.tagName,el.className,Math.round(el.getBoundingClientRect().right)])
+            : [],
         }));
         assert(Math.abs(widths.available - width) <= 1, "mobile viewport was expanded: " + JSON.stringify(widths));
+        if (widths.document > width + 1 && process.env.QA_H5_LAYOUT_EVIDENCE) {
+          console.error(await page.evaluate(()=>JSON.stringify([...document.querySelectorAll('body *')]
+            .filter(el=>el.scrollWidth>el.clientWidth + 1 && el.clientWidth>0)
+            .map(el=>[el.tagName,el.className?.toString(),el.clientWidth,el.scrollWidth,getComputedStyle(el).overflowX]).slice(0,32))));
+          await page.screenshot({path:resolve(process.env.QA_H5_LAYOUT_EVIDENCE, name+'-'+device+'.png'), fullPage:true});
+        }
         assert(widths.document <= width + 1 && widths.body <= width + 1, JSON.stringify(widths));
         assert(size.x >= -1 && size.x + size.width <= width + 1, JSON.stringify(size));
         if (name === 'room') {
@@ -213,23 +218,41 @@ async function checkViewports() {
     await page.setViewportSize({width:844,height:390});
     await page.getByText('学习小屋',{exact:true}).waitFor();
     assert(await page.getByText('请将设备转回竖屏').isHidden());
+    // switchTab can remove the room without a hashchange or another resize.
+    await page.locator('.room-page .page-back').tap();
+    await page.waitForURL('**/#/pages/pet/index');
+    await page.getByText('请将设备转回竖屏').waitFor();
+    assert(await page.locator('#app').evaluate(el => el.inert));
+    await page.setViewportSize({width:390,height:844});
+    await page.getByText('请将设备转回竖屏').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#app').evaluate(el => el.inert), false);
+    await page.getByText('🏠 进入学习小屋',{exact:true}).tap();
+    await page.locator('.room-page iframe').waitFor();
   });
 
   await check('guardian-child-sheet-keyboard', async (page,go) => {
+    async function focused(selector) {
+      await page.waitForFunction(css => document.activeElement?.matches(css), selector, {timeout:2200})
+        .catch(async error => {
+          const active=await page.evaluate(() => document.activeElement?.outerHTML.slice(0,160));
+          throw new Error('Expected keyboard focus on ' + selector + ', got ' + active + ' (' + error.message + ')');
+        });
+    }
     await go('parent/index');
     const open = page.getByRole('button',{name:'切换孩子'});
     await open.focus();
     await page.keyboard.press('Enter');
     const sheet = page.getByRole('dialog',{name:'选择孩子'});
     await sheet.waitFor();
-    await page.waitForFunction(() => document.activeElement?.matches('.sheet-close'));
+    await focused('.sheet-close');
     await page.keyboard.press('Shift+Tab');
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === '添加孩子');
+    await focused('#switch-child-sheet .btn-line');
+    assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'添加孩子');
     await page.keyboard.press('Tab');
-    await page.waitForFunction(() => document.activeElement?.matches('.sheet-close'));
+    await focused('.sheet-close');
     await page.keyboard.press('Escape');
     await sheet.waitFor({state:'hidden'});
-    await page.waitForFunction(() => document.activeElement?.matches('.action-chip'));
+    await focused('#switch-child-trigger');
   });
 
   await check('guardian-switch-child-with-touch', async (page,go) => {
@@ -242,10 +265,10 @@ async function checkViewports() {
 
   await check('keyboard-navigation-tabs', async (page,go) => {
     await go('home/index');
-    const libraryTab = page.locator('uni-tabbar').getByRole('button',{name:'单词地图'});
-    await libraryTab.focus();
+    const parentTab = page.locator('uni-tabbar').getByRole('button',{name:'家长中心'});
+    await parentTab.focus();
     await page.keyboard.press('Space');
-    await page.getByText('选一本单词书，开启新地图 ☀',{exact:true}).waitFor();
+    await page.getByText('切换孩子',{exact:true}).waitFor();
   });
 
   await check('disabled-keyboard-form-action', async (page,go) => {
@@ -270,12 +293,13 @@ async function checkViewports() {
   });
 
   await check('library-search-compact', async (page,go) => {
-    await go('library/index');
-    const search = page.locator('.search input');
+    await go('home/index');
+    await page.locator('.pick-book').tap();
+    const search=page.locator('.hub-search input');
     await search.fill('不存在的测试教材');
-    await page.waitForFunction(() => !document.body.innerText.includes('小小花园英语词书'));
+    await page.getByText('没有找到，换个关键词试试。').waitFor();
     await search.fill('小小花园');
-    await page.getByText('小小花园英语词书',{exact:true}).waitFor();
+    await page.locator('.hub-selects select').first().waitFor();
   }, {width:320,height:640});
 
   if (process.env.QA_H5_POCKET_RECOVERY === '1') {
@@ -288,20 +312,20 @@ async function checkRecovery() {
   let held = false;
   const youngerToday = api['/study/today'];
   const olderUnit = { ...unit, id:'fixture-junior-unit', title:'校园科学实验' };
-  const olderToday = { ...youngerToday, child:older, textbook:junior, unit:olderUnit };
+  const olderToday = { ...youngerToday, child:older, textbook:junior, unit:olderUnit, reviewDue:0 };
   async function openReviewUnit(page, go) {
-    await go('wrong/index');
-    await page.locator('.review-picker .review-row').first().tap();
-    await page.getByText('返回词书',{exact:true}).waitFor();
-    await page.locator('.review-picker .review-row').first().tap();
-    await page.getByText('返回单元',{exact:true}).waitFor();
+    await go('home/index');
+    await page.locator('.hub-card.learned').tap();
+    await page.locator('.hub-word').first().waitFor();
   }
 
   await check('review-remaining-count-without-weekly-report', async (page,go) => {
     await openReviewUnit(page,go);
-    await page.getByText('开始复习本单元（2 词）',{exact:true}).waitFor();
-    assert.equal(await page.locator('.review-picker .word').count(),words.length);
+    await page.getByText('今天还可计入 2 个复习词，其余只作巩固，不重复发积分。',{exact:true}).waitFor();
+    assert.equal(await page.locator('.hub-word').count(),words.length);
     assert.equal(await page.locator('.counters .star').count(),0);
+    assert.equal(await page.locator('.hero .heading').innerText(), '待复习 1 个词');
+    assert.equal((await page.locator('.hero .wq-start').innerText()).trim(), '先复习 1 个词');
   }, {width:320,height:640, intercept:key => {
     if (key === '/reports/weekly') return {status:503,json:{message:'周报暂不可用'}};
     if (key === '/study/today') return {json:{...youngerToday,reviewRemaining:2}};
@@ -309,11 +333,9 @@ async function checkRecovery() {
 
   await check('completed-review-keeps-the-list-readable', async (page,go) => {
     await openReviewUnit(page,go);
-    await page.getByText('今天的复习计划已完成',{exact:true}).waitFor();
-    assert.equal(await page.locator('.review-picker .word').count(),words.length);
-    assert.equal(await page.getByText(/开始复习本单元/).count(),0);
-    await page.getByText('返回单元',{exact:true}).tap();
-    await page.getByText('返回词书',{exact:true}).tap();
+    await page.getByText(/今天还可计入 0 个复习词/).waitFor();
+    assert.equal(await page.locator('.hub-word').count(),words.length);
+    assert.ok(await page.getByText(/开始复习 ·/).isEnabled());
     assert.equal(await page.getByText(/复习今天到期/).count(),0);
   }, {intercept:key => key === '/study/today' ? {json:{...youngerToday,reviewRemaining:0,reviewDue:0}} : undefined});
 
@@ -326,16 +348,16 @@ async function checkRecovery() {
       await second.getByRole('dialog',{name:'选择孩子'}).getByText(older.nickname,{exact:true}).tap();
       await second.locator('.profile-name').filter({hasText:older.nickname}).waitFor();
       await page.bringToFront();
-      await page.getByText('暂时没有待复习的单词',{exact:true}).waitFor();
+      await page.locator('.hub-word').first().waitFor({state:'hidden'});
       await page.locator('.brand-child').filter({hasText:older.nickname}).waitFor();
-      assert.equal(await page.locator('.review-picker').count(),0);
+      assert.equal(await page.locator('.hub-word').count(),0);
       assert.equal(await page.getByText(words[0].spelling,{exact:true}).count(),0);
     } finally { await second.close(); }
   }, {intercept:(key,current) => {
     if (current.id !== older.id) return;
-    if (key === '/study/today') return {json:{...olderToday,reviewDue:0}};
+    if (key === '/study/today') return {json:olderToday};
     if (key === '/wrong-words') return {json:{items:[]}};
-    if (key === '/study/review') return {json:{words:[],totalWrong:0}};
+    if (key === '/textbooks') return {json:{items:[{...junior,units:[{...olderUnit,learnedCount:0}]}]}};
   }});
 
   try {

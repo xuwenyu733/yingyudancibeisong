@@ -291,10 +291,10 @@ export function monthlyFable(now = new Date()) {
 export function spinWheelResult(now = new Date(), seedSalt = 0) {
   const seed = Math.floor(now.getTime() / 86400000) + (seedSalt || 0);
   const slots = [
-    { kind: 'points', text: '+15 学习积分', value: 15 },
+    { kind: 'points', text: '+15 小屋积分', value: 15 },
     { kind: 'decoration', text: '一颗装饰小星星', value: 0 },
     { kind: 'surprise', text: '一句伙伴的悄悄话', value: 0 },
-    { kind: 'points', text: '+5 学习积分', value: 5 },
+    { kind: 'points', text: '+5 小屋积分', value: 5 },
     { kind: 'decoration', text: '一朵会发光的小花', value: 0 },
     { kind: 'kindness', text: '给伙伴一个抱抱', value: 0 },
   ];

@@ -509,3 +509,26 @@ test('idle room breeze keeps the real layout editable and snapshots valid after 
   assert.equal(manager.finishEdit({save:true,persist:false}),true);
   assert.deepEqual(manager.snapshot(),before);
 });
+
+test('a blocked study placement names the conflicting item, preserves the layout and retries once clear',async()=>{
+  const {applyStudyPlacement}=await import('../placement-assist.mjs');
+  const {SEATS,resolveSeatApproach}=await import('../seats.mjs');
+  const {PET_BODY_RADIUS,petNavigationBounds}=await import('../pet-boundary.mjs');
+  const writes=[];
+  const {manager}=fixture({
+    navBounds:petNavigationBounds(ROOM.width,ROOM.depth),
+    storageAdapter:{getItem:()=>null,setItem:(_key,value)=>writes.push(value)},
+    getSeatApproaches:(obstacles,bounds,items)=>Object.keys(SEATS).filter(id=>items.has(id)).map(id=>({
+      id,point:resolveSeatApproach(items.get(id),id,{obstacles,bounds,from:{x:.65,z:2.83},petRadius:PET_BODY_RADIUS}),
+    })),
+  });
+  manager.refresh();
+  const initial=manager.snapshot();
+  const place=position=>applyStudyPlacement({manager,id:'table',name:'矮桌',transform:{position},labelFor:key=>key==='floor-pot'?'地面盆栽':''});
+  assert.match(place(DECOR_POSITIONS['floor-pot']),/地面盆栽挡住/);
+  assert.deepEqual(manager.snapshot(),initial);
+  assert.equal(writes.length,0);
+  assert.equal(place([.1,0,.2]),'矮桌已摆好。');
+  assert.equal(writes.length,1);
+  assert.deepEqual(manager.snapshot().furniture.table.position,[.1,0,.2]);
+});

@@ -27,9 +27,9 @@
       <text class="muted">{{ current ? gradeLabel(current.grade) + " · 当前学习档案" : "添加孩子后就能查看学习记录" }}</text>
       <view class="child-grid">
         <view class="book-picker">
-          <picker
+          <OptionPicker
             v-if="volumeLabels.length"
-            mode="selector"
+            label="学习教材"
             :range="volumeLabels" :disabled="updating"
             :value="volumeIndex"
             @change="onTextbook"
@@ -38,7 +38,7 @@
               <text class="select-text">{{ volumeLabels[volumeIndex] || "未选择教材" }}</text>
               <text class="chevron">▾</text>
             </view>
-          </picker>
+          </OptionPicker>
           <view v-else class="select-field muted-field">暂无可用教材</view>
         </view>
 
@@ -52,9 +52,28 @@
       </view>
     </view>
 
+
+    <view v-if="current" class="card daily-target" aria-label="每日新词目标">
+      <view class="goal-copy">
+        <text>每日新词目标</text>
+        <text>{{ current.nickname }} 现在每天学 {{ current.newWordsPerDay ?? 10 }} 个新词。复习另算。</text>
+      </view>
+      <view class="goal-actions">
+        <view class="goal-count">
+          <button :disabled="goalSaving || goal <= 1" aria-label="减少一个新词" @click="pickGoal(goal - 1)">−</button>
+          <OptionPicker label="每日新词数量" :disabled="goalSaving" :range="goalLabels" :value="goal - 1" @change="pickGoal(Number($event.detail.value) + 1)">
+            <view class="goal-select">{{ goal }} 个 ▾</view>
+          </OptionPicker>
+          <button :disabled="goalSaving || goal >= 30" aria-label="增加一个新词" @click="pickGoal(goal + 1)">＋</button>
+        </view>
+        <button class="btn goal-save" :disabled="goalSaving || goal === current.newWordsPerDay" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+      </view>
+      <view class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</view>
+    </view>
+
     <view v-if="childSheetOpen" class="sheet-mask" @click="closeChildSheet">
       <view id="switch-child-sheet" class="child-sheet" role="dialog" aria-modal="true" aria-label="选择孩子"
-        @click.stop @keydown="onChildSheetKey">
+        @click.stop>
         <view class="sheet-head">
           <text class="sheet-title">选择孩子</text>
           <button class="sheet-close" tabindex="0" @click="closeChildSheet">关闭</button>
@@ -141,12 +160,12 @@
       <!-- 本机记录的时间用于家长自己查看 -->
       <view class="time-row">
         <text class="switch-label">本机记录的提醒时间</text>
-        <picker mode="selector" :range="timeOptions" :value="timeIndex" @change="onTime">
+        <OptionPicker label="提醒时间" :range="timeOptions" :value="timeIndex" @change="onTime">
           <view class="select-field time-select">
             <text class="select-text">{{ reminderTime }}</text>
             <text class="chevron">▾</text>
           </view>
-        </picker>
+        </OptionPicker>
       </view>
       <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '本机只演示提醒，不会发送微信消息。' : '微信提醒需在小程序中授权，记录时间不会改变推送时间。' }}</text>
       <view class="auth-row">
@@ -175,15 +194,6 @@
       </view>
     </view>
 
-    <view class="card member">
-      <text class="kicker">会员</text>
-      <view class="member-title">{{ memberText }}</view>
-      <text class="muted">{{ memberHint }}</text>
-      <button class="btn action" @click="goMember">
-        {{ status?.active ? "续费会员" : "开通会员" }}
-      </button>
-    </view>
-
     <view class="card family-practice">
       <button class="btn btn-line" @click="showBind = !showBind">换设备时如何找回档案</button>
       <view v-if="showBind" class="family-practice">
@@ -210,8 +220,8 @@
 </template>
 
 <script setup lang="ts">
-import { chinaDateTime } from "../../utils/membership-display";
-import { bookLabel } from "../../utils/learning-copy";
+import OptionPicker from "../../components/OptionPicker.vue";
+import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { changeRoomChat } from '../../utils/room-bridge';
@@ -221,7 +231,7 @@ import {
   acceptReminder,
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchMembership,
+  updateDailyGoal,
   fetchReminder,
   fetchTextbooks,
   fetchWeekly,
@@ -233,7 +243,6 @@ import {
 import { useSessionStore } from "../../stores/session";
 import type {
   Child,
-  MembershipStatus,
   ReminderStatus,
   Textbook,
   WeeklyReport,
@@ -251,7 +260,6 @@ const notice = ref("");
 const updating = ref(false);
 const currentId = ref<string | null>(null);
 const report = ref<WeeklyReport | null>(null);
-const status = ref<MembershipStatus | null>(null);
 const reminder = ref<ReminderStatus | null>(null);
 const books = ref<Textbook[]>([]);
 const testing = ref(false);
@@ -326,7 +334,7 @@ function readTime(account: string) {
 
 const current = computed(() => children.value.find((item) => item.id === currentId.value));
 const gradeBooks = computed(() =>
-  current.value ? books.value.filter((item) => item.grade === current.value!.grade) : [],
+  current.value ? books.value.filter((item) => item.grade === current.value!.grade && isStudyBook(item, current.value!.textbookId)) : [],
 );
 const volumeLabels = computed(() =>
   gradeBooks.value.map((item) => bookLabel(item)),
@@ -338,14 +346,6 @@ const volumeIndex = computed(() => {
 });
 const childText = computed(() =>
   current.value ? `${current.value.nickname} · ${gradeLabel(current.value.grade)}` : "还没有孩子档案",
-);
-const memberText = computed(() =>
-  status.value?.active ? status.value.planName || "会员生效中" : "尚未开通",
-);
-const memberHint = computed(() =>
-  status.value?.active && status.value.endAt
-    ? `有效期至 ${chinaDateTime(status.value.endAt)}`
-    : "开通后可学全部单元，每天最多学 30 个新词",
 );
 const timeIndex = computed(() =>
   Math.max(0, timeOptions.findIndex((item) => item === reminderTime.value)),
@@ -363,7 +363,40 @@ function barHeight(count: number) {
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
+const goal = ref(10);
+const goalLabels = Array.from({ length: 30 }, (_, i) => (i + 1) + ' 个');
+const goalSaving = ref(false);
+const goalMessage = ref('');
+function pickGoal(value: number) {
+  if (!goalSaving.value && Number.isInteger(value) && value >= 1 && value <= 30) {
+    goal.value = value;
+    goalMessage.value = '';
+  }
+}
+async function saveGoal() {
+  const owner = scope.start();
+  const child = current.value;
+  if (!owner || !child || child.id !== owner.childId || goalSaving.value || child.newWordsPerDay === goal.value) return;
+  goalSaving.value = true;
+  goalMessage.value = '';
+  try {
+    const saved = await updateDailyGoal(child.id, goal.value);
+    if (!scope.current(owner) || current.value?.id !== child.id) return;
+    if (saved.id !== child.id || saved.newWordsPerDay !== goal.value) throw new Error('目标没有保存，请重新加载。');
+    child.newWordsPerDay = saved.newWordsPerDay;
+    goalMessage.value = child.nickname + '的每日目标已更新为 ' + goal.value + ' 个新词。';
+    // #ifdef H5
+    try { localStorage.setItem('wq-daily-goal-change', String(Date.now())); } catch { /* Server save succeeded. */ }
+    // #endif
+  } catch (error) {
+    if (scope.current(owner)) goalMessage.value = '未能确认保存，请重试。' + errorMessage(error);
+  } finally {
+    if (scope.current(owner)) goalSaving.value = false;
+  }
+}
 const scope = useGuardianPage(() => {
+  goalSaving.value = false;
+  goalMessage.value = '';
   hideChildSheet(false);
   switching.value = binding.value = testing.value = updating.value = false;
   showBind.value = false;
@@ -372,17 +405,17 @@ const scope = useGuardianPage(() => {
   currentId.value = null;
   books.value = [];
   reminderTime.value = "20:00";
-  report.value = reminder.value = status.value = null;
+  report.value = reminder.value = null;
 }, async (family, profile) => {
   children.value = family.items;
   currentId.value = family.currentChildId;
-  const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
-    fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
+  const [weekly, reminderStatus, textbookResult] = await Promise.all([
+    fetchWeekly(), fetchReminder(), fetchTextbooks(),
   ]);
   if (!scope.current(profile)) return;
   if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。');
   report.value = weekly;
-  status.value = membership;
+  goal.value = current.value?.newWordsPerDay ?? 10;
   reminder.value = reminderStatus;
   reminderTime.value = readTime(profile.account);
   books.value = textbookResult.items;
@@ -395,6 +428,9 @@ function openChildSheet() {
   childSheetOpen.value = true;
   uni.hideTabBar({ animation:false });
   // #ifdef H5
+  // Listen to the native DOM event. A uni-view may normalize currentTarget
+  // and lose the browser's keyboard event before the modal can contain it.
+  document.addEventListener('keydown', onChildSheetKey, true);
   void nextTick(() => document.querySelector<HTMLElement>("#switch-child-sheet .sheet-close")?.focus());
   // #endif
 }
@@ -403,6 +439,7 @@ function hideChildSheet(restoreFocus: boolean) {
   childSheetOpen.value = false;
   uni.showTabBar({ animation:false });
   // #ifdef H5
+  document.removeEventListener('keydown', onChildSheetKey, true);
   if (restoreFocus) void nextTick(() => document.getElementById("switch-child-trigger")?.focus());
   // #endif
 }
@@ -411,17 +448,19 @@ function closeChildSheet() { hideChildSheet(true); }
 
 function onChildSheetKey(event: KeyboardEvent) {
   // #ifdef H5
-  if (event.key === "Escape") {
+  const sheet = document.getElementById('switch-child-sheet');
+  if (!sheet || !childSheetOpen.value || event.isComposing || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
     event.preventDefault();
     closeChildSheet();
-  } else if (event.key === "Tab" && event.currentTarget instanceof HTMLElement) {
-    const controls = event.currentTarget.querySelectorAll<HTMLElement>('[tabindex="0"]:not([disabled])');
+  } else if (event.key === 'Tab') {
+    const controls = sheet.querySelectorAll<HTMLElement>('[tabindex="0"]:not([disabled])');
     const first = controls[0];
     const last = controls[controls.length - 1];
     const boundary = event.shiftKey ? first : last;
-    if (boundary && document.activeElement === boundary) {
+    if (boundary && (document.activeElement === boundary || !sheet.contains(document.activeElement))) {
       event.preventDefault();
-      (event.shiftKey ? last : first)?.focus();
+      (event.shiftKey ? last : first).focus();
     }
   }
   // #endif
@@ -558,9 +597,6 @@ function goCreate() {
 function goReport() {
   if (scope.start()) uni.navigateTo({ url: "/pages/report/index" });
 }
-function goMember() {
-  uni.navigateTo({ url: "/pages/member/index" });
-}
 function goHome() {
   uni.switchTab({ url: "/pages/home/index" });
 }
@@ -572,11 +608,30 @@ onShow(() => {
   if (!ensureLogin()) return;
   scope.show();
 });
-onHide(scope.hide);
-onUnload(scope.hide);
+function leaveParent() { hideChildSheet(false); scope.hide(); }
+onHide(leaveParent);
+onUnload(leaveParent);
 </script>
 
 <style scoped>
+.daily-target { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 18px; }
+.goal-copy { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; font-weight:750; font-size:18px; }
+.goal-copy > :last-child,.goal-result { margin:0; color:#466357; font-size:14px; font-weight:400; line-height:1.55; }
+.goal-actions,.goal-count { display:flex; align-items:center; gap:10px; }
+.goal-count { display:grid; gap:0; grid-template-columns:44px minmax(66px,1fr) 44px; background:#edf8f2; border:1px solid #bddfce; border-radius:16px; overflow:hidden; }
+.goal-count button,.goal-count select,.goal-select { margin:0; padding:0; min-width:0; height:44px; line-height:44px; color:#075d4a; font-size:16px; font-weight:700; border:0; background:transparent; text-align:center; cursor:pointer; }
+.goal-count select,.goal-select { background:white; }
+.goal-count button { width:44px; font-size:21px; }
+.goal-count button::after { border:0; }
+.goal-actions button:disabled,.goal-actions button[disabled] { opacity:.6; cursor:default; }
+.goal-save { min-width:88px; width:auto; min-height:46px; padding:0 13px; margin:0; white-space:nowrap; font-size:15px; }
+.goal-result { flex:1 1 100%; font-size:13px; }
+@media(max-width:540px){
+  .goal-actions { flex:1 1 100%; gap:8px; flex-wrap:wrap; }
+  .goal-count { flex:1 1 156px; }
+  .goal-save { flex:1 0 86px; }
+}
+
 .profile-name {font-size:22px; font-weight:750; margin-bottom:2px; overflow-wrap:anywhere;}
 .child-card .child-grid {margin-top:14px;}
 .child-card .select-field,.child-card .action-chip,.child-sheet .sheet-close,.child-sheet .child-option {min-height:44px;}
@@ -1037,11 +1092,6 @@ onUnload(scope.hide);
   margin-bottom: 6rpx;
 }
 
-.member-title {
-  margin: 8rpx 0 10rpx;
-  font-size: 32rpx;
-  font-weight: 800;
-}
 
 .action {
   margin-top: 20rpx;

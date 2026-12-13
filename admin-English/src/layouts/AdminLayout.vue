@@ -18,10 +18,9 @@ const menus = computed(() => {
     { to: '/dashboard', label: '数据看板', ico: '▣' },
     { to: '/catalog', label: '词库管理', ico: '▤' },
     { to: '/users', label: '家长 / 孩子', ico: '◎' },
-    { to: '/orders', label: '订单与会员', ico: '◇' },
+    { to: '/orders', label: '历史订单', ico: '◇' },
     { to: '/tasks', label: '每日任务', ico: '✓' },
     { to: '/shop', label: '积分商城', ico: '✦' },
-    { to: '/plans', label: '会员套餐', ico: '¥' },
   ]
   if (session.isSuper) {
     base.push(

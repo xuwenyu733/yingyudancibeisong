@@ -10,18 +10,20 @@ export function studyAction(task: TodayTask | null | undefined, draft?: {waiting
   if (draft?.waitingForSync) return '查看练习结果';
   if (draft) return '继续上次练习';
   if (!task) return '加载中…';
-  if (!task.words.length) return task.studiedToday ? '回顾学过的词' : '去单词地图';
+  if (!task.words.length) return task.studiedToday ? '回顾学过的词' : '按单元选词';
   return '开始学 ' + task.words.length + ' 个词';
 }
 
 export function compactHeading(title: string) {
-  const parts = /^(第\s*[0-9一二三四五六七八九十百]+\s*单元|Unit\s*\d+)\s*[·•｜|]\s*(.+)$/i.exec(title.trim());
-  return parts ? { tag: '今日任务 · ' + parts[1], title: parts[2] } : { tag: '今日任务', title };
+  const parts = /^(第\s*[0-9一二三四五六七八九十百]+\s*单元|预备单元\s*\d+|Unit\s*\d+)\s*[·•｜|]\s*(.+)$/i.exec(title.trim());
+  return parts ? { tag: '今日任务 · ' + parts[1], number: parts[1], title: parts[2] } : { tag: '今日任务', number: '', title };
 }
 
 export function dailyHeading(task: TodayTask | null, available: boolean) {
+  if (task?.reviewDue) return '待复习 ' + task.reviewDue + ' 个词';
   if (!task || available) return '';
-  if (task.studiedToday) return '今天的练习完成啦！';
+  if (task.newRemaining === 0 && task.dailyLimit > 0) return '今天的新词目标完成啦！';
+  if (task.textbook && (task.newRemaining ?? 0) > 0) return '这本词书暂时没有新词了';
   return '今天没有新任务';
 }
 

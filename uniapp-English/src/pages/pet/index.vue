@@ -6,8 +6,9 @@
       <view class="heading">学习赚积分，装扮伙伴小屋</view>
       <view class="points-row">
         <text class="num">{{ player.points }}</text>
-        <text class="muted">账户积分</text>
+        <text class="muted">商城积分</text>
       </view>
+      <text class="muted point-note">学习奖励也会同步到小屋。这里的签到、任务只增加商城积分，小屋签到另算。</text>
       <text v-if="player.pendingCount" class="pending"
         >🎁 有 {{ player.pendingCount }} 条奖励待同步进小屋</text
       >
@@ -38,7 +39,7 @@
 
     <view class="card">
       <view class="heading">今日任务</view>
-      <text v-if="missions?.tasks.length" class="muted">完成任务后，点右边的按钮领取积分。</text>
+      <text v-if="missions?.tasks.length" class="muted">完成任务后，点领取就能获得商城积分。</text>
       <view v-if="missionLoading" class="muted">正在加载任务…</view>
       <view v-else-if="missionError" role="status" class="muted">
         暂时没能加载签到和任务，请检查网络后重试。
@@ -332,4 +333,5 @@ function goStudy() {
 .btn.mini.ghost[disabled] {color:#11614e;opacity:1;background:#e5f4ef;}
 .pending {color:#794e0e;}
 .task-progress { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--wq-muted, #476573); }
+.point-note { display:block; line-height:1.55; text-align:left; margin:4px 0 10px; }
 </style>

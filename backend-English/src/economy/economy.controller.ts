@@ -39,6 +39,11 @@ export class EconomyController {
     return this.economy.equip(parent, itemId);
   }
 
+  @Post('inventory/lamp-night/disable')
+  disableNightLamp(@CurrentUser() parent: ParentUser) {
+    return this.economy.equip(parent, 'lamp-night', false);
+  }
+
   @Get('missions')
   missions(@CurrentUser() parent: ParentUser) {
     return this.economy.missionStatus(parent);

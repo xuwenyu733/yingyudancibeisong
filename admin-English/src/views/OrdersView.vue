@@ -49,7 +49,7 @@ onMounted(load)
   <div>
     <div class="page-head">
       <div>
-        <h1>订单与会员</h1>
+        <h1>历史订单</h1>
         <p>搜索家长 / 套餐 / 单号，按状态筛选</p>
       </div>
     </div>

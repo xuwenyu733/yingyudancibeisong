@@ -196,7 +196,7 @@ function editUnit(u: Unit) {
     textbookId: u.textbookId,
     title: u.title,
     order: u.order,
-    free: u.free,
+    free: true,
   }
 }
 
@@ -444,13 +444,6 @@ async function changeWordPage(delta: number) {
         <label>ID<input v-model.trim="unitForm.id" required /></label>
         <label>标题<input ref="unitFormInput" v-model.trim="unitForm.title" required /></label>
         <label>顺序<input v-model.number="unitForm.order" required min="1" step="1" type="number" /></label>
-        <label>
-          免费
-          <select v-model="unitForm.free">
-            <option :value="true">是</option>
-            <option :value="false">否</option>
-          </select>
-        </label>
       </form>
       <button class="btn" type="submit" form="editor-unitForm" :disabled="saveUnitPending">保存单元</button>
       <div class="table-wrap" tabindex="0" style="margin-top: 12px">
@@ -460,7 +453,7 @@ async function changeWordPage(delta: number) {
               <th>ID</th>
               <th>标题</th>
               <th>顺序</th>
-              <th>免费</th>
+
               <th></th>
             </tr>
           </thead>
@@ -474,7 +467,7 @@ async function changeWordPage(delta: number) {
               <td>{{ u.id }}</td>
               <td>{{ u.title }}</td>
               <td>{{ u.order }}</td>
-              <td>{{ u.free ? '是' : '否' }}</td>
+
               <td>
                 <button class="btn ghost sm" type="button" @click.stop="editUnit(u)">编辑</button>
                 <button
@@ -489,7 +482,7 @@ async function changeWordPage(delta: number) {
               </td>
             </tr>
             <tr v-if="!units.length">
-              <td colspan="5" class="hint">当前教材暂无单元</td>
+              <td colspan="4" class="hint">当前教材暂无单元</td>
             </tr>
           </tbody>
         </table>

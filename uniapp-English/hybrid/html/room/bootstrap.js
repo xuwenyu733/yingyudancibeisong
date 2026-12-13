@@ -18,14 +18,16 @@ async function prepareRoomPage(){
 const status=await fetch('/api/v1/status',{cache:'no-store',signal:AbortSignal.timeout(1500)}).then(response=>response.ok?response.json():null).catch(()=>null);
 if(status?.roomAccess){
   // An older active worker can still serve cached dependencies on the first online visit after an upgrade.
-  const release=new URL(import.meta.url).searchParams.get('v')?.replaceAll('.','');
-  if(release&&navigator.serviceWorker?.controller&&globalThis.caches){
+  const build=new URL(import.meta.url).searchParams;
+  const release=build.get('v')?.replaceAll('.','');
+  const shell=build.get('shell');
+  if(release&&shell&&navigator.serviceWorker?.controller&&globalThis.caches){
     try{
       const names=await caches.keys();
       const path=new URL('.',import.meta.url).pathname;
       const scope=path==='/'?'':'@'+path;
       const owned=name=>name.startsWith('pet-room-v')&&(scope?name.endsWith(scope):!name.includes('@'));
-      await Promise.all(names.filter(name=>owned(name)&&!name.startsWith(`pet-room-v${release}-`)).map(name=>caches.delete(name)));
+      await Promise.all(names.filter(name=>owned(name)&&name!==`pet-room-v${release}-quality-${shell}${scope}`).map(name=>caches.delete(name)));
     }catch{/* The browser may restrict Cache Storage in an embedded frame. */}
   }
   const {startProtectedHouse}=await import('./protected-entry.js?v=2.42.0&bridge=2&gate=1');await startProtectedHouse({embedded,prepareRoomPage});

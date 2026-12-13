@@ -18,3 +18,20 @@ export function createPlacementMarkers(scene,furniture){
  }
  return {clear,blocked(ids){clear();for(const id of new Set(ids))mark(id,0xce8070);},suggest(id,patch){clear();mark(id,0x79ac8f,patch);},dispose:clear};
 }
+
+/** Keep a child's layout unchanged if an owned placement cannot be used yet.
+ * A preset is consumed only by the same save as the validated new position.
+ */
+export function applyStudyPlacement({manager,id,name,transform,labelFor}) {
+ const before=manager.snapshot();
+ if(!manager.previewTransform(id,transform))return name+'暂时不能移动，请在装修里检查它的位置。';
+ const result=manager.validate();
+ if(!result.valid){
+  manager.restore(before);
+  const blocker=result.ids?.includes(id)&&result.ids.find(other=>other!==id);
+  const label=blocker&&labelFor(blocker);
+  return label?name+'的位置被'+label+'挡住了。在装修里挪开它，再进屋就能试一次。':
+   name+'还在原位。请在装修里留出空位和走道，再进屋试试。';
+ }
+ return manager.commit(before,{persist:true})?name+'已摆好。':name+'暂时没能保存，已保留原位。请稍后再进屋。';
+}

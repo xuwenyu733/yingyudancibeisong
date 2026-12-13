@@ -214,14 +214,14 @@ export const usePlayerStore = defineStore("player", () => {
     }
   }
 
-  async function applyOwnedDecor(itemId: string) {
+  async function applyOwnedDecor(itemId: string, enabled = true) {
     const current = profileRequest();
     try {
-      const result = await equipInventoryItem(itemId);
+      const result = await equipInventoryItem(itemId, enabled);
       if (!current()) return { ok:true, message:"原档案的布置已更新" };
       inventory.value = result.items;
       setBalance(result.balance);
-      return { ok: true, message: "已标记应用到房间" };
+      return { ok: true, message: enabled ? "已设置，下次进屋查看效果" : "下次进屋恢复普通灯光" };
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
     }

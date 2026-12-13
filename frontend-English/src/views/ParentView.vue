@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { chinaDateTime } from '../utils/membership-display'
-import { bookLabel } from '../utils/learning-copy'
+import { bookLabel, isStudyBook } from '../utils/learning-copy'
 import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -8,7 +7,7 @@ import { useRouter } from 'vue-router'
 import {
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchMembership,
+  updateDailyGoal,
   fetchReminder,
   fetchTextbooks,
   fetchWeekly,
@@ -20,7 +19,6 @@ import {
 import { useSessionStore } from '../stores/session'
 import type {
   Child,
-  MembershipStatus,
   ReminderStatus,
   Textbook,
   WeeklyReport,
@@ -33,7 +31,6 @@ import { learningSessionIsCurrent } from '../utils/learning-session'
 const children = ref<Child[]>([])
 const currentId = ref('')
 const report = ref<WeeklyReport | null>(null)
-const status = ref<MembershipStatus | null>(null)
 const reminder = ref<ReminderStatus | null>(null)
 const reminderPreview = ref('')
 const books = ref<Textbook[]>([])
@@ -114,13 +111,7 @@ const childText = computed(() =>
   current.value ? `${current.value.nickname} · ${gradeLabel(current.value.grade)}` : '还没有孩子档案',
 )
 const gradeBooks = computed(() =>
-  current.value ? books.value.filter((item) => item.grade === current.value!.grade) : [],
-)
-const memberText = computed(() => (status.value?.active ? status.value.planName || '会员生效中' : '尚未开通'))
-const memberHint = computed(() =>
-  status.value?.active && status.value.endAt
-    ? `有效期至 ${chinaDateTime(status.value.endAt)}`
-    : '开通后可学全部单元，每天最多学 30 个新词',
+  current.value ? books.value.filter((item) => item.grade === current.value!.grade && isStudyBook(item, current.value!.textbookId)) : [],
 )
 const maxCount = computed(() => Math.max(1, ...(report.value?.daily.map((item) => item.count) || [1])))
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', timeZone: 'Asia/Shanghai' })
@@ -129,25 +120,58 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
+const goal = ref(10);
+const goalLabels = Array.from({ length: 30 }, (_, i) => (i + 1) + ' 个');
+const goalSaving = ref(false);
+const goalMessage = ref('');
+function pickGoal(value: number) {
+  if (!goalSaving.value && Number.isInteger(value) && value >= 1 && value <= 30) {
+    goal.value = value;
+    goalMessage.value = '';
+  }
+}
+async function saveGoal() {
+  const owner = scope.start();
+  const child = current.value;
+  if (!owner || !child || child.id !== owner.childId || goalSaving.value || child.newWordsPerDay === goal.value) return;
+  goalSaving.value = true;
+  goalMessage.value = '';
+  try {
+    const saved = await updateDailyGoal(child.id, goal.value);
+    if (!scope.current(owner) || current.value?.id !== child.id) return;
+    if (saved.id !== child.id || saved.newWordsPerDay !== goal.value) throw new Error('目标没有保存，请重新加载。');
+    child.newWordsPerDay = saved.newWordsPerDay;
+    goalMessage.value = child.nickname + '的每日目标已更新为 ' + goal.value + ' 个新词。';
+    // #ifdef H5
+    try { localStorage.setItem('wq-daily-goal-change', String(Date.now())); } catch { /* Server save succeeded. */ }
+    // #endif
+  } catch (error) {
+    if (scope.current(owner)) goalMessage.value = '未能确认保存，请重试。' + errorMessage(error);
+  } finally {
+    if (scope.current(owner)) goalSaving.value = false;
+  }
+}
 const scope = useGuardianPage(() => {
+  goalSaving.value = false;
+  goalMessage.value = '';
   children.value = []
   currentId.value = textbookId.value = ''
   books.value = []
   reminderPreview.value = ''
-  report.value = reminder.value = status.value = null
+  report.value = reminder.value = null
   loginName.value = loginPassword.value = bindingMessage.value = ''
   testing.value = busy.value = binding.value = false
   errorText.value = notice.value = ''
 }, async (family, profile) => {
-  const [weekly, membership, reminderStatus, textbookResult] = await Promise.all([
-    fetchWeekly(), fetchMembership(), fetchReminder(), fetchTextbooks(),
+  const [weekly, reminderStatus, textbookResult] = await Promise.all([
+    fetchWeekly(), fetchReminder(), fetchTextbooks(),
   ])
   if (!scope.current(profile)) return
   if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。')
   children.value = family.items
   currentId.value = profile.childId
   report.value = weekly
-  status.value = membership
+  goal.value = current.value?.newWordsPerDay ?? 10;
   reminder.value = reminderStatus
   books.value = textbookResult.items
   textbookId.value = current.value?.textbookId || ''
@@ -296,6 +320,25 @@ function logout() {
       </div>
     </div>
 
+
+    <section v-if="current" class="card daily-target" aria-label="每日新词目标">
+      <div class="goal-copy">
+        <strong>每日新词目标</strong>
+        <p>{{ current.nickname }} 现在每天学 {{ current.newWordsPerDay ?? 10 }} 个新词。复习另算。</p>
+      </div>
+      <div class="goal-actions">
+        <div class="goal-count">
+          <button type="button" :disabled="goalSaving || goal <= 1" aria-label="减少一个新词" @click="pickGoal(goal - 1)">−</button>
+          <select aria-label="每日新词数量" :disabled="goalSaving" :value="goal" @change="pickGoal(Number(($event.target as HTMLSelectElement).value))">
+            <option v-for="(label, i) in goalLabels" :key="i" :value="i + 1">{{ label }}</option>
+          </select>
+          <button type="button" :disabled="goalSaving || goal >= 30" aria-label="增加一个新词" @click="pickGoal(goal + 1)">＋</button>
+        </div>
+        <button class="btn goal-save" type="button" :disabled="goalSaving || goal === current.newWordsPerDay" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+      </div>
+      <div class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</div>
+    </section>
+
     <div class="stats-row">
       <div class="card stat">
         <div class="icon">📖</div>
@@ -360,15 +403,6 @@ function logout() {
       </div>
     </div>
 
-    <div class="card member">
-      <div class="kicker">会员</div>
-      <h3>{{ memberText }}</h3>
-      <p class="muted">{{ memberHint }}</p>
-      <button class="btn" @click="router.push('/member')">
-        {{ status?.active ? '续费会员' : '开通会员' }}
-      </button>
-    </div>
-
     <details class="card family-practice">
       <summary>换设备时如何找回档案</summary>
       <form class="family-practice-form" @submit.prevent="connectFamily">
@@ -395,6 +429,24 @@ function logout() {
 </template>
 
 <style scoped>
+.daily-target { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 18px; }
+.goal-copy { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; font-weight:750; font-size:18px; }
+.goal-copy > :last-child,.goal-result { margin:0; color:#466357; font-size:14px; font-weight:400; line-height:1.55; }
+.goal-actions,.goal-count { display:flex; align-items:center; gap:10px; }
+.goal-count { display:grid; gap:0; grid-template-columns:44px minmax(66px,1fr) 44px; background:#edf8f2; border:1px solid #bddfce; border-radius:16px; overflow:hidden; }
+.goal-count button,.goal-count select,.goal-select { margin:0; padding:0; min-width:0; height:44px; line-height:44px; color:#075d4a; font-size:16px; font-weight:700; border:0; background:transparent; text-align:center; cursor:pointer; }
+.goal-count select,.goal-select { background:white; }
+.goal-count button { width:44px; font-size:21px; }
+.goal-count button::after { border:0; }
+.goal-actions button:disabled,.goal-actions button[disabled] { opacity:.6; cursor:default; }
+.goal-save { min-width:88px; width:auto; min-height:46px; padding:0 13px; margin:0; white-space:nowrap; font-size:15px; }
+.goal-result { flex:1 1 100%; font-size:13px; }
+@media(max-width:540px){
+  .goal-actions { flex:1 1 100%; gap:8px; flex-wrap:wrap; }
+  .goal-count { flex:1 1 156px; }
+  .goal-save { flex:1 0 86px; }
+}
+
 .head {
   display: flex;
   justify-content: space-between;
@@ -559,9 +611,6 @@ function logout() {
   margin: 4px 0 0;
 }
 
-.member {
-  margin-top: 4px;
-}
 
 @media (max-width: 960px) {
   .child,

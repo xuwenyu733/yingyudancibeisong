@@ -38,7 +38,8 @@
 /* Keep the close control reachable while the furniture list scrolls. */
 .pet-room-view .studio-play-panel{display:flex;flex-direction:column;overflow:hidden;z-index:80}
 .studio-play-panel>header,.studio-play-panel>.studio-note,.studio-play-panel>.studio-status{flex-shrink:0}
-.studio-play-panel .furniture-play-grid{overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
+.pet-room-view .studio-play-panel .furniture-play-card{height:auto;min-height:max-content;white-space:normal}
+.studio-play-panel .furniture-play-grid{overflow:auto;min-height:0;grid-auto-rows:max-content;align-content:start;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
 @media(max-height:540px) and (orientation:landscape){
  .pet-room-view .studio-play-panel{width:min(560px,calc(100% - 110px));padding:12px 14px}
  .pet-room-view .studio-play-panel header{margin-bottom:3px}.pet-room-view .studio-play-panel h2{font-size:18px}

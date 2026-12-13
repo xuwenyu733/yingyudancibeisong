@@ -78,7 +78,7 @@ onMounted(async () => {
           <em>已收录的单词</em>
         </div>
         <div class="stat">
-          <span>会员订单</span>
+          <span>历史订单</span>
           <b>{{ stats.paidOrders }}</b>
           <em>已支付 / 共 {{ stats.orders }}</em>
         </div>
@@ -142,7 +142,7 @@ onMounted(async () => {
               <tbody>
                 <tr v-for="o in orders" :key="o.id">
                   <td>{{ shortTime(o.createdAt) }}</td>
-                  <td>会员下单 · {{ o.planId }}</td>
+                  <td>历史订单 · {{ o.planId }}</td>
                   <td>
                     {{ o.parentNickname }} · ¥{{ (o.amount / 100).toFixed(2) }}
                   </td>

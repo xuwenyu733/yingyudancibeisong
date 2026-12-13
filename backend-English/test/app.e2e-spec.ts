@@ -13,6 +13,7 @@ import { resolveCorsOptions } from '../src/common/cors';
 import { adminAuthSecret, validateEnv } from '../src/common/env';
 import { DEV_ADMIN_CREDENTIALS, hashPassword } from '../src/admin/password';
 import { WalletService } from '../src/economy/wallet.service';
+import { ShopService } from '../src/economy/shop.service';
 import { MissionService } from '../src/economy/mission.service';
 import { DataStore } from '../src/store/data.store';
 import { addDays, shanghaiDate } from '../src/common/day';
@@ -163,7 +164,7 @@ describe('AppController (e2e)', () => {
     expect((await today()).body.nextReview).toEqual({ day: dayAfter, count: 1 });
   });
 
-  it('filters selected practice words before quota without admitting foreign words or bypassing locked units', async () => {
+  it('filters selected practice words before quota and opens subsequent units without a purchase', async () => {
     const api = request(app.getHttpServer());
     const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
@@ -180,7 +181,94 @@ describe('AppController (e2e)', () => {
     expect(unrestricted.words.map((item: { id: string }) => item.id)).toEqual(main.slice(0, 3).map(item => item.id));
     const noWords = (await post('/study/practice').send({ unitId, wordIds: [] }).expect(201)).body;
     expect(noWords).toMatchObject({ sessionId: '', words: [] });
-    await post('/study/practice').send({ unitId: other.unitId, wordIds: [other.id] }).expect(403);
+    const open = await post('/study/practice').send({ unitId: other.unitId, wordIds: [other.id] }).expect(201);
+    expect(open.body.words).toMatchObject([{ id: other.id }]);
+  });
+
+  it('orders new words by textbook, carries the daily goal across units and isolates siblings', async () => {
+    const api = request(app.getHttpServer());
+    const login = async () => (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const token = await login(), stranger = await login();
+    const post = (path: string, data: object, status=201) =>
+      api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(status);
+    const today = async () => (await api.get('/api/study/today').auth(token, { type: 'bearer' }).expect(200)).body;
+    const child = (await post('/children', { nickname: '果果', grade: 1 })).body;
+    expect(child).toMatchObject({ textbookId: 'pep-g1a-v1', newWordsPerDay: 10 });
+    const target = '/children/' + child.id + '/daily-goal';
+    for (const bad of [0, 31, -1, 1.5, null]) await post(target,{ newWordsPerDay: bad },400);
+    await api.post('/api' + target).auth(stranger,{ type:'bearer' }).send({ newWordsPerDay: 7 }).expect(404);
+    await post(target, { newWordsPerDay: 2 });
+    const unit = child.textbookId + '-u01';
+    const day = await today();
+    expect(day.words.map((w: {spelling:string}) => w.spelling)).toEqual(['hello','hi']);
+    await post('/study/practice', { focus:'unitTest',unitId:unit },409);
+    const first = (await post('/study/practice', { focus: 'today' })).body;
+    const saved = (await post('/study/sessions', { sessionId:first.sessionId,
+      answers:first.words.map((w:{id:string;meaning:string}) => ({wordId:w.id,answer:w.meaning})) })).body;
+    expect(saved).toMatchObject({correct:2, introduced:2, nextReview:{day:addDays(day.day,1),count:2}});
+    expect(await today()).toMatchObject({introducedToday:2,newRemaining:0,words:[]});
+    await post(target,{newWordsPerDay:1});
+    expect(await today()).toMatchObject({newRemaining:0,words:[]});
+    await post(target,{newWordsPerDay:5});
+    const next=(await post('/study/practice',{focus:'today'})).body;
+    expect(next.words).toMatchObject([{spelling:'bye'}]);
+    await post('/study/sessions',{sessionId:next.sessionId,answers:[{wordId:next.words[0].id,answer:'再见'}]});
+    expect((await today()).words.map((w:{spelling:string})=>w.spelling)).toEqual(['pencil','book']);
+    for (const focus of ['dictation','tiles','learned']) {
+      const pack=(await post('/study/practice',{mode:'review', focus, unitId:unit})).body;
+      expect(pack.words.map((w:{spelling:string})=>w.spelling)).toEqual(['hello','hi','bye']);
+      if (focus!=='learned') expect(pack.words.every((w:{exercise:string})=>w.exercise===focus)).toBe(true);
+    }
+    const other=(await post('/children',{nickname:'桔子',grade:1})).body;
+    expect(await today()).toMatchObject({child:{id:other.id},newLimit:10,introducedToday:0});
+    expect((await post('/study/practice',{mode:'review',focus:'tiles',unitId:unit})).body.words).toEqual([]);
+    await post('/study/practice',{focus:'unitTest',unitId:unit},409);
+    await post('/children/'+child.id+'/current',{});
+    expect(await today()).toMatchObject({child:{id:child.id},newLimit:5,introducedToday:3});
+  });
+
+  it('reserves one blind exam per child/unit and only settles it once, including after reconnect', async () => {
+    const api = request(app.getHttpServer()), db=app.get(PrismaService);
+    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const post=(path:string, data:object,status=201)=>api.post('/api'+path).auth(token,{type:'bearer'}).send(data).expect(status);
+    const child = (await post('/children',{nickname:'答题',grade:1})).body;
+    const unitId = child.textbookId+'-u01';
+    const query={focus:'unitTest',unitId};
+    const learn = (await post('/study/practice',{focus:'today'})).body;
+    type Entry = {id:string;spelling:string;meaning:string;exercise:string};
+    const terms:Entry[]=learn.words;
+    await post('/study/sessions',{sessionId:learn.sessionId,answers:terms.map(w=>({
+      wordId:w.id,answer:w.exercise==='spell'?w.spelling:w.meaning,
+    }))});
+    const get=async ()=>(await post('/study/practice',query)).body;
+    const [a,b]=await Promise.all([get(),get()]);
+    expect(a).toEqual(b);
+    expect(a.words).toHaveLength(3);
+    for (const item of a.words) expect(item).toEqual({
+      id:expect.any(String),unitId,meaning:expect.any(String),spelling:'',phonetic:'',example:'',exercise:'write',skill:'spelling',
+    });
+    const answers=a.words.map((q:Entry,index:number)=>({wordId:q.id,answer:index===0?'skip':terms.find(w=>w.id===q.id)!.spelling}));
+    const submit=(data:object[],status=201)=>post('/study/sessions',{sessionId:a.sessionId,answers:data},status);
+    await submit(answers.slice(1),400);
+    await submit([...answers].reverse(),400);
+    await submit(answers.map((answer:object)=>({...answer,assisted:true})),400);
+    const before = await db.reviewState.findMany({where:{childId:child.id},orderBy:{wordId:'asc'}});
+    const [receipt,replay]=await Promise.all([submit(answers),submit(answers)]);
+    expect(receipt.body).toMatchObject({correct:2,total:3,earnedPoints:0,unitTest:{unitId,wrongs:[{wordId:answers[0].wordId}]}});
+    expect(replay.body).toEqual(receipt.body);
+    expect((await submit(answers.map((entry:object)=>({...entry,answer:'different'})))).body).toEqual(receipt.body);
+    expect(await get()).toMatchObject({sessionId:a.sessionId,words:[],completedTest:receipt.body});
+    expect(await db.practiceSession.count({where:{childId:child.id,mode:'unit-test:'+unitId}})).toBe(1);
+    expect(await db.studyAttempt.count({where:{childId:child.id}})).toBe(3);
+    expect(await db.reviewState.findMany({where:{childId:child.id},orderBy:{wordId:'asc'}})).toEqual(before);
+    const retry=(await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId,'unknown',answers[0].wordId]})).body;
+    expect(retry.words).toMatchObject([{id:answers[0].wordId}]);
+    const second=(await post('/children',{nickname:'妹妹',grade:1})).body;
+    await post('/study/practice',query,409);
+    expect((await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId]})).body.words).toEqual([]);
+    expect(second.id).not.toBe(child.id);
+    const foreign = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    await api.post('/api/study/sessions').auth(foreign,{type:'bearer'}).send({sessionId:a.sessionId,answers}).expect(404);
   });
 
   it('requires the exact verified step for each single-action room activity', async () => {
@@ -789,6 +877,71 @@ describe('AppController (e2e)', () => {
     await api.post('/api/auth/family/reset').send(reset).expect(401);
   });
 
+  it('redeems a preset once, propagates later changes even without new rewards and isolates siblings', async () => {
+    const api = request(app.getHttpServer());
+    const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const post = (path: string) => api.post('/api/economy/' + path).auth(login.token, { type: 'bearer' }).send({});
+    const get = (path: string) => api.get('/api/economy/' + path).auth(login.token, { type: 'bearer' });
+    const child = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱甲', grade:2 }).expect(201)).body;
+    const db = app.get(PrismaService);
+    await app.get(WalletService).credit({ childId:child.id, eventId:'study:' + child.id + ':first', amount:500, reason:'fixture' });
+    const first = (await get('wallet?rewardCursor=0').expect(200)).body;
+    const latest = async () => (await get('wallet?rewardCursor=' + first.nextCursor).expect(200)).body;
+    await post('inventory/table-center/equip').expect(400);
+    const attempts = await Promise.all([post('shop/table-center/buy').expect(201),post('shop/table-center/buy').expect(201)]);
+    expect(attempts.map(res => res.body.alreadyOwned).sort()).toEqual([false,true]);
+    expect(await db.walletLedger.count({where:{childId:child.id,delta:-80}})).toBe(1);
+    expect((await get('wallet').expect(200)).body.balance).toBe(420);
+    expect((await latest()).roomStyle).toBeUndefined();
+    await post('inventory/table-center/equip').expect(201);
+    const initial = await latest();
+    expect(initial.ledger).toEqual([]);
+    expect(initial.roomStyle).toEqual({revision:1,night:false,outfit:'default',table:1,sofa:0});
+    await post('shop/lamp-night/buy').expect(201);
+    await post('inventory/lamp-night/equip').expect(201);
+    await post('shop/outfit-mint/buy').expect(201);
+    await post('shop/outfit-pink/buy').expect(201);
+    await post('shop/outfit-mint/buy').expect(201); // A repeated purchase must not change the active coat.
+    const after = await latest();
+    expect(after.roomStyle).toEqual({revision:4,night:true,outfit:'pink',table:1,sofa:0});
+    const catalog = (await get('shop').expect(200)).body;
+    expect(catalog.items.filter((row:{equipped:boolean;category:string})=>row.equipped && row.category==='outfit'))
+      .toMatchObject([{id:'outfit-pink'}]);
+    await post('inventory/lamp-night/disable').expect(201);
+    await post('inventory/table-center/equip').expect(201);
+    const changed = (await get('wallet').expect(200)).body;
+    expect(changed.roomStyle).toEqual({revision:6,night:false,outfit:'pink',table:6,sofa:0});
+    expect(changed.balance).toBe(60);
+    const sibling = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱乙', grade:2 }).expect(201)).body;
+    const other = await latest();
+    expect(other.childId).toBe(sibling.id);
+    expect(other.roomStyle).toBeUndefined();
+    await post('inventory/lamp-night/disable').expect(400);
+    await post('shop/table-center/buy').expect(400);
+  });
+
+  it('rolls back the debit and receipt when redemption cannot finish', async () => {
+    const api = request(app.getHttpServer());
+    const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const child = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({nickname:'兑换保护',grade:2}).expect(201)).body;
+    const wallet = app.get(WalletService);
+    const shop = app.get(ShopService);
+    const db = app.get(PrismaService);
+    await wallet.credit({childId:child.id,eventId:randomUUID(),amount:80,reason:'fixture'});
+    const debit = wallet.debit.bind(wallet);
+    const failure = jest.spyOn(wallet, 'debit').mockImplementationOnce(async (params, tx) => {
+      await debit(params, tx);
+      throw new Error('interrupted redemption');
+    });
+    try {
+      await expect(shop.buy(child.id, 'table-center')).rejects.toThrow('interrupted redemption');
+    } finally { failure.mockRestore(); }
+    expect(await wallet.getBalance(child.id)).toBe(80);
+    expect(await db.walletLedger.count({where:{childId:child.id}})).toBe(1);
+    expect(await db.inventoryItem.count({where:{childId:child.id}})).toBe(0);
+    expect(await shop.buy(child.id, 'table-center')).toMatchObject({balance:0,alreadyOwned:false});
+  });
+
   it('pages old unclaimed study rewards once, including rewards after the first page', async () => {
     const api = request(app.getHttpServer());
     const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
@@ -864,35 +1017,20 @@ describe('AppController (e2e)', () => {
     expect(await db.walletLedger.count({where:{childId}})).toBe(2);
   });
 
-  it('uses the displayed plan for an order and keeps the agreed term after later edits', async () => {
+  it('retires purchase creation and mock payments without changing historical orders', async () => {
     const api = request(app.getHttpServer());
     const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
     const db = app.get(PrismaService);
-    const get = (path: string) => api.get('/api/membership/' + path).auth(auth.token, {type:'bearer'});
-    const post = (path: string) => api.post('/api/membership/' + path).auth(auth.token, {type:'bearer'});
-    const plan = {planId:'month', name:'测试套餐', price:1580, days:35, highlight:false, desc:'供本地验收'};
-    const previous = await db.planOverride.findUnique({where:{planId:plan.planId}});
-    try {
-      await db.planOverride.upsert({where:{planId:plan.planId},create:plan,update:plan});
-      const shown = (await get('plans').expect(200)).body.items.find((item: {id:string}) => item.id === plan.planId);
-      expect(shown).toMatchObject({price:plan.price, days:plan.days, name:plan.name});
-      const agreed = {planId:plan.planId, expectedPrice:shown.price, expectedDays:shown.days, expectedName:shown.name};
-      const order = (await post('orders').send(agreed).expect(201)).body;
-      expect(order.amount).toBe(shown.price);
-      await db.planOverride.update({where:{planId:plan.planId},data:{price:2480,days:40,name:'新版测试套餐'}});
-      await post('orders').send(agreed).expect(409);
-      expect(await db.order.count({where:{parentId:auth.user.id}})).toBe(1);
-      const paid = (await post('orders/'+order.orderId+'/mock-pay').expect(201)).body;
-      expect(paid).toMatchObject({active:true,planName:plan.name});
-      const saved = await db.membership.findUniqueOrThrow({where:{parentId:auth.user.id}});
-      expect(saved.endAt.getTime()-saved.startAt.getTime()).toBe(plan.days*86_400_000);
-      expect((await get('orders').expect(200)).body.items[0]).toMatchObject({amount:plan.price,planName:plan.name,status:'paid'});
-      await post('orders/'+order.orderId+'/mock-pay').expect(201);
-      expect((await get('status').expect(200)).body.endAt).toBe(paid.endAt);
-    } finally {
-      if (previous) await db.planOverride.update({where:{planId:plan.planId},data:previous});
-      else await db.planOverride.deleteMany({where:{planId:plan.planId}});
-    }
+    const get = (path: string) => api.get('/api/membership/' + path).auth(auth.token, { type: 'bearer' });
+    const post = (path: string) => api.post('/api/membership/' + path).auth(auth.token, { type: 'bearer' });
+    const row = await db.order.create({ data: { id: randomUUID(), parentId: auth.user.id, planId: 'month',
+      amount: 1580, status: 'paid', channel: 'mock', paidAt: new Date() } });
+    await get('plans').expect(200, { items: [] });
+    await post('orders').send({ planId: 'month' }).expect(410);
+    await post('orders/' + row.id + '/mock-pay').expect(410);
+    expect((await get('orders').expect(200)).body.items).toMatchObject([{ amount: 1580, status: 'paid' }]);
+    expect(await db.order.findMany({ where: { parentId: auth.user.id } })).toEqual([row]);
+    expect(await db.membership.findUnique({ where: { parentId: auth.user.id } })).toBeNull();
   });
 
   it('checks a signed payment once, rejects amount mismatches, and keeps query timeouts pending', async () => {

@@ -146,7 +146,7 @@ export function mountPetEstate(options={}){
     const roomMount=doc.createElement('div');roomMount.style.cssText='width:100%;height:100%';stage.append(roomMount);
     let next;
     const canvas=initialCanvas;initialCanvas=undefined;
-    next=mountPetHouse({...roomOptions,container:roomMount,storageKey,storageAdapter:estate.storageForRoom(id),autoBackup:false,
+    next=mountPetHouse({...roomOptions,estateRoomId:id,container:roomMount,storageKey,storageAdapter:estate.storageForRoom(id),autoBackup:false,
       roomCanvas:canvas,
       extendApi:core=>{const extended={...core,openDesignPanel,getEstate,createEstateRoom,selectEstateRoom,setEstateMode,getMusic:methods.getMusic,exportArchive,importArchive:importSave,exportSave,importSave,createBackup,listBackups,removeBackup:removeBackupEntry,restoreBackup,...Object.fromEntries(Object.entries(methods).filter(([name])=>name.includes('RoomWorld')))};return typeof roomOptions.extendApi==='function'?roomOptions.extendApi(extended):extended;},
       onInteraction:plan=>safe(onInteraction,plan),

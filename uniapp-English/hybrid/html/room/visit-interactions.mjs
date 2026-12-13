@@ -5,9 +5,16 @@ import {planFurnitureActivity,furnitureActivityKind} from './furniture-activity.
 /** Connect server-approved visitor intentions to the room's transient actors. */
 export function createVisitInteractions({mode,getActor,getFurniture,getNavigation,getSeatWorld,getBusy,getVisitors,runLocal,stopLocal,applyOwnerPet,say=()=>{},schedule=()=>{},greetOwner=()=>{},effect=()=>{}}){
  let role=mode?.role||'host',transport=null,disposed=false,busy=false,generation=0,requestSerial=0,cancelling=null,pendingCancel=null,snapshot=null,ownerAction=null,greeting=null;
+ // Stopping an activity after a server acknowledgement also emits a local
+ // "ended" notification. Do not echo it into a second cancel request.
+ let stopping=false;
+ function stopAcknowledged(){
+  stopping=true;
+  try{stopLocal();}finally{stopping=false;}
+ }
  const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
  const nav=()=>getNavigation(),route=(from,to)=>createPath(from,to,{...nav(),cellSize:.18});
- const ownerState=()=>{const a=getActor();return {position:{x:a?.root.position.x||0,z:a?.root.position.z||0},yaw:a?.root.rotation.y||0,busy:!!getBusy(),seatId:a?.desiredSeated?a.seatId:null};};
+ const ownerState=()=>{const a=getActor();return {position:{x:a?.root.position.x||0,z:a?.root.position.z||0},yaw:a?.root.rotation.y||0,busy:!!getBusy(),seatId:a?.state==='seated'&&a.desiredSeated?a.seatId:null};};
  function path(from,to,action){const navigation=nav(),center=action?.facing||snapshot?.owner?.position||getActor()?.root.position;return createPath(from,to,{...navigation,cellSize:.18,obstacles:[...navigation.obstacles||[],...(action?.kind==='greet'&&finite(center)?[{minX:center.x-.6,maxX:center.x+.6,minZ:center.z-.6,maxZ:center.z+.6}]:[])]});}
  function planAction(action,from){
   if(!action||!finite(from))return null;const a=getActor(),navigation=nav(),furniture=getFurniture();
@@ -37,7 +44,7 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
   if(role==='host'){
    const action=next.owner?.action;
    if(!busy&&action&&action.kind!=='greet'&&action.id!==ownerAction){ownerAction=action.id;const a=getActor(),alreadySeated=['seat','sit'].includes(action.kind)&&a?.desiredSeated&&a.seatId===action.targetId;if(!alreadySeated&&!runLocal(action.targetId,{variant:action.variant,seatId:action.seatId}))cancel();}
-   else if(!action&&ownerAction){ownerAction=null;stopLocal();}
+   else if(!action&&ownerAction){ownerAction=null;stopAcknowledged();}
   }
   if(role==='guest'&&!next.owner){
    if(ownerAction){ownerAction=null;stopLocal();}
@@ -57,11 +64,12 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
  async function request(intent){
   if(cancelling)await cancelling;
   if(disposed||!transport||busy)return false;
-  // The lamp has already toggled locally. Release its visual action when the owner clicks again.
-  const lampAction=snapshot?.owner?.action;
-  if(role==='host'&&intent.type==='furniture'&&lampAction?.kind==='lamp'&&ownerAction===lampAction.id){
+  // A new host interaction replaces only the matching, acknowledged furniture
+  // action. Never release a visitor's seat, an incoming greeting or a newer action.
+  const previous=snapshot?.owner?.action;
+  if(role==='host'&&intent.type==='furniture'&&previous?.id&&previous.id===ownerAction&&previous.kind!=='greet'){
    const serial=generation;
-   if(!await request({type:'cancel',actionId:lampAction.id})||disposed||serial!==generation||busy)return false;
+   if(!await request({type:'cancel',actionId:previous.id})||disposed||serial!==generation||busy||snapshot?.owner?.action)return false;
   }
   busy=true;const serial=generation,token=++requestSerial;
   try{
@@ -73,12 +81,14 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
   finally{if(token===requestSerial){busy=false;if(pendingCancel){const actionId=pendingCancel;pendingCancel=null;void request({type:'cancel',actionId});}}}
  }
  function furniture(id,options={}){
-  if(!transport)return null;const intent={type:'furniture',targetId:id,...options.variant?{variant:options.variant}:{}};
-  const a=getActor();if(role==='host'&&furnitureActivityKind(id)==='tea'&&a){const plan=planFurnitureActivity({target:getFurniture().get(id),from:a.root.position,...nav(),furniture:getFurniture(),kind:'tea'});if(plan?.seatId)intent.seatId=plan.seatId;}
+  if(!transport)return null;
+  const kind=furnitureActivityKind(id);
+  const intent={type:'furniture',targetId:id,...((kind==='read'||kind==='tea')&&options.variant?{variant:options.variant}:{})};
+  const a=getActor();if(role==='host'&&kind==='tea'&&a){const plan=planFurnitureActivity({target:getFurniture().get(id),from:a.seatId&&a.approachWorld||a.root.position,...nav(),furniture:getFurniture(),kind:'tea'});if(plan?.seatId)intent.seatId=plan.seatId;}
   return request(intent);
  }
  function cancel(){
-  if(disposed)return;const needsCancel=busy||greeting||snapshot?.owner?.action;greeting=null;greetOwner(null);if(role==='guest'||!transport||!needsCancel)return;
+  if(disposed||stopping)return;const needsCancel=busy||greeting||snapshot?.owner?.action;greeting=null;greetOwner(null);if(role==='guest'||!transport||!needsCancel)return;
   // Invalidating pending replies prevents a delayed reservation from stealing input.
   generation++;requestSerial++;busy=false;const actionId=snapshot?.owner?.action?.id;const task=Promise.resolve(transport({type:'cancel',...(actionId?{actionId}:{})})).catch(()=>{});cancelling=task;void task.finally(()=>{if(cancelling===task)cancelling=null;});
  }

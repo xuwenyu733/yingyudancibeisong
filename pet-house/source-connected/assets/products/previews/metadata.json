@@ -25,7 +25,7 @@
     },
     {
       "file": "product-previews.mjs",
-      "sha256": "ea9e4ddd5a2a433a9f639f497bb0ff3c68a69baecbd886b5f597c58415ef2b43"
+      "sha256": "4c3a6426932b567aae85ed390845cb3b40943d6136980910ff3e934c3dde45da"
     },
     {
       "file": "visual-style.mjs",
@@ -794,7 +794,7 @@
           0.9498550415039062
         ]
       },
-      "name": "书桌",
+      "name": "矮桌",
       "file": "table.png",
       "width": 512,
       "height": 384,

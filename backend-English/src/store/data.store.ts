@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { bySyllabus, currentCatalogId, installPepCatalog } from '../data/pep-catalog';
 import { randomUUID } from 'crypto';
 import { DEV_ADMIN_CREDENTIALS, hashPassword, isPublishedAdminPassword, verifyPassword } from '../admin/password';
 import {
@@ -49,6 +50,7 @@ export class DataStore implements OnModuleInit {
   }
 
   private async seedCatalog() {
+    await installPepCatalog(this.prisma);
     for (const book of TEXTBOOKS) {
       await this.prisma.textbook.upsert({
         where: { id: book.id },
@@ -247,6 +249,13 @@ export class DataStore implements OnModuleInit {
     ]);
   }
 
+  // A parent may edit the book and goal in different tabs. Update just the
+  // field being changed so a late response can't undo the other edit.
+  async updateLearningPlan(parentId: string, id: string, data: { newWordsPerDay: number } | { textbookId: string }) {
+    const updated = await this.prisma.child.updateMany({ where: { parentId, id }, data });
+    return updated.count ? this.findChild(id) : undefined;
+  }
+
   async saveChild(child: ChildProfile): Promise<void> {
     await this.prisma.child.upsert({
       where: { id: child.id },
@@ -368,7 +377,7 @@ export class DataStore implements OnModuleInit {
   }
 
   async listTextbooks(): Promise<Textbook[]> {
-    return this.prisma.textbook.findMany({ orderBy: { grade: 'asc' } });
+    return (await this.prisma.textbook.findMany()).sort(bySyllabus);
   }
 
   async listUnits(textbookId?: string): Promise<Unit[]> {
@@ -473,13 +482,14 @@ export class DataStore implements OnModuleInit {
     return row ? this.toReview(row) : undefined;
   }
 
-  /** 五格控制复习时间，实际首答错误才进入错词本。 */
+  /** 只用首答排程。回合内再练不重复计入学习量或错词。 */
   async applyReviewRating(
     childId: string,
     wordId: string,
     rating: Rating,
     db: Prisma.TransactionClient = this.prisma,
     correct = rating !== 1,
+    now = new Date(),
   ): Promise<ReviewStateRecord> {
     const prev = await this.getReviewState(childId, wordId, db);
     const next = applyRating(
@@ -493,9 +503,8 @@ export class DataStore implements OnModuleInit {
             lastRating: prev.lastRating as Rating,
           }
         : null,
-      rating,
+      rating, now,
     );
-    const now = new Date();
     const row = await db.reviewState.upsert({
       where: { childId_wordId: { childId, wordId } },
       create: {
@@ -507,6 +516,7 @@ export class DataStore implements OnModuleInit {
         nextReviewAt: next.nextReviewAt,
         lapses: next.lapses,
         lastRating: next.lastRating,
+        createdAt: now,
         lastStudiedAt: now,
       },
       update: {
@@ -596,17 +606,12 @@ export class DataStore implements OnModuleInit {
     return reviewCount;
   }
 
-  resolveDailyNewLimit(child: ChildProfile, member: boolean): number {
-    const planCap = child.newWordsPerDay || this.limits.freeDaily;
-    const membershipCap = member
-      ? this.limits.memberDaily
-      : this.limits.freeDaily;
-    return Math.min(planCap, membershipCap);
+  resolveDailyNewLimit(child: ChildProfile): number {
+    return Math.min(this.limits.maxDaily, Math.max(1, child.newWordsPerDay ?? this.limits.defaultDaily));
   }
 
-  resolveDailyReviewLimit(child: ChildProfile, member: boolean): number {
-    const planCap = child.reviewLimitPerDay || 40;
-    return member ? planCap : Math.min(planCap, 20);
+  resolveDailyReviewLimit(child: ChildProfile): number {
+    return Math.min(40, Math.max(0, child.reviewLimitPerDay ?? 40));
   }
 
   ratingToCorrect = ratingToCorrect;
@@ -762,7 +767,7 @@ export class DataStore implements OnModuleInit {
       parentId: child.parentId,
       nickname: child.nickname,
       grade: child.grade,
-      textbookId: child.textbookId,
+      textbookId: currentCatalogId(child.textbookId),
       newWordsPerDay: child.newWordsPerDay ?? 10,
       reviewLimitPerDay: child.reviewLimitPerDay ?? 40,
     };

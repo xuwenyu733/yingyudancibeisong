@@ -62,6 +62,9 @@ export function validateRoomSnapshot(input){
   const account=createEconomy({storageAdapter:{getItem:()=>raw,setItem(){throw new Error('validation only');}}}).getState();
   if(!account.valid)throw error('ROOM_WORLD_INVALID',account.error?.message||'楼层场景无效');
   value.scene=Object.fromEntries(sceneKeys.map(key=>[key,account[key]]));
+  // A placement receipt belongs to the child and floor, never to a copied
+  // design, visitor preview, or an earlier room checkpoint.
+  delete value.scene.appearance.presetReceipts;
   const companion=validateCompanion({...defaultCompanion(),roomName:value.name,...value.companion});
   value.companion=Object.fromEntries(companionKeys.map(key=>[key,companion[key]]));
   value.extras=Object.fromEntries(Object.entries(value.extras).filter(([key])=>!historyKey(key)));
@@ -141,7 +144,9 @@ export function applyRoomSnapshot(room,input,{owned,rewards=[],storageKey,source
   // Anything bought after this snapshot remains owned and waits in this floor's warehouse.
   for(const sku of owned)if(storable(sku)&&(!placed.has(sku)||!available(sku)))stored.add(sku);
   for(const slot of [layout,...Object.values(layouts)])if(slot?.furniture)for(const sku of stored){const key=builtin.has(sku)?sku:`shop-${sku}`;delete slot.furniture[key];if(slot.definitions)delete slot.definitions[key];if(slot.lampSupport===key)slot.lampSupport=null;}
-  const appearance={...saved.scene.appearance};if(appearance.flooring&&!owns.has(appearance.flooring))appearance.flooring=null;
+  const appearance={...saved.scene.appearance};
+  if(current.appearance?.presetReceipts)appearance.presetReceipts={...current.appearance.presetReceipts};
+  if(appearance.flooring&&!owns.has(appearance.flooring))appearance.flooring=null;
   room.name=saved.name;room.template=saved.template;
   room.scene={roomLevel:saved.scene.roomLevel,maxRoomLevel:current.maxRoomLevel,layout,layouts,stored:[...stored],appearance,requests:current.requests};
   room.companion=saved.companion;

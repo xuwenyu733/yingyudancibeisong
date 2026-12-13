@@ -1,0 +1,45 @@
+.learning-hub{min-width:0;scroll-margin-block:16px 88px}
+.hub-actions,.hub-selects,.hub-words{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.hub-card,.hub-action,.hub-link,.hub-word{margin:0;padding:0;display:flex;align-items:center;justify-content:center;width:auto;min-height:44px;font-size:15px;line-height:1.45;color:#164638;font-weight:700;background:transparent;border:0;cursor:pointer;overflow-wrap:anywhere}
+.hub-card::after,.hub-action::after,.hub-link::after,.hub-word::after{border:none}
+.hub-card,.hub-word{min-width:0;box-sizing:border-box;white-space:normal;line-height:1.35;text-align:left;justify-content:flex-start;border-radius:20px}
+.hub-card{gap:12px;padding:18px 15px;border:1px solid #d9e8e0;background:rgba(255,255,255,.96);color:#193a4a;box-shadow:0 5px 12px #18393206}
+.hub-card:active,.hub-card.chosen{border-color:#33866e;box-shadow:0 0 0 1px #33866e;background:#f6fffa}
+.hub-symbol{display:flex;align-items:center;justify-content:center;width:46px;height:46px;flex:none;border-radius:16px;background:#def6e9}
+.hub-symbol img,.hub-icon{display:block;width:29px;height:29px}
+.dictation .hub-symbol{background:#e4efff}
+.tiles .hub-symbol{background:#fff1d8}
+.unitTest .hub-symbol{background:#f1e8fe}
+.hub-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.hub-name{font-size:17px;font-weight:750}
+.hub-note{font-weight:500;color:#526978;font-size:13px}
+.hub-content{margin:12px 0 0;padding:20px;border-radius:22px;display:grid;gap:13px;grid-template-columns:minmax(0,1fr);border:1px solid #cfe8db}
+.hub-head,.hub-shortcuts{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hub-title{font-weight:800;font-size:20px;color:#1b3947}
+.hub-link{padding:0 8px;color:#086450}
+.hub-selects{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.hub-field{display:grid;gap:6px;color:#324f53;font-size:14px;font-weight:650;min-width:0}
+.hub-field select,.hub-search,.hub-selected{padding:0 12px;height:46px;box-sizing:border-box;width:100%;background:#f5f9f6;border:1px solid #c8ddd5;border-radius:13px;font-size:16px;color:#143c38;line-height:44px;white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}
+.hub-shortcuts{justify-content:flex-start;gap:10px}
+.hub-action{border-radius:15px;color:#fff;background:#0b765b;padding:10px 18px;min-height:46px;font-size:16px}
+.hub-action.pale{background:#e9f7ef;color:#0b684f}
+.hub-tip{color:#4b6273;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.hub-words{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px}
+.hub-word,.hub-word[disabled]{flex-wrap:wrap;gap:2px 8px;line-height:1.5;opacity:1;border-radius:14px;background:#f5f9f7;color:#395563;padding:10px 14px;font-size:14px;font-weight:500}
+.hub-word[disabled]{cursor:default}
+.hub-english{font-size:17px;color:#173d39;font-weight:750;overflow-wrap:anywhere}
+@media(max-width:1220px){.hub-card{gap:9px;padding:16px 10px}.hub-symbol{width:39px;height:39px;border-radius:14px}.hub-name{font-size:15px}.hub-note{font-size:12px}}
+@media(max-width:1030px){.hub-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.hub-card{min-height:78px}}
+@media(max-width:520px){
+  .learning-hub{margin:12px 0}
+  .hub-card{gap:7px;min-height:73px;padding:12px 10px;border-radius:16px}
+  .hub-actions{gap:8px}.hub-symbol{width:34px;height:36px;border-radius:12px}
+  .hub-symbol img,.hub-icon{width:23px;height:23px}
+  .hub-name{font-size:14px}.hub-info{gap:3px}.hub-content{gap:10px;padding:12px 14px}
+  .hub-selects{grid-template-columns:minmax(0,1fr);gap:8px}
+  .hub-shortcuts .hub-action{width:100%;box-sizing:border-box}.hub-shortcuts .hub-link{flex:auto}
+  .hub-words{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hub-word,.hub-word[disabled]{padding:10px;font-size:13px;flex-direction:column;align-items:flex-start}
+  .hub-english{font-size:16px;max-width:100%}.hub-title{font-size:18px}
+}
+@media(max-width:375px){.hub-card{padding:11px 6px;flex-direction:column;gap:5px;text-align:center}.hub-info{gap:2px}.hub-name{font-size:15px}}

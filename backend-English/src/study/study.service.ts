@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { shanghaiDate } from '../common/day';
 import { PrismaService } from '../prisma/prisma.service';
+import { gradeUnitTest, isUnitTest, openUnitTest } from './unit-test';
 import { StartPracticeDto } from './dto/start-practice.dto';
 import { judgeZhToEn } from './answer-judge';
 import { toPublicWord } from '../common/word';
@@ -49,10 +49,28 @@ export class StudyService {
     private readonly queries: StudyQueries,
   ) {}
 
+  async home(parent: ParentUser, now = new Date()) {
+    const plan = await this.today(parent, now);
+    if (!plan.child) return plan;
+    // The shelf shares units across grades and contains short subsets. Match the
+    // same active words and review state as start(), without creating sessions.
+    const grade = plan.child.grade;
+    const units = [
+      ...(grade <= 6 ? ['original-g2-home-v1-garden'] : []),
+      ...(grade >= 4 ? ['original-g7-science-v1-observe'] : []),
+    ];
+    const words = await this.prisma.word.findMany({
+      where: { unitId: { in: units }, retired: false },
+      select: { id: true, unitId: true, reviewStates: { where: { childId: plan.child.id }, select: { wordId: true } } },
+      orderBy: { id: 'asc' },
+    });
+    const courseWords = words.map(({ id, unitId, reviewStates }) => ({ id, unitId, review: reviewStates.length > 0 }));
+    return { ...plan, courseWords };
+  }
+
   async today(parent: ParentUser, now = new Date()) {
     const day = shanghaiDate(now);
     const child = await this.currentChild(parent);
-    const member = await this.store.isActiveMember(parent.id, now);
     const textbooks = await this.store.listTextbooks();
     const studiedToday = child ? await this.store.countToday(child.id, day, false) : 0;
     const [recallReady, recall30Ready] = child
@@ -71,20 +89,19 @@ export class StudyService {
         unit: null,
         words: [] as PublicStudyWord[],
         studiedToday,
-        dailyLimit: this.store.limits.freeDaily,
-        remaining: this.store.limits.freeDaily,
-        newLimit: this.store.limits.freeDaily,
-        newRemaining: this.store.limits.freeDaily,
-        reviewLimit: 20,
+        dailyLimit: this.store.limits.defaultDaily,
+        remaining: this.store.limits.defaultDaily,
+        newLimit: this.store.limits.defaultDaily,
+        newRemaining: this.store.limits.defaultDaily,
+        reviewLimit: 40,
         reviewDue: 0,
-        reviewRemaining: 20,
+        reviewRemaining: 40,
         streak: 0,
-        member,
       };
     }
 
-    const newLimit = this.store.resolveDailyNewLimit(child, member);
-    const reviewLimit = this.store.resolveDailyReviewLimit(child, member);
+    const newLimit = this.store.resolveDailyNewLimit(child);
+    const reviewLimit = this.store.resolveDailyReviewLimit(child);
     const introducedToday = await this.store.countNewIntroducedToday(child.id, day);
     const newRemaining = Math.max(0, newLimit - introducedToday);
 
@@ -98,18 +115,17 @@ export class StudyService {
       textbooks.find((item) => item.grade === child.grade) ??
       textbooks[0];
     const units = await this.store.listUnits(book?.id);
-    const unlocked = units.filter((item) => item.free || member);
-    let unit = unlocked[0];
+    let unit = units[0];
 
     const usedToday = await this.prisma.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
     const [reviewWords, nextUnit] = await Promise.all([
       this.queries.due(child.id, day, Math.max(0, reviewLimit - usedToday)),
-      this.queries.nextUnit(child.id, unlocked.map(item => item.id), newRemaining),
+      this.queries.nextUnit(child.id, units.map(item => item.id), newRemaining),
     ]);
-    if (nextUnit) unit = unlocked.find(candidate => candidate.id === nextUnit.id)!;
+    if (nextUnit) unit = units.find(candidate => candidate.id === nextUnit.id)!;
     const newWords = nextUnit?.words ?? [];
 
-    // 复习优先，再补新词（芝士单词式）
+    // 今日任务先完成到期词，再补新词。
     const words = [...reviewWords, ...newWords];
     const remaining = newWords.length + reviewWords.length;
 
@@ -127,12 +143,12 @@ export class StudyService {
       recallReady,
       recall30Ready,
       newLimit,
+      introducedToday,
       newRemaining,
       reviewLimit,
       reviewDue: reviewWords.length,
       reviewRemaining: Math.max(0, reviewLimit - usedToday),
       streak: await this.store.streak(child.id, day),
-      member,
     };
   }
 
@@ -171,10 +187,23 @@ export class StudyService {
     };
   }
 
+  async learned(parent: ParentUser, unitId: string) {
+    const child = await this.currentChild(parent);
+    if (!child) throw new NotFoundException('请先选择孩子档案。');
+    return { childId: child.id, items: await this.queries.learned(child.id, unitId) };
+  }
+
   async start(parent: ParentUser, dto: StartPracticeDto) {
     const now = new Date();
     const child = await this.currentChild(parent);
     if (!child) throw new BadRequestException('请先创建孩子档案');
+    if (dto.focus === 'units' && (!dto.unitId || dto.mode === 'review')) throw new BadRequestException('请选择要学习的单元。');
+    if (dto.focus === 'unitTest') {
+      if (!dto.unitId || dto.wordIds !== undefined || dto.group !== undefined || dto.mode === 'review') {
+        throw new BadRequestException('请从单元入口开始完整测试。');
+      }
+      return openUnitTest(this.prisma, child, dto.unitId);
+    }
     if (dto.focus === 'recall' || dto.focus === 'recall30') {
       const days: AssessmentDays = dto.focus === 'recall30' ? 30 : 7;
       const eligible = await this.recallWords(child.id, days, now);
@@ -193,10 +222,26 @@ export class StudyService {
     const availableReviews = today.reviewRemaining;
     let words: PublicStudyWord[] = today.words;
     let title = today.unit?.title ?? '今日练习';
-    if (mode === 'review' && dto.focus === 'today') {
+    if (dto.focus === 'learned' || dto.focus === 'dictation' || dto.focus === 'tiles') {
+      if (!dto.unitId || mode !== 'review') throw new BadRequestException('请先选择学过的单元。');
+      const practice = dto.focus;
+      const learned = await this.queries.learned(child.id, dto.unitId);
+      const ids = dto.wordIds?.length ? new Set(dto.wordIds) : null;
+      const offset = (dto.group ?? 0) * 20;
+      const selected = learned.filter(word => !ids || ids.has(word.id)).slice(offset, offset + 20);
+      if (practice !== 'learned') {
+        return this.savePractice(child, 'review', practice === 'tiles' ? '听音拼词' : '单词听写',
+          selected.map(word => ({ ...word, exercise: practice, skill: 'spelling' })));
+      }
+      words = selected;
+      title = '复习学过的单词';
+    } else if (mode === 'review' && dto.focus === 'today') {
       words = words.filter(word => word.queueKind === 'review' && (!dto.unitId || word.unitId === dto.unitId) &&
         (!dto.wordIds?.length || dto.wordIds.includes(word.id))).slice(0, 3);
       title = words.length ? `先复习 ${words.length} 个词` : '到期复习';
+    } else if (mode === 'review' && !dto.focus && dto.wordIds !== undefined) {
+      words = await this.queries.retest(child.id, dto.wordIds, dto.unitId);
+      title = '错词重练';
     } else if (mode === 'review') {
       const onlyMistakes = dto.focus === 'mistakes';
       const picked = !!dto.unitId || !!dto.wordIds?.length;
@@ -215,7 +260,6 @@ export class StudyService {
     } else if (dto.unitId) {
       const unit = await this.store.findUnit(dto.unitId);
       if (!unit) throw new NotFoundException('单元不存在');
-      if (!unit.free && !today.member) throw new ForbiddenException('该单元暂不可练习');
       const known = await this.store.listKnownWordIds(child.id, unit.id);
       let remainingReview = availableReviews;
       let remainingNew = today.newRemaining;
@@ -224,6 +268,7 @@ export class StudyService {
       for (const word of await this.store.listWords(unit.id)) {
         if (selectedWordIds && !selectedWordIds.has(word.id)) continue;
         const isReview = known.has(word.id);
+        if (dto.focus === 'units' && isReview) continue;
         if (isReview ? remainingReview <= 0 : remainingNew <= 0) continue;
         if (isReview) remainingReview--; else remainingNew--;
         words.push({ ...toPublicWord(word), queueKind: isReview ? 'review' : 'new', box: 0, nextReviewAt: null });
@@ -286,6 +331,13 @@ export class StudyService {
       });
       if (!session) throw new NotFoundException('找不到这组练习');
       const { child } = session;
+      if (isUnitTest(session.mode)) {
+        if (!reservation.count) {
+          if (session.result) return JSON.parse(session.result);
+          throw new ConflictException('测试正在交卷，请稍后重试。');
+        }
+        return gradeUnitTest(db, session, dto.answers, this.store.resolveDailyNewLimit(child), new Date());
+      }
       if (!reservation.count) {
         if (!session.result || session.answerHash !== answerHash) throw new ConflictException('这组练习已用另一份答案提交');
         return JSON.parse(session.result);
@@ -296,10 +348,8 @@ export class StudyService {
       const now = new Date();
       const assessmentDays = session.mode === 'recall30' ? 30 : session.mode === 'recall' ? 7 : undefined;
       const day = shanghaiDate(now);
-      const membership = await db.membership.findUnique({ where: { parentId: parent.id } });
-      const member = !!membership && membership.endAt > now;
-      const newLimit = this.store.resolveDailyNewLimit(child, member);
-      const reviewLimit = this.store.resolveDailyReviewLimit(child, member);
+      const newLimit = this.store.resolveDailyNewLimit(child);
+      const reviewLimit = this.store.resolveDailyReviewLimit(child);
       const dayStart = new Date(day + 'T00:00:00+08:00');
       const dailyNew = await db.reviewState.count({ where: { childId: child.id, createdAt: { gte: dayStart, lte: endOfShanghaiDay(day) } } });
       const dailyReviews = await db.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
@@ -318,12 +368,12 @@ export class StudyService {
         const answer = dto.answers[index];
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = await db.reviewState.findUnique({ where: { childId_wordId: { childId: child.id, wordId: word.id } } });
-        const correct = word.exercise === 'write' || word.exercise === 'spell' || word.exercise === 'context'
+        const correct = word.exercise !== 'read' && word.exercise !== 'listen'
           ? judgeZhToEn(answer.answer, word.spelling)
           : answer.answer.trim() === word.meaning.trim();
-        if (answer.readingFallback && word.exercise !== 'listen') throw new BadRequestException('本题无需切换为看词');
+        if (answer.readingFallback && !['listen', 'dictation', 'tiles'].includes(word.exercise)) throw new BadRequestException('本题无需切换为看词');
         const readingFallback = answer.readingFallback ?? false;
-        const assisted = !!answer.assisted || readingFallback || word.exercise === 'spell' || !!word.showSpellingHint;
+        const assisted = !!answer.assisted || readingFallback || word.exercise === 'spell' || word.exercise === 'tiles' || !!word.showSpellingHint;
         const exercise = word.exercise;
         const skill = skillFor(exercise, readingFallback);
         const errorKind = correct ? null : identifyError(skill, answer.answer.trim(), word.spelling);
@@ -382,7 +432,7 @@ export class StudyService {
         }
         if (existing) reviewSlots--; else newSlots--;
         const rating: Rating = correct ? (assisted ? Math.min(answer.rating ?? 2, 2) as Rating : (answer.rating ?? 3)) : 1;
-        const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct);
+        const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct, now);
         const key = { childId: child.id, wordId: word.id, skill };
         const skillWhere = { childId_wordId_skill: key };
         const previous = await db.wordSkillState.findUnique({ where: skillWhere });
@@ -395,12 +445,11 @@ export class StudyService {
           create: { ...key, ...skillProgress, attempts: 1 },
           update: { ...skillProgress, attempts: { increment: 1 } },
         });
-        const nextSkill = await db.wordSkillState.findFirst({
-          where: { childId: child.id, wordId: word.id }, orderBy: { dueAt: 'asc' }, select: { dueAt: true },
-        });
+        // Skills choose the next prompt. Only the word-level schedule sets the
+        // return date, so stale skills cannot requeue a completed word today.
         await db.reviewState.update({
           where: { childId_wordId: { childId: child.id, wordId: word.id } },
-          data: { nextReviewAt: nextSkill?.dueAt ?? state.nextReviewAt, lastExercise: readingFallback ? 'read' : exercise, lastExerciseCorrect: correct },
+          data: { lastExercise: readingFallback ? (exercise === 'listen' ? 'read' : 'write') : exercise, lastExerciseCorrect: correct },
         });
         states.push({ wordId: word.id, box: state.box });
         if (correct) {
@@ -427,7 +476,7 @@ export class StudyService {
         day,
         nextReview: assessmentDays ? undefined : await this.nextScheduledReview(db, child.id, day),
         studiedToday: await db.studyAttempt.count({ where: { childId: child.id, day, recallAssessment: false, diagnosticOnly: false } }),
-        dailyLimit: newLimit, member, boxes: states, earnedPoints: payout.delta, balance: payout.balance,
+        dailyLimit: newLimit, boxes: states, earnedPoints: payout.delta, balance: payout.balance,
         eventId, assessment: !!assessmentDays, assessmentDays, independentCorrect, outsideWindow, uncreditedAnswers,
         learned: learnedHits, reviewed: reviewedHits,
         // Reward amounts only count hits. Learning progress includes attempts.

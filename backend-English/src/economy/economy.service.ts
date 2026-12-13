@@ -20,12 +20,16 @@ export class EconomyService {
       childId: child.id,
       balance: await this.wallets.getBalance(child.id),
       ledger: await this.wallets.listLedger(child.id),
+      roomStyle: await this.shop.roomStyle(child.id),
     };
   }
 
   async getRoomCredits(parent: ParentUser, after: number) {
     const child = await this.requireChild(parent);
-    return { childId: child.id, ...await this.wallets.listRoomCredits(child.id, after) };
+    const [credits, roomStyle] = await Promise.all([
+      this.wallets.listRoomCredits(child.id, after), this.shop.roomStyle(child.id),
+    ]);
+    return { childId: child.id, ...credits, roomStyle };
   }
 
   async catalog(parent: ParentUser) {
@@ -43,9 +47,9 @@ export class EconomyService {
     return this.shop.listInventory(child.id);
   }
 
-  async equip(parent: ParentUser, itemId: string) {
+  async equip(parent: ParentUser, itemId: string, enabled = true) {
     const child = await this.requireChild(parent);
-    return this.shop.equip(child.id, itemId);
+    return this.shop.equip(child.id, itemId, enabled);
   }
 
   async missionStatus(parent: ParentUser) {
