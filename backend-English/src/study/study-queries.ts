@@ -38,11 +38,18 @@ export class StudyQueries {
   }
 
   async nextUnit(childId: string, ids: string[], take: number) {
-    if (!ids.length || take <= 0) return null;
+    if (!ids.length) return null;
     const filter = { retired: false, reviewStates: { none: { childId } } };
+    const where = { id: { in: ids }, words: { some: filter } };
+    const orderBy = [{ order: 'asc' as const }, { id: 'asc' as const }];
+    // The route still needs its place when today's batch is finished.
+    // Do not include any more questions just to identify the next unit.
+    if (take <= 0) {
+      const next = await this.db.unit.findFirst({ where, orderBy, select: { id: true } });
+      return next ? { id: next.id, words: [] } : null;
+    }
     const unit = await this.db.unit.findFirst({
-      where: { id: { in: ids }, words: { some: filter } },
-      orderBy: [{ order: 'asc' }, { id: 'asc' }],
+      where, orderBy,
       select: { id: true, words: { where: filter, orderBy: { id: 'asc' }, take } },
     });
     if (!unit) return null;

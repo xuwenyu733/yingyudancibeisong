@@ -178,7 +178,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       if (other) return (spelling ? picked + ' 是「' + other + '」' : other + ' 是「' + picked + '」') +
         '。' + item.spelling + ' 才是「' + item.meaning + '」。';
     }
-    if (exercise.value === 'context') return '读完整句话，看看这里应用「' + expected.value + '」。';
+    if (exercise.value === 'context') return spellingFeedback(picked, expected.value, true) ||
+      '读完整句话，看看这里应用「' + expected.value + '」。';
     if (!typedExercise.value && exercise.value !== 'spell') return '你选了「' + draft.value.picked + '」，这个词的意思是「' + expected.value + '」。';
     return soundContrast(draft.value.picked, expected.value) || spellingFeedback(draft.value.picked, expected.value);
   });

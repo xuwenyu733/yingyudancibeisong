@@ -14,12 +14,24 @@ export function studyAction(task: TodayTask | null | undefined, draft?: {waiting
   return '开始学 ' + (task.newBatchSize ?? task.words.length) + ' 个词';
 }
 
+export function pacedGoal(task?: TodayTask | null) {
+  return !!task?.child?.paceWithReviews && task.suggestedNew != null && task.suggestedNew < task.dailyLimit;
+}
+
 export function batchHint(task: TodayTask | null) {
   if (!task || task.newBatchSize == null) return '';
-  const count = task.newRemaining ?? 0;
+  const count = task.suggestedNew != null && task.introducedToday != null
+    ? Math.max(0, task.suggestedNew - task.introducedToday) : task.newRemaining ?? 0;
   const due = task.reviewDue || 0;
   const hints: string[] = [];
-  if (!due && count > task.newBatchSize && task.newBatchSize > 0) {
+  const next = task.unit?.title && compactHeading(task.unit.title).number;
+  if (!count && !due && next) {
+    hints.push('下次接着学' + next + '。');
+    if (pacedGoal(task)) hints.push('想多学几个，可以按单元选词。');
+  } else if (pacedGoal(task) && task.unit) {
+    hints.push(count ? '今天先学 ' + task.suggestedNew + ' 个新词，给复习留点时间。'
+      : due ? '今天的新词学好啦，接着复习。' : '可以休息啦！');
+  } else if (!due && count > task.newBatchSize && task.newBatchSize > 0) {
     hints.push('先学这一组，休息一下再继续。');
   }
   if (task.reviewBacklog) hints.push('另有 ' + task.reviewBacklog + ' 个词留到以后复习。');
@@ -34,6 +46,7 @@ export function compactHeading(title: string) {
 export function dailyHeading(task: TodayTask | null, available: boolean) {
   if (task?.reviewDue) return '待复习 ' + task.reviewDue + ' 个词';
   if (!task || available) return '';
+  if (pacedGoal(task) && (task.introducedToday ?? 0) >= task.suggestedNew!) return '今天的新词学好啦！';
   if (task.newRemaining === 0 && task.dailyLimit > 0) return '今天的新词目标完成啦！';
   if (task.textbook && (task.newRemaining ?? 0) > 0) return '这本词书暂时没有新词了';
   return '今天没有新任务';

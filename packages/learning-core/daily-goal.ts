@@ -1,0 +1,155 @@
+import type { Child, WeeklyReport } from '../contracts/api';
+import type { useGuardianPage } from './use-guardian-page';
+import { computed, ref } from '@client/utils/reactivity';
+import { fetchWeekly, updateDailyGoal } from '@client/api';
+import { errorMessage } from '@client/utils/format';
+import { studyDay, untilNextStudyDay } from './study-day';
+
+export function useDailyGoal(
+  scope: ReturnType<typeof useGuardianPage>, current: () => Child | undefined,
+  weekly: { value: WeeklyReport | null },
+) {
+  let revision = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const day = ref(studyDay());
+  const goalConflict = ref(false);
+  const goal = ref(10);
+  const pacing = ref(false);
+  const goalSaving = ref(false);
+  const goalMessage = ref('');
+  const goalLabels = Array.from({ length: 30 }, (_, i) => (i + 1) + ' 个');
+  const load = computed(() => {
+    const report = weekly.value;
+    if (!report?.child || report.child.id !== current()?.id || report.reviewLoad?.day !== day.value) return;
+    return report.reviewLoad;
+  });
+  const reviewSummary = computed(() => {
+    const stats = load.value;
+    if (!stats) return '';
+    const available = Math.max(0, stats.reviewLimit - stats.reviewed);
+    const pending = stats.due > available
+      ? (available ? '今天还能复习 ' + available + ' 个，另有 ' : '今天复习已完成，还有 ') + (stats.due - available) + ' 个顺延。'
+      : stats.due ? '今天还有 ' + stats.due + ' 个词待复习。' : '今天没有待复习的词。';
+    return pending + (stats.scheduledTomorrow ? '明天已排 ' + stats.scheduledTomorrow + ' 个。' : '明天暂未安排复习。');
+  });
+  const goalChanged = computed(() => goal.value !== (current()?.newWordsPerDay ?? 10) ||
+    pacing.value !== !!current()?.paceWithReviews);
+  const goalPreview = computed(() => {
+    const stats = load.value;
+    if (!stats) return '';
+    const proposed = Math.min(goal.value, Math.max(stats.capacity, stats.introduced));
+    if (stats.introduced >= proposed) return '今天已学 ' + stats.introduced + ' 个新词，不再自动加量。';
+    return '今天建议学 ' + proposed + ' 个新词' + (stats.introduced ? '，已学 ' + stats.introduced + ' 个。' : '。');
+  });
+
+  function resetGoal(child?: Child) {
+    revision++;
+    goalConflict.value = false;
+    goalSaving.value = false;
+    goalMessage.value = '';
+    goal.value = child?.newWordsPerDay ?? 10;
+    pacing.value = !!child?.paceWithReviews;
+  }
+  // Only refresh this child's goal and report. Another tab must not erase a
+  // parent's unsaved change, family credentials or reminder preferences.
+  async function refreshGoal(discard = false) {
+    const owner = scope.start(), child = current();
+    if (!owner || !child || child.id !== owner.childId || goalSaving.value) return;
+    const request = ++revision;
+    try {
+      const fresh = await fetchWeekly();
+      if (revision !== request || !scope.current(owner) || child.id !== current()?.id) return;
+      if (fresh.child?.id !== child.id) throw new Error('请确认当前学习档案。');
+      weekly.value = fresh;
+      const changed = fresh.child.newWordsPerDay !== child.newWordsPerDay ||
+        fresh.child.paceWithReviews !== child.paceWithReviews;
+      if (!discard && (!changed || goalConflict.value)) return;
+      if (!discard && goalChanged.value) { goalConflict.value = true; return; }
+      child.newWordsPerDay = fresh.child.newWordsPerDay;
+      child.paceWithReviews = fresh.child.paceWithReviews;
+      resetGoal(child);
+    } catch (error) {
+      if (request === revision && scope.current(owner)) goalMessage.value = '未能读取最新目标。' + errorMessage(error);
+    }
+  }
+  function checkDay() {
+    clearTimeout(timer);
+    const today = studyDay();
+    if (today !== day.value) {
+      day.value = today;
+      void refreshGoal();
+    }
+    timer = setTimeout(checkDay, untilNextStudyDay() + 80);
+  }
+  // #ifdef H5
+  function onStorage(event: StorageEvent) {
+    const owner = scope.start();
+    if (!owner) return;
+    if (event.key === 'wq-daily-goal-change' ||
+      event.key === 'wq-practice-recap-v1:' + owner.account + ':' + owner.childId) void refreshGoal();
+  }
+  // #endif
+  function watchGoal() {
+    checkDay();
+    // #ifdef H5
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', checkDay);
+    // #endif
+  }
+  function unwatchGoal() {
+    revision++;
+    clearTimeout(timer);
+    // #ifdef H5
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('focus', checkDay);
+    // #endif
+  }
+  function pickGoal(value: number) {
+    if (!goalSaving.value && Number.isInteger(value) && value >= 1 && value <= 30) {
+      goal.value = value;
+      goalMessage.value = '';
+    }
+  }
+  function togglePacing() {
+    if (!goalSaving.value && scope.start()) {
+      pacing.value = !pacing.value;
+      goalMessage.value = '';
+    }
+  }
+  async function saveGoal() {
+    const owner = scope.start();
+    const child = current();
+    if (!owner || !child || child.id !== owner.childId || goalSaving.value || goalConflict.value || !goalChanged.value) return;
+    revision++;
+    const enabled = pacing.value !== !!child.paceWithReviews ? pacing.value : undefined;
+    goalSaving.value = true;
+    goalMessage.value = '';
+    try {
+      const previous = child.paceWithReviews === undefined ? undefined : {
+        newWordsPerDay: child.newWordsPerDay ?? 10, paceWithReviews: child.paceWithReviews,
+      };
+      const saved = await updateDailyGoal(child.id, goal.value, enabled, previous);
+      if (!scope.current(owner) || current()?.id !== child.id) return;
+      if (saved.id !== child.id || saved.newWordsPerDay !== goal.value ||
+          (enabled !== undefined && saved.paceWithReviews !== enabled)) throw new Error('目标没有保存，请重新加载。');
+      child.newWordsPerDay = saved.newWordsPerDay;
+      child.paceWithReviews = saved.paceWithReviews;
+      pacing.value = !!saved.paceWithReviews;
+      goalMessage.value = child.nickname + '的每日目标已更新' +
+        (pacing.value ? '，首页会为复习留时间。' : '为 ' + goal.value + ' 个新词。');
+      // #ifdef H5
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('wq-daily-goal-change', String(Date.now()));
+      } catch { /* The server already confirmed this change. */ }
+      // #endif
+    } catch (error) {
+      if (!scope.current(owner)) return;
+      if ((error as { status?: number })?.status === 409) goalConflict.value = true;
+      else goalMessage.value = '未能确认保存，请重试。' + errorMessage(error);
+    } finally {
+      if (scope.current(owner)) goalSaving.value = false;
+    }
+  }
+  return { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary, goalPreview,
+    goalConflict, refreshGoal, resetGoal, watchGoal, unwatchGoal, pickGoal, togglePacing, saveGoal };
+}

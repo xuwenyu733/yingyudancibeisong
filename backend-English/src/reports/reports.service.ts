@@ -70,7 +70,8 @@ export class ReportsService {
       } else firstAttempts.unknown++;
     }
     const cohort = { childId: child.id, word: { retired: false }, createdAt: { lte: new Date(now.getTime() - 7 * DAY_MS) } };
-    const [eligible, assessed] = await Promise.all([
+    const [reviewLoad, eligible, assessed] = await Promise.all([
+      this.store.reviewLoad(child, today),
       this.prisma.reviewState.count({ where: cohort }),
       this.prisma.reviewState.count({ where: { ...cohort, recallAssessedAt: { not: null } } }),
     ]);
@@ -179,7 +180,7 @@ export class ReportsService {
 
     return {
       child: toPublicChild(child),
-      period,
+      period, reviewLoad,
       delayedRecall: { total: recalls.length, correct: recalled, accuracy: recalls.length ? Math.round(recalled / recalls.length * 100) : null },
       recallCoverage: { assessed, eligible },
       recallWindows,

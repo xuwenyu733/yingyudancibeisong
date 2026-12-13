@@ -9,7 +9,7 @@
       <view class="meta">
         <text class="meta-item chip">📅 {{ streakMessage(task?.streak) }}</text>
         <text class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
-        <text class="meta-item parent" role="button" @click="goParent">家长入口</text>
+        <button class="meta-item parent" @click="goParent">家长入口</button>
       </view>
     </view>
 
@@ -47,13 +47,14 @@
             <text v-if="!taskHeading && (task?.textbook || localDraft) && shortTitle.number" class="unit-prefix">{{ shortTitle.number }}</text>
             <view class="heading">{{ taskHeading || shortTitle.title }}</view>
             <view class="muted goal-line">
-              <text>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
+              <text v-if="newToday > dailyGoal">今天已学 {{ newToday }} 个新词</text>
+              <text v-else>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
               <text v-if="canStart" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</text>
             </view>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
             <text v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</text>
             <text v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
-            <button v-if="!canStart && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
+            <button v-if="!canStart && !pacedGoal(task) && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
             <button v-else class="btn action wq-start" @click="start">{{ startLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
           </view>
@@ -137,7 +138,7 @@
 
 <script setup lang="ts">
 import { streakMessage, activityHeight, studyMinutes } from "../../utils/learning-copy";
-import { batchHint, dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
+import { batchHint, dailyHeading, pacedGoal, studyAction, compactHeading } from '../../utils/today-plan';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
@@ -199,7 +200,7 @@ const brandChildText = computed(() => {
   return `${child.nickname} · ${gradeLabel(child.grade)}`;
 });
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7);
-const dailyGoal = computed(() => task.value?.newLimit ?? task.value?.dailyLimit ?? 0);
+const dailyGoal = computed(() => task.value?.suggestedNew ?? task.value?.newLimit ?? task.value?.dailyLimit ?? 0);
 const newToday = computed(() => task.value?.introducedToday ?? (task.value?.newRemaining === undefined
   ? task.value?.studiedToday ?? 0
   : Math.max(0, dailyGoal.value - task.value.newRemaining)));
@@ -483,7 +484,7 @@ onHide(() => {
 }
 
 .meta-item {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   justify-content: center;
   text-align: center;
@@ -683,7 +684,11 @@ onHide(() => {
 .route-item {align-items:center;gap:12px;}
 .route-item .dot {width:30px;height:30px;line-height:30px;font-size:14px;}
 .route-item.current .dot {background:#087660;}
-.parent {color:#075c51;}
+.meta {flex-wrap:wrap;align-items:stretch;}
+.meta-item {min-height:44px;line-height:1.4;overflow-wrap:anywhere;}
+.parent {color:#075c51;white-space:nowrap;margin:0;padding:5px 9px;min-width:74px;}
+.parent::after {border:0;}
+.parent:focus-visible {outline:3px solid #08775b;outline-offset:2px;}
 .day-label,.bar-col .muted {font-size:clamp(11px,2.8vw,15px);}
 .hero.wq-lesson-hero {
   border-color:var(--wq-edge);border-radius:var(--wq-curve);

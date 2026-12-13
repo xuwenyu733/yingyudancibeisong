@@ -26,48 +26,16 @@ export const validPracticeReceipt = (value: unknown): value is string =>
 import { matchesPracticeSpelling } from './learning-drills';
 export { matchesPracticeSpelling };
 
-// Only name a single-letter error when that change explains the entire answer.
-export function spellingFeedback(answer: string, expected: string, specificOnly = false) {
-  // Keep the printed regional form in feedback even when the judge accepts
-  // either spelling (colour / color). Select the closest printed alternative.
-  const printed = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ');
-  const actual = printed(answer);
-  const target = expected.split('/').map(printed).sort((a, b) =>
-    Math.abs(a.length - actual.length) - Math.abs(b.length - actual.length))[0];
-  if (actual === target) return '';
-  if (actual.replace(/ /g, '') === target.replace(/ /g, '')) return '注意分词，正确写法是「' + target + '」。';
-  if (actual.replace(/['-]/g, '') === target.replace(/['-]/g, '') && actual !== target) {
-    return '看清撇号和连字符，正确写法是「' + target + '」。';
-  }
-  const start = [...target].findIndex((letter,index) => letter !== actual[index]);
-  const i = start === -1 ? target.length : start;
-  const place = '第 ' + (i + 1) + ' 个字母';
-  if (!/^[a-z]+$/.test(target) || !/^[a-z]+$/.test(actual)) return specificOnly ? '' : '再对照一下正确拼写，注意字母和符号。';
-  if (target.length === actual.length + 1 && actual.slice(i) === target.slice(i + 1)) {
-    return place + '漏了「' + target[i] + '」，补上再读一遍。';
-  }
-  if (actual.length === target.length + 1 && actual.slice(i + 1) === target.slice(i)) {
-    return place + '「' + actual[i] + '」多写了，去掉它再读一遍。';
-  }
-  if (actual.length === target.length && i + 1 < target.length &&
-      actual[i] === target[i + 1] && actual[i + 1] === target[i] && actual.slice(i + 2) === target.slice(i + 2)) {
-    return '「' + actual.slice(i,i + 2) + '」顺序反了，换成「' + target.slice(i,i + 2) + '」。';
-  }
-  if (i >= target.length) return '末尾多写了「' + actual.slice(i) + '」，试着去掉它。';
-  if (i >= actual.length) return '还差词尾「' + target.slice(i) + '」，读一遍再补上。';
-  return specificOnly ? '' : '对照' + place + '，应该写「' + target[i] + '」。';
-}
+import { spellingFeedback } from './spelling-feedback';
+export { spellingFeedback };
 
-// A child reopening a result needs to know *why* a spelling was rejected.
-// Do not speculate about a printed alternative, a blank, or a choice answer.
 export function reviewMistake(item: RecapWord) {
   if (!['write', 'dictation', 'context', 'tiles'].includes(item.exercise)) return '';
-  if (item.usageCue) {
-    const contrast = item.answerCue ? item.userAnswer.trim() + '（' + item.answerCue + '）。' : '';
-    return contrast + '本题用 ' + item.spelling + '（' + item.usageCue + '）。';
+  if (item.usageCue && item.answerCue) {
+    return item.userAnswer.trim() + '（' + item.answerCue + '）。本题用 ' + item.spelling + '（' + item.usageCue + '）。';
   }
-  if (!item.userAnswer || !/^[a-z]+$/i.test(item.userAnswer) || !/^[a-z]+$/i.test(item.spelling)) return '';
-  return spellingFeedback(item.userAnswer, item.spelling, true);
+  const tip = item.userAnswer && item.userAnswer !== '—' && spellingFeedback(item.userAnswer, item.spelling, true);
+  return tip || (item.usageCue ? '本题用 ' + item.spelling + '（' + item.usageCue + '）。' : '');
 }
 
 export function practiceEvidence(word: { exercise: PracticeExercise; showSpellingHint?: boolean },

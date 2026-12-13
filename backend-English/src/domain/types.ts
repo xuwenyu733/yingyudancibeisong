@@ -14,6 +14,7 @@ export interface ChildProfile {
   textbookId: string | null;
   newWordsPerDay: number;
   reviewLimitPerDay: number;
+  paceWithReviews?: boolean;
 }
 
 export interface Textbook {
@@ -129,6 +130,7 @@ export interface ReminderSettingRecord {
 
 export interface PublicChild {
   id: string;
+  paceWithReviews: boolean;
   newWordsPerDay: number;
   nickname: string;
   grade: number;
@@ -139,6 +141,7 @@ export function toPublicChild(child: ChildProfile): PublicChild {
   return {
     id: child.id,
     newWordsPerDay: child.newWordsPerDay,
+    paceWithReviews: child.paceWithReviews ?? false,
     nickname: child.nickname,
     grade: child.grade,
     textbookId: child.textbookId,

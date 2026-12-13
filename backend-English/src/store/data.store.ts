@@ -25,6 +25,7 @@ import {
   WrongRecord,
 } from '../domain/types';
 import { addDays, shanghaiDate } from '../common/day';
+import { capacityForNewWords } from '../study/review-pace';
 import type { Prisma, ReviewState } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -252,8 +253,12 @@ export class DataStore implements OnModuleInit {
 
   // A parent may edit the book and goal in different tabs. Update just the
   // field being changed so a late response can't undo the other edit.
-  async updateLearningPlan(parentId: string, id: string, data: { newWordsPerDay: number } | { textbookId: string }) {
-    const updated = await this.prisma.child.updateMany({ where: { parentId, id }, data });
+  async updateLearningPlan(
+    parentId: string, id: string,
+    data: { newWordsPerDay: number; paceWithReviews?: boolean } | { textbookId: string },
+    expected?: { newWordsPerDay: number; paceWithReviews?: boolean },
+  ) {
+    const updated = await this.prisma.child.updateMany({ where: { parentId, id, ...expected }, data });
     return updated.count ? this.findChild(id) : undefined;
   }
 
@@ -268,6 +273,7 @@ export class DataStore implements OnModuleInit {
         textbookId: child.textbookId,
         newWordsPerDay: child.newWordsPerDay,
         reviewLimitPerDay: child.reviewLimitPerDay,
+        paceWithReviews: child.paceWithReviews,
       },
       update: {
         nickname: child.nickname,
@@ -275,6 +281,7 @@ export class DataStore implements OnModuleInit {
         textbookId: child.textbookId,
         newWordsPerDay: child.newWordsPerDay,
         reviewLimitPerDay: child.reviewLimitPerDay,
+        paceWithReviews: child.paceWithReviews,
       },
     });
   }
@@ -546,6 +553,26 @@ export class DataStore implements OnModuleInit {
     return new Set(rows.map((row) => row.wordId));
   }
 
+  async reviewLoad(child: ChildProfile, day: string) {
+    const childId = child.id;
+    const active = { childId, word: { retired: false } };
+    const from = new Date(day + 'T00:00:00+08:00');
+    const until = endOfShanghaiDay(day);
+    const tomorrow = { ...active, nextReviewAt: { gt: until, lte: endOfShanghaiDay(addDays(day, 1)) } };
+    // Use the same child, calendar and settlement rules on Home and Parent.
+    // Only scalar counts leave storage, not a child's answer history.
+    const [introduced, reviewed, due, scheduledTomorrow, olderTomorrow] = await Promise.all([
+      this.countNewIntroducedToday(childId, day),
+      this.prisma.studyAttempt.count({ where: { childId, day, review: true, diagnosticOnly: false } }),
+      this.prisma.reviewState.count({ where: { ...active, nextReviewAt: { lte: until } } }),
+      this.prisma.reviewState.count({ where: tomorrow }),
+      this.prisma.reviewState.count({ where: { ...tomorrow, createdAt: { lt: from } } }),
+    ]);
+    const reviewLimit = this.resolveDailyReviewLimit(child);
+    const capacity = capacityForNewWords({ reviewLimit, reviewed, due, scheduledTomorrow, olderTomorrow });
+    return { day, introduced, reviewLimit, reviewed, due, scheduledTomorrow, capacity };
+  }
+
   async countNewIntroducedToday(
     childId: string,
     day = shanghaiDate(),
@@ -747,6 +774,7 @@ export class DataStore implements OnModuleInit {
     textbookId: string | null;
     newWordsPerDay?: number;
     reviewLimitPerDay?: number;
+    paceWithReviews?: boolean;
   }): ChildProfile {
     return {
       id: child.id,
@@ -756,6 +784,7 @@ export class DataStore implements OnModuleInit {
       textbookId: currentCatalogId(child.textbookId),
       newWordsPerDay: child.newWordsPerDay ?? 10,
       reviewLimitPerDay: child.reviewLimitPerDay ?? 40,
+      paceWithReviews: child.paceWithReviews ?? false,
     };
   }
 

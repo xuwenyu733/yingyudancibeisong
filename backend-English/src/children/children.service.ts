@@ -10,6 +10,7 @@ import { toPublicChild, ParentUser } from '../domain/types';
 import { currentCatalogId } from '../data/pep-catalog';
 import { DataStore } from '../store/data.store';
 import { CreateChildDto } from './dto/create-child.dto';
+import type { UpdateDailyGoalDto } from './dto/update-daily-goal.dto';
 
 function childIdForRequest(parentId: string, requestId: string) {
   const bytes = createHash('sha256')
@@ -110,10 +111,20 @@ export class ChildrenService {
     return toPublicChild(saved);
   }
 
-  async updateGoal(parent: ParentUser, childId: string, newWordsPerDay: number) {
-    const saved = await this.store.updateLearningPlan(parent.id, childId, { newWordsPerDay });
-    if (!saved) throw new NotFoundException('找不到这个孩子档案');
-    return toPublicChild(saved);
+  async updateGoal(parent: ParentUser, childId: string, dto: UpdateDailyGoalDto) {
+    const { newWordsPerDay, paceWithReviews } = dto;
+    const expected = dto.expectedNewWordsPerDay === undefined ? undefined : {
+      newWordsPerDay: dto.expectedNewWordsPerDay, paceWithReviews: dto.expectedPaceWithReviews,
+    };
+    const saved = await this.store.updateLearningPlan(parent.id, childId, { newWordsPerDay, paceWithReviews }, expected);
+    if (saved) return toPublicChild(saved);
+    const current = await this.store.findChild(childId);
+    if (!current || current.parentId !== parent.id) throw new NotFoundException('找不到这个孩子档案');
+    // A retry after a lost success reply should not look like a stale edit.
+    if (current.newWordsPerDay === newWordsPerDay && (paceWithReviews === undefined || current.paceWithReviews === paceWithReviews)) {
+      return toPublicChild(current);
+    }
+    throw new ConflictException('目标已在别处更新，请重新读取后再调整。');
   }
 
   private async resolveTextbookId(grade: number, textbookId?: string) {

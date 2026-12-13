@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils/learning-copy'
-import { batchHint, dailyHeading, studyAction } from '../utils/today-plan'
+import { batchHint, dailyHeading, pacedGoal, studyAction } from '../utils/today-plan'
 import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
@@ -55,7 +55,7 @@ const newToday = computed(() => {
     : Math.max(0, task.value.dailyLimit - task.value.newRemaining)
 })
 const progress = computed(() => {
-  const limit = task.value?.dailyLimit || 1
+  const limit = dailyGoal.value || 1
   return Math.min(100, Math.round((newToday.value / limit) * 100))
 })
 const localDraft = ref(readPractice('normal||today|'))
@@ -82,7 +82,7 @@ const currentBook = computed(() => {
   return books.value.find((item) => item.id === id) || null
 })
 const routeUnits = computed(() => currentBook.value?.units || [])
-const dailyGoal = computed(() => task.value?.dailyLimit ?? 0)
+const dailyGoal = computed(() => task.value?.suggestedNew ?? task.value?.dailyLimit ?? 0)
 const weeklyCount = computed(() => weekly.value?.studiedCount ?? 0)
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || '小朋友'
@@ -296,14 +296,13 @@ function openRecap() {
               }}
             </h2>
             <p class="muted">
-              今日新词目标 {{ dailyGoal }} 个，已学 {{ newToday }} 个
-
+              {{ pacedGoal(task) ? '今日建议' : '今日新词目标' }} {{ dailyGoal }}{{ pacedGoal(task) ? ' 个新词' : ' 个' }}，已学 {{ newToday }} 个
             </p>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
             <p v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</p>
             <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
-              <button v-if="!canStart && shelf?.suggested" class="btn wq-start" @click="startTheme">去主题课学新词</button>
+              <button v-if="!canStart && !pacedGoal(task) && shelf?.suggested" class="btn wq-start" @click="startTheme">去主题课学新词</button>
               <button v-else class="btn wq-start" @click="start">{{ ctaLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
               <p v-if="canStart" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</p>

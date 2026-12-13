@@ -25,6 +25,7 @@ import { DataStore } from '../store/data.store';
 import { SubmitSessionDto } from './dto/submit-session.dto';
 import { ContextEvidenceDto, ROOM_LESSON_STEPS } from './dto/context-evidence.dto';
 import { endOfShanghaiDay, Rating } from './srs';
+import { dailyRecommendation } from './review-pace';
 
 import {
   ASSESSMENT_DAYS, AssessmentDays, DAY_MS, Exercise, LearningSkill,
@@ -103,9 +104,10 @@ export class StudyService {
     }
 
     const newLimit = this.store.resolveDailyNewLimit(child);
-    const reviewLimit = this.store.resolveDailyReviewLimit(child);
-    const introducedToday = await this.store.countNewIntroducedToday(child.id, day);
+    const load = await this.store.reviewLoad(child, day);
+    const { reviewLimit, introduced: introducedToday, reviewed: usedToday, due: totalDue } = load;
     const newRemaining = Math.max(0, newLimit - introducedToday);
+    const suggestedNew = dailyRecommendation(newLimit, introducedToday, load.capacity, child.paceWithReviews);
 
     const book =
       (child.textbookId
@@ -117,18 +119,15 @@ export class StudyService {
       textbooks.find((item) => item.grade === child.grade) ??
       textbooks[0];
     const units = await this.store.listUnits(book?.id);
-    let unit = units[0];
 
-    const usedToday = await this.prisma.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
     const reviewSlots = Math.max(0, reviewLimit - usedToday);
-    const [reviewWords, nextUnit, totalDue] = await Promise.all([
+    // The daily shortcut follows the suggestion. Unit selection and the
+    // server's settlement budget continue to use the parent's full limit.
+    const [reviewWords, nextUnit] = await Promise.all([
       this.queries.due(child.id, day, reviewSlots),
-      this.queries.nextUnit(child.id, units.map(item => item.id), newRemaining),
-      this.prisma.reviewState.count({
-        where: { childId: child.id, nextReviewAt: { lte: endOfShanghaiDay(day) }, word: { retired: false } },
-      }),
+      this.queries.nextUnit(child.id, units.map(item => item.id), Math.max(0, suggestedNew - introducedToday)),
     ]);
-    if (nextUnit) unit = units.find(candidate => candidate.id === nextUnit.id)!;
+    const unit = nextUnit && units.find(candidate => candidate.id === nextUnit.id);
     const newWords = nextUnit?.words ?? [];
 
     // 今日任务先完成到期词，再补新词。
@@ -149,6 +148,7 @@ export class StudyService {
       recallReady,
       recall30Ready,
       newLimit,
+      suggestedNew,
       introducedToday,
       newRemaining,
       reviewLimit,

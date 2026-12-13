@@ -96,7 +96,11 @@ function fixture(platform = 'APP-PLUS') {
   const storageAdapter = run(loadApp('utils/platform-storage.ts'));
   const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
   const courses = run(loadCore('course-samples'));
-  const recap = run(loadCore('practice-recap'), {'./learning-drills':run(loadCore('learning-drills'), {}), './course-samples':courses});
+  const recap = run(loadCore('practice-recap'), {
+    './learning-drills': run(loadCore('learning-drills'), {}),
+    './spelling-feedback': run(loadCore('spelling-feedback')),
+    './course-samples': courses,
+  });
   const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const contracts = run(contract);
   const player = {
@@ -273,7 +277,11 @@ function desktopFixture() {
   const storageAdapter = run(loadDesktop('utils/platform-storage.ts'));
   const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
   const courses = run(loadCore('course-samples'));
-  const recap = run(loadCore('practice-recap'), {'./learning-drills':run(loadCore('learning-drills'), {}), './course-samples':courses});
+  const recap = run(loadCore('practice-recap'), {
+    './learning-drills': run(loadCore('learning-drills'), {}),
+    './spelling-feedback': run(loadCore('spelling-feedback')),
+    './course-samples': courses,
+  });
   const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
   const componentExports = '\nexport { openRoom, receive, roomUrl, frame, errorText };';
   const page = run(partnerPage + componentExports, {

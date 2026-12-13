@@ -1,0 +1,71 @@
+// Feedback comes after judging. Only diagnose a single edit when the rest
+// matches. Never try to re-grade a choice, supply a test answer early or
+// infer a child's intent from an unrelated string.
+function printed(value: string) {
+  return value.normalize('NFKC').replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-')
+    .replace(/\./g, '').replace(/\s+/g, ' ').trim();
+}
+
+function firstDifference<T>(actual: T[] | string, target: T[] | string) {
+  let i = 0;
+  while (i < actual.length && i < target.length && actual[i] === target[i]) i++;
+  return i;
+}
+
+function letterTip(actual: string, target: string, specificOnly: boolean) {
+  if (!/^[a-z]+$/.test(actual) || !/^[a-z]+$/.test(target)) return '';
+  const i = firstDifference(actual, target);
+  const place = '第 ' + (i + 1) + ' 个字母';
+  if (target.length === actual.length + 1 && actual.slice(i) === target.slice(i + 1)) {
+    return place + '漏了「' + target[i] + '」，补上再读一遍。';
+  }
+  if (actual.length === target.length + 1 && actual.slice(i + 1) === target.slice(i)) {
+    return place + '「' + actual[i] + '」多写了，去掉它再读一遍。';
+  }
+  if (actual.length === target.length && i + 1 < target.length &&
+      actual[i] === target[i + 1] && actual[i + 1] === target[i] && actual.slice(i + 2) === target.slice(i + 2)) {
+    return '「' + actual.slice(i, i + 2) + '」顺序反了，换成「' + target.slice(i, i + 2) + '」。';
+  }
+  if (i >= target.length) return '末尾多写了「' + actual.slice(i) + '」，试着去掉它。';
+  if (i >= actual.length) return '还差词尾「' + target.slice(i) + '」，读一遍再补上。';
+  if (actual.length === target.length && actual.slice(i + 1) === target.slice(i + 1)) {
+    return place + '写成了「' + actual[i] + '」，换成「' + target[i] + '」。';
+  }
+  return specificOnly ? '' : '对照' + place + '，应该写「' + target[i] + '」。';
+}
+
+function phraseTip(actual: string, target: string, shown: string) {
+  const tried = actual.split(' '), words = target.split(' '), forms = shown.split(' ');
+  const i = firstDifference(tried, words);
+  const place = '第 ' + (i + 1) + ' 个词';
+  const sameAfter = (a: number, b: number) => tried.slice(i + a).join(' ') === words.slice(i + b).join(' ');
+  if (tried.length + 1 === words.length && sameAfter(0, 1)) return place + '漏了「' + forms[i] + '」。';
+  if (tried.length === words.length + 1 && sameAfter(1, 0)) return place + '「' + tried[i] + '」多写了。';
+  if (tried.length !== words.length) return '';
+  if (i + 1 < words.length && words[i] === tried[i + 1] && words[i + 1] === tried[i] && sameAfter(2, 2)) {
+    return '第 ' + (i + 1) + '、' + (i + 2) + ' 个词顺序反了，换成「' + forms.slice(i, i + 2).join(' ') + '」。';
+  }
+  if (!sameAfter(1, 1)) return '';
+  const tip = letterTip(tried[i], words[i], true);
+  return tip ? place + '「' + forms[i] + '」里，' + tip : '';
+}
+
+export function spellingFeedback(answer: string, expected: string, specificOnly = false) {
+  const actual = printed(answer).toLowerCase();
+  const forms = expected.split('/').map(printed).filter(Boolean);
+  if (!actual || !forms.length || forms.some(form => form.toLowerCase() === actual)) return '';
+  const fallback = specificOnly ? '' : '再对照一下正确拼写，注意字母和符号。';
+  if (!/^[a-z0-9 '-]+$/.test(actual) || actual.length > 100) return fallback;
+  for (const shown of forms) {
+    const target = shown.toLowerCase();
+    if (actual.replace(/ /g, '') === target.replace(/ /g, '')) {
+      return target.includes(' ') ? '注意分词，正确写法是「' + shown + '」。' : '「' + shown + '」要连起来写。';
+    }
+    if (actual.replace(/['-]/g, '') === target.replace(/['-]/g, '')) {
+      return '看清撇号和连字符，正确写法是「' + shown + '」。';
+    }
+    const tip = target.includes(' ') ? phraseTip(actual, target, shown) : letterTip(actual, target, true);
+    if (tip) return tip;
+  }
+  return specificOnly ? '' : letterTip(actual, forms[0].toLowerCase(), false) || fallback;
+}

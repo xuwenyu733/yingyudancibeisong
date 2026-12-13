@@ -29,7 +29,7 @@ export class ChildrenController {
 
   @Post(':id/daily-goal')
   updateDailyGoal(@CurrentUser() parent: ParentUser, @Param('id') id: string, @Body() dto: UpdateDailyGoalDto) {
-    return this.childrenService.updateGoal(parent, id, dto.newWordsPerDay);
+    return this.childrenService.updateGoal(parent, id, dto);
   }
 
   @Post(':id/textbook')

@@ -244,7 +244,13 @@ describe('AppController (e2e)', () => {
     const next=(await post('/study/practice',{focus:'today'})).body;
     expect(next.words).toMatchObject([{spelling:'bye'}]);
     await post('/study/sessions',{sessionId:next.sessionId,answers:[{wordId:next.words[0].id,answer:'再见'}]});
-    expect((await today()).words.map((w:{spelling:string})=>w.spelling)).toEqual(['pencil','book']);
+    await post(target,{newWordsPerDay:3});
+    const nextDay = await today();
+    expect(nextDay).toMatchObject({unit:{id:child.textbookId + '-u02'},newBatchSize:0,newRemaining:0,words:[]});
+    await post(target,{newWordsPerDay:5});
+    const increased = await today();
+    expect(increased.unit.id).toBe(nextDay.unit.id);
+    expect(increased.words.map((w:{spelling:string})=>w.spelling)).toEqual(['pencil','book']);
     for (const focus of ['dictation','tiles','learned']) {
       const pack=(await post('/study/practice',{mode:'review', focus, unitId:unit})).body;
       expect(pack.words.map((w:{spelling:string})=>w.spelling)).toEqual(['hello','hi','bye']);
@@ -690,6 +696,79 @@ describe('AppController (e2e)', () => {
     expect(review.words.every(word => ids.includes(word.id))).toBeTruthy();
     const fresh = await start({ focus:'today', mode:'normal' });
     expect(fresh.words.map(word => word.id)).toEqual(plan.words.slice(10,20).map((word: PracticeQuestion) => word.id));
+  });
+
+  it('paces the daily shortcut per child without discarding open rounds, explicit unit practice or points', async () => {
+    const { post, get, child, start, db } = await lessonFamily(30);
+    const childId = child.id;
+    const target = '/children/' + childId + '/daily-goal';
+    await db.child.update({ where: { id: childId }, data: { grade: 7, textbookId: 'pep-g7a-v1' } });
+    for (const value of ['false', 'true', null, 1]) {
+      await post(target).send({ newWordsPerDay: 30, paceWithReviews: value }).expect(400);
+    }
+    const today = async () => (await get('/study/today').expect(200)).body;
+    const before = await today();
+    expect(before).toMatchObject({ suggestedNew: 30, newRemaining: 30, child: { paceWithReviews: false } });
+    const startedBeforeChange = await start({ focus:'today', mode:'normal' });
+    expect(startedBeforeChange.words).toHaveLength(10);
+    const nextDay = new Date(addDays(shanghaiDate(), 1) + 'T00:00:00+08:00');
+    const createdAt = new Date(addDays(shanghaiDate(), -2) + 'T13:00:00+08:00');
+    const after = new Date(addDays(shanghaiDate(), 2) + 'T00:00:00+08:00');
+    // The first and last millisecond of tomorrow count, the day after does not.
+    const old = await db.word.findMany({ where: { unitId: { startsWith: 'pep-g7b-v1-' } }, take: 39 });
+    expect(old).toHaveLength(39);
+    await db.reviewState.createMany({ data: old.map(({ id }, i) => ({
+      childId, wordId: id, createdAt,
+      nextReviewAt: i < 3 ? new Date(+nextDay-1) : i === 38 ? after : i === 37 ? new Date(+after-1) : nextDay,
+    })) });
+    await post(target).send({ newWordsPerDay:30, paceWithReviews:true }).expect(201);
+    // A client predating this feature may edit the number only.
+    expect((await post(target).send({ newWordsPerDay:28 }).expect(201)).body.paceWithReviews).toBe(true);
+    const parentReport = (await get('/reports/weekly').expect(200)).body;
+    expect(parentReport.recallCoverage).toEqual({ eligible:0, assessed:0 });
+    expect(parentReport.reviewLoad).toMatchObject({
+      capacity: 2, due: 3, reviewed: 0, scheduledTomorrow: 35, introduced: 0, reviewLimit: 40,
+    });
+    expect(await today()).toMatchObject({ reviewDue: 3, newRemaining: 28, suggestedNew: 2, newBatchSize: 2 });
+    const daily = await start({ focus:'today', mode:'normal' });
+    expect(daily.words.map(w => w.id)).toEqual(startedBeforeChange.words.slice(0, 2).map(w => w.id));
+    const payload = { sessionId: startedBeforeChange.sessionId, answers: startedBeforeChange.words.map(grade) };
+    const result = (await post('/study/sessions').send(payload).expect(201)).body;
+    expect(result).toMatchObject({ introduced: 10, correct:10, learned:10 });
+    await post('/study/sessions').send(payload).expect(201).expect(result);
+    expect(await db.walletLedger.count({where:{childId}})).toBe(1);
+    expect(await today()).toMatchObject({ suggestedNew:10, newRemaining:18, newBatchSize:0, reviewDue:3 });
+    expect((await get('/reports/weekly').expect(200)).body.reviewLoad).toMatchObject({
+      introduced:10, scheduledTomorrow:45, capacity:2,
+    });
+    const nextUnit = await start({ unitId: before.unit.id, focus: 'units' });
+    expect(nextUnit.words.length).toBeGreaterThan(0);
+    expect(nextUnit.words[0].id).toBe(before.words[10].id);
+    const second = (await post('/children').send({ grade:7,nickname:'同家庭另一个孩子',newWordsPerDay:30 }).expect(201)).body;
+    expect(await today()).toMatchObject({ child:{id:second.id, paceWithReviews:false}, reviewDue:0, suggestedNew:30 });
+    expect((await get('/reports/weekly').expect(200)).body.reviewLoad).toMatchObject({ due:0, scheduledTomorrow:0 });
+    await post('/children/' + childId + '/current').send({}).expect(201);
+    expect(await today()).toMatchObject({ child:{id:childId,paceWithReviews:true}, newBatchSize:0 });
+    await post(target).send({newWordsPerDay:28,paceWithReviews:false}).expect(201);
+    expect(await today()).toMatchObject({ suggestedNew:28, newRemaining:18, newBatchSize:10 });
+  });
+
+  it('does not roll back an edit from a second parent device, even when the first reply was lost', async () => {
+    const { post, get, child } = await lessonFamily(10);
+    const target = '/children/' + child.id + '/daily-goal';
+    const initial = { expectedNewWordsPerDay:10, expectedPaceWithReviews:false };
+    await post(target).send({ newWordsPerDay: 15, expectedPaceWithReviews:false }).expect(400);
+    await post(target).send({ newWordsPerDay: 15, expectedNewWordsPerDay:10 }).expect(400);
+    const change = { ...initial, newWordsPerDay:15 };
+    const first = (await post(target).send(change).expect(201)).body;
+    expect(first).toMatchObject({ newWordsPerDay:15, paceWithReviews:false });
+    await post(target).send(change).expect(201).expect(first);
+    await post(target).send({ ...initial, newWordsPerDay:10, paceWithReviews:true }).expect(409);
+    expect((await get('/study/today').expect(200)).body.child).toMatchObject({newWordsPerDay:15,paceWithReviews:false});
+    const fresh = { ...initial, expectedNewWordsPerDay:15 };
+    await post(target).send({ ...fresh, newWordsPerDay:15, paceWithReviews:true }).expect(201);
+    await post(target).send({ ...fresh, newWordsPerDay:12 }).expect(409);
+    expect((await get('/study/today').expect(200)).body.child).toMatchObject({newWordsPerDay:15,paceWithReviews:true});
   });
 
   it('limits reminder batches to operations and keeps both family preview routes read-only', async () => {

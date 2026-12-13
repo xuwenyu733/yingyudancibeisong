@@ -7,7 +7,6 @@ import { useRouter } from 'vue-router'
 import {
   bindFamily,
   issueFamilyRecoveryCode,
-  updateDailyGoal,
   fetchReminder,
   fetchTextbooks,
   fetchWeekly,
@@ -25,6 +24,7 @@ import type {
 } from '../types/api'
 import { resolveAvatar } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
+import { useDailyGoal } from '../utils/daily-goal';
 import { useGuardianPage } from '../utils/use-guardian-page'
 import { learningSessionIsCurrent } from '../utils/learning-session'
 
@@ -120,40 +120,8 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-const goal = ref(10);
-const goalLabels = Array.from({ length: 30 }, (_, i) => (i + 1) + ' 个');
-const goalSaving = ref(false);
-const goalMessage = ref('');
-function pickGoal(value: number) {
-  if (!goalSaving.value && Number.isInteger(value) && value >= 1 && value <= 30) {
-    goal.value = value;
-    goalMessage.value = '';
-  }
-}
-async function saveGoal() {
-  const owner = scope.start();
-  const child = current.value;
-  if (!owner || !child || child.id !== owner.childId || goalSaving.value || child.newWordsPerDay === goal.value) return;
-  goalSaving.value = true;
-  goalMessage.value = '';
-  try {
-    const saved = await updateDailyGoal(child.id, goal.value);
-    if (!scope.current(owner) || current.value?.id !== child.id) return;
-    if (saved.id !== child.id || saved.newWordsPerDay !== goal.value) throw new Error('目标没有保存，请重新加载。');
-    child.newWordsPerDay = saved.newWordsPerDay;
-    goalMessage.value = child.nickname + '的每日目标已更新为 ' + goal.value + ' 个新词。';
-    // #ifdef H5
-    try { localStorage.setItem('wq-daily-goal-change', String(Date.now())); } catch { /* Server save succeeded. */ }
-    // #endif
-  } catch (error) {
-    if (scope.current(owner)) goalMessage.value = '未能确认保存，请重试。' + errorMessage(error);
-  } finally {
-    if (scope.current(owner)) goalSaving.value = false;
-  }
-}
 const scope = useGuardianPage(() => {
-  goalSaving.value = false;
-  goalMessage.value = '';
+  resetGoal();
   children.value = []
   currentId.value = textbookId.value = ''
   books.value = []
@@ -171,15 +139,18 @@ const scope = useGuardianPage(() => {
   children.value = family.items
   currentId.value = profile.childId
   report.value = weekly
-  goal.value = current.value?.newWordsPerDay ?? 10;
+  resetGoal(current.value);
   reminder.value = reminderStatus
   books.value = textbookResult.items
   textbookId.value = current.value?.textbookId || ''
   avatar.value = resolveAvatar(current.value?.nickname, current.value?.id)
 })
+const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
+  goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, refreshGoal,
+  watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
 const { loading, loadError, load } = scope
-onMounted(scope.show)
-onUnmounted(scope.hide)
+onMounted(() => { scope.show(); watchGoal() })
+onUnmounted(() => { unwatchGoal(); scope.hide() })
 
 async function onSwitch(event: Event) {
   const profile = scope.start()
@@ -324,7 +295,7 @@ function logout() {
     <section v-if="current" class="card daily-target" aria-label="每日新词目标">
       <div class="goal-copy">
         <strong>每日新词目标</strong>
-        <p>{{ current.nickname }} 现在每天学 {{ current.newWordsPerDay ?? 10 }} 个新词。复习另算。</p>
+        <p>{{ current.nickname }} · 每天{{ current.paceWithReviews ? "最多" : "" }} {{ current.newWordsPerDay ?? 10 }} 个新词</p>
       </div>
       <div class="goal-actions">
         <div class="goal-count">
@@ -334,9 +305,28 @@ function logout() {
           </select>
           <button type="button" :disabled="goalSaving || goal >= 30" aria-label="增加一个新词" @click="pickGoal(goal + 1)">＋</button>
         </div>
-        <button class="btn goal-save" type="button" :disabled="goalSaving || goal === current.newWordsPerDay" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+        <button class="btn goal-save" type="button" :disabled="goalSaving || goalConflict || !goalChanged" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
       </div>
-      <div class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</div>
+      <div v-if="current.paceWithReviews != null" class="pace-setting">
+        <div class="pace-copy">
+          <span class="pace-name">给复习留时间</span>
+          <span v-if="reviewSummary" class="pace-summary">{{ reviewSummary }}</span>
+        </div>
+        <button type="button" class="pace-switch" :class="{ 'pace-on': pacing }" :disabled="goalSaving"
+          aria-label="给复习留时间" :aria-pressed="pacing" @click="togglePacing">
+          <span class="pace-track" aria-hidden="true"></span>{{ pacing ? '已开' : '已关' }}
+        </button>
+        <div class="pace-info" aria-live="polite">
+          <span v-if="pacing && goalPreview" class="pace-preview">{{ goalPreview }}</span>
+          <span>{{ pacing ? "" : "开启后，" }}首页按复习量推荐{{ goal === 1 ? " 1" : " 1–" + (goal > 10 ? 10 : goal) }} 个新词。自选单元可学到原目标。</span>
+        </div>
+      </div>
+      <div v-if="goalConflict" class="goal-result goal-conflict" role="status">
+        <span>目标已在别处更新。重新读取后，再调整这里的设置。</span>
+        <button type="button" class="goal-reload" @click="refreshGoal(true)">重新读取目标</button>
+        <span v-if="goalMessage">{{ goalMessage }}</span>
+      </div>
+      <div v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</div>
     </section>
 
     <div class="stats-row">
@@ -428,24 +418,9 @@ function logout() {
   </section>
 </template>
 
+<style scoped src="../../../packages/design-system/parent-goal.css"></style>
 <style scoped>
-.daily-target { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 18px; }
-.goal-copy { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; font-weight:750; font-size:18px; }
-.goal-copy > :last-child,.goal-result { margin:0; color:#466357; font-size:14px; font-weight:400; line-height:1.55; }
-.goal-actions,.goal-count { display:flex; align-items:center; gap:10px; }
-.goal-count { display:grid; gap:0; grid-template-columns:44px minmax(66px,1fr) 44px; background:#edf8f2; border:1px solid #bddfce; border-radius:16px; overflow:hidden; }
-.goal-count button,.goal-count select,.goal-select { margin:0; padding:0; min-width:0; height:44px; line-height:44px; color:#075d4a; font-size:16px; font-weight:700; border:0; background:transparent; text-align:center; cursor:pointer; }
-.goal-count select,.goal-select { background:white; }
-.goal-count button { width:44px; font-size:21px; }
-.goal-count button::after { border:0; }
-.goal-actions button:disabled,.goal-actions button[disabled] { opacity:.6; cursor:default; }
-.goal-save { min-width:88px; width:auto; min-height:46px; padding:0 13px; margin:0; white-space:nowrap; font-size:15px; }
-.goal-result { flex:1 1 100%; font-size:13px; }
-@media(max-width:540px){
-  .goal-actions { flex:1 1 100%; gap:8px; flex-wrap:wrap; }
-  .goal-count { flex:1 1 156px; }
-  .goal-save { flex:1 0 86px; }
-}
+
 
 .head {
   display: flex;

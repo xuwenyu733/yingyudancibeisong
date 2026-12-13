@@ -315,6 +315,49 @@ async function checkLearningExperience(browser, includePc) {
   }
 }
 
+async function checkReviewPacing(browser, mobile) {
+  const origin = mobile ? mobileUrl : pcUrl;
+  const { token } = await request('/auth/family/register', {
+    username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID(),
+  });
+  const child = await request('/children', { nickname:'节奏核对', grade:7, newWordsPerDay:10 }, token);
+  const goal = '/children/' + child.id + '/daily-goal';
+  const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
+  try {
+    await context.addInitScript(({ origin, token }) => {
+      if (location.origin === origin) localStorage.setItem('wq_token', token);
+    }, { origin, token });
+    const page = await context.newPage();
+    const button = selector => page.locator(selector + ':visible').first();
+    const save = async status => {
+      const posted = page.waitForResponse(r => r.url() === apiBase + goal && r.request().method() === 'POST');
+      await button('.goal-save').click();
+      assert.equal((await posted).status(), status);
+    };
+    await page.goto(origin + (mobile ? '/#/pages/parent/index' : '/parent'));
+    await button('.pace-switch').click();
+    // A different browser changes the goal. No same-storage event is fired.
+    await request(goal, {newWordsPerDay:15}, token);
+    await save(409);
+    await button('.goal-reload').click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.goal-count select'))
+      .some(el => el.selectedIndex === 14));
+    await button('.pace-switch').click();
+    await save(201);
+    await page.getByText(/每日目标已更新/).first().waitFor();
+    await page.getByText(/返回孩子的学习页/).first().click();
+    await page.getByText('开始学 10 个词', { exact:true }).first().waitFor();
+    const home = await request('/study/today', undefined, token);
+    assert.deepEqual([home.child.id, home.newLimit, home.suggestedNew, home.newRemaining], [child.id, 15, 10, 15]);
+    const started = page.waitForResponse(r => r.url() === apiBase + '/study/practice' && r.request().method() === 'POST');
+    await button('.wq-start').click();
+    const packet = await (await started).json();
+    assert.equal(packet.words.length, home.newBatchSize);
+    assert.deepEqual(packet.words.map(w => w.id), home.words.map(w => w.id));
+    console.log((mobile ? 'H5' : 'PC') + ' rejected a stale goal and started the confirmed paced batch.');
+  } finally { await closeContext(context); }
+}
+
 async function checkEvidenceBreakdown(browser, includePc) {
   const {DatabaseSync}=await import('node:sqlite');
   for(const mobile of includePc ? [false,true] : [true]) {
@@ -753,6 +796,8 @@ try {
   if (!onlyFirstProfile && !onlyExperience && !onlyEvidence) {
     const includePc = process.env.QA_JOURNEY_MOBILE_ONLY !== '1';
     await checkStaleChildEntries(browser, includePc);
+    if (includePc) await checkReviewPacing(browser, false);
+    await checkReviewPacing(browser, true);
     if (includePc) await checkOffline(browser, false);
     await checkOffline(browser, true);
     if (includePc) await checkSpellingRepair(browser, false);

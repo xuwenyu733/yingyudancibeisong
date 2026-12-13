@@ -124,9 +124,13 @@ export function fetchWeekly() {
   return request<WeeklyReport>("/reports/weekly");
 }
 
-export function updateDailyGoal(childId: string, newWordsPerDay: number) {
+export function updateDailyGoal(childId: string, newWordsPerDay: number, paceWithReviews?: boolean,
+  previous?: { newWordsPerDay: number; paceWithReviews: boolean }) {
+  const expected = previous ? {
+    expectedNewWordsPerDay: previous.newWordsPerDay, expectedPaceWithReviews: previous.paceWithReviews,
+  } : {};
   return request<Child>('/children/' + encodeURIComponent(childId) + '/daily-goal', {
-    method: 'POST', data: { newWordsPerDay }, learningChildId: childId,
+    method: 'POST', data: { newWordsPerDay, paceWithReviews, ...expected }, learningChildId: childId,
   });
 }
 

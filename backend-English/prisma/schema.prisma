@@ -38,6 +38,7 @@ model Child {
   textbookId         String?
   newWordsPerDay     Int             @default(10)
   reviewLimitPerDay  Int             @default(40)
+  paceWithReviews    Boolean         @default(false)
   creationRequestFingerprint String?
   createdAt          DateTime        @default(now())
   parent             Parent          @relation(fields: [parentId], references: [id], onDelete: Cascade)

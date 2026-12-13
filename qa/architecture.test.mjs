@@ -6,6 +6,7 @@ import { completePictures, pictureFor, choiceContrast, needsSoundCue, practiceCh
 import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spellingFeedback } from '../packages/learning-core/spelling-feedback.ts';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createHash, randomUUID, webcrypto } from 'node:crypto';
 import { checkLearningAssets } from './check-learning-assets.mjs';
@@ -306,6 +307,26 @@ test('a greeting cannot be opposed to its annotated synonym and distractors reta
   assert.equal(choiceContrast('苹果', 'meaning', [{spelling:'fruit',meaning:'苹果'}, {spelling:'apple',meaning:'苹果'}]), undefined);
   const judge = file => text(file).split('const variant:')[1].split(/\nfunction spellingTemplate|\nexport function judgeZhToEn/)[0].trim().replace(/\s+/g,' ');
   assert.equal(judge('packages/learning-core/learning-drills.ts'),judge('backend-English/src/study/answer-judge.ts'));
+});
+
+test('feedback points to one explainable difference in a word or a whole phrase', () => {
+  const tip = (actual, target) => spellingFeedback(actual, target, true);
+  assert.match(tip('starter uint', 'starter unit'), /第 2 个词「unit」里，「in」顺序反了，换成「ni」/);
+  assert.match(tip('woter','water'), /第 2 个字母写成了「o」，换成「a」/);
+  assert.match(tip('good mornng', 'good morning'), /第 2 个词「morning」里，第 5 个字母漏了「i」/);
+  assert.match(tip('thank thank you', 'thank you'), /第 2 个词「thank」多写了/);
+  assert.match(tip('get the bus', 'get on the bus'), /第 2 个词漏了「on」/);
+  assert.match(tip('put it on', 'put on it'), /第 2、3 个词顺序反了/);
+  assert.match(tip('everyday', 'every day'), /分词/);
+  assert.match(tip('a long', 'along'), /连起来/);
+  assert.match(tip('lets go', "let's go"), /撇号/);
+  assert.match(tip('newyork', 'New York'), /New York/);
+  assert.match(tip('too', 'too … to …'), /漏了「to」/);
+  assert.equal(tip('hello  world', 'Hello world'), '');
+  assert.equal(tip('lEye','read'), '');
+  assert.equal(tip('strter uint','starter unit'), '');
+  assert.equal(tip('—','book'), '');
+  assert.equal(tip('colour', 'color / colour'), '');
 });
 
 test('rechecks change the cue, preserve a real opportunity to repair typos, and do not touch the first answer', () => {

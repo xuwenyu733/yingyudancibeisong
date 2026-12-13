@@ -10,6 +10,7 @@ export interface Child {
   grade: number;
   textbookId: string | null;
   newWordsPerDay?: number;
+  paceWithReviews?: boolean;
 }
 
 export type PracticeFocus = 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
@@ -91,6 +92,8 @@ export interface TodayTask {
   introducedToday?: number;
   newLimit?: number;
   newRemaining?: number;
+  /** Soft home recommendation. newRemaining still enforces the parent limit. */
+  suggestedNew?: number;
   reviewLimit?: number;
   reviewDue?: number;
   reviewBacklog?: number;
@@ -157,7 +160,18 @@ export interface WrongWord extends Word {
   box?: number;
 }
 
+export interface ReviewLoad {
+  day: string;
+  introduced: number;
+  reviewLimit: number;
+  reviewed: number;
+  due: number;
+  scheduledTomorrow: number;
+  capacity: number;
+}
+
 export interface WeeklyReport {
+  reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
   familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
   recallWindows?: { days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
