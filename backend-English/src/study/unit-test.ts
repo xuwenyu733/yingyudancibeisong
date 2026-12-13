@@ -4,12 +4,13 @@ import { createHash } from 'crypto';
 import type { ChildProfile } from '../domain/types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { shanghaiDate } from '../common/day';
+import { schoolUsage } from '../common/word';
 import { judgeZhToEn } from './answer-judge';
 import type { AnswerDto } from './dto/submit-session.dto';
 
 const PREFIX = 'unit-test:';
 const MAX_QUESTIONS = 40;
-type TestWord = { id: string; meaning: string; spelling: string; alternatives?: string[] };
+type TestWord = { id: string; meaning: string; spelling: string; usageCue?: string; alternatives?: string[] };
 type Paper = { title: string; unitId: string; questions: TestWord[] };
 
 // The database primary key is also the reservation. A refresh, another tab or
@@ -40,8 +41,8 @@ function packet(row: PracticeSession, child: ChildProfile, unitId: string) {
   return {
     childId: child.id, sessionId: row.id, grade: child.grade, title, unitTest: true,
     // Keep answers, phonetics and example sentences on the server until grading.
-    words: row.result ? [] : questions.map(({ id, meaning }) => ({
-      id, unitId, meaning, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
+    words: row.result ? [] : questions.map(({ id, meaning, usageCue }) => ({
+      id, unitId, meaning, usageCue, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
     })),
     ...(row.result ? { completedTest: JSON.parse(row.result) } : {}),
   };
@@ -57,7 +58,7 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
       title: true,
       words: {
         where: { retired: false }, orderBy: { id: 'asc' },
-        select: { id: true, spelling: true, meaning: true,
+        select: { id: true, spelling: true, meaning: true, example: true,
           reviewStates: { where: { childId: child.id }, select: { wordId: true } } },
       },
     },
@@ -71,11 +72,12 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
     group.push(spelling);
     meanings.set(meaning, group);
   }
-  const questions = unit.words.map(({ id: wordId, spelling, meaning }) => ({
-    id: wordId, spelling, meaning, alternatives: meanings.get(meaning)?.filter(value => value !== spelling),
+  const questions = unit.words.map(({ id: wordId, spelling, meaning, example }) => ({
+    id: wordId, spelling, meaning, usageCue: schoolUsage({ id: wordId, spelling, meaning, example }),
+    alternatives: meanings.get(meaning)?.filter(value => value !== spelling),
     rank: createHash('sha256').update(JSON.stringify([id, wordId])).digest('hex'),
   })).sort((a, b) => a.rank.localeCompare(b.rank)).slice(0, MAX_QUESTIONS)
-    .map(({ id, spelling, meaning, alternatives }) => ({ id, spelling, meaning, alternatives }));
+    .map(({ id, spelling, meaning, usageCue, alternatives }) => ({ id, spelling, meaning, usageCue, alternatives }));
   const paper: Paper = { unitId, title: '单元测试 · ' + unit.title, questions };
   const row = await db.practiceSession.upsert({
     where: { id }, update: {},
@@ -92,7 +94,7 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
     if (answer.wordId !== word.id || !answer.answer?.trim() || answer.assisted || answer.readingFallback) {
       throw new BadRequestException('测试题目或答案不完整，请回到原来的测试。');
     }
-    return judgeZhToEn(answer.answer, word.spelling, word.alternatives, word.meaning) ? [] : [{
+    return judgeZhToEn(answer.answer, word.spelling, word.alternatives, word.meaning, true) ? [] : [{
       wordId: word.id, spelling: word.spelling, meaning: word.meaning,
       exercise: 'write' as const, userAnswer: answer.answer.trim(),
     }];

@@ -1,6 +1,6 @@
 import type { Word } from '../types/api';
 import { BASE_URL } from '../api/http';
-import { learningAudio, audioStartDeadline, playBrowserAudio, stopBrowserAudio } from './browser-audio';
+import { learningAudio, audioStartDeadline, prepareBrowserAudio, playBrowserAudio, stopBrowserAudio } from './browser-audio';
 
 // #ifndef H5
 let stopNative: (() => void) | undefined;
@@ -15,10 +15,19 @@ export function stopWordAudio() {
   // #endif
 }
 
-export function playWordAudio(input: Word, unavailable?: () => void, ready?: () => void) {
+export function prepareWordAudio(words: readonly Word[]) {
+  // #ifdef H5
+  return prepareBrowserAudio(words, BASE_URL);
+  // #endif
+  // #ifndef H5
+  return undefined;
+  // #endif
+}
+
+export function playWordAudio(input: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1) {
   const word = learningAudio(input, BASE_URL);
   // #ifdef H5
-  return playBrowserAudio(word, unavailable, ready);
+  return playBrowserAudio(word, unavailable, ready, speed);
   // #endif
   // #ifndef H5
   stopWordAudio();
@@ -54,6 +63,9 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
     nativeAudio.onEnded(cancel);
     timer = setTimeout(fail, audioStartDeadline);
     nativeAudio.src = word.audioUrl || 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2';
+    if (speed !== 1) {
+      try { nativeAudio.playbackRate = speed; } catch { /* Play at native speed if not supported. */ }
+    }
     nativeAudio.play();
   } catch { fail(); }
   return cancel;

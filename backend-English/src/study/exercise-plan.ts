@@ -14,7 +14,41 @@ function exerciseFor(grade: number, word: PublicStudyWord, index: number): Exerc
 
 type SkillRow = SkillSnapshot & { wordId: string };
 
-export function chooseExercises(grade: number, selected: PublicStudyWord[], outcomes: SkillRow[], day: string) {
+type RecentAttempt = {
+  skill: string | null;
+  exercise: string | null;
+  correct: boolean;
+  assisted: boolean;
+  readingFallback: boolean;
+};
+
+// Last three scored first attempts, newest first. An error still gets its
+// follow-up. After two consecutive misses or scaffolds, change the cue for
+// one visit instead of drilling the same skill indefinitely.
+function availableSkills(skills: LearningSkill[], recent: readonly RecentAttempt[], latest: SkillRow) {
+  const [last, before] = recent;
+  const weak = (a: RecentAttempt) => !a.correct || a.assisted;
+  const stuck = last && before && weak(last) && weak(before) &&
+    (last.skill === before.skill || (!last.correct && !before.correct));
+  const unavailable = recent.some(row => row.exercise === 'listen' && row.readingFallback)
+    || (!last && latest.lastError === 'audio-text');
+  const usable = unavailable ? skills.filter(skill => skill !== 'listening') : skills;
+  const deferReading = last?.exercise === 'listen' && last.readingFallback && last.correct;
+  const varied = usable.filter(skill => !(stuck && (skill === last.skill || skill === before.skill)) &&
+    !(deferReading && skill === 'meaning'));
+  if (stuck && recent[2] && weak(recent[2])) {
+    const fresh = varied.filter(skill => skill !== recent[2].skill);
+    if (fresh.length) return fresh;
+  }
+  if (varied.length) return varied;
+  const alternate = usable.filter(skill => skill !== last?.skill);
+  return alternate.length ? alternate : usable;
+}
+
+export function chooseExercises(
+  grade: number, selected: PublicStudyWord[], outcomes: SkillRow[], day: string,
+  recentByWord: ReadonlyMap<string, readonly RecentAttempt[]> = new Map(),
+) {
   const byWord = new Map<string, SkillRow[]>();
   for (const row of outcomes) {
     const list = byWord.get(row.wordId) ?? [];
@@ -30,10 +64,10 @@ export function chooseExercises(grade: number, selected: PublicStudyWord[], outc
       const skills: LearningSkill[] = grade <= 2 ? ['listening', 'meaning', 'spelling']
         : grade <= 6 ? ['spelling', 'listening', 'meaning'] : ['spelling', 'meaning', 'listening'];
       if (contextPrompt) skills.push('context');
-      // A listen-to-text fallback gives no listening evidence. Offer a
-      // different task on the very next review, then let the device retry.
+      // A silent device should still offer productive practice. Retry
+      // listening after other cues have had a turn, without awarding it.
       const latest = history.slice().sort((a, b) => (b.lastAt?.getTime() ?? 0) - (a.lastAt?.getTime() ?? 0))[0];
-      const available = latest.lastError === 'audio-text' ? skills.filter(skill => skill !== 'listening') : skills;
+      const available = availableSkills(skills, recentByWord.get(word.id) ?? [], latest);
       const skill = chooseWeakSkill(history, available, todayEnd);
       if (skill === 'meaning') exercise = 'read';
       if (skill === 'listening') exercise = 'listen';

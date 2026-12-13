@@ -24,6 +24,7 @@ export interface ReviewProof {
   productionStreak: number;
   unresolved: boolean;
   guidedFormat: boolean;
+  readInstead?: boolean;
 }
 
 export function applyRating(
@@ -37,7 +38,7 @@ export function applyRating(
     if (rating === 3) return { ...prev, lastRating: rating };
     // Early letter-tile/choice practice is an optional game. A correct answer
     // there gives no evidence for shortening or lengthening an existing gap.
-    if (rating === 2 && proof?.guidedFormat) return { ...prev };
+    if (rating === 2 && (proof?.guidedFormat || proof?.readInstead)) return { ...prev };
   }
   const promote = !!prev && rating === 3;
   // Recognition alone can reach two days. For gaps beyond a week, require
@@ -46,11 +47,16 @@ export function applyRating(
   const ceiling = !proof ? REVIEW_GAPS.length
     : proof.unresolved ? 1 : proof.productionStreak === 0 ? 2
     : proof.productionStreak === 1 ? (current.lapses >= 2 ? 3 : 4) : REVIEW_GAPS.length;
-  const box = promote ? Math.min(ceiling, Math.max(1, current.box) + 1) : 1;
+  // A correct meaning choice after an audio failure is not a memory
+  // lapse. Keep (never increase) an established short gap, but do not
+  // sign off on long-term recall or clear any unresolved mistake.
+  const switched = rating === 2 && proof?.readInstead;
+  const box = promote ? Math.min(ceiling, Math.max(1, current.box) + 1)
+    : switched ? Math.min(ceiling, 4, Math.max(1, current.box)) : 1;
   const intervalDays = REVIEW_GAPS[box - 1];
   return {
     box, intervalDays, lastRating: rating,
-    ease: Math.max(1.3, Math.min(3, current.ease + (rating === 1 ? -0.2 : rating === 2 ? -0.05 : 0.05))),
+    ease: switched ? current.ease : Math.max(1.3, Math.min(3, current.ease + (rating === 1 ? -0.2 : rating === 2 ? -0.05 : 0.05))),
     lapses: current.lapses + (rating === 1 ? 1 : 0),
     nextReviewAt: new Date(now.getTime() + intervalDays * 86_400_000),
   };

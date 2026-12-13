@@ -1,6 +1,6 @@
 import type { RoomEvidence, RoomEvidenceRejection } from './room-lesson';
 import type { CourseId } from '@client/utils/course-packs';
-import { practiceFocus, practiceGroup } from './learning-drills';
+import { practiceFocus, practiceGroup, practiceProgress } from './learning-drills';
 import type { PracticeAnswer, PracticeExercise, PracticePacket, PracticeFocus, SessionResult } from '../contracts/api';
 import { practiceRecap, validPracticeReceipt, type PracticeCorrection, type PracticeRecap } from './practice-recap';
 import { captureLearningSession, requireLearningSession, type LearningSession } from './learning-session';
@@ -310,10 +310,16 @@ export type PracticeReturn = {
   title: string;
   position: number;
   total: number;
+  retry: boolean;
   query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestReceipt?: string };
   isDaily: boolean;
   waiting: boolean;
 };
+
+export function practiceReturnLabel({ waiting, retry, position, total }: PracticeReturn) {
+  if (waiting) return '答案已写在这台设备上，等待提交。';
+  return (retry ? '继续加练，已答 ' : '上次做到第 ') + position + ' / ' + total + ' 题';
+}
 
 export function latestPracticeToContinue(): PracticeReturn | null {
   try {
@@ -340,8 +346,9 @@ export function latestPracticeToContinue(): PracticeReturn | null {
       if (latest && latest.at >= at) continue;
       const savedCourse = isSampleCourseId(course) ? course :
         draft.courseId === 'garden-v1' || draft.courseId === 'science-v1' ? draft.courseId : undefined;
+      const { position, total, retry } = practiceProgress(draft);
       latest = { at, practice: {
-        title: draft.title || '上次练习', position: draft.cursor + 1, total: draft.steps.length,
+        title: draft.title || '上次练习', position, total, retry,
         query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestReceipt: retestReceipt || undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
       } };

@@ -71,6 +71,18 @@ function spellings(word: string) {
   return names.concat(groups);
 }
 
+// Only explain an exact, unambiguous distractor. A saved draft may contain a
+// former choice, so don't guess a translation from the child's free text.
+export function choiceContrast(picked: string, field: 'spelling' | 'meaning',
+  words: readonly ChoiceWord[], pool: readonly ChoiceWord[] = []) {
+  const other = field === 'spelling' ? 'meaning' : 'spelling';
+  for (const candidates of [[...words, ...pool], [...support, ...seniorSupport]]) {
+    const names = new Set(candidates.filter(item => item[field] === picked).map(item => item[other]));
+    if (names.size === 1) return [...names][0];
+    if (names.size > 1) return;
+  }
+}
+
 // Stable across refresh and devices. A different seed per word avoids a fixed
 // answer position for each question type, even for non-hex session IDs.
 function rank(key: string) {
@@ -119,4 +131,35 @@ export function practiceChoices(sessionId: string, words: readonly ChoiceWord[],
   const slot = (rank(key) + shift) % (alternatives.length + 1);
   alternatives.splice(slot, 0, answer);
   return alternatives;
+}
+
+// Provide pictures as a set: a solitary picture beside the correct choice
+// would let children answer by spotting the different-looking card.
+const symbols: Record<string, string> = {
+  '你好（问候）':'👋', '嗨（打招呼）':'👋', 感谢:'🙏', 谢谢:'🙏', 再见:'👋',
+  苹果:'🍎', 香蕉:'🍌', 梨:'🍐', 橙子:'🍊', 草莓:'🍓', 葡萄:'🍇', 西瓜:'🍉', 桃子:'🍑', 柠檬:'🍋',
+  胡萝卜:'🥕', 西红柿:'🍅', 土豆:'🥔', 玉米:'🌽', 黄瓜:'🥒', 蔬菜:'🥬', 水果:'🍎',
+  面条:'🍜', 米饭:'🍚', 面包:'🍞', 鸡蛋:'🥚', 鸡肉:'🍗', 汉堡包:'🍔', 三明治:'🥪', 蛋糕:'🍰', 冰淇淋:'🍦',
+  果汁:'🧃', 牛奶:'🥛', 茶:'🍵', 水:'💧', 咖啡:'☕', 浇水:'💧', 碗:'🥣', 勺子:'🥄', 筷子:'🥢', 叉子:'🍴',
+  老虎:'🐯', 猴子:'🐒', 狗:'🐶', 鸟:'🐦', 猫:'🐱', 鱼:'🐟', 兔子:'🐰', 熊:'🐻', 熊猫:'🐼', 大象:'🐘',
+  马:'🐴', 绵羊:'🐑', 猪:'🐷', 鸭子:'🦆', 青蛙:'🐸', 牛:'🐄', 狮子:'🦁', 长颈鹿:'🦒', 鸡:'🐔',
+  叶子:'🍃', 树:'🌳', 种子:'🌰', 种植:'🌱', 花:'🌸', 草:'🌿', 太阳:'☀️', 月亮:'🌙', 星星:'⭐',
+  黑色:'⚫', 白色:'⚪', 黄色:'🟡', 蓝色:'🔵', 红色:'🔴', 绿色:'🟢', 橙色:'🟠', 棕色:'🟤', 紫色:'🟣', 颜色:'🎨',
+  灯:'💡', 床:'🛏️', 门:'🚪', 椅子:'🪑', 盒子:'📦', 房子:'🏠', 学校:'🏫', 医院:'🏥', 超市:'🏪', 公园:'🌳',
+  飞机:'✈️', 球:'⚽', 火车:'🚆', 小汽车:'🚗', 小船:'⛵', 自行车:'🚲', 公共汽车:'🚌', 地铁:'🚇', 出租车:'🚕',
+  书:'📘', 书包:'🎒', '包；书包':'🎒', 铅笔:'✏️', 钢笔:'🖊️', 尺子:'📏', 眼镜:'👓', 电脑:'💻', 闹钟:'⏰', 时间:'🕒',
+  手:'✋', 脸:'🙂', 眼睛:'👀', 鼻子:'👃', 嘴:'👄', 耳朵:'👂', '牙齿（一颗）':'🦷', 腿:'🦵', 手臂:'💪',
+  帽子:'👒', '帽子（有帽檐）':'🧢', 衬衫:'👔', 短袖衫:'👕', 连衣裙:'👗', 袜子:'🧦', 短裤:'🩳', 外套:'🧥',
+  开心的:'😄', 难过的:'😢', 生气的:'😠', 疲倦的:'🥱', 寒冷的:'🥶', 热的:'🥵',
+  踢足球:'⚽', 放风筝:'🪁', 骑自行车:'🚴', 堆雪人:'⛄', 游泳:'🏊', 跑:'🏃', 读:'📖', 看:'👀', 听:'👂', 说:'🗣️',
+  下雨的:'🌧️', 多云的:'☁️', 下雪的:'🌨️', 有风的:'🌬️', 晴朗的:'☀️', 雨伞:'☂️', 春天:'🌷', 夏天:'🏖️', 秋天:'🍂', 冬天:'⛄',
+  礼物:'🎁', 圣诞老人:'🎅', 圣诞树:'🎄', 起床:'⏰', 去睡觉:'😴',
+  一:'①', 二:'②', 三:'③', 四:'④', 五:'⑤', 六:'⑥', 七:'⑦', 八:'⑧', 九:'⑨', 十:'⑩',
+  十一:'⑪', 十二:'⑫', 十三:'⑬', 十四:'⑭', 十五:'⑮', 二十:'⑳', 三十:'㉚', 四十:'㊵', 五十:'㊿',
+};
+export const pictureFor = (meaning: string) => Object.prototype.hasOwnProperty.call(symbols, meaning) ? symbols[meaning] : undefined;
+export function completePictures(choices: readonly string[]) {
+  if (choices.length < 2) return false;
+  const images = choices.map(pictureFor);
+  return images.every(Boolean) && new Set(images).size === choices.length;
 }

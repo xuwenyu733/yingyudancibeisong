@@ -1,9 +1,13 @@
 import type { Word } from '../types/api';
 import { BASE_URL } from '../api/http';
-import { learningAudio, playBrowserAudio } from './browser-audio';
+import { learningAudio, prepareBrowserAudio, playBrowserAudio } from './browser-audio';
 
 export { stopBrowserAudio as stopWordAudio } from './browser-audio';
 
-export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void) {
-  return playBrowserAudio(learningAudio(word, BASE_URL), unavailable, ready);
+export function prepareWordAudio(words: readonly Word[]) {
+  return prepareBrowserAudio(words, BASE_URL);
+}
+
+export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1) {
+  return playBrowserAudio(learningAudio(word, BASE_URL), unavailable, ready, speed);
 }

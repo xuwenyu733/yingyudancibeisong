@@ -20,6 +20,23 @@ export class StudyQueries {
     }));
   }
 
+  // Scope the history by child, not just the textbook word. Neither a late
+  // duplicate nor a memory check should displace a successful practice.
+  async recentFormats(childId: string, ids: string[]) {
+    const rows = !ids.length ? [] : await this.db.word.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        attempts: {
+          where: { childId, diagnosticOnly: false, recallAssessment: false },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 3,
+          select: { exercise: true, skill: true, readingFallback: true, assisted: true, correct: true },
+        },
+      },
+    });
+    return new Map(rows.map(row => [row.id, row.attempts]));
+  }
+
   async nextUnit(childId: string, ids: string[], take: number) {
     if (!ids.length || take <= 0) return null;
     const filter = { retired: false, reviewStates: { none: { childId } } };

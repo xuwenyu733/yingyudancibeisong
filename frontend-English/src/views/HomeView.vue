@@ -6,7 +6,7 @@ import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../utils/use-learning-hub';
 import CoursePacks from '../components/CoursePacks.vue'
-import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
+import { capturePracticeProfile, latestPracticeToContinue, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
 import { reviewPreviewText } from '../utils/practice-recap'
 import { studyDay, untilNextStudyDay } from '../utils/study-day'
 import { useSessionStore } from '../stores/session'
@@ -261,7 +261,7 @@ function openRecap() {
     <aside v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
       <div>
         <strong>{{ continuation.title }}</strong>
-        <p class="muted">{{ continuation.waiting ? '答案已写在这台设备上，等待提交。' : `上次做到第 ${continuation.position} / ${continuation.total} 题` }}</p>
+        <p class="muted">{{ practiceReturnLabel(continuation) }}</p>
       </div>
       <button class="btn line" type="button" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
     </aside>
@@ -300,7 +300,8 @@ function openRecap() {
 
             </p>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
-            <p v-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
+            <p v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</p>
+            <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
               <button v-if="!canStart && shelf?.suggested" class="btn wq-start" @click="startTheme">去主题课学新词</button>
               <button v-else class="btn wq-start" @click="start">{{ ctaLabel }}</button>

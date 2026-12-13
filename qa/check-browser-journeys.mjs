@@ -251,7 +251,8 @@ async function checkLearningExperience(browser, includePc) {
             await context.setOffline(true);
             try {
               await page.reload({waitUntil:'domcontentloaded'});
-              await byText('第 2 / 4 题').waitFor().catch(async error=>{
+              // One additional local recheck, still three original questions.
+              await byText('第 2 / 3 题').waitFor().catch(async error=>{
                 console.error(label,'offline reload',page.url(),(await page.locator('body').innerText()).slice(0,500),await draftState());
                 throw error;
               });
@@ -267,6 +268,7 @@ async function checkLearningExperience(browser, includePc) {
           await page.getByText(/再试一次/).first().waitFor();
           await chooseExperienceAnswer(page,{...packet.words[0], exercise:'spell'});
           await byText('这次从选项里认对了').waitFor();
+          await byText('已答 3 / 3 题').waitFor();
           const settled=page.waitForResponse(response=>response.url()===apiBase+'/study/sessions' && response.ok());
           await byText('完成练习').click();
           const receipt=await (await settled).json();

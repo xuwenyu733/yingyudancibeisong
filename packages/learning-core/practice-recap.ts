@@ -86,7 +86,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
     const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
-      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning) : response.answer.trim() === word.meaning.trim();
+      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write') : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
       if (evidence === 'hint') first.hinted++;

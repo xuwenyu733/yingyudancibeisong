@@ -153,6 +153,8 @@ export interface PublicStudyWord {
   meaning: string;
   example: string;
   exampleZh?: string;
+  usageCue?: string;
+  usageContrasts?: { spelling: string; cue: string }[];
   exampleAudioUrl?: string;
   audioUrl: string;
   queueKind: 'new' | 'review';

@@ -1,13 +1,13 @@
 import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
-import { formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
+import { practiceProgress, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
-import { playBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
-import { needsSoundCue, practiceChoices, soundContrast } from '../packages/learning-core/practice-choices.ts';
+import { playBrowserAudio, prepareBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
+import { completePictures, pictureFor, choiceContrast, needsSoundCue, practiceChoices, soundContrast } from '../packages/learning-core/practice-choices.ts';
 import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, webcrypto } from 'node:crypto';
 import { checkLearningAssets } from './check-learning-assets.mjs';
 import { createPath } from '../pet-house/source-connected/navigation.mjs';
 import {
@@ -298,7 +298,13 @@ test('a greeting cannot be opposed to its annotated synonym and distractors reta
   assert.equal(matchesPracticeSpelling('Every   day', 'every day'), true);
   assert.equal(matchesPracticeSpelling('a long', 'along'), false);
   // Keep independent mobile/browser and Nest builds aligned on the same judge.
-  const judge = file => text(file).split('const variant:')[1].split('function matchesPracticeSpelling')[0].replace(/\s+/g,' ');
+  assert.equal(matchesPracticeSpelling('try my best', "try one's best", '', true), true);
+  assert.equal(matchesPracticeSpelling('try my best', "try one's best"), false);
+  assert.equal(matchesPracticeSpelling('try me best', "try one's best", '', true), false);
+  assert.equal(choiceContrast('再见', 'meaning', [{ spelling:'bye', meaning:'再见' }]), 'bye');
+  assert.equal(choiceContrast('鸟', 'meaning', []), 'bird');
+  assert.equal(choiceContrast('苹果', 'meaning', [{spelling:'fruit',meaning:'苹果'}, {spelling:'apple',meaning:'苹果'}]), undefined);
+  const judge = file => text(file).split('const variant:')[1].split(/\nfunction spellingTemplate|\nexport function judgeZhToEn/)[0].trim().replace(/\s+/g,' ');
   assert.equal(judge('packages/learning-core/learning-drills.ts'),judge('backend-English/src/study/answer-judge.ts'));
 });
 
@@ -360,4 +366,110 @@ test('every school sense has a bilingual scene and a complete content-addressed 
   }
   assert.equal(matchesPracticeSpelling('practise', 'practice', '练习（名词）'), false);
   assert.equal(matchesPracticeSpelling('practice', 'practise', '练习（动词）'), true);
+});
+
+test('all ambiguous school meanings have distinct Chinese-only usage prompts', () => {
+  const scope = new Map(), found = new Set();
+  for (const [spelling, meaning] of JSON.parse(text('backend-English/src/data/pep-scenes-v1.json'))) {
+    const words = scope.get(meaning) ?? new Set();
+    scope.set(meaning, words.add(spelling));
+  }
+  const rows = JSON.parse(text('backend-English/src/data/pep-usage-v1.json'));
+  for (const [word, meaning, clue] of rows) {
+    assert.ok(scope.get(meaning)?.has(word));
+    assert.ok(clue.length > 2 && clue.length <= 36 && !/[a-zA-Z0-9<>]/.test(clue), word);
+    assert.ok(!found.has(meaning + '/' + clue));
+    found.add(meaning + '/' + clue);
+  }
+  const ambiguous = [...scope].filter(([, words]) => words.size > 1);
+  assert.equal(ambiguous.length, 159);
+  assert.equal(rows.length, 333);
+  for (const [meaning, words] of ambiguous) {
+    assert.deepEqual(new Set(rows.filter(row => row[1] === meaning).map(row => row[0])), words);
+  }
+});
+
+test('early readers get a full set of distinct picture choices or plain text', () => {
+  assert.equal(completePictures(['一','二','九','十']),true);
+  assert.equal(completePictures(['书','铅笔','学校','尺子']),true);
+  assert.equal(completePictures(['书','铅笔','学校','首先']),false);
+  assert.equal(completePictures(['你好（问候）','再见','狗','苹果']),false);
+  assert.equal(pictureFor('constructor'),undefined);
+  assert.notEqual(pictureFor('橙子'),pictureFor('橙色'));
+  const terms = JSON.parse(text('backend-English/src/data/pep-v1.json')).filter(book => book.grade <= 2)
+    .flatMap(book => book.units.flatMap(unit => unit.words));
+  assert.ok(terms.filter(([, gloss]) => pictureFor(gloss)).length >= 110);
+});
+
+test('a recheck never moves the goal or counts as a fresh question after a reload', () => {
+  const state={ words: Array(5).fill({}), steps:[0,1,2,0,3,4].map((word,i)=>({word,retry:i===3})), cursor:0, picked:'' };
+  const progress = (cursor,picked='') => practiceProgress(structuredClone({...state,cursor,picked}));
+  assert.equal(progress(0,'错').label,'第 1 / 5 题');
+  assert.equal(progress(0,'错').percent,20);
+  assert.equal(progress(3).label,'已答 3 / 5 题');
+  assert.equal(progress(3,'正确').percent,60);
+  assert.equal(progress(4).label,'第 4 / 5 题');
+  assert.equal(progress(5,'对').percent,100);
+});
+
+test('lesson caching validates complete clips, omits identity, respects data saver and bounds storage', async () => {
+  const original = globalThis.window;
+  const root = 'https://school.example/api/';
+  const objects = new Map(Array.from({length:100}, (_,i) => [root + i, undefined]));
+  const key = data => 'pronunciation/' + createHash('sha256').update(data).digest('hex').slice(0,24) + '.mp3';
+  const one = Buffer.alloc(2400, 7), two = Buffer.alloc(2400, 8), three = Buffer.alloc(2400, 9);
+  const files = [{audioUrl:key(one), exampleAudioUrl:key(three)}, {audioUrl:key(two)}, {audioUrl:key(one)},
+    {audioUrl:'https://third.example/' + key(one)}, {audioUrl:key(two)+'?child=1'}, {audioUrl:'../audio.mp3'}];
+  const requested = [], writes = [];
+  let completed;
+  const done = () => new Promise(resolve => {completed=resolve;});
+  try {
+    globalThis.window = {
+      location: { href: root }, navigator: {onLine:true, connection:{}}, AbortController,
+      caches: {open:async name => ({
+        async match(url){return objects.get(url)?.clone()},
+        async keys(){return [...objects.keys()].map(url=>({url}))},
+        async delete(key){objects.delete(key.url ?? key)},
+        async put(url, body){writes.push([name, url]);objects.set(url,body)}
+      })},
+      setTimeout:()=>1, clearTimeout:()=>completed(), crypto:webcrypto,
+      async fetch(url,init) {
+        requested.push([url,init]);
+        // One correct, one substituted and one range response.
+        return new Response(url===root+key(three) ? three : one, {
+          status:url===root+key(three) ? 206 : 200,
+          headers:{'content-type':'audio/mpeg','content-length':'2400'},
+        });
+      },
+    };
+    const cached = done();
+    const stop = prepareBrowserAudio(files,root);
+    await cached;
+    assert.equal(requested.length,3);
+    for (const [url,init] of requested) {
+      assert.equal(new URL(url).origin,'https://school.example');
+      assert.equal(init.credentials,'omit');
+      assert.equal(init.referrerPolicy,'no-referrer');
+      assert.equal(init.redirect,'error');
+      assert.equal(init.headers,undefined);
+    }
+    assert.deepEqual(writes,[['wq-public-voice-v1', root + key(one)]]);
+    assert.equal(objects.size,100);
+    const again = done();
+    prepareBrowserAudio([files[0]],root);
+    await again;
+    assert.equal(requested.filter(([url]) => url===root+key(one)).length,1);
+    stop();
+    const cancelled = done();
+    prepareBrowserAudio(files,root)();
+    await cancelled;
+    assert.equal(requested.length,4);
+    window.navigator.connection.saveData=true;
+    assert.equal(prepareBrowserAudio(files,root),undefined);
+    window.navigator.connection={effectiveType:'slow-2g'};
+    assert.equal(prepareBrowserAudio(files,root),undefined);
+  } finally {
+    if (original===undefined) delete globalThis.window;
+    else globalThis.window=original;
+  }
 });

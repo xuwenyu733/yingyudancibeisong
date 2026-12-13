@@ -16,7 +16,7 @@
     <view v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
       <view>
         <text class="last-practice-title">{{ continuation.title }}</text>
-        <text class="muted last-practice-note">{{ continuation.waiting ? '答案已写在这台设备上，等待提交。' : `上次做到第 ${continuation.position} / ${continuation.total} 题` }}</text>
+        <text class="muted last-practice-note">{{ practiceReturnLabel(continuation) }}</text>
       </view>
       <button class="btn btn-line" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
     </view>
@@ -51,7 +51,8 @@
               <text v-if="canStart" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</text>
             </view>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
-            <text v-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
+            <text v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</text>
+            <text v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
             <button v-if="!canStart && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
             <button v-else class="btn action wq-start" @click="start">{{ startLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
@@ -143,7 +144,7 @@ import { syncRoomEvidence } from '../../utils/room-lesson';
 import LearningHub from '../../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../../utils/use-learning-hub';
 import CoursePacks from '../../components/CoursePacks.vue';
-import { capturePracticeProfile, latestPracticeToContinue, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
+import { capturePracticeProfile, latestPracticeToContinue, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
 import { reviewPreviewText } from '../../utils/practice-recap';
 import { studyDay, untilNextStudyDay } from '../../utils/study-day';
 import { takeSection } from '../../utils/home-section';
@@ -704,6 +705,6 @@ onHide(() => {
 .unit-detail{flex:1;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column}
 .route-item .unit-name{font-size:16px}
 .route-item::after,.pick-book::after{border:0}
-.batch-hint,.recall-note {display:block;line-height:1.55;font-size:14px;margin:7px 0;flex-basis:100%;grid-column:1 / -1}
+.batch-hint,.recall-note {display:block;text-wrap:balance;line-height:1.55;font-size:14px;margin:7px 0;flex-basis:100%;grid-column:1 / -1}
 .batch-new {background:#fff;border:1px solid #badccc;padding:9px 15px;border-radius:16px;min-height:44px;color:#116049;font-size:15px;font-weight:700;cursor:pointer;line-height:1.35;margin:10px 0 0;width:100%}
 </style>

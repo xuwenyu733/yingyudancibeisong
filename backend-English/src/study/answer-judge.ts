@@ -50,16 +50,35 @@ export function normalizeSpelling(value: string) {
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
     .replace(/\s+/g, ' ').trim();
 }
-export function matchesPracticeSpelling(value: string, expected: string, meaning = '') {
+// Only the marked, single pronoun slots in an idiom can vary. This does
+// not turn "someone" as a vocabulary item into "me", or skip fixed words.
+// Listening dictation, tiles and a cloze with a subject keep the exact form.
+function matchesPhrase(input: string, target: string) {
+  if (!target.includes(' ')) return false;
+  const words = input.split(' '), pattern = target.split(' ');
+  if (words.length !== pattern.length) return false;
+  return pattern.every((slot, i) => {
+    const token = words[i];
+    if (slot === token) return true;
+    if (slot === "one's" || slot === "someone's") return /^(my|your|his|her|its|our|their)$/.test(token);
+    if (slot === 'someone') return /^(me|you|him|her|us|them)$/.test(token);
+    if (slot === 'oneself') return /^(myself|yourself|himself|herself|itself|ourselves|yourselves|themselves)$/.test(token);
+    return false;
+  });
+}
+export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false) {
   // 'practice' is also a US verb. 'practise' is never the noun.
+  const plain = value.normalize('NFKC').trim();
   if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
-    /^practise$/i.test(value.normalize('NFKC').trim())) return false;
+    /^practise\.?$/i.test(plain)) return false;
   const input = normalizeSpelling(value);
   if (!input || !/[a-z0-9]/.test(input)) return false;
-  return expected.split('/').some(form => input === normalizeSpelling(form)) ||
-    (expected.includes('/') && input === normalizeSpelling(expected));
+  return expected.split('/').some(form => {
+    const target = normalizeSpelling(form);
+    return input === target || (allowPronouns && matchesPhrase(input, target));
+  }) || (expected.includes('/') && input === normalizeSpelling(expected));
 }
 
-export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = [], meaning = ''): boolean {
-  return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate, meaning));
+export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = [], meaning = '', allowPronouns = false): boolean {
+  return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate, meaning, allowPronouns));
 }

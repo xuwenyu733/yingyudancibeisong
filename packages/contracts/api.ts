@@ -20,7 +20,6 @@ export interface PracticeWord extends Word {
   skill?: PracticeSkill;
   contextPrompt?: string;
   showSpellingHint?: boolean;
-  exampleAudioUrl?: string;
   courseImage?: { src: string; column: number; row: number; columns: number; rows: number };
 }
 export interface PracticePacket {
@@ -43,6 +42,9 @@ export interface Word {
   meaning: string;
   example: string;
   exampleZh?: string;
+  usageCue?: string;
+  usageContrasts?: { spelling: string; cue: string }[];
+  exampleAudioUrl?: string;
   audioUrl?: string;
   /** new=新词 review=到期复习 */
   queueKind?: "new" | "review";

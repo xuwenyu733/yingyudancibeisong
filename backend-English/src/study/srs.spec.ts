@@ -19,6 +19,19 @@ describe('scheduled reviews in China local time', () => {
     expect(state.lapses).toBe(0);
   });
 
+  it('distinguishes a silent player from a wrong answer or a hint', () => {
+    const proof = { readInstead: true, productionStreak: 2, guidedFormat: false, unresolved: false };
+    const initial = applyRating(null, 3, time);
+    const known = applyRating(initial, 3, initial.nextReviewAt);
+    expect(applyRating(known, 2, time, proof)).toEqual(known);
+    const same = applyRating(known, 2, known.nextReviewAt, proof);
+    expect(same).toMatchObject({ intervalDays: 2, ease: known.ease, lapses: 0, lastRating: 2 });
+    expect(applyRating(known, 1, known.nextReviewAt, proof)).toMatchObject({ intervalDays: 1, lapses: 1 });
+    expect(applyRating(known, 2, known.nextReviewAt, { ...proof, readInstead: false }).intervalDays).toBe(1);
+    expect(applyRating(known, 2, known.nextReviewAt, { ...proof, unresolved: true }).intervalDays).toBe(1);
+    expect(applyRating({ ...known, box: 7, intervalDays: 60 }, 2, known.nextReviewAt, proof).intervalDays).toBe(7);
+  });
+
   it('uses the whole due day, not the same hour, and brings assisted and missed words back', () => {
     const initial = applyRating(null, 3, time);
     const due = applyRating(initial, 3, new Date('2026-12-12T16:00:03Z'));
@@ -34,6 +47,22 @@ describe('scheduled reviews in China local time', () => {
 });
 
 describe('typing classroom words and phrases', () => {
+  it('accepts valid personal substitutions only when writing an idiom from its meaning', () => {
+    for (const [answer, word, ok] of [
+      ['take my temperature', "take one's temperature", true],
+      ['take me temperature', "take one's temperature", false],
+      ['to our surprise', "to someone's surprise", true],
+      ['show him around', 'show someone around', true],
+      ['show he around', 'show someone around', false],
+      ["put myself in your shoes", "put oneself in someone's shoes", true],
+      ['me', 'someone', false], ['try very best', "try one's best", false],
+      ['try my', "try one's best", false], ['me', 'I', false],
+    ] as const) {
+      expect(judgeZhToEn(answer, word, [], '', true)).toBe(ok);
+      expect(judgeZhToEn(answer, word)).toBe(false);
+    }
+  });
+
   it('distinguishes the noun practice from the verb on both sides of the Atlantic', () => {
     expect(judgeZhToEn('practise', 'practice', [], '练习（名词）')).toBe(false);
     expect(judgeZhToEn('practice', 'practise', [], '练习（动词）')).toBe(true);

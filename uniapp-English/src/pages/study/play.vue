@@ -2,11 +2,11 @@
   <view ref="studyForm" class="study">
     <view class="bar">
       <button class="exit" :disabled="saving" @click="back">← 返回</button>
-      <text v-if="!paused && draft" class="muted">第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</text>
+      <text v-if="!paused && draft" class="muted">{{ progress.label }}</text>
       <text v-if="!paused" class="tag">{{ title }}</text>
     </view>
     <view v-if="!paused && draft && draft.steps.length" class="progress lesson-meter" aria-hidden="true">
-      <view class="progress-fill" :style="{ width: Math.min(100, (draft.cursor + (draft.picked ? 1 : 0)) * 100 / draft.steps.length) + '%' }" />
+      <view class="progress-fill" :style="{ width: progress.percent + '%' }" />
     </view>
     <view v-if="paused" class="card" role="status">
       <view class="prompt">学习档案已切换</view>
@@ -22,14 +22,15 @@
     <view v-else-if="loading" class="card">正在加载本组练习…</view>
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
-      <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="'第 ' + (draft.cursor + 1) + ' 题。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
+      <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
       <view class="card quiz" :class="{ auditory: audioSpelling, expanded: revealed || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
           <view v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</view>
           <view v-else-if="hearing" class="spell ghost">🔊</view>
           <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</view>
+          <text v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</text>
           <text v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</text>
-          <text v-if="revealed" class="meaning-line">{{ word.meaning }}</text>
+          <text v-if="revealed" class="meaning-line"><text v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</text>{{ word.meaning }}</text>
           <text v-if="revealed && word.example" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
           <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
           <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
@@ -41,10 +42,11 @@
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
           <view class="study-tools" :class="{ previewing: preview }">
             <button v-if="revealed || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+            <button v-if="revealed || hearing || exercise === 'read'" class="play slow-play" @click="replaySlow">慢速听</button>
             <button v-if="revealed && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
             <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
             <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
-            <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
+            <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
           </view>
           <view class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
         </view>
@@ -69,7 +71,7 @@
       </view>
       <view v-else-if="options.length" class="choices">
         <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="choose(option)">
-          <text class="letter">{{ choiceMark(option, i) }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text>{{ pictureStyle(option) ? '' : picture(option) ? picture(option) + ' ' : '' }}{{ option }}</text>
+          <text class="letter">{{ choiceMark(option, i) }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text v-else-if="picture(option)" class="symbol" aria-hidden="true">{{ picture(option) }}</text><text>{{ option }}</text>
         </button>
       </view>
       <view v-if="draft.picked" class="rate-card card" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }" aria-live="polite">
@@ -136,7 +138,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   uni.redirectTo({ url: '/pages/study/result?' + query });
 });
-const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice;
+const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -705,6 +707,9 @@ function back() {
 .quiz .phonetic {font-size:17px;color:#396354}
 .quiz .example {display:block;line-height:1.52;overflow-wrap:anywhere;margin:6px 0 0;font-size:18px}
 .quiz .example .focusWord {color:#075e49;font-weight:800;background:#d9f5e7;border-radius:4px}
+.symbol {flex:none;display:inline-block;color:#16684d;line-height:1.2;vertical-align:middle;margin-right:5px;font-size:22px}
+.choice .symbol {margin:0 4px 0 0;font-size:21px}
+.quiz .usage-cue {display:block;margin:5px 0;color:#385c61;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
 .quiz .meaning.cloze-cue {font-size:21px;font-weight:750;line-height:1.4;margin:0 0 6px}
 .quiz .sound-cue {display:block;color:#155e4d;font-size:17px;font-weight:700;margin:4px 0 6px}
 .quiz .word-lengths {display:block;font-size:14px;line-height:1.5;color:#496571;margin:4px 0 8px}
@@ -718,7 +723,8 @@ function back() {
 .quiz .study-tools:empty {display:none}
 .quiz .study-tools .play {margin:0;flex:0 1 auto}
 @media(max-width:540px){
-  .quiz .study-tools.previewing .play {flex:1 1 40%}
+  .quiz .study-tools .play {padding-inline:10px}
+  .quiz .study-tools.previewing .play {flex:1 1 auto}
   .quiz .study-tools.previewing .memory-toggle {flex-basis:100%}
 }
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}

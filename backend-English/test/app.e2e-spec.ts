@@ -254,6 +254,28 @@ describe('AppController (e2e)', () => {
     expect(await today()).toMatchObject({child:{id:child.id},newLimit:5,introducedToday:3});
   });
 
+  it('disambiguates school prompts in both blind papers without sending the key or alternative terms', async () => {
+    const api = request(app.getHttpServer()), db = app.get(PrismaService);
+    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const post = async (path: string, data: object) =>
+      (await api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201)).body;
+    const child = await post('/children', { nickname: '用法', grade: 2, textbookId: 'pep-g2a-start-v1' });
+    const unitId = child.textbookId + '-u01';
+    const words = await db.word.findMany({ where: { unitId } });
+    const target = words.find(word => word.spelling === 'father')!;
+    expect(target.meaning).toBe('爸爸');
+    const day7 = new Date(Date.now() - 7.1 * 86_400_000);
+    await db.reviewState.createMany({ data: words.map(word => ({
+      wordId: word.id, childId: child.id, nextReviewAt: new Date(), createdAt: word.id === target.id ? day7 : new Date(),
+    })) });
+    for (const query of [{ focus: 'unitTest', unitId }, { mode: 'review', focus: 'recall' }]) {
+      const paper = await post('/study/practice', query);
+      const question = paper.words.find((word: {id:string}) => word.id === target.id);
+      expect(question).toMatchObject({ meaning: '爸爸', usageCue: '比较正式的称呼', spelling: '', example: '', phonetic: '' });
+      expect(JSON.stringify(paper)).not.toMatch(/father|\bdad\b|usageContrasts|audioUrl|exampleZh|choicePool/i);
+    }
+  });
+
   it('reserves one blind exam per child/unit and only settles it once, including after reconnect', async () => {
     const api = request(app.getHttpServer()), db=app.get(PrismaService);
     const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
@@ -387,6 +409,51 @@ describe('AppController (e2e)', () => {
     expect(attempts).toEqual([expect.objectContaining({ skill: 'meaning', exercise: 'listen', readingFallback: true, assisted: true })]);
     expect(await db.wordSkillState.findMany({ where: { childId: child.id, wordId: listening.id } }))
       .toEqual([expect.objectContaining({ skill: 'meaning', independentStreak: 0 })]);
+  });
+
+  it('breaks a repeated listening miss, preserves the mistake and scopes the pivot to the same child', async () => {
+    const api = request(app.getHttpServer()), db = app.get(PrismaService);
+    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const post = async (path: string, data: object) =>
+      (await api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201)).body;
+    const first = await post('/children', { nickname: '小青', grade: 1 });
+    type Entry = { id: string; exercise: string; meaning: string; spelling: string };
+    const failOne = async () => {
+      const pack = await post('/study/practice', { focus: 'today' });
+      const word = (pack.words as Entry[]).find(item => item.exercise === 'listen')!;
+      const answers = (pack.words as Entry[]).map(item => ({
+        wordId: item.id, answer: item.id === word.id ? '—' : item.exercise === 'spell' ? item.spelling : item.meaning,
+      }));
+      await post('/study/sessions', { sessionId: pack.sessionId, answers });
+      return word.id;
+    };
+    const wordId = await failOne();
+    const next = async (childId: string) => {
+      const where = { childId, wordId };
+      await db.reviewState.updateMany({ where, data: { nextReviewAt: new Date(0) } });
+      await db.wordSkillState.updateMany({ where, data: { dueAt: new Date(0) } });
+      const task = await post('/study/practice', { focus: 'today', mode: 'review', wordIds: [wordId] });
+      expect(task.words).toHaveLength(1);
+      return task;
+    };
+    const second = await next(first.id);
+    expect(second.words[0].exercise).toBe('listen');
+    await post('/study/sessions', { sessionId: second.sessionId, answers: [{ wordId, answer: '—' }] });
+    const other = await post('/children', { nickname: '小雨', grade: 1 });
+    expect(await failOne()).toBe(wordId);
+    expect((await next(other.id)).words[0].exercise).toBe('listen');
+    await post('/children/' + first.id + '/current', {});
+    // A non-credit duplicate and a memory assessment are not scheduled practice.
+    await db.studyAttempt.createMany({ data: [true, false].map(diagnosticOnly => ({
+      id: randomUUID(), childId: first.id, wordId, correct: true, day: '2026-01-01',
+      skill: 'spelling', exercise: 'write', diagnosticOnly, recallAssessment: !diagnosticOnly,
+    })) });
+    const varied = await next(first.id);
+    expect(varied.words[0].exercise).toBe('read');
+    await post('/study/sessions', { sessionId: varied.sessionId, answers: [{ wordId, answer: varied.words[0].meaning }] });
+    expect((await next(first.id)).words[0].exercise).toBe('listen');
+    expect(await db.wordSkillState.findFirst({ where: { childId: first.id, wordId, skill: 'listening' } }))
+      .toMatchObject({ lastError: 'skipped', independentStreak: 0, attempts: 2 });
   });
 
   it('grades the junior science cloze in its own skill without revealing its target', async () => {

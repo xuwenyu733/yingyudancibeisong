@@ -20,6 +20,16 @@ describe('locally edited school material', () => {
     expect(toPublicWord({ ...source, meaning: '别的词义', example: '' }).exampleZh).toBeUndefined();
   });
 
+  it('explains the difference between two school targets without changing the original definition', () => {
+    const flag = pepWords.find(word => word.spelling === 'raise' && word.meaning === '升起')!;
+    const sun = pepWords.find(word => word.spelling === 'rise' && word.meaning === '升起')!;
+    expect(toPublicWord(flag)).toMatchObject({ meaning: '升起', usageCue: expect.stringContaining('旗子'),
+      usageContrasts: [{ spelling: 'rise', cue: expect.stringContaining('太阳') }] });
+    expect(toPublicWord(sun).usageCue).toContain('太阳');
+    expect(toPublicWord({ ...flag, example: 'An edited sentence.' }).usageCue).toBeUndefined();
+    expect(toPublicWord({ ...sun, id: 'teacher' }).usageContrasts).toBeUndefined();
+  });
+
   it('keeps the original unit order while adding context to all published senses', () => {
     const ids = pepWords.map(word => word.id);
     const visible = pepWords.map(toPublicWord);

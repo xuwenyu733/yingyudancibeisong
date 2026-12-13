@@ -293,11 +293,15 @@ export class StudyService {
     }
 
     const selected = words.slice(0, 40);
-    const outcomes = await this.prisma.wordSkillState.findMany({
-      where: { childId: child.id, wordId: { in: selected.map(word => word.id) } },
-      select: { wordId: true, skill: true, independentStreak: true, dueAt: true, lastAt: true, lastError: true },
-    });
-    return this.savePractice(child, mode, title, chooseExercises(child.grade, selected, outcomes, today.day));
+    const ids = selected.filter(word => word.queueKind === 'review').map(word => word.id);
+    const [outcomes, history] = await Promise.all([
+      ids.length ? this.prisma.wordSkillState.findMany({
+        where: { childId: child.id, wordId: { in: ids } },
+        select: { wordId: true, skill: true, independentStreak: true, dueAt: true, lastAt: true, lastError: true },
+      }) : [],
+      this.queries.recentFormats(child.id, ids),
+    ]);
+    return this.savePractice(child, mode, title, chooseExercises(child.grade, selected, outcomes, today.day, history));
   }
 
   private recallWords(childId: string, days: AssessmentDays, now: Date) {
@@ -339,8 +343,8 @@ export class StudyService {
     // putting the key, an audio URL or a revealing example on the device.
     return {
       ...snapshot, sessionId: session.id,
-      words: questions.map(({ id, unitId, meaning, exercise, skill, timeWindowClosesAt }) => ({
-        id, unitId, meaning, exercise, skill, timeWindowClosesAt, spelling: '', phonetic: '', example: '',
+      words: questions.map(({ id, unitId, meaning, usageCue, exercise, skill, timeWindowClosesAt }) => ({
+        id, unitId, meaning, usageCue, exercise, skill, timeWindowClosesAt, spelling: '', phonetic: '', example: '',
       })),
     };
   }
@@ -416,7 +420,7 @@ export class StudyService {
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = reviews.get(word.id) ?? null;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
-          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning)
+          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning, word.exercise === 'write')
           : answer.answer.trim() === word.meaning.trim();
         if (answer.readingFallback && !['listen', 'dictation', 'tiles'].includes(word.exercise)) throw new BadRequestException('本题无需切换为看词');
         const readingFallback = answer.readingFallback ?? false;
@@ -497,7 +501,11 @@ export class StudyService {
         };
         const guidedFormat = !readingFallback && !answer.assisted && (exercise === 'spell' || exercise === 'tiles');
         const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct, now, {
-          previous: existing, proof: reviewEvidence(history, skill, skillProgress, guidedFormat),
+          previous: existing,
+          proof: {
+            ...reviewEvidence(history, skill, skillProgress, guidedFormat),
+            readInstead: correct && readingFallback && exercise === 'listen' && !answer.assisted,
+          },
           exercise: readingFallback ? (exercise === 'listen' ? 'read' : 'write') : exercise,
         });
         await db.wordSkillState.upsert({

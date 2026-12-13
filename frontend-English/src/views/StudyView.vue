@@ -23,7 +23,7 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
     query: { receipt: recap.sessionId, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, pictureStyle, choose, next, replay, replayExample, useReading, showHint, picture, persist } = practice
+const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -117,8 +117,8 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
     <header class="bar">
       <button class="exit" :disabled="saving" type="button" @click="back">← 返回</button>
       <div v-if="!paused && draft" class="track">
-        <div class="progress"><span :style="{ width: Math.round((draft.cursor + (draft.picked ? 1 : 0)) / draft.steps.length * 100) + '%' }" /></div>
-        <span>第 {{ draft.cursor + 1 }} / {{ draft.steps.length }} 题</span>
+        <div class="progress"><span :style="{ width: progress.percent + '%' }" /></div>
+        <span>{{ progress.label }}</span>
       </div>
       <span v-if="!paused" class="tag">{{ title }}</span>
     </header>
@@ -138,14 +138,15 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
       <div v-else-if="loading" class="card" role="status">正在加载本组练习…</div>
       <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
-        <h1 ref="promptHeading" class="prompt" tabindex="-1" :aria-label="'第 ' + (draft.cursor + 1) + ' / ' + draft.steps.length + ' 题。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
+        <h1 ref="promptHeading" class="prompt" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
         <div class="card quiz" :class="{ auditory: audioSpelling }">
           <div class="quiz-body"><div>
             <div v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</div>
             <div v-else-if="hearing" class="spell ghost">🔊</div>
             <div v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</div>
+            <p v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</p>
             <p v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</p>
-            <p v-if="revealed" class="meaning-line">{{ word.meaning }}</p>
+            <p v-if="revealed" class="meaning-line"><span v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</span>{{ word.meaning }}</p>
             <p v-if="revealed && word.example" lang="en" class="muted example"><span v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</span></p>
             <p v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</p>
             <p v-if="cloze" lang="en" class="blank">{{ cloze }}</p>
@@ -157,10 +158,11 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
             <p v-if="!assessment && expression" class="muted">{{ expression }}</p>
             <div class="study-tools" :class="{ previewing: preview }">
               <button v-if="revealed || hearing || exercise === 'read'" class="play" type="button" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+              <button v-if="revealed || hearing || exercise === 'read'" class="play slow-play" type="button" @click="replaySlow">慢速听</button>
               <button v-if="revealed && word.exampleAudioUrl" class="play" type="button" @click="replayExample">听例句</button>
               <button v-if="canPreview" type="button" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
               <button v-if="canShowHint" class="play" type="button" @click="showQuestionHelp($event, showHint, true)">看首字母提示</button>
-              <button v-if="hearing && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">{{ audioSpelling ? '听不清？看中文继续' : '音频播不了？看词作答' }}</button>
+              <button v-if="hearing && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
             </div>
             <p class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</p>
           </div></div>
@@ -185,7 +187,7 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
         </form>
         <div v-else-if="options.length" class="choices">
           <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="answer(option, $event.detail === 0)">
-            <span class="letter">{{ choiceMark(option, i) }}</span><span><span v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" aria-hidden="true" /><span v-else-if="picture(option)" aria-hidden="true">{{ picture(option) }} </span>{{ option }}</span>
+            <span class="letter">{{ choiceMark(option, i) }}</span><span><span v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" aria-hidden="true" /><span v-else-if="picture(option)" class="symbol" aria-hidden="true">{{ picture(option) }}</span>{{ option }}</span>
           </button>
         </div>
         <footer v-if="draft.picked" class="foot" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }">
@@ -490,6 +492,9 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
 .quiz .phonetic {font-size:17px;color:#396354}
 .quiz .example {display:block;line-height:1.52;overflow-wrap:anywhere;margin:6px 0 0;font-size:18px}
 .quiz .example .focusWord {color:#075e49;font-weight:800;background:#d9f5e7;border-radius:4px}
+.symbol {flex:none;display:inline-block;color:#16684d;line-height:1.2;vertical-align:middle;margin-right:5px;font-size:22px}
+.choice .symbol {margin:0 4px 0 0;font-size:21px}
+.quiz .usage-cue {display:block;margin:5px 0;color:#385c61;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
 .quiz .meaning.cloze-cue {font-size:21px;font-weight:750;line-height:1.4;margin:0 0 6px}
 .quiz .sound-cue {display:block;color:#155e4d;font-size:17px;font-weight:700;margin:4px 0 6px}
 .quiz .word-lengths {display:block;font-size:14px;line-height:1.5;color:#496571;margin:4px 0 8px}
@@ -503,7 +508,8 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
 .quiz .study-tools:empty {display:none}
 .quiz .study-tools .play {margin:0;flex:0 1 auto}
 @media(max-width:540px){
-  .quiz .study-tools.previewing .play {flex:1 1 40%}
+  .quiz .study-tools .play {padding-inline:10px}
+  .quiz .study-tools.previewing .play {flex:1 1 auto}
   .quiz .study-tools.previewing .memory-toggle {flex-basis:100%}
 }
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
