@@ -43,6 +43,8 @@ export interface Word {
   meaning: string;
   example: string;
   exampleZh?: string;
+  exampleForm?: { phrase: string; note: string };
+  recordingPhonetic?: boolean;
   usageCue?: string;
   usageContrasts?: { spelling: string; cue: string }[];
   exampleAudioUrl?: string;

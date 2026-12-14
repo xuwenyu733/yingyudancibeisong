@@ -71,6 +71,10 @@ describe('typing classroom words and phrases', () => {
   it.each([
     ['can’t', "can't", true], ['cant', "can't", false], ['its', "it's", false],
     ['T‑shirt','T-shirt',true], ['cafe','café',true], ['COLOR','colour',true],
+    ['too...to...','too … to …',true], ['from…to…', 'from … to …', true],
+    ['wa.ter','water',false], ['w.a.t.e.r','water',false], ['wa...ter','water',false],
+    ['water.', 'water', true], ['U.S.A.','USA',true], ['U. K.', 'UK', true],
+    ['J. K. Rowling','J.K. Rowling',true], ['IM Pei','I. M. Pei',true],
     ['as ... as','as … as',true], ['too to', 'too … to …', true],
     ['everyday', 'every day', false], ['a long', 'along', false], [' post   office ', 'post office', true],
     ['icecream', 'ice cream', false], ['lots of','a lot of / lots of',true], ['…', '…', false], ['—','yes',false],

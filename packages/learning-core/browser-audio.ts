@@ -211,6 +211,10 @@ export function learningAudio(word: Word, apiBase: string): Word {
 export const audioStartDeadline = 3800;
 let stopCurrent: (() => void) | undefined;
 let unlockOnNextTap = false;
+// Some media engines consistently reject Blob MP3s while the same verified
+// bytes play through the decoder or the installed library. Learn only after
+// a confirmed alternate start, for the lifetime of the current document.
+const preferDecoded = new WeakSet<Window>();
 
 export function stopBrowserAudio() {
   stopCurrent?.();
@@ -226,6 +230,7 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   let active = true;
   let usingSpeech = false;
   let localUrl: string | undefined;
+  let rejectedBlob = false;
   let decoder: AudioContext | undefined;
   let repair: AbortController | undefined;
 
@@ -268,6 +273,8 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   function playing() {
     if (!active || started) return;
     started = true;
+    if (media && localUrl) preferDecoded.delete(window);
+    else if (rejectedBlob && !usingSpeech) preferDecoded.add(window);
     if (media) closeDecoder();
     window.clearTimeout(timer);
     ready?.();
@@ -334,7 +341,7 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
     } catch { fail(); }
   }
 
-  function playRecording(src: string, fallback: () => void) {
+  function playRecording(src: string, fallback: () => void, verifiedBlob = false) {
     if (!active || usingSpeech) return;
     window.clearTimeout(timer);
     let audio: HTMLAudioElement;
@@ -349,6 +356,8 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
     }
     const failed = () => {
       if (!active || media !== audio) return;
+      // Do not learn from a cancelled tap, autoplay policy or network error.
+      if (!started && verifiedBlob && audio.error?.code === 4) rejectedBlob = true;
       window.clearTimeout(timer);
       pauseMedia();
       if (started) tryLocalVoice();
@@ -514,10 +523,18 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
       missing = tryLocalVoice;
       window.clearTimeout(timer);
       const data = bytes;
-      try {
-        localUrl = URL.createObjectURL(new Blob([data], { type:'audio/mpeg' }));
-        playRecording(localUrl, () => void decodeCached(data, id, miss));
-      } catch { void decodeCached(data, id, miss); }
+      const playBlob = (fallback: () => void) => {
+        if (!active || usingSpeech) return;
+        try {
+          localUrl = URL.createObjectURL(new Blob([data], { type:'audio/mpeg' }));
+          playRecording(localUrl, fallback, !!id);
+        } catch { fallback(); }
+      };
+      if (id && preferDecoded.has(window)) {
+        // The decoder can detach its argument. Retain a fresh Blob fallback
+        // if that decoder or the optional local player becomes unavailable.
+        void decodeCached(data.slice(0), id, () => playBlob(miss));
+      } else playBlob(() => void decodeCached(data, id, miss));
     } catch {
       miss();
     }

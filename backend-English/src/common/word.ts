@@ -1,7 +1,8 @@
 import type { Word } from '../domain/types';
 import scenes from '../data/pep-scenes-v1.json';
 import cues from '../data/pep-usage-v1.json';
-import { schoolPhonetic } from '../data/pep-phonetics';
+import forms from '../data/pep-example-forms-v1.json';
+import { recordingPhonetic, schoolPhonetic } from '../data/pep-phonetics';
 
 // The same spelling can mean different things in different units (e.g.
 // "orange" the fruit and the colour). Only pair an exact editorial match.
@@ -13,6 +14,10 @@ for (const [spelling, meaning, en, zh, clip, spoken] of scenes) {
   clips.add(spoken);
   index.set(spelling + '\0' + meaning, { en, zh, clip, spoken });
 }
+
+// An editor's new sentence must not inherit a note for another example.
+const examples = new Map(forms.map(([spelling, meaning, en, phrase, note]) =>
+  [[spelling, meaning, en].join('\0'), { phrase, note }]));
 
 const usage = new Map(cues.map(([spelling, meaning, cue]) => [spelling + '\0' + meaning, cue]));
 
@@ -56,11 +61,15 @@ export function toPublicWord(word: Word) {
   const scene = word.id.startsWith('pep-g') ? index.get(word.spelling + '\0' + word.meaning) : undefined;
   const usageCue = schoolUsage(word);
   const example = word.example || scene?.en || '';
+  const form = scene && example === scene.en ? examples.get([word.spelling, word.meaning, example].join('\0')) : undefined;
+  const reference = scene && !word.phonetic ? recordingPhonetic(scene.clip) : undefined;
   return {
     id: word.id,
     unitId: word.unitId,
     spelling: word.spelling,
-    phonetic: scene ? schoolPhonetic(word.spelling, word.phonetic) : word.phonetic,
+    phonetic: reference ?? (scene ? schoolPhonetic(word.spelling, word.phonetic) : word.phonetic),
+    ...(reference ? { recordingPhonetic: true } : {}),
+    ...(form ? { exampleForm: form } : {}),
     meaning: word.meaning,
     usageCue,
     ...(usageCue ? { usageContrasts: contrasts.get(word.meaning)?.filter(row => row.spelling !== word.spelling) } : {}),

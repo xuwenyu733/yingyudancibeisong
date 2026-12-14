@@ -2,6 +2,8 @@ import { computed, ref } from '@client/utils/reactivity';
 import { fetchLearnedWords } from '@client/api';
 import { playWordAudio, prepareWordAudio } from '@client/utils/audio';
 import type { VoiceStatus } from './browser-audio';
+import { treasureRound } from './practice-choices';
+import { exampleSegments } from './learning-drills';
 import { studyDay } from './study-day';
 import { errorMessage } from '@client/utils/format';
 import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
@@ -29,16 +31,19 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const reverse = ref(false);
   const voice = ref('');
   const feedback = ref('');
+  const feedbackFor = ref('');
+  const exampleId = ref('');
   let silence: (() => void) | undefined;
   let audioSequence = 0;
   function stopCardVoice() {
     ++audioSequence;
     silence?.();
     silence = undefined;
-    voice.value = feedback.value = '';
+    voice.value = feedback.value = feedbackFor.value = '';
   }
   function toggleCover(english: boolean) {
     stopCardVoice();
+    exampleId.value = '';
     const reset = cover.value && reverse.value === english;
     cover.value = !reset;
     reverse.value = !reset && english;
@@ -47,9 +52,16 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   function hidden(id: string) {
     return cover.value && !revealed.value.includes(id);
   }
+  function toggleExample(item: Word) {
+    if (!valid() || active.value !== 'learned' || trail.value.length || !item.example ||
+        hidden(item.id) || !batch.value.some(w => w.id === item.id)) return;
+    stopCardVoice();
+    exampleId.value = exampleId.value === item.id ? '' : item.id;
+  }
   function cardSound(item: Word, example = false) {
     const audioUrl = example ? item.exampleAudioUrl : item.audioUrl;
-    if (example && (!found.value || target.value?.id !== item.id || !item.example)) return;
+    if (example && (!item.example || hidden(item.id) ||
+      (trail.value.length ? !found.value || target.value?.id !== item.id : exampleId.value !== item.id))) return;
     if (!valid() || active.value !== 'learned' || !audioUrl || !batch.value.some(w => w.id === item.id)) return;
     if (reverse.value && hidden(item.id)) return;
     stopCardVoice();
@@ -59,6 +71,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     silence = playWordAudio(clip, () => {
       if (run !== audioSequence || !valid()) return;
       voice.value = '';
+      feedbackFor.value = item.id;
       feedback.value = example ? '例句暂时播不了，可以先看文字。' : '暂时播不了，稍后可以再听。';
     }, () => {
       if (run === audioSequence && valid()) voice.value = '';
@@ -171,33 +184,30 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     }
     return copy;
   }
-  const eligible = computed(() => {
-    const names = new Set<string>(), meanings = new Set<string>();
-    return batch.value.filter(item => {
-      const spelling = item.spelling.trim().toLowerCase();
-      const parts = item.meaning.split(/[，,、；;／/]/).map(part => part.trim()).filter(Boolean);
-      if (!spelling || !parts.length || names.has(spelling) || parts.some(p => meanings.has(p))) return false;
-      names.add(spelling);
-      parts.forEach(part => meanings.add(part));
-      return true;
-    });
+  const eligible = computed(() => treasureRound(batch.value));
+  const exampleParts = computed(() => {
+    const item = trail.value.length ? (found.value ? target.value : undefined)
+      : batch.value.find(w => w.id === exampleId.value && !hidden(w.id));
+    return item?.example ? exampleSegments(item.example, item.spelling, item.exampleForm?.phrase) : [];
   });
   function endTrail() {
     stopCardVoice();
+    exampleId.value = '';
     trail.value = []; choices.value = []; missed.value = [];
     collected.value = 0; found.value = false; clue.value = '';
   }
   function startTrail(retry = false) {
     if (!valid() || active.value !== 'learned' || eligible.value.length < 2) return;
-    const pool = shuffled(eligible.value);
+    // On a retry retain the original distractors. A new random round
+    // could exclude a missed word in favour of a synonym.
+    const pool = retry ? choices.value.slice() : treasureRound(shuffled(batch.value));
     const repeat = retry ? trail.value.filter(item => missed.value.includes(item.id)) : [];
     if (retry && !repeat.length) return;
     endTrail();
     cover.value = reverse.value = false;
     revealed.value = [];
     trail.value = retry ? shuffled(repeat) : pool.slice(0, 4);
-    choices.value = shuffled([...trail.value, ...pool.filter(item =>
-      !trail.value.some(word => word.id === item.id))].slice(0, 4));
+    choices.value = shuffled(pool);
   }
   function chooseMeaning(item: Word) {
     const current = target.value;
@@ -237,6 +247,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   function flip(id: string) {
     if (!cover.value || !valid()) return;
     stopCardVoice();
+    exampleId.value = '';
     revealed.value = revealed.value.includes(id) ? revealed.value.filter(item => item !== id) : revealed.value.concat(id);
   }
   function clear() {
@@ -285,5 +296,6 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
     flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+    exampleId, exampleParts, toggleExample, feedbackFor,
     eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure };
 }

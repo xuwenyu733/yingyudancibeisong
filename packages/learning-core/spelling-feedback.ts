@@ -1,6 +1,30 @@
 // Feedback comes after judging. Only diagnose a single edit when the rest
 // matches. Never try to re-grade a choice, supply a test answer early or
 // infer a child's intent from an unrelated string.
+// Only after an answer, pair a familiar meaning with each confusing form.
+// No inference from an unknown or partly typed word.
+const listeningPairs = [
+  ['hear', '听见', 'here', '这里'], ['their', '他们的', 'there', '那里'],
+  ['buy', '买', 'bye', '再见'], ['right', '正确的、右边', 'write', '写'],
+  ['sea', '大海', 'see', '看见'], ['pear', '梨', 'pair', '一对'],
+  ['sun', '太阳', 'son', '儿子'], ['week', '星期', 'weak', '虚弱的'],
+  ['meat', '肉', 'meet', '见面'], ['mail', '邮件', 'male', '男性的'],
+  ['flower', '花', 'flour', '面粉'], ['where', '哪里', 'wear', '穿戴'],
+  ['no', '不', 'know', '知道'], ['two', '二', 'too', '也、太'],
+  ['road', '路', 'rode', '骑过'], ['piece', '一块', 'peace', '和平'],
+  ['weather', '天气', 'whether', '是否'], ['affect', '影响（动词）', 'effect', '影响、效果（名词）'],
+] as const;
+
+export function listeningDifference(answer: string, expected: string) {
+  const a = answer.trim().toLowerCase(), b = expected.trim().toLowerCase();
+  for (const [left, one, right, two] of listeningPairs) {
+    if ((a === left && b === right) || (b === left && a === right)) {
+      return a + ' 是“' + (a === left ? one : two) + '”，这里要写 ' + b + '，意思是“' + (a === left ? two : one) + '”。';
+    }
+  }
+  return '';
+}
+
 function printed(value: string) {
   return value.normalize('NFKC').replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-')
     .replace(/\./g, '').replace(/\s+/g, ' ').trim();
@@ -51,9 +75,15 @@ function phraseTip(actual: string, target: string, shown: string) {
 }
 
 export function spellingFeedback(answer: string, expected: string, specificOnly = false) {
+  if (/[a-z]\.+[a-z]/i.test(answer.normalize('NFKC')) && !/[.…]/.test(expected) &&
+    !/^[A-Z]{2,}$/.test(expected) && printed(answer).toLowerCase() === printed(expected).toLowerCase()) {
+    return '单词中间不用加点，写成「' + expected + '」。';
+  }
   const actual = printed(answer).toLowerCase();
   const forms = expected.split('/').map(printed).filter(Boolean);
   if (!actual || !forms.length || forms.some(form => form.toLowerCase() === actual)) return '';
+  const contrast = listeningDifference(answer, expected);
+  if (contrast) return contrast;
   const fallback = specificOnly ? '' : '再对照一下正确拼写，注意字母和符号。';
   if (!/^[a-z0-9 '-]+$/.test(actual) || actual.length > 100) return fallback;
   for (const shown of forms) {

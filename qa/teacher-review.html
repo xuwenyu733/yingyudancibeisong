@@ -29,18 +29,24 @@ input[type=file]{position:absolute;width:1px;height:1px;min-height:0;opacity:0;p
 <label>词书<select id="book"></select></label>
 <label>单元<select id="unit"></select></label>
 <label>搜索<input id="q" type="search" placeholder="输入单词、中文或例句"></label>
-<label>筛选<select id="filter"><option value="">全部词目</option><option value="flags">建议先核对</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
+<label>筛选<select id="filter"><option value="">全部词目</option><option value="flags">待排查的缺项</option><option value="forms">短语在句中的变化</option><option value="readings">本课录音参考读法</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
 </section>
 <div class="top"><strong id="summary" role="status"></strong><div class="flex"><button id="prev">上一页</button><button id="next">下一页</button></div></div>
 <div id="notice" role="status"></div><div id="items"></div>
-<aside>录音文件在同目录的 audio 文件夹，请一起保留。导入时仅接受本版词目，会保留本机已写的不同意见。请勿填写孩子姓名等个人信息。</aside>
+<aside>录音文件在同目录的 audio 文件夹，请一起保留。新加用法或读音的词目会保留上版意见，请再核对一次。请勿填写孩子姓名等个人信息。</aside>
 </main>
 <script>
 'use strict';
 const rows=/*REVIEW_DATA*/;
 const byId=new Map(rows.map(r=>[r.id,r]));
+function normalizeQuery(value){
+ return (value||'').normalize('NFKC').toLowerCase().replace(/[‘’ʼ]/g,"'").replace(/\s*\.{3,}\s*/g,' ... ').replace(/\s+/g,' ').trim();
+}
+// A search for "Holi" should find the word before "holiday" or an example.
+// Precompute once; keep the book order within each group of matches.
+const searchIndex=new Map(rows.map(row=>[row.id,[row.spelling,row.meaning,row.example,row.exampleZh,row.exampleForm?.note,row.usageCue].map(normalizeQuery)]));
 const $=id=>document.getElementById(id);
-const key='wq-teacher-v1';
+const key='wq-teacher-v2';
 const notes=new Map(),perPage=8;
 let page=0,sound,playingLabel,volatile=false;
 function node(type,text,cls){
@@ -58,20 +64,22 @@ function pack(){
 }
 function merge(data){
  if(data?.version!==1||!Array.isArray(data.items))throw Error();
- let added=0,skip=0;
+ let added=0,review=0,skip=0;
  for(const item of data.items){
    const row=byId.get(item?.id);
-   if(!row||row.revision!==item.revision||!['ok','issue','draft'].includes(item.status)||typeof item.note!=='string'||item.note.length>500||notes.has(item.id)){skip++;continue}
-   notes.set(item.id,{status:item.status,note:item.note});added++;
+   const previous=!!row?.previous && row.previous===item.revision;
+   if(!row||(!previous&&row.revision!==item.revision)||!['ok','issue','draft'].includes(item.status)||typeof item.note!=='string'||item.note.length>500||notes.has(item.id)){skip++;continue}
+   if(previous)review++;
+   notes.set(item.id,{status:previous && item.status!=='issue'?'draft':item.status,note:item.note});added++;
  }
- return '已读入 '+added+' 条，跳过 '+skip+' 条重复或版本不符的记录。';
+ return '已读入 '+added+' 条'+(review?'，其中 '+review+' 条内容已更新，请复核':'')+'，跳过 '+skip+' 条重复或版本不符的记录。';
 }
 function store(){
  try{localStorage.setItem(key,JSON.stringify(pack()));volatile=false}
  catch{volatile=true;note('浏览器无法写入，请先导出校对记录，再关闭页面。')}
 }
 window.addEventListener('beforeunload',e=>{if(volatile){e.preventDefault();e.returnValue=true}});
-try{const prior=localStorage.getItem(key);if(prior)merge(JSON.parse(prior))}catch{note('无法读取本机记录，可导入之前导出的文件。')}
+try{const prior=localStorage.getItem(key)??localStorage.getItem('wq-teacher-v1');if(prior)note(merge(JSON.parse(prior)))}catch{note('无法读取本机记录，可导入之前导出的文件。')}
 $('save').onclick=()=>{
  const url=URL.createObjectURL(new Blob([JSON.stringify(pack(),null,2)],{type:'application/json'}));
  const a=node('a');a.href=url;a.download='教材校对-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
@@ -102,7 +110,13 @@ function card(row){
  item.append(header,node('h2',row.spelling+'   '+(row.phonetic||'')),node('p',row.meaning));
  if(row.flags.length)item.append(node('small','请复核 · '+row.flags.join('、'),'warn'));
  if(row.usageCue)item.append(node('small','辨析提示 · '+row.usageCue));
+ if(row.recordingPhonetic)item.append(node('small','本课录音的参考读法，请对照录音复核。'));
  const sentence=node('p',row.example,'en');sentence.lang='en';
+ if(row.exampleForm){
+   const {phrase,note}=row.exampleForm,start=row.example.indexOf(phrase);
+   sentence.replaceChildren(row.example.slice(0,start),node('mark',phrase),row.example.slice(start+phrase.length));
+   item.append(node('small','用法 · '+note));
+ }
  const listen=node('div',null,'flex');listen.append(button('听单词',()=>play(row,0,voice)),button('听例句',()=>play(row,1,voice)),voice);
  item.append(sentence,node('p',row.exampleZh),listen);
  const label=node('label','修改意见'),memo=node('textarea');memo.maxLength=500;memo.rows=2;
@@ -121,12 +135,19 @@ function card(row){
 }
 function render(){
  stop();update();
- const q=$('q').value.toLowerCase().trim(),book=$('book').value,unit=$('unit').value,filter=$('filter').value;
+ const q=normalizeQuery($('q').value),book=$('book').value,unit=$('unit').value,filter=$('filter').value;
  const list=rows.filter(x=>{
   const status=notes.get(x.id)?.status||'todo';
-  return (!book||x.book===book)&&(!unit||x.unitId===unit)&&(!q||[x.spelling,x.meaning,x.example,x.exampleZh].join(' ').toLowerCase().includes(q))
-    && (!filter||(filter==='flags'?x.flags.length:filter===status));
+  return (!book||x.book===book)&&(!unit||x.unitId===unit)&&(!q||searchIndex.get(x.id).some(text=>text.includes(q)))
+    && (!filter||(filter==='flags'?x.flags.length:filter==='forms'?x.exampleForm:filter==='readings'?x.recordingPhonetic:filter===status));
  });
+ if(q){
+  function rank(x){
+   const [word,meaning]=searchIndex.get(x.id);
+   return word===q?0:meaning===q?1:word.startsWith(q)?2:word.includes(q)||meaning.includes(q)?3:4;
+  }
+  list.sort((a,b)=>rank(a)-rank(b));
+ }
  const pages=Math.ceil(list.length/perPage);page=Math.max(0,Math.min(page,pages-1));
  $('summary').textContent=list.length?'找到 '+list.length+' 条 · 第 '+(page+1)+' / '+pages+' 页':'没有匹配内容，请调整筛选';
  $('prev').disabled=!page;$('next').disabled=page+1>=pages;

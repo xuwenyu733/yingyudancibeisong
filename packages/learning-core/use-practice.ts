@@ -1,5 +1,6 @@
-import { practiceProgress, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
-import { completePictures, pictureFor, choiceContrast, needsSoundCue, practiceChoices, soundContrast } from './practice-choices';
+import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
+import { completePictures, pictureFor, choiceContrast, dictationCue, practiceChoices, soundContrast } from './practice-choices';
+import { listeningDifference } from './spelling-feedback';
 import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
@@ -108,13 +109,14 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const soundCue = computed(() => {
     const item = word.value;
     return hearing.value && audioSpelling.value && !assessment.value && !revealed.value &&
-      draft.value?.audioStarted && item && needsSoundCue(item) ? item.meaning : '';
+      draft.value?.audioStarted && item ? dictationCue(item) : '';
   });
   const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context' || audioSpelling.value);
   const phrase = computed(() => !assessment.value && !!word.value?.spelling.includes(' '));
   const hasGap = computed(() => phrase.value && !revealed.value && !isTiles.value && typedExercise.value &&
     /…/.test(word.value?.spelling || ''));
   const inputCue = computed(() => !listeningReady.value ? '先点「听发音」'
+    : assessment.value ? '输入英文单词或短语'
     : hasGap.value ? '只写固定的英文部分' : phrase.value ? '输入英文短语，词间留空格' : '输入英文单词');
   const prompt = computed(() => preview.value ? '读一读，再合上卡片试试' : assessment.value ? '看中文，独立写出英文'
     : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
@@ -160,12 +162,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const exampleParts = computed(() => {
     const item = word.value;
     if (!revealed.value || !item?.example) return [];
-    const target = item.spelling.split('/')[0].trim();
-    // Render plain text nodes even for custom teacher content. Only mark
-    // whole words, so e.g. "ear" is not picked out of "learn".
-    if (!/^[a-z]+(?:[-' ][a-z]+)*$/i.test(target)) return [{ text: item.example, mark: false }];
-    return item.example.split(new RegExp('\\b(' + target + ')\\b', 'gi'))
-      .map((text, i) => ({ text, mark: i % 2 === 1 })).filter(part => part.text);
+    return exampleSegments(item.example, item.spelling, item.exampleForm?.phrase);
   });
   const expression = computed(() => (draft.value?.grade ?? 0) >= 5 && revealed.value ? expressions[word.value?.spelling.toLowerCase() || ''] : undefined);
   const canShowHint = computed(() => !!draft.value && !assessment.value && !draft.value.picked &&
@@ -205,7 +202,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (exercise.value === 'context') return spellingFeedback(picked, expected.value, true) ||
       '读完整句话，看看这里应用「' + expected.value + '」。';
     if (!typedExercise.value && exercise.value !== 'spell') return '你选了「' + draft.value.picked + '」，这个词的意思是「' + expected.value + '」。';
-    return soundContrast(draft.value.picked, expected.value) || spellingFeedback(draft.value.picked, expected.value);
+    return listeningDifference(picked, expected.value) || soundContrast(picked, expected.value) || spellingFeedback(picked, expected.value);
   });
   function support(state: PracticeDraft): CorrectionSupport {
     const item = word.value;

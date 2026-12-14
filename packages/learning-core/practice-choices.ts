@@ -50,12 +50,18 @@ const soundGroups = [
   'band banned', 'rose rows', 'guest guessed', 'knot not', 'scene seen', 'its it\'s', 'sign sine',
   'shoe shoo', 'some sum', 'so sew', 'beach beech', 'taught taut', 'tied tide', 'pause paws',
   'cereal serial', 'sense cents', 'doctor dr', 'gentleman gentlemen', 'centre center',
-  'practise practice', 'dialog dialogue', 'kilometre kilometer km',
+  'practise practice', 'dialog dialogue', 'kilometre kilometer km', 'affect effect',
 ];
 const sounds = new Map(soundGroups.flatMap(group => group.split(' ').map(s => [s, group] as const)));
 export function needsSoundCue(word: Pick<Word, 'spelling' | 'meaning'>) {
   return !!word.spelling && sounds.has(word.spelling.trim().toLowerCase()) &&
     !!word.meaning && !/[a-z]/i.test(word.meaning);
+}
+export function dictationCue(word: Pick<Word, 'spelling' | 'meaning'>) {
+  if (!needsSoundCue(word)) return '';
+  if (word.spelling === 'affect' && word.meaning === '影响') return '影响（动词）';
+  if (word.spelling === 'effect' && word.meaning === '影响；效果') return '影响、效果（名词）';
+  return word.meaning;
 }
 export function soundContrast(input: string, answer: string) {
   const other = input.trim().toLowerCase(), target = answer.trim().toLowerCase();
@@ -69,6 +75,36 @@ function spellings(word: string) {
   const names = word.split('/').map(s => normalize(s).replace(/\.{3}/g, '')).filter(Boolean);
   const groups = names.flatMap(name => sounds.has(name) ? ['sound:' + sounds.get(name)] : []);
   return names.concat(groups);
+}
+
+// Use the same exclusions for quiz distractors and the matching game.
+// A synonym, a second sense of the same spelling or an identical sound
+// should not have to compete for the one correct button.
+function choiceFilter() {
+  const usedEnglish = new Set<string>(), usedChinese = new Set<string>();
+  return (item: ChoiceWord) => {
+    const names = spellings(item.spelling), meanings = senses(item.meaning);
+    if (!names.length || !meanings.length || names.some(v => usedEnglish.has(v)) ||
+        meanings.some(v => usedChinese.has(v))) return false;
+    names.forEach(v => usedEnglish.add(v));
+    meanings.forEach(v => usedChinese.add(v));
+    return true;
+  };
+}
+
+export function treasureRound<T extends ChoiceWord>(words: readonly T[]): T[] {
+  // Try different starting words when one broad translation rules out
+  // several other cards. The caller shuffles first to vary the examples.
+  let best: T[] = [];
+  for (let i = 0; i < words.length && best.length < 4; i++) {
+    const take = choiceFilter(), round: T[] = [];
+    for (let j = 0; j < words.length && round.length < 4; j++) {
+      const word = words[(i + j) % words.length];
+      if (word && take(word)) round.push(word);
+    }
+    if (round.length > best.length) best = round;
+  }
+  return best;
 }
 
 // Only explain an exact, unambiguous distractor. A saved draft may contain a
@@ -98,8 +134,8 @@ export function practiceChoices(sessionId: string, words: readonly ChoiceWord[],
   if (!target) return [];
   const answer = target[field];
   const key = sessionId + ':' + index + ':' + target.spelling;
-  const usedEnglish = new Set(spellings(target.spelling));
-  const usedChinese = new Set(senses(target.meaning));
+  const take = choiceFilter();
+  take(target);
   const alternatives: string[] = [];
   // Prefer the learner's current vocabulary. Never synthesize misspellings or
   // teach that another translation of the same sense must be wrong.
@@ -113,13 +149,7 @@ export function practiceChoices(sessionId: string, words: readonly ChoiceWord[],
       return { item, order: phrase * 2 + length / 8 + rank(key + ':' + item.spelling) / 0x100000000 };
     }).sort((a, b) => a.order - b.order);
     for (const { item } of shuffled) {
-      const names = spellings(item.spelling);
-      const meanings = senses(item.meaning);
-      if (!names.length || !meanings.length || names.some(v => usedEnglish.has(v)) ||
-        meanings.some(v => usedChinese.has(v))) continue;
-      alternatives.push(item[field]);
-      names.forEach(v => usedEnglish.add(v));
-      meanings.forEach(v => usedChinese.add(v));
+      if (take(item)) alternatives.push(item[field]);
       if (alternatives.length === 3) break;
     }
   }

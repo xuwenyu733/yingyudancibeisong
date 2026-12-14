@@ -46,9 +46,22 @@ const variant: Readonly<Record<string, string>> = {
 };
 export function normalizeSpelling(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
-    .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').replace(/\./g, '')
+    .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').trim()
+    .replace(/\.{3,}/g, ' ').replace(/\.$/, '')
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
     .replace(/\s+/g, ' ').trim();
+}
+// Remove abbreviation dots only when the target is an initialism or
+// a name with initials. A dot inside a normal word is a spelling error.
+function spellingForm(value: string, expected: string) {
+  const text = value.normalize('NFKC').trim();
+  if (/^[A-Z]{2,}$/.test(expected.trim()) && /^(?:[a-z]\.\s*)+[a-z]\.?$/i.test(text)) {
+    return normalizeSpelling(text.replace(/[.\s]/g, ''));
+  }
+  if (/^[a-z]\.\s*[a-z]\.\s+/i.test(expected.trim())) {
+    return normalizeSpelling(text.replace(/^([a-z])\.?\s*([a-z])\.?\s+/i, '$1$2 '));
+  }
+  return normalizeSpelling(text);
 }
 // Only the marked, single pronoun slots in an idiom can vary. This does
 // not turn "someone" as a vocabulary item into "me", or skip fixed words.
@@ -70,12 +83,13 @@ export function matchesPracticeSpelling(value: string, expected: string, meaning
   // 'practice' is also a US verb. 'practise' is never the noun.
   const plain = value.normalize('NFKC').trim();
   if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
-    /^practise\.?$/i.test(plain)) return false;
+    /^practise\.*$/i.test(plain)) return false;
   const input = normalizeSpelling(value);
   if (!input || !/[a-z0-9]/.test(input)) return false;
   return expected.split('/').some(form => {
-    const target = normalizeSpelling(form);
-    return input === target || (allowPronouns && matchesPhrase(input, target));
+    const target = spellingForm(form, form);
+    const attempt = spellingForm(plain, form);
+    return attempt === target || (allowPronouns && matchesPhrase(attempt, target));
   }) || (expected.includes('/') && input === normalizeSpelling(expected));
 }
 

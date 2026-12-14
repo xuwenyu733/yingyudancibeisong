@@ -29,10 +29,11 @@
           <button v-else-if="hearing" class="spell ghost sound-target" aria-label="播放题目发音" @click="replay">🔊</button>
           <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</view>
           <text v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</text>
-          <text v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</text>
+          <text v-if="revealed && word.phonetic" class="phonetic"><text v-if="word.recordingPhonetic" class="clip-label">本课读音 </text><text lang="en">{{ word.phonetic }}</text></text>
           <text v-if="revealed" class="meaning-line"><text v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</text>{{ word.meaning }}</text>
           <text v-if="revealed && word.example" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
           <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
+          <text v-if="revealed && word.exampleForm" class="example-tip">用法 · {{ word.exampleForm.note }}</text>
           <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
           <text v-if="soundCue" class="sound-cue" role="status">这里指「{{ soundCue }}」</text>
           <text v-if="hasGap" class="word-lengths">省略号不用写，前后用空格隔开。</text>
@@ -781,6 +782,8 @@ function back() {
 @media(max-width:420px){.tile-letters{gap:7px}.tile-key{width:44px;height:46px}.tile-answer{font-size:18px}.quiz.auditory .play{font-size:14px}}
 .quiz .phonetic,.quiz .example-zh,.quiz .initial-hint,.quiz .preview-note {display:block;margin:5px 0;color:#45636b;font-size:15px;line-height:1.55}
 .quiz .phonetic {font-size:17px;color:#396354}
+.quiz .clip-label {font-size:14px}
+.quiz .example-tip {display:block;margin:6px 0;color:#155b4b;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
 .quiz .example {display:block;line-height:1.52;overflow-wrap:anywhere;margin:6px 0 0;font-size:18px}
 .quiz .example .focusWord {color:#075e49;font-weight:800;background:#d9f5e7;border-radius:4px}
 .symbol {flex:none;display:inline-block;color:#16684d;line-height:1.2;vertical-align:middle;margin-right:5px;font-size:22px}

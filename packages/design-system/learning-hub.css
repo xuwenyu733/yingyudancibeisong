@@ -36,7 +36,25 @@
 .card-audio-status { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; }
 .card-audio-status.ready { color:#156149; }
 .card-audio-status .hub-link { background:#ebf9f2; border-radius:12px; padding:0 12px; }
-.recall-foot { display:flex; min-height:44px; align-items:center; justify-content:space-between; gap:4px; padding-left:10px; color:#415e61; font-size:12px; line-height:1.3; }
+.recall-due { padding:0 12px 6px; color:#415e61; font-size:12px; line-height:1.5; }
+.recall-foot { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:0 6px 6px; }
+.recall-foot .recall-voice { flex:1 0 auto; }
+.recall-foot .example-toggle { color:#67501c; background:#fff0c9; }
+.recall-card .hub-word { overflow-wrap:anywhere; }
+.recall-card .hub-word:not([aria-pressed]) { cursor:default; }
+.recall-card.example-open { grid-column:1/-1; scroll-margin:10px 0 calc(84px + env(safe-area-inset-bottom, 0px)); border-color:#83c7a9; background:#f6fcf8; }
+.example-open .recall-foot { max-width:300px; }
+.card-example { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:4px 12px 12px; padding-top:10px; border-top:1px solid #cde6d9; overflow-wrap:anywhere; font-size:15px; line-height:1.55; color:#274c55; }
+.example-open .example-play { color:#fff; background:#11735d; }
+@media(min-width:760px){
+  .recall-card.example-open { display:grid; grid-template-columns:minmax(214px,1fr) minmax(0,2fr); grid-template-rows:auto auto auto; align-content:center; }
+  .example-open .hub-word,.example-open .recall-due,.example-open .recall-foot { grid-column:1; }
+  .example-open .card-example { grid-area:1/2/4/3; justify-content:center; margin:12px; padding:5px 0 5px 18px; border-top:0; border-left:1px solid #cde6d9; }
+  .example-open .hub-tip { grid-column:1/-1; }
+}
+.example-copy { font-size:17px; line-height:1.6; color:#163e42; }
+.example-mark { background:#d7f3df; border-radius:4px; color:#0b5c40; font-weight:750; }
+.example-note { color:#2c6259; font-size:14px; }
 .recall-voice { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; box-sizing:border-box; min-width:48px; min-height:44px; padding:0 5px; margin:0; border:0; border-radius:14px; font-size:14px; line-height:1.4; font-weight:700; color:#075d46; background:#ddf4e9; cursor:pointer; }
 .recall-voice::after { border:0; }
 @media(max-width:370px){.hub-content .hub-words{grid-template-columns:minmax(0,1fr)}}
@@ -76,7 +94,8 @@
 .trail-feedback:empty{display:none}
 .trail-example{background:#fff;border-radius:16px;padding:12px;color:#30534e}
 .trail-note{font-size:13px;line-height:1.5;color:#48645b}
-.hub-shortcuts .trail-open{color:#714410;background:#fff1cb;padding:0 16px;border:1px solid #eed491}
+.hub-shortcuts .trail-open{color:#714410;background:#fff1cb;padding:0 16px;border:1px solid #eed491;border-radius:14px}
+.hub-shortcuts .trail-open:active{background:#ffe6a6}
 .treasure button:focus-visible{outline:3px solid #1267a0;outline-offset:2px}
 @media(max-width:420px){.treasure{padding:10px;gap:10px}.trail-stars{font-size:17px;gap:0}.trail-head{font-size:15px}.trail-grid{gap:8px}.treasure .trail-option{font-size:15px}}
 @media(max-width:350px){.trail-head .trail-stars{order:1;flex:1 0 100%;justify-content:center}}

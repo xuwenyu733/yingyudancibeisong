@@ -11,6 +11,25 @@ export function practiceGroup(value: unknown): number | undefined {
   return Number.isInteger(index) && index > 0 && index <= 9999 ? index : undefined;
 }
 
+// Preserve the teacher’s full text. The marked text is either an exact
+// in-sentence phrase supplied with this example or a complete headword.
+export function exampleSegments(example: string, spelling: string, phrase?: string) {
+  const target = phrase && example.includes(phrase) ? phrase : spelling.split('/')[0].trim();
+  if (!target) return [{ text: example, mark: false }];
+  const pattern = target.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const parts = example.split(new RegExp('(' + pattern + ')', 'gi'));
+  // \b treats accented letters as punctuation and fails on abbreviations
+  // ending with a dot. A literal split keeps the original case and spacing.
+  const letter = /[a-z0-9_\u00c0-\u024f\u0300-\u036f]/i;
+  let offset = 0;
+  return parts.map((text, i) => {
+    const start = offset;
+    offset += text.length;
+    const mark = i % 2 === 1 && !letter.test(example.charAt(start - 1)) && !letter.test(example.charAt(offset));
+    return { text, mark };
+  }).filter(part => part.text);
+}
+
 // Normalize input-method punctuation and common UK/US variants. Keep apostrophes
 // and hyphens meaningful (it's ≠ its). In a phrase, … is a slot, not a letter.
 const variant: Readonly<Record<string, string>> = {
@@ -24,9 +43,22 @@ const variant: Readonly<Record<string, string>> = {
 };
 export function normalizeSpelling(value: string) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
-    .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').replace(/\./g, '')
+    .replace(/[’‘ʼ]/g, "'").replace(/[‐‑‒–—−]/g, '-').trim()
+    .replace(/\.{3,}/g, ' ').replace(/\.$/, '')
     .replace(/[a-z]+/g, word => Object.prototype.hasOwnProperty.call(variant, word) ? variant[word] : word)
     .replace(/\s+/g, ' ').trim();
+}
+// Remove abbreviation dots only when the target is an initialism or
+// a name with initials. A dot inside a normal word is a spelling error.
+function spellingForm(value: string, expected: string) {
+  const text = value.normalize('NFKC').trim();
+  if (/^[A-Z]{2,}$/.test(expected.trim()) && /^(?:[a-z]\.\s*)+[a-z]\.?$/i.test(text)) {
+    return normalizeSpelling(text.replace(/[.\s]/g, ''));
+  }
+  if (/^[a-z]\.\s*[a-z]\.\s+/i.test(expected.trim())) {
+    return normalizeSpelling(text.replace(/^([a-z])\.?\s*([a-z])\.?\s+/i, '$1$2 '));
+  }
+  return normalizeSpelling(text);
 }
 // Only the marked, single pronoun slots in an idiom can vary. This does
 // not turn "someone" as a vocabulary item into "me", or skip fixed words.
@@ -48,12 +80,13 @@ export function matchesPracticeSpelling(value: string, expected: string, meaning
   // 'practice' is also a US verb. 'practise' is never the noun.
   const plain = value.normalize('NFKC').trim();
   if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
-    /^practise\.?$/i.test(plain)) return false;
+    /^practise\.*$/i.test(plain)) return false;
   const input = normalizeSpelling(value);
   if (!input || !/[a-z0-9]/.test(input)) return false;
   return expected.split('/').some(form => {
-    const target = normalizeSpelling(form);
-    return input === target || (allowPronouns && matchesPhrase(input, target));
+    const target = spellingForm(form, form);
+    const attempt = spellingForm(plain, form);
+    return attempt === target || (allowPronouns && matchesPhrase(attempt, target));
   }) || (expected.includes('/') && input === normalizeSpelling(expected));
 }
 

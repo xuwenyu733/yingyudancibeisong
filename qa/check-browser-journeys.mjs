@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { stat, writeFile, rm } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile, rm } from 'node:fs/promises';
 import { createServer, request as forwardHttp } from 'node:http';
 import { resolve, extname, sep, join } from 'node:path';
 import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
@@ -30,6 +30,23 @@ const contentTypes = {
   '.css':'text/css', '.webp':'image/webp', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml',
   '.mp3':'audio/mpeg', '.woff2':'font/woff2',
 };
+
+// Fail before opening a browser, provisioning fixtures or sending credentials.
+// The playable build can coexist with the test build on the same machine.
+async function verifyJourneyTargets(directory, label) {
+  const assets = resolve(root, directory, 'assets');
+  const required = new Set([apiBase, roomUrl]);
+  for (const name of await readdir(assets, { recursive: true })) {
+    if (!/\.m?js$/.test(name)) continue;
+    const body = await readFile(join(assets, name), 'utf8');
+    for (const endpoint of required) {
+      if (['/', '"', "'", '`'].some(end => body.includes(endpoint + end))) required.delete(endpoint);
+    }
+    if (!required.size) return;
+  }
+  throw new Error(label + ' build must target the isolated listeners. Rebuild with VITE_API_BASE=' + apiBase +
+    ' VITE_ROOM_URL=' + roomUrl + '/ VITE_ROOM_API_BASE=' + roomUrl + ' and check QA_' + label + '_DIST.');
+}
 
 function preview(directory) {
   const base = resolve(root, directory);
@@ -166,7 +183,7 @@ async function checkEntryWithStaleChild(browser, mobile, entry, {token, accountI
   } finally { await closeContext(context); }
 }
 
-async function checkStaleChildEntries(browser, includePc) {
+async function checkStaleChildEntries(includePc) {
   const {token} = await request('/auth/family/register', {
     username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID(),
   });
@@ -187,6 +204,7 @@ async function checkStaleChildEntries(browser, includePc) {
       try { await checkEntryWithStaleChild(browser, mobile, entry, fixture); }
       catch (error) { failures.push(error); }
     }
+    await rotateWindowsWebKit();
   }
   if (failures.length) throw new AggregateError(failures,'Direct entries with a stale child cached failed.');
 }
@@ -472,12 +490,37 @@ async function checkSpellingRepair(browser, mobile) {
     await page.locator(mobile ? '#family-username input' : 'input[autocomplete=username]').fill(credentials.username);
     await page.locator(mobile ? '#family-password input' : 'input[type=password]').fill(credentials.password);
     await byText('进入学习').click();
+    // The first unit has hello, hi and bye. The first two must never
+    // compete for one translation, and looking at a card costs no attempt.
+    await page.locator('.hub-card.learned').click();
+    const card = page.locator('.recall-card').first();
+    await card.locator('.example-toggle').click();
+    assert.equal((await card.locator('.example-copy').innerText()).trim(), lesson.words[0].example);
+    assert.equal((await card.locator('.example-mark').first().innerText()).trim().toLowerCase(), 'hello');
+    await byText('遮住英文').click();
+    assert.equal(await page.locator('.card-example, .example-toggle, .hub-english').count(), 0);
+    await card.locator('.hub-word').click();
+    await card.locator('.example-toggle').click();
+    const play = card.locator('.example-play');
+    await play.waitFor();
+    await page.waitForFunction(button => {
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }, await play.elementHandle(), {timeout:4000});
+    await card.locator('.hub-word').click();
+    assert.equal(await page.locator('.card-example, .example-play').count(), 0);
+    await page.locator('.trail-open').click();
+    await page.locator('.trail-option').first().waitFor();
+    const options = await page.locator('.trail-option').allTextContents();
+    assert.equal(options.length, 2);
+    assert(options.some(label=>label.trim()==='再见'));
+    await byText('回到词卡').click();
     await page.locator('.hub-card.unitTest').click();
     const testReady = waitFor('practice');
     await byText('开始单元测试').click();
     const exam = await testReady;
     assert.equal(exam.words.length, 3);
-    assert(exam.words.every(w=>!w.spelling && !w.audioUrl && !w.example && !w.usageContrasts));
+    assert(exam.words.every(w=>!w.spelling && !w.audioUrl && !w.example && !w.exampleForm && !w.recordingPhonetic && !w.usageContrasts));
     const marked = waitFor('sessions');
     for (const [index, question] of exam.words.entries()) {
       const target = lesson.words.find(w=>w.id===question.id);
@@ -792,14 +835,35 @@ async function checkFirstProfileAfterLostResponse(browser) {
 }
 
 let learning, room, browser, browserServer, learningProxy;
+
+async function startWebKit() {
+  browserServer = await webkit.launchServer({ host: '127.0.0.1' });
+  browser = await webkit.connect(browserServer.wsEndpoint());
+}
+
+// Windows WebKit can stop creating pages after many short-lived profiles.
+// Start a fresh worker between independent groups, never inside a journey.
+// A failed assertion or a browser crash must still fail the run.
+async function rotateWindowsWebKit() {
+  if (!useWebKit || process.platform !== 'win32') return;
+  assert(browser.isConnected(), 'WebKit disconnected before completing a group');
+  await browserServer.kill();
+  browserServer = undefined;
+  browser = undefined;
+  await startWebKit();
+}
 const previews = [];
 const localVoice = Number(process.env.QA_LOCAL_VOICE_PORT || 0);
 try {
   await checkListenerIsolation();
+  const pcDist = process.env.QA_PC_DIST || 'frontend-English/dist';
+  const h5Dist = process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5';
+  if (process.env.QA_JOURNEY_MOBILE_ONLY !== '1') await verifyJourneyTargets(pcDist, 'PC');
+  await verifyJourneyTargets(h5Dist, 'H5');
   const config = await loadConfig();
   if (config.host !== '127.0.0.1' || config.port === 3306) throw new Error('Browser integration requires its own loopback MySQL instance.');
-  previews.push(await preview(process.env.QA_PC_DIST || 'frontend-English/dist'));
-  previews.push(await preview(process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'));
+  previews.push(await preview(pcDist));
+  previews.push(await preview(h5Dist));
   [pcUrl,mobileUrl] = previews.map(server => 'http://127.0.0.1:' + server.address().port);
   if (localVoice) {
     const player = createOfflineAudio();
@@ -839,8 +903,7 @@ try {
   room = await createAppServer({...config,learningApi:apiBase,learningWebOrigin:pcUrl,roomHostOrigins:[pcUrl,mobileUrl,'null']});
   await new Promise((accept,reject)=>{room.server.once('error',reject);room.server.listen(roomPort,'127.0.0.1',accept);});
   if (useWebKit) {
-    browserServer = await webkit.launchServer();
-    browser = await webkit.connect(browserServer.wsEndpoint());
+    await startWebKit();
   } else {
     browser = await chromium.launch({
       executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined,
@@ -852,13 +915,14 @@ try {
   const onlyEvidence = process.env.QA_LEARNING_EVIDENCE_ONLY === '1';
   if (!onlyFirstProfile && !onlyExperience && !onlyEvidence) {
     const includePc = process.env.QA_JOURNEY_MOBILE_ONLY !== '1';
-    await checkStaleChildEntries(browser, includePc);
+    await checkStaleChildEntries(includePc);
     if (includePc) await checkReviewPacing(browser, false);
     await checkReviewPacing(browser, true);
     if (includePc) await checkOffline(browser, false);
     await checkOffline(browser, true);
     if (includePc) await checkSpellingRepair(browser, false);
     await checkSpellingRepair(browser, true);
+    await rotateWindowsWebKit();
     if (includePc && !useWebKit) await checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice });
   }
   if (onlyFirstProfile || process.env.QA_FIRST_PROFILE_TEST === '1') await checkFirstProfileAfterLostResponse(browser);

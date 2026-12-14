@@ -13,12 +13,12 @@ export function courseOffer(pack: CoursePack, task?: TodayTask | null) {
   const known = words.filter(word => word.review).length;
   const fresh = Math.min(words.length - known, task.newRemaining);
   const review = Math.min(known, task.reviewRemaining);
-  const parts = [fresh && ('新学 ' + fresh + ' 词'), review && ('复习 ' + review + ' 词')].filter(Boolean);
+  const parts = [fresh && ('学 ' + fresh + ' 个新词'), review && ('复习 ' + review + ' 个词')].filter(Boolean);
   const reason = !words.length ? '这节课暂时不可用，请换一课。'
     : !task.newRemaining && !task.reviewRemaining ? '今天的新词和复习目标都完成啦！'
     : !task.newRemaining && known < words.length ? '今天的新词目标已达成，明天再来学这课吧。'
     : '今天的复习已完成，明天再来吧。';
-  return { fresh, review, blocked: !parts.length, label: parts.length ? '本次可' + parts.join('、') : reason };
+  return { fresh, review, blocked: !parts.length, label: parts.length ? '这次可以' + parts.join('，') : reason };
 }
 
 export function useCourseShelf(props: { grade?: number; childId?: string; plan?: TodayTask | null }) {

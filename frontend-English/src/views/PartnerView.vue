@@ -214,7 +214,7 @@ onUnmounted(() => {
       <router-link class="pill task-entry" to="/partner/tasks?via=room">任务列表</router-link>
       <span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span>
     </header>
-    <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay; fullscreen" allowfullscreen />
+    <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay" allowfullscreen />
   </section>
 </template>
 <style scoped>

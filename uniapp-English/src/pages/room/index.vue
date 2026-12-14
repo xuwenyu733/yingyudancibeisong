@@ -27,7 +27,7 @@
         class="frame"
         :src="roomSrc"
         title="我的学习小屋"
-        allow="autoplay; fullscreen"
+        allow="autoplay"
         allowfullscreen
       />
       <!-- #endif -->

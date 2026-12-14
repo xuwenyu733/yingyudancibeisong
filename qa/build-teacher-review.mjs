@@ -45,11 +45,22 @@ const rows = pepWords.map(entry=>{
     used.add(key);
     return key;
   });
+  const { exampleForm, recordingPhonetic } = word;
+  if (exampleForm && (!example.includes(exampleForm.phrase) || !exampleForm.note.trim())) {
+    throw Error('例句用法和原句不一致 '+id);
+  }
   const flags = [];
   if (!phonetic && /^[a-z]+$/i.test(spelling)) flags.push('单词未标音标');
-  if (!example.toLowerCase().includes(spelling.toLowerCase())) flags.push('核对例句中的词形或短语');
+  if (!exampleForm && !example.toLowerCase().includes(spelling.toLowerCase())) flags.push('核对例句中的词形或短语');
   const row = {id,book,unit:unit.title,unitId,position,spelling,meaning,phonetic,example,exampleZh,usageCue,recordings,flags};
-  return {...row,revision:digest(JSON.stringify(row))};
+  // Keep unchanged revisions identical. Preserve notes from the preceding
+  // edition for these specific edits, but never carry approval to new text.
+  const updated = {...row,exampleForm,recordingPhonetic};
+  const previous = exampleForm || recordingPhonetic ? digest(JSON.stringify({
+    ...row,phonetic:recordingPhonetic?'':phonetic,
+    flags:exampleForm?['核对例句中的词形或短语']:['单词未标音标'],
+  })) : undefined;
+  return {...updated,previous,revision:digest(JSON.stringify(updated))};
 });
 const template = readFileSync(new URL('./teacher-review.html',import.meta.url),'utf8');
 const html = template.replace('/*REVIEW_DATA*/',()=>JSON.stringify(rows).replaceAll('<','\\u003c'));
@@ -58,5 +69,6 @@ mkdirSync(join(out,'audio'));
 for (const id of used) writeFileSync(join(out,'audio',id+'.mp3'),clips.get(id),{flag:'wx'});
 writeFileSync(join(out,'教材校对.html'),html,{flag:'wx'});
 console.log(JSON.stringify({books:books.size,units:counts.size,entries:rows.length,uniqueClips:used.size,
+  explained:rows.filter(r=>r.exampleForm).length,clipReadings:rows.filter(r=>r.recordingPhonetic).length,
   marked:rows.filter(r=>r.flags.length).length,missingSinglePhonetic:rows.filter(r=>r.flags.includes('单词未标音标')).length,
   checkForms:rows.filter(r=>r.flags.includes('核对例句中的词形或短语')).length}));

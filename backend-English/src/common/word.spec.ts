@@ -33,6 +33,33 @@ describe('locally edited school material', () => {
     expect(toPublicWord({ ...sun, id: 'teacher' }).usageContrasts).toBeUndefined();
   });
 
+  it('links the actual words in the example to the exact lesson and excludes other edits', () => {
+    const words = pepWords.map(toPublicWord);
+    const changed = words.filter(word => !word.example.toLowerCase().includes(word.spelling.toLowerCase()));
+    expect(changed).toHaveLength(61);
+    expect(changed.filter(w => !w.exampleForm?.note || !w.example.includes(w.exampleForm.phrase))).toEqual([]);
+    const source = pepWords.find(w => w.spelling === "try one's best")!;
+    const card = toPublicWord(source);
+    expect(card.exampleForm).toMatchObject({ phrase: 'try my best', note: expect.stringContaining('my') });
+    expect(toPublicWord({ ...source, example: 'Always try your best.' }).exampleForm).toBeUndefined();
+    expect(toPublicWord({ ...source, id: 'mine', example: card.example }).exampleForm).toBeUndefined();
+    expect(toPublicWord({ ...source, meaning: '另一个意思' }).exampleForm).toBeUndefined();
+  });
+
+  it('shows clip-specific readings for eight names without overwriting the teacher or database', () => {
+    const words = pepWords.map(toPublicWord);
+    expect(words.filter(w => !w.phonetic && /^[a-z]+$/i.test(w.spelling))).toEqual([]);
+    expect(words.filter(w => w.recordingPhonetic).map(w => w.spelling).sort()).toEqual(
+      ['Dickon','Holi','Kaito','Kukulkan','Malee','Phuket','Turpan','WildAid']);
+    const source = pepWords.find(w => w.spelling === 'Holi')!;
+    expect(source.phonetic).toBe('');
+    expect(toPublicWord(source).phonetic).toBe('/ˈhoʊli/');
+    const teacher = toPublicWord({ ...source, phonetic: '保留老师的版本' });
+    expect(teacher.phonetic).toBe('保留老师的版本');
+    expect(teacher.recordingPhonetic).toBeUndefined();
+    expect(toPublicWord({ ...source, id: 'mine' }).phonetic).toBe('');
+  });
+
   it('keeps the original unit order while adding context to all published senses', () => {
     const ids = pepWords.map(word => word.id);
     const visible = pepWords.map(toPublicWord);

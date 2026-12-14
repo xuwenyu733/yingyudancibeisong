@@ -8,6 +8,7 @@ const { cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, ti
   search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
   reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
   flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+  exampleId, exampleParts, toggleExample, feedbackFor,
   eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure } = useLearningHub(props, query => emit('start', query));
 watch([() => trail.value.length, () => target.value?.id, found], async ([size], [was]) => {
   if ((!size && !was) || !document.querySelector('.learning-hub button:focus-visible, .learning-hub uni-button:focus-visible')) return;
@@ -16,6 +17,17 @@ watch([() => trail.value.length, () => target.value?.id, found], async ([size], 
     ? '.treasure .trail-next, .treasure .trail-option, .treasure .hub-shortcuts button, .treasure .hub-shortcuts uni-button'
     : '.trail-open');
   button?.focus();
+});
+watch(exampleId, async id => {
+  if (!id) return;
+  await nextTick();
+  if (exampleId.value !== id) return;
+  const card = document.querySelector<HTMLElement>('.learning-hub .recall-card.example-open');
+  if (!card) return;
+  const rect = card.getBoundingClientRect();
+  if (rect.top < 0 || rect.bottom > window.innerHeight - 80) {
+    card.scrollIntoView({ block: rect.height > window.innerHeight - 96 ? 'start' : 'nearest' });
+  }
 });
 watch([active, () => unit.value?.id, () => unit.value?.learnedCount, () => props.plan.child?.id], () => void load(), { flush: 'sync' });
 onUnmounted(clear);
@@ -123,8 +135,9 @@ defineExpose({ show });
               </div>
               <div class="trail-feedback" role="status" aria-live="polite">{{ clue }}</div>
               <div v-if="found && target.example" class="trail-example">
-                <span lang="en">{{ target.example }}</span>
+                <span lang="en" class="example-copy"><span v-for="(part,k) in exampleParts" :key="k" :class="{ 'example-mark': part.mark }">{{ part.text }}</span></span>
                 <span v-if="target.exampleZh">{{ target.exampleZh }}</span>
+                <span v-if="target.exampleForm" class="example-note">用法 · {{ target.exampleForm.note }}</span>
                 <button v-if="target.exampleAudioUrl" type="button" class="recall-voice trail-example-voice" @click="cardSound(target, true)">{{ voice === 'example:' + target.id ? '准备中' : '听例句' }}</button>
               </div>
               <button v-if="found" type="button" class="hub-action trail-next" @click="nextTreasure">{{ collected + 1 === trail.length ? '查看收获' : '找下一个' }}</button>
@@ -139,7 +152,7 @@ defineExpose({ show });
                 <button type="button" class="hub-link" @click="startTrail()">再玩一次</button>
               </div>
             </template>
-            <div class="trail-note">自由练习，不计积分，不占今天的复习次数。</div>
+            <div class="trail-note">自由练习，不加分，不改复习计划。</div>
           </div>
           <template v-else>
             <div class="hub-tip" v-if="active !== 'learned'">{{ active === 'dictation' ? '先听发音，再用键盘写出英文。' : '先听发音，再按顺序点字母。点错了可以撤回。' }}可以多听几遍。</div>
@@ -155,18 +168,30 @@ defineExpose({ show });
             </div>
             <div class="hub-tip" v-if="batch.length > reviewLeft">今天还可计入 {{ reviewLeft }} 个复习词，其余只作巩固，不重复发积分。</div>
             <div v-if="active === 'learned' && cover" class="hub-tip" role="status">{{ reverse ? '看中文，试着说出英文。' : '看英文，试着说出中文。' }}点卡片核对，再点就能盖住。已翻开 {{ revealed.length }} / {{ batch.length }} 张</div>
-            <div v-if="feedback" class="hub-tip" role="status">{{ feedback }}</div>
             <div v-if="active === 'learned'" class="hub-words">
-              <div v-for="(item,i) in batch" :key="item.id" class="recall-card">
-                <button type="button" class="hub-word" :disabled="!cover" :aria-pressed="!hidden(item.id)" @click="flip(item.id)">
+              <div v-for="(item,i) in batch" :key="item.id" class="recall-card" :class="{ 'example-open': exampleId === item.id }">
+                <div v-if="!cover" class="hub-word">
+                  <span class="hub-english" lang="en">{{ item.spelling }}</span>
+                  <span>{{ item.meaning }}</span>
+                </div>
+                <button type="button" v-else class="hub-word" :aria-pressed="!hidden(item.id)" @click="flip(item.id)">
                   <span class="hub-english" lang="en" v-if="!reverse || !hidden(item.id)">{{ item.spelling }}</span>
                   <span v-else class="recall-peek">点一下看英文</span>
                   <span :class="{ 'recall-peek': !reverse && hidden(item.id) }">{{ !reverse && hidden(item.id) ? '点一下看中文' : item.meaning }}</span>
                 </button>
-                <div v-if="item.audioUrl || item.nextReviewAt" class="recall-foot">
-                  <span>{{ cardDue(item) }}</span>
+                <span v-if="item.nextReviewAt" class="recall-due">{{ cardDue(item) }}</span>
+                <div v-if="(item.audioUrl && (!reverse || !hidden(item.id))) || (item.example && !hidden(item.id))" class="recall-foot">
                   <button type="button" v-if="item.audioUrl && (!reverse || !hidden(item.id))" class="recall-voice" :aria-label="'听第 ' + (i + 1) + ' 个词的发音'" @click="cardSound(item)">{{ voice === item.id ? '准备中' : '听读' }}</button>
+                  <button type="button" v-if="item.example && !hidden(item.id)" class="recall-voice example-toggle" :aria-label="(exampleId === item.id ? '收起' : '查看') + item.spelling + ' 的例句'" :aria-expanded="exampleId === item.id" @click="toggleExample(item)">{{ exampleId === item.id ? '收起' : '看例句' }}</button>
+                  <button type="button" v-if="exampleId === item.id && !hidden(item.id) && item.exampleAudioUrl" class="recall-voice example-play" @click="cardSound(item, true)">{{ voice === 'example:' + item.id ? '准备中' : '听例句' }}</button>
                 </div>
+                <div v-if="exampleId === item.id && !hidden(item.id)" class="card-example">
+                  <span v-if="item.phonetic" class="example-note">{{ item.recordingPhonetic ? '本课读音 ' : '' }}{{ item.phonetic }}</span>
+                  <span lang="en" class="example-copy"><span v-for="(part,k) in exampleParts" :key="k" :class="{ 'example-mark': part.mark }">{{ part.text }}</span></span>
+                  <span v-if="item.exampleZh">{{ item.exampleZh }}</span>
+                  <span v-if="item.exampleForm" class="example-note">用法 · {{ item.exampleForm.note }}</span>
+                </div>
+                <div v-if="feedbackFor === item.id && feedback" class="hub-tip" role="status">{{ feedback }}</div>
               </div>
             </div>
           </template>

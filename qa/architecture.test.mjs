@@ -1,8 +1,8 @@
 import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
-import { practiceProgress, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
+import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
 import { playBrowserAudio, prepareBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
-import { completePictures, pictureFor, choiceContrast, needsSoundCue, practiceChoices, soundContrast } from '../packages/learning-core/practice-choices.ts';
+import { completePictures, pictureFor, choiceContrast, dictationCue, needsSoundCue, practiceChoices, soundContrast, treasureRound } from '../packages/learning-core/practice-choices.ts';
 import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +18,23 @@ import {
 } from '../pet-house/source-connected/room-language-lesson.mjs';
 
 const text = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+
+test('highlighted examples retain the full text and only highlight whole words or the exact classroom phrase', () => {
+  const highlighted = (text, head, phrase) => {
+    const parts = exampleSegments(text, head, phrase);
+    assert.equal(parts.map(p=>p.text).join(''), text);
+    return parts.filter(p=>p.mark).map(p=>p.text);
+  };
+  assert.deepEqual(highlighted('Keep your cool!', "keep one's cool", 'Keep your cool'), ['Keep your cool']);
+  assert.deepEqual(highlighted('We played fairly.', 'play', 'play it safe'), []);
+  assert.deepEqual(highlighted('An apple, an orange, banana, anan.', 'an'), ['An', 'an']);
+  assert.deepEqual(highlighted('A <b>literal</b> a.+ is text.', 'a.+'), ['a.+']);
+  const forms = JSON.parse(text('backend-English/src/data/pep-example-forms-v1.json'));
+  for (const [word,meaning,sentence] of JSON.parse(text('backend-English/src/data/pep-scenes-v1.json'))) {
+    const target = forms.find(([w,m,en])=>w===word && m===meaning && en===sentence)?.[3];
+    assert.ok(highlighted(sentence,word,target).length, word);
+  }
+});
 
 test('desktop and mobile load the same domain rules and contracts', () => {
   const modules = readdirSync(new URL('../packages/learning-core/',import.meta.url)).filter(file => file.endsWith('.ts'));
@@ -291,6 +308,18 @@ test('spelling drills restore punctuation, accept regional spellings and reject 
   assert.equal(formatTileAnswer("what's up", 'whats'), "what's");
 });
 
+test('matching cards use unambiguous distractors and can rotate synonymous words', () => {
+  const card = (spelling, meaning) => ({ spelling, meaning });
+  const hi = card('hi', '嗨（打招呼）'), hello = card('hello', '你好（问候）'), bye = card('bye', '再见');
+  assert.deepEqual(treasureRound([hi,hello,bye]), [hi,bye]);
+  assert.deepEqual(treasureRound([hello,bye,hi]), [hello,bye]);
+  assert.deepEqual(treasureRound([card('hear','听见'),card('here','这里'),bye]).length, 2);
+  assert.deepEqual(treasureRound([card('broad','吃；喝'),card('eat','吃'),card('drink','喝')]).length, 2);
+  assert.deepEqual(treasureRound([card('orange','橘子'),card('orange','橙色')]).length, 1);
+  assert.deepEqual(treasureRound([]), []);
+  assert.equal(treasureRound(Array.from({length:20}, (_, i)=>card('w'+i, String(i)))).length, 4);
+});
+
 test('a greeting cannot be opposed to its annotated synonym and distractors retain the grade context', () => {
   const words = [{ spelling:'hello', meaning:'你好（问候）' }, { spelling:'hi', meaning:'嗨（打招呼）' }];
   const unit = ['compare', 'learn', 'speak'].map((spelling,i)=>({ spelling, meaning:['比较','学习','说话'][i] }));
@@ -301,6 +330,13 @@ test('a greeting cannot be opposed to its annotated synonym and distractors reta
     assert.deepEqual(options, practiceChoices('memory', structuredClone(words), 0, field, true, '', unit, 7));
     for (const word of unit) assert.ok(options.includes(word[field]));
   }
+  for (const [typed,word,correct] of [
+    ['too...to...','too … to …',true], ['from…to…', 'from … to …', true],
+    ['wa.ter','water',false], ['w.a.t.e.r','water',false], ['wa...ter','water',false],
+    ['water.', 'water', true], ['U.S.A.','USA',true], ['U. K.', 'UK', true],
+    ['J. K. Rowling','J.K. Rowling',true], ['IM Pei','I. M. Pei',true],
+  ]) assert.equal(matchesPracticeSpelling(typed, word), correct, typed);
+  assert.match(spellingFeedback('wa.ter','water'), /不用加点/);
   assert.equal(matchesPracticeSpelling('everyday', 'every day'), false);
   assert.equal(matchesPracticeSpelling('Every   day', 'every day'), true);
   assert.equal(matchesPracticeSpelling('a long', 'along'), false);
@@ -365,6 +401,12 @@ test('listening never pits two spellings of the same recorded sound against each
     }
   }
   assert.ok(trials >= 160);
+  assert.equal(dictationCue({spelling:'affect', meaning:'影响'}), '影响（动词）');
+  assert.equal(dictationCue({spelling:'effect', meaning:'影响；效果'}), '影响、效果（名词）');
+  assert.equal(dictationCue({spelling:'effect', meaning:'effect 的意思'}), '');
+  assert.equal(dictationCue({spelling:'affect', meaning:'装作'}), '装作');
+  assert.match(spellingFeedback('effect', 'affect'), /effect.*名词.*affect.*动词/);
+  assert.match(spellingFeedback('sea', 'see', true), /大海.*看见/);
   assert.ok(needsSoundCue({ spelling:'hear', meaning:'听到' }));
   assert.ok(!needsSoundCue({ spelling:'apple', meaning:'苹果' }));
   assert.ok(!needsSoundCue({ spelling:'hear', meaning:'hear（听）' }));
@@ -594,6 +636,44 @@ test('an online cache hit avoids the network and a blocked or late lookup cannot
   }
 });
 
+test('only an unsupported verified Blob with a successful alternative changes the next playback order', async()=>{
+  const original={window:globalThis.window,Audio:globalThis.Audio};
+  const bytes=Buffer.alloc(3092,5);
+  const id=createHash('sha256').update(bytes).digest('hex').slice(0,24);
+  const audioUrl='http://127.0.0.1:3023/api/pronunciation/'+id+'.mp3';
+  const attempts=[];
+  let blobError=1, localWorks=true;
+  try {
+    globalThis.window={setTimeout,clearTimeout,crypto:webcrypto,navigator:{onLine:false},
+      location:new URL('http://127.0.0.1:3024/'),document:{querySelector:()=>({content:'3025'})},
+      caches:{match:async()=>new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}})}};
+    globalThis.Audio=class {
+      constructor(src){this.blob=src.startsWith('blob:');attempts.push(this.blob?'blob':'local')}
+      pause(){}
+      play(){
+        if(this.blob ? !blobError : localWorks) return Promise.resolve();
+        this.error={ code:this.blob ? blobError : 2 };
+        return Promise.reject(new Error('unavailable'));
+      }
+    };
+    const play=()=>new Promise(resolve=>playBrowserAudio({spelling:'seed',audioUrl},()=>resolve(false),()=>resolve(true)));
+    assert.equal(await play(),true); // an aborted start does not disable Blob
+    blobError=4; localWorks=false;
+    assert.equal(await play(),false); // neither player started
+    localWorks=true;
+    assert.equal(await play(),true); // the alternate is now confirmed
+    assert.equal(await play(),true);
+    assert.deepEqual(attempts.splice(0),['blob','local','blob','local','blob','local','local']);
+    localWorks=false; blobError=0;
+    assert.equal(await play(),true); // the original player can recover
+    assert.equal(await play(),true);
+    assert.deepEqual(attempts,['local','blob','blob']);
+  } finally {
+    stopBrowserAudio();
+    for(const [k,v] of Object.entries(original))if(v===undefined)delete globalThis[k];else globalThis[k]=v;
+  }
+});
+
 test('offline fallback does not read a rejected Blob twice or call a local helper from a remote page', async()=>{
   const original={window:globalThis.window,Audio:globalThis.Audio};
   const bytes=Buffer.alloc(3021,4);
@@ -603,7 +683,7 @@ test('offline fallback does not read a rejected Blob twice or call a local helpe
   try{
     globalThis.window={
       setTimeout,clearTimeout,crypto:webcrypto,navigator:{onLine:false},
-      location:new URL('http://127.0.0.1:5213/'),document:{querySelector:()=>({content:'5215'})},
+      location:new URL('http://127.0.0.1:3024/'),document:{querySelector:()=>({content:'3025'})},
       caches:{match:async()=>new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}})},
     };
     globalThis.Audio=class {
@@ -616,7 +696,7 @@ test('offline fallback does not read a rejected Blob twice or call a local helpe
     }
     assert.equal(await play(),true);
     assert.equal(attempts.length,2);
-    assert.equal(attempts[1],'http://127.0.0.1:5215/voice/'+id+'.mp3');
+    assert.equal(attempts[1],'http://127.0.0.1:3025/voice/'+id+'.mp3');
     window.location=new URL('https://school.example/');
     assert.equal(await play(),false);
     assert.equal(attempts.length,3);
