@@ -1,0 +1,31 @@
+.house-board { display: grid; gap: 16px; margin: 16px auto 0; min-width: 0; }
+.house-board .card { margin: 0; padding: clamp(14px, 3.5vw, 24px); min-width: 0; }
+.house-board .checkin-card { background: linear-gradient(115deg,#eaf9f2,#fffdf3); }
+.task, .task-link, .board-top { display: flex; align-items: center; gap: 12px; }
+.board-top { justify-content: space-between; flex-wrap: wrap; margin-bottom: 6px; }
+.board-title { margin: 0; font-size: 21px; line-height: 1.4; color: #163f38; font-weight: 800; }
+.balance, .board-message { color: #17634f; background: #e9f7ef; font-size: 14px; font-weight: 700; border-radius: 14px; padding: 5px 10px; }
+.board-message { margin-top: 8px; padding: 12px; }
+.task-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid #dfede7; }
+.task-link { flex: 1; min-width: 0; text-align: left; padding: 6px 0; margin: 0; color: #183e38; background: none; border: none; box-shadow: none; border-radius: 10px; line-height: 1.45; white-space: normal; cursor: pointer; font-family: inherit; }
+.task-link::after { border: none; }
+.task-link:focus-visible { outline: 3px solid #228b70; outline-offset: 3px; }
+.task-main { display: grid; min-width: 0; flex: 1; gap: 4px; }
+.task-title { font-size: 16px; line-height: 1.45; font-weight: 750; }
+.task-copy, .task-progress { font-size: 14px; color: #436459; line-height: 1.55; font-weight: 400; display: block; }
+.task-progress { font-weight: 700; font-size: 13px; }
+.task-meter, .task-fill { display: block; height: 7px; background: #e1eee7; border-radius: 8px; }
+.task-fill { background: #3cbb90; }
+.task-cta, .house-board .mini { flex: none; margin: 0; min-height: 44px; min-width: 78px; font-size: 15px; font-weight: 700; box-sizing: border-box; padding: 8px; border-radius: 15px; }
+.task-cta { display: grid; text-align: center; color: white; background: #077965; }
+.task-cta.earned { background: #e6f5ef; color: #18634d; }
+.reward { display: block; font-size: 12px; }
+.board-message .btn { margin-top: 8px; min-height: 44px; }
+.again { color: #0c7258; font-size: 14px; font-weight: 700; }
+@media (max-width: 480px) {
+  .task, .task-link { gap: 8px; }
+  .again { display: none; }
+}
+@media (hover: hover) {
+  .task-link:hover .task-title { color: #00785d; text-decoration: underline; }
+}

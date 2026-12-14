@@ -212,12 +212,12 @@ export function createRoomLanguageView({
     audioTimer = 0;
     if (audio) {
       audio.onended = audio.onerror = null;
-      audio.pause();
+      try { audio.pause(); } catch { /* Player was released by the device. */ }
       audio = null;
     }
     if (utterance) {
-      utterance.onend = utterance.onerror = null;
-      win.speechSynthesis?.cancel();
+      utterance.onstart = utterance.onend = utterance.onerror = null;
+      try { win.speechSynthesis?.cancel(); } catch { /* Ignore unavailable system voices. */ }
       utterance = null;
     }
     speak.textContent = ready ? '↻ 再听一次' : '▶ 听英文指令';
@@ -259,31 +259,31 @@ export function createRoomLanguageView({
       if (disposed || serial !== audioSerial) return;
       stopAudio();
       const pending = audioSerial;
-      const synth = win.speechSynthesis;
-      // A cached recording is the preferred voice. The fallback can only use a local system voice.
-      const voice = synth?.getVoices().find((entry) => entry.localService === true && /^en(?:[-_][a-z0-9]{1,8})*$/i.test(entry.lang));
-      if (!voice || !win.SpeechSynthesisUtterance) {
+      const speechFailed = () => {
+        if (disposed || audioSerial !== pending) return;
         if (wasReady || answered()) {
           ready = wasReady;
+          stopAudio();
           feedback.textContent = '暂时无法重听，可以继续完成任务。';
           refreshControls();
         } else requestSupport(false, true);
-        return;
-      }
-      utterance = new win.SpeechSynthesisUtterance(current.text);
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-      utterance.rate = 0.88;
-      const speechFailed = () => {
-        if (disposed || audioSerial !== pending) return;
-        if (wasReady || answered()) audioFinished(pending);
-        else requestSupport(false, true);
       };
-      utterance.onend = () => audioFinished(pending);
-      utterance.onerror = speechFailed;
       try {
-        synth.speak(utterance);
+        const synth = win.speechSynthesis;
+        const voice = synth?.getVoices().find(entry =>
+          entry.localService === true && /^en(?:[-_][a-z0-9]{1,8})*$/i.test(entry.lang));
+        if (!voice || !win.SpeechSynthesisUtterance) { speechFailed(); return; }
+        let started = false;
+        utterance = new win.SpeechSynthesisUtterance(current.text);
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+        utterance.rate = 0.88;
+        utterance.onstart = () => { started = true; };
+        utterance.onend = () => started ? audioFinished(pending) : speechFailed();
+        utterance.onerror = speechFailed;
+        speak.textContent = '正在播放…';
         audioTimer = win.setTimeout(speechFailed, 12000);
+        synth.speak(utterance);
       } catch { speechFailed(); }
     };
     try {

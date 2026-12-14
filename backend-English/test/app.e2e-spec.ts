@@ -554,6 +554,17 @@ describe('AppController (e2e)', () => {
       expect.objectContaining({ days: 30, tested: 1, recentExposure: 0, cleanSample: 1, cleanCorrect: 1 }),
     ]);
     expect(await db.studyAttempt.count({ where: { childId: child.id, assessmentDays: 30 } })).toBe(1);
+    expect(report.recallWindows[0]).toMatchObject({pending:0,missed:1});
+    expect(report.recallWindows[1]).toMatchObject({withoutEarlierTest:1,withoutEarlierCorrect:1});
+    expect(report.recallPace).toEqual({tested:1,correct:1,shortenHardWords:false});
+    await db.reviewState.update({where:{childId_wordId:{childId:child.id,wordId:words[1].id}},
+      data:{recallAssessedAt:new Date(now - 23*day)}});
+    await db.reviewState.update({where:{childId_wordId:{childId:child.id,wordId:words[3].id}},
+      data:{createdAt:new Date(now - 7.5*day)}});
+    const later = (await api.get('/api/reports/weekly').auth(auth.token,{type:'bearer'}).expect(200)).body;
+    expect(later.recallWindows[1]).toMatchObject({withoutEarlierTest:0,cleanSample:1});
+    expect(later.recallWindows[0]).toMatchObject({pending:1,missed:1});
+    expect(Date.parse(later.recallWindows[0].nextClose)).toBe(now + 1.5*day);
   });
 
   it('keeps room lesson evidence separate and reconciles identical replays only for the same child', async () => {
@@ -1265,7 +1276,8 @@ describe('AppController (e2e)', () => {
             diagnosticOnly:i===3,recallAssessment:i===4,rating:3,correct:true}});
         }
         const status=await missions.status(childId);
-        expect(status.tasks.find(task=>task.id==='task-review-3')?.progress).toBe(2);
+        expect(status.childId).toBe(childId);
+        expect(status.tasks.find(task=>task.id==='task-review-3')).toMatchObject({metric:'review_correct',progress:2});
         expect(status.tasks.find(task=>task.id==='task-correct-5')?.progress).toBe(3);
       }
       const start = await wallet.getBalance(childId);

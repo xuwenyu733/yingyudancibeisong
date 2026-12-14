@@ -2,6 +2,7 @@
 import { activityLabel, recordRoomEvidence, roomActivity, roomTaskCompleted, syncRoomEvidence } from '../utils/room-lesson'
 import { capturePracticeProfile, practiceProfileIsCurrent, readPracticeRecap, type PracticeProfile } from '../utils/practice-storage'
 import { validPracticeReceipt } from '../utils/practice-recap'
+import TaskBoard from '../components/TaskBoard.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 const route = useRoute()
@@ -156,7 +157,10 @@ onMounted(() => {
   void syncRoomEvidence()
   // Only consume an explicit result-page action once. Reloads and shared URLs stay on the lobby.
   const state = window.history.state
-  if (state?.openRoomForReceipt) {
+  if (state?.reopenHouse === capturePracticeProfile().childId && state.reopenHouse) {
+    window.history.replaceState({ ...state, reopenHouse: null }, '')
+    void openRoom()
+  } else if (state?.openRoomForReceipt) {
     window.history.replaceState({ ...state, openRoomForReceipt: null }, '')
     const receipt = returnReceipt.value
     if (receipt && state.openRoomForReceipt === receipt &&
@@ -186,6 +190,7 @@ onUnmounted(() => {
         <p class="muted">学习奖励会同步为小屋积分，用来换家具、换伙伴。小屋签到和学习商城签到分开计算。</p>
         <div class="actions">
           <button ref="enter" class="btn" type="button" :disabled="loading" @click="openRoom">{{ enterLabel }}</button>
+          <router-link class="btn line task-entry" to="/partner/tasks">任务列表</router-link>
         </div>
         <p v-if="errorText" role="alert" class="muted">{{ errorText }}</p>
       </div>
@@ -196,6 +201,7 @@ onUnmounted(() => {
       <article><img alt="" src="/illustrations/story-book.svg" /><div><h3>陪伴伙伴</h3><p class="muted">点「找互动」，看看这层楼有哪些家具能用。</p></div></article>
       <article><img alt="" src="/illustrations/trail.svg" /><div><h3>邀请朋友</h3><p class="muted">点「邀好友」，邀请已经添加的朋友来参观。</p></div></article>
     </div>
+    <TaskBoard v-if="!loading" />
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">
     <header>
@@ -205,6 +211,7 @@ onUnmounted(() => {
         <span role="status" class="muted">小屋还没显示？</span>
         <button class="pill" @click="reconnectRoom">重新连接</button>
       </template>
+      <router-link class="pill task-entry" to="/partner/tasks?via=room">任务列表</router-link>
       <span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span>
     </header>
     <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay; fullscreen" allowfullscreen />
@@ -266,6 +273,8 @@ onUnmounted(() => {
 .paths p,.paths h3 {margin:4px 0;}
 .room-stage header {background:#f9faf1;border-bottom:1px solid #dbdfc9;color:#285344;}
 .room-stage .pill {color:#205e4b;}
+.task-entry {display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:42px;}
+.room-stage .task-entry {margin-left:auto;color:#fff;background:#0c745b;}
 @media(max-width:1040px){.paths{grid-template-columns:1fr;gap:9px;}.paths article{padding:12px 16px;}.paths img{width:46px;height:46px;}}
 @media(max-width:700px){.hero{grid-template-columns:1fr;text-align:center;padding:18px;}.hero img{grid-row:1;max-width:225px;}.actions{justify-content:center;}.hero .muted{font-size:15px;margin:8px auto;}}
 </style>

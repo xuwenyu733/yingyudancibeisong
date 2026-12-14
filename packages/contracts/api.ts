@@ -76,6 +76,33 @@ export interface Textbook {
 
 export interface ReviewPreview { day: string; count: number }
 
+export interface MissionTask {
+  id: string;
+  key: string;
+  metric?: 'attempts' | 'correct' | 'review_correct';
+  title: string;
+  desc: string;
+  target: number;
+  reward: number;
+  progress: number;
+  complete: boolean;
+  claimed: boolean;
+  claimable: boolean;
+}
+
+export interface MissionStatus {
+  childId?: string;
+  day: string;
+  balance: number;
+  checkIn: {
+    done: boolean;
+    streak: number;
+    reward: number;
+    rewardPreview: number;
+  };
+  tasks: MissionTask[];
+}
+
 export interface TodayTask {
   day?: string;
   nextReview?: ReviewPreview;
@@ -174,7 +201,8 @@ export interface WeeklyReport {
   reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
   familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
-  recallWindows?: { days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
+  recallPace?: {tested:number; correct:number; shortenHardWords:boolean};
+  recallWindows?: { pending?:number; missed?:number; nextClose?:string; withoutEarlierTest?:number; withoutEarlierCorrect?:number; days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
   skills?: { skill: PracticeSkill; attempted: number; secure: number }[];
   contextEvidence?: { activity: string; attempts?: number; completed?: number; assisted?: number; independentCorrect?: number; steps?: number }[];
   recallCoverage?: { assessed: number; eligible: number };

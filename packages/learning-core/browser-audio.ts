@@ -6,6 +6,21 @@ const maxClips = 100;
 const clipId = (url: URL) => !url.search && !url.hash && !url.username && !url.password &&
   /^https?:$/.test(url.protocol) && /\/pronunciation\/([a-f0-9]{24})\.mp3$/.exec(url.pathname)?.[1];
 
+async function clipDigest(bytes: ArrayBuffer) {
+  const digest = new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest.subarray(0, 12), n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// The installed edition may have a read-only MP3 library on this computer.
+// A public page, remote phone or unconfigured build must never contact it.
+function installedClip(id: string) {
+  if (window.location.hostname !== '127.0.0.1' || window.location.protocol !== 'http:') return;
+  const port = window.document?.querySelector<HTMLMetaElement>('meta[name="wq-local-voice"]')?.content;
+  if (port && /^\d{4,5}$/.test(port) && +port >= 1024 && +port <= 65535 && /^[a-f0-9]{24}$/.test(id)) {
+    return 'http://127.0.0.1:' + port + '/voice/' + id + '.mp3';
+  }
+}
+
 // Only cache complete content-addressed school recordings. Never persist a
 // partial HTTP range, credentials, an arbitrary URL, or a login/error page.
 async function verifiedAudio(response: Response | undefined, id: string) {
@@ -14,13 +29,106 @@ async function verifiedAudio(response: Response | undefined, id: string) {
   if (!Number.isSafeInteger(length) || length < 1800 || length > 64000) return;
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== length) return;
-  const digest = new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes));
-  const key = Array.from(digest.subarray(0, 12), n => n.toString(16).padStart(2, '0')).join('');
-  if (key === id) return new Blob([bytes], { type: 'audio/mpeg' });
+  const key = await clipDigest(bytes);
+  if (key === id) return bytes;
 }
 
-async function prepareClips(urls: string[], signal: AbortSignal) {
+async function downloadClip(url: string, id: string, signal: AbortSignal) {
+  try {
+    const response = await window.fetch(url, {
+      signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+    });
+    return await verifiedAudio(response, id);
+  } catch { return; }
+}
+
+// Some embedded browsers resolve Cache.put() without retaining the bytes
+// across a reload. Keep a bounded, content-addressed fallback for these cases.
+// The only keys are public recording digests. Never store a user's lesson.
+let alternate: Promise<IDBDatabase | undefined> | undefined;
+function alternateStore() {
+  if (alternate) return alternate;
+  alternate = new Promise<IDBDatabase | undefined>(resolve => {
+    try {
+      if (!window.indexedDB) return resolve(undefined);
+      const request = window.indexedDB.open('wq-voice-recovery-v1', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('clips');
+      request.onerror = () => resolve(undefined);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); alternate = undefined; };
+        db.onclose = () => { alternate = undefined; };
+        resolve(db);
+      };
+    } catch { resolve(undefined); }
+  });
+  return alternate;
+}
+
+async function recoveryClip(id: string, bytes?: ArrayBuffer, keep?: Set<string>) {
+  if (!/^[a-f0-9]{24}$/.test(id)) return;
+  const db = await alternateStore();
+  if (!db) return;
+  try {
+    const copy = await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+      const tx = db.transaction('clips', bytes ? 'readwrite' : 'readonly');
+      const clips = tx.objectStore('clips');
+      if (bytes) {
+        clips.put(bytes, id);
+        const list = clips.getAllKeys();
+        list.onsuccess = () => {
+          let excess = list.result.length - maxClips;
+          for (const key of list.result) {
+            if (excess <= 0) break;
+            if (key !== id && !keep?.has(String(key))) { clips.delete(key); excess--; }
+          }
+        };
+      }
+      const read = clips.get(id);
+      tx.oncomplete = () => resolve(read.result);
+      tx.onabort = () => reject(tx.error);
+    });
+    if (copy instanceof ArrayBuffer && copy.byteLength >= 1800 && copy.byteLength <= 64000 &&
+        await clipDigest(copy) === id) return copy;
+  } catch (error) {
+    if (bytes && (error as Error)?.name === 'QuotaExceededError') throw error;
+  }
+}
+
+// Only mirror a group after this browser has actually rejected a verified Blob.
+// Keep playing from the local decoder without waiting for the backup.
+let currentGroup: string[] = [];
+let protectedGroup: string[] | undefined;
+async function protectGroup(id: string) {
+  const group = currentGroup;
+  if (protectedGroup === group || !group.some(url => clipId(new URL(url)) === id)) return;
+  protectedGroup = group;
+  const keep = new Set(group.map(url => clipId(new URL(url)) || ''));
   const cache = await window.caches.open(publicCache);
+  for (const url of group) {
+    if (currentGroup !== group) break;
+    const key = clipId(new URL(url));
+    if (!key || await recoveryClip(key)) continue;
+    const bytes = await verifiedAudio(await cache.match(url), key);
+    if (bytes) await recoveryClip(key, bytes, keep);
+  }
+}
+
+export type VoiceStatus = {
+  total: number;
+  saved: number;
+  state: 'loading' | 'ready' | 'partial' | 'offline' | 'limited' | 'manual' | 'full' | 'unsupported';
+};
+export type VoiceListener = (progress: VoiceStatus) => void;
+
+export function groupClips(words: readonly Word[]) {
+  const names = [...words.map(w => w.audioUrl), ...words.map(w => w.exampleAudioUrl)];
+  return [...new Set(names.filter((name): name is string => !!name && clipPattern.test(name)))].slice(0, 80);
+}
+
+async function prepareClips(urls: string[], signal: AbortSignal, allowDownload: boolean, progress: {saved:number;full:boolean}) {
+  const cache = await window.caches.open(publicCache);
+  const keep = new Set(urls.map(url => clipId(new URL(url)) || ''));
   let index = 0;
   async function worker() {
     while (!signal.aborted && index < urls.length) {
@@ -29,23 +137,29 @@ async function prepareClips(urls: string[], signal: AbortSignal) {
       if (!id) continue;
       try {
         const saved = await cache.match(url);
-        if (saved && await verifiedAudio(saved, id)) continue;
+        if ((saved && await verifiedAudio(saved, id)) || await recoveryClip(id)) { progress.saved++; continue; }
+        if (!allowDownload || signal.aborted || progress.full) continue;
         if (saved) await cache.delete(url);
         if (signal.aborted) break;
-        const response = await window.fetch(url, {
-          signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-        });
-        const blob = await verifiedAudio(response, id);
-        if (!blob || signal.aborted) continue;
-        await cache.put(url, new Response(blob, {
-          headers: { 'content-type': blob.type, 'content-length': String(blob.size) },
+        let bytes = await downloadClip(url, id, signal);
+        if (!bytes && !signal.aborted) {
+          const installed = installedClip(id);
+          if (installed) bytes = await downloadClip(installed, id, signal);
+        }
+        if (!bytes || signal.aborted) continue;
+        await cache.put(url, new Response(bytes, {
+          headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.byteLength) },
         }));
+        // Successful writes are not proof that the player can read this clip.
+        if (await verifiedAudio(await cache.match(url), id) ||
+            (!signal.aborted && await recoveryClip(id, bytes, keep))) progress.saved++;
       } catch (error) {
-        if ((error as Error)?.name === 'QuotaExceededError' || window.navigator.onLine === false) break;
+        if ((error as Error)?.name === 'QuotaExceededError') progress.full = true;
       }
     }
   }
   await Promise.all([worker(), worker()]);
+  if (signal.aborted || !allowDownload) return;
   const keys = await cache.keys();
   // Preserve this packet even if it reuses some of the oldest recordings.
   const excess = Math.max(0, keys.length - maxClips);
@@ -53,23 +167,38 @@ async function prepareClips(urls: string[], signal: AbortSignal) {
   await Promise.all(unused.map(key => cache.delete(key)));
 }
 
-export function prepareBrowserAudio(words: readonly Word[], apiBase: string) {
+export function prepareBrowserAudio(words: readonly Word[], apiBase: string, report?: VoiceListener, manual = false) {
+  const names = groupClips(words);
+  const total = names.length;
+  if (!total) return;
+  const unsupported = () => { report?.({ total, saved:0, state:'unsupported' }); };
   try {
+    if (!window.caches || !window.crypto?.subtle || !window.AbortController || !window.fetch) { unsupported(); return; }
     const connection = (window.navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    if (!window.caches || !window.crypto?.subtle || !window.AbortController || !window.fetch ||
-        window.navigator.onLine === false || connection?.saveData || connection?.effectiveType?.endsWith('2g')) return;
+    const offline = window.navigator.onLine === false;
+    const limited = !manual && (connection?.saveData || connection?.effectiveType?.endsWith('2g'));
+    if ((offline || limited) && !report) return;
     const base = new URL(apiBase.replace(/\/+$/, '') + '/', window.location.href);
-    // Words first. At most one group and two concurrent public requests.
-    const names = [...words.map(w => w.audioUrl), ...words.map(w => w.exampleAudioUrl)];
-    const list = names.filter((name): name is string => !!name && clipPattern.test(name));
-    const urls = [...new Set(list)].slice(0, 80).map(name => new URL(name, base).href);
-    if (!urls.length) return;
+    const urls = names.map(name => new URL(name, base).href);
+    currentGroup = urls;
+    const progress = {saved:0, full:false};
     const controller = new AbortController();
-    const stop = () => controller.abort();
-    const timeout = window.setTimeout(stop, 20000);
-    void prepareClips(urls, controller.signal).catch(() => {}).finally(() => window.clearTimeout(timeout));
+    let cancelled = false;
+    const stop = () => {
+      cancelled = true;
+      controller.abort();
+      if (currentGroup === urls) currentGroup = [];
+    };
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    report?.({total, saved:0, state:'loading'});
+    void prepareClips(urls, controller.signal, !offline && !limited, progress).then(() => {
+      if (cancelled) return;
+      const state = progress.saved === total ? 'ready' : progress.full ? 'full' :
+        window.navigator.onLine === false ? 'offline' : limited ? 'limited' : 'partial';
+      report?.({total, saved:progress.saved, state});
+    }).catch(() => { if (!cancelled) unsupported(); }).finally(() => window.clearTimeout(timeout));
     return stop;
-  } catch { return; } // Private browsing or unsupported storage leaves streaming intact.
+  } catch { unsupported(); return; }
 }
 
 // Resolve only our content-addressed public clips. Existing absolute links
@@ -81,27 +210,38 @@ export function learningAudio(word: Word, apiBase: string): Word {
 
 export const audioStartDeadline = 3800;
 let stopCurrent: (() => void) | undefined;
+let unlockOnNextTap = false;
 
 export function stopBrowserAudio() {
   stopCurrent?.();
 }
 
-export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1) {
+export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1, apiBase?: string) {
   stopBrowserAudio();
   let media: HTMLAudioElement | undefined;
   let speech: SpeechSynthesis | undefined;
+  let stopVoiceWait: (() => void) | undefined;
   let timer: number | undefined;
   let started = false;
   let active = true;
   let usingSpeech = false;
   let localUrl: string | undefined;
+  let decoder: AudioContext | undefined;
+  let repair: AbortController | undefined;
+
+  function closeDecoder() {
+    const current = decoder;
+    decoder = undefined;
+    if (current && current.state !== 'closed') void current.close().catch(() => {});
+  }
 
   function pauseMedia() {
     const element = media;
     media = undefined;
-    if (!element) return;
-    element.onended = element.onerror = null;
-    element.pause();
+    if (element) {
+      element.onended = element.onerror = element.onpause = null;
+      element.pause();
+    }
     if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = undefined; }
   }
 
@@ -109,13 +249,18 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
     if (!active) return;
     active = false;
     stopCurrent = undefined;
+    stopVoiceWait?.();
+    repair?.abort();
+    repair = undefined;
     window.clearTimeout(timer);
     pauseMedia();
-    speech?.cancel();
+    closeDecoder();
+    try { speech?.cancel(); } catch { /* A disconnected voice must not block the next clip. */ }
   }
 
   function fail() {
     if (!active) return;
+    unlockOnNextTap = !started;
     cancel();
     unavailable?.();
   }
@@ -123,6 +268,7 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   function playing() {
     if (!active || started) return;
     started = true;
+    if (media) closeDecoder();
     window.clearTimeout(timer);
     ready?.();
   }
@@ -130,13 +276,37 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   function tryLocalVoice() {
     if (!active || usingSpeech) return;
     usingSpeech = true;
+    closeDecoder();
     window.clearTimeout(timer);
     pauseMedia();
+    speakEnglish(true);
+  }
+
+  function speakEnglish(waitForList: boolean) {
+    if (!active) return;
     try {
       const engine = window.speechSynthesis;
-      const voices = engine?.getVoices?.().filter(voice => voice.localService && /^en(?:[-_]|$)/i.test(voice.lang));
-      const voice = voices?.find(item => /^en[-_]US$/i.test(item.lang)) ?? voices?.[0];
-      if (!voice || !window.SpeechSynthesisUtterance) { fail(); return; }
+      const list = engine?.getVoices?.();
+      if (!list || !window.SpeechSynthesisUtterance) { fail(); return; }
+      // Edge/Chrome can return an empty array until the first voiceschanged.
+      if (waitForList && !list.length && typeof engine.addEventListener === 'function') {
+        const resume = () => {
+          if (!active || !stopVoiceWait) return;
+          stopVoiceWait();
+          window.clearTimeout(timer);
+          speakEnglish(false);
+        };
+        stopVoiceWait = () => {
+          engine.removeEventListener('voiceschanged', resume);
+          stopVoiceWait = undefined;
+        };
+        engine.addEventListener('voiceschanged', resume);
+        timer = window.setTimeout(resume, 900);
+        return;
+      }
+      const voices = list.filter(voice => voice.localService && /^en(?:[-_]|$)/i.test(voice.lang));
+      const voice = voices.find(item => /^en[-_]US$/i.test(item.lang)) ?? voices[0];
+      if (!voice) { fail(); return; }
       // A standalone "read" is normally spoken in the present tense.
       const spoken = word.spelling.toLowerCase() === 'read' && word.phonetic === '/red/' ? 'red' : word.spelling;
       const utterance = new SpeechSynthesisUtterance(spoken);
@@ -165,7 +335,10 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
   }
 
   function playRecording(src: string, fallback: () => void) {
-    const audio = new Audio(src);
+    if (!active || usingSpeech) return;
+    window.clearTimeout(timer);
+    let audio: HTMLAudioElement;
+    try { audio = new Audio(src); } catch { fallback(); return; }
     media = audio;
     if (speed !== 1) {
       try {
@@ -174,58 +347,210 @@ export function playBrowserAudio(word: Word, unavailable?: () => void, ready?: (
         audio.playbackRate = speed;
       } catch { /* Older players may only support normal speed. */ }
     }
-    const failed = () => { if (active && media === audio) fallback(); };
+    const failed = () => {
+      if (!active || media !== audio) return;
+      window.clearTimeout(timer);
+      pauseMedia();
+      if (started) tryLocalVoice();
+      else fallback();
+    };
     audio.onerror = failed;
-    audio.onended = () => { if (media === audio) cancel(); };
+    audio.onpause = () => {
+      // A failed start may send pause before error or play() rejection.
+      // Never resume an intentional interruption after playback has begun.
+      if (active && media === audio && audio.paused && !audio.ended) {
+        if (started) fail();
+        else failed();
+      }
+    };
+    audio.onended = () => {
+      if (media !== audio) return;
+      if (started) cancel();
+      else failed();
+    };
     timer = window.setTimeout(failed, audioStartDeadline);
-    void audio.play().then(() => { if (media === audio) playing(); }, failed);
+    try { void audio.play().then(() => { if (media === audio) playing(); }, failed); }
+    catch { failed(); }
+  }
+
+  // Decode verified bytes locally. The HTML player may reject even a valid
+  // recording (Blob restrictions, unsupported range reads, interrupted start).
+  // A local HTTP helper is not reachable in the browser's offline mode.
+  async function decodeRecording(bytes: ArrayBuffer, fallback: () => void) {
+    if (!active || usingSpeech) return;
+    window.clearTimeout(timer);
+    if (!window.AudioContext) { fallback(); return; }
+    let context: AudioContext;
+    try { context = decoder ?? new window.AudioContext(); }
+    catch { fallback(); return; }
+    decoder = context;
+    const failed = () => {
+      if (!active || decoder !== context || usingSpeech || started) return;
+      window.clearTimeout(timer);
+      closeDecoder();
+      fallback();
+    };
+    timer = window.setTimeout(failed, 2200);
+    try {
+      const [buffer] = await Promise.all([context.decodeAudioData(bytes), context.resume()]);
+      if (!active || usingSpeech || context !== decoder) return;
+      if (context.state !== 'running' || !buffer.duration) { failed(); return; }
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = speed;
+      source.connect(context.destination);
+      source.onended = () => { if (context === decoder) cancel(); };
+      source.start();
+      playing();
+    } catch { failed(); }
+  }
+
+  async function decodeCached(bytes: ArrayBuffer, id: string | false | undefined, fallback: () => void) {
+    if (!active || usingSpeech) return;
+    if (id) void protectGroup(id).catch(() => {});
+    // decodeAudioData takes ownership of the buffer. Determine the local
+    // lesson recording ID before handing it to the decoder.
+    let key = id;
+    if (!key) {
+      try { key = await clipDigest(bytes); } catch { /* No local mirror. */ }
+    }
+    if (!active || usingSpeech) return;
+    void decodeRecording(bytes, () => {
+      const installed = key && installedClip(key);
+      if (installed) playRecording(installed, fallback);
+      else fallback();
+    });
+  }
+
+  // If the first tap beats preloading, media playback and cache lookup can
+  // both fail. Fetch the full clip only from the configured public library.
+  // Never use a draft's arbitrary remote URL for this additional request.
+  async function recoverMissing(url: URL, id: string) {
+    if (!active || usingSpeech || started) return;
+    window.clearTimeout(timer);
+    const installed = installedClip(id);
+    const finish = () => {
+      if (installed) playRecording(installed, tryLocalVoice);
+      else tryLocalVoice();
+    };
+    if (!window.fetch || !window.AbortController || !window.crypto?.subtle) { finish(); return; }
+    const sources: string[] = [];
+    if (apiBase && window.navigator.onLine !== false) {
+      try {
+        const base = new URL(apiBase.replace(/\/+$/, '') + '/', window.location.href);
+        if (url.href === new URL('pronunciation/' + id + '.mp3', base).href) sources.push(url.href);
+      } catch { /* Invalid server configuration cannot redirect a voice request. */ }
+    }
+    if (installed) sources.push(installed);
+    if (!sources.length) { finish(); return; }
+    const request = new window.AbortController();
+    repair = request;
+    const failed = () => {
+      if (!active || repair !== request) return;
+      repair = undefined;
+      request.abort();
+      window.clearTimeout(timer);
+      finish();
+    };
+    timer = window.setTimeout(failed, 2400);
+    for (const src of sources) {
+      const bytes = await downloadClip(src, id, request.signal);
+      if (!active || repair !== request) return;
+      if (bytes) {
+        repair = undefined;
+        void decodeRecording(bytes, finish);
+        return;
+      }
+    }
+    failed();
   }
 
   // A browser may reject a media range request even when a complete recording
   // has been prepared. Keep lesson assets and verified public clips separate.
-  async function retryPreparedAudio() {
+  async function retryPreparedAudio(cacheFirst = false) {
+    let attempted = false;
+    let missing: (() => void) = tryLocalVoice;
+    const miss = () => {
+      if (!active || usingSpeech || attempted) return;
+      attempted = true;
+      if (cacheFirst && !started && word.audioUrl && window.navigator.onLine !== false) {
+        window.clearTimeout(timer);
+        pauseMedia();
+        playRecording(word.audioUrl, missing);
+      } else missing();
+    };
     if (!active || started || !word.audioUrl) { tryLocalVoice(); return; }
     try {
-      if (!window.caches) { tryLocalVoice(); return; }
       const url = new URL(word.audioUrl, window.location.href);
       const path = /^(.*\/)(?:static\/)?course-packs\/[a-z0-9_./-]+\.mp3$/i.exec(url.pathname);
       const id = clipId(url);
       if (!id && (url.origin !== window.location.origin || !path || url.search || url.hash)) { tryLocalVoice(); return; }
       window.clearTimeout(timer);
       pauseMedia();
-      timer = window.setTimeout(tryLocalVoice, 1800);
-      let blob: Blob | undefined;
+      if (id) missing = () => void recoverMissing(url, id);
+      timer = window.setTimeout(miss, cacheFirst ? 180 : 1800);
+      let bytes: ArrayBuffer | undefined;
       if (id) {
-        const cached = await window.caches.match(url.href, { cacheName: publicCache });
-        blob = await verifiedAudio(cached, id);
+        try {
+          const cached = await window.caches?.match(url.href, { cacheName: publicCache });
+          bytes = await verifiedAudio(cached, id);
+        } catch { /* The installed library also works without browser storage. */ }
+        if (!bytes && active && !attempted) bytes = await recoveryClip(id);
       } else if (path) {
         const base = path[1].endsWith('/static/') ? path[1].slice(0, -7) : path[1];
-        const cached = await window.caches.match(url.href, { cacheName: 'wq-course-assets-v1:' + url.origin + base });
-        blob = cached?.status === 200 ? await cached.blob() : undefined;
+        const cached = await window.caches?.match(url.href, { cacheName: 'wq-course-assets-v1:' + url.origin + base });
+        const type = cached?.headers.get('Content-Type');
+        if (cached?.status === 200 && (!type || /^(audio\/|application\/octet-stream)/i.test(type))) {
+          bytes = await cached.arrayBuffer();
+        }
       }
-      if (!active || usingSpeech) return;
-      if (!blob?.size || blob.size > 4 * 1024 * 1024 || (blob.type && !/^(audio\/|application\/octet-stream)/i.test(blob.type))) {
-        tryLocalVoice(); return;
+      if (!active || usingSpeech || attempted) return;
+      if (!bytes?.byteLength || bytes.byteLength > 4 * 1024 * 1024) {
+        miss();
+        return;
       }
+      // Already have a complete clip. Never download it a second time to
+      // recover from a decoder error.
+      missing = tryLocalVoice;
       window.clearTimeout(timer);
-      localUrl = URL.createObjectURL(blob);
-      playRecording(localUrl, tryLocalVoice);
+      const data = bytes;
+      try {
+        localUrl = URL.createObjectURL(new Blob([data], { type:'audio/mpeg' }));
+        playRecording(localUrl, () => void decodeCached(data, id, miss));
+      } catch { void decodeCached(data, id, miss); }
     } catch {
-      if (!media && localUrl) { URL.revokeObjectURL(localUrl); localUrl = undefined; }
-      tryLocalVoice();
+      miss();
     }
   }
 
   stopCurrent = cancel;
   try {
+    // A previous failed start may have lost the user gesture during a
+    // storage lookup. Resume the decoder on the next tap, before any await.
+    if (unlockOnNextTap && window.AudioContext) {
+      unlockOnNextTap = false;
+      try {
+        decoder = new window.AudioContext();
+        void decoder.resume().catch(() => {});
+      } catch { closeDecoder(); }
+    }
     // Some browsers enumerate installed voices asynchronously on the first call.
     try { window.speechSynthesis?.getVoices?.(); } catch { /* media still works */ }
-    if (word.audioUrl && window.navigator?.onLine === false && clipId(new URL(word.audioUrl, window.location.href))) {
-      void retryPreparedAudio();
-      return cancel;
+    if (word.audioUrl && window.location?.href) {
+      const offline = window.navigator?.onLine === false;
+      // Optional caches may be blocked even when ordinary playback works.
+      let cacheFirst = false;
+      try {
+        cacheFirst = !!clipId(new URL(word.audioUrl, window.location.href)) &&
+          (offline || !!(window.caches && window.crypto?.subtle));
+      } catch { /* Keep the original recording as the primary source. */ }
+      if (cacheFirst || (offline && /\/course-packs\/.+\.mp3$/.test(word.audioUrl))) {
+        void retryPreparedAudio(!offline);
+        return cancel;
+      }
     }
     playRecording(word.audioUrl ||
-      'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2', retryPreparedAudio);
+      'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2', () => void retryPreparedAudio());
   } catch { void retryPreparedAudio(); }
   return cancel;
 }

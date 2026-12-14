@@ -3,7 +3,8 @@ import { addDays, shanghaiDate } from '../common/day';
 import { ParentUser, toPublicChild } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { PrismaService } from '../prisma/prisma.service';
-import { ASSESSMENT_DAYS, DAY_MS, LEARNING_SKILLS } from '../study/learning-evidence';
+import { recentPace } from '../study/recall-pace';
+import { ASSESSMENT_DAYS, ASSESSMENT_WINDOW_MS, DAY_MS, LEARNING_SKILLS } from '../study/learning-evidence';
 
 const emptyWindow = (days: (typeof ASSESSMENT_DAYS)[number]) => ({
   days, assigned: 0, tested: 0, independentCorrect: 0, recentExposure: 0,
@@ -82,34 +83,46 @@ export class ReportsService {
     );
     const from = new Date(period.start + 'T00:00:00+08:00');
     const scope = { childId: child.id, word: { retired: false } };
-    const [samples, skillCounts, secureCounts, contextCounts] = await Promise.all([
+    const [samples, skillCounts, secureCounts, contextCounts, recallPace] = await Promise.all([
       this.prisma.studyAttempt.findMany({
         where: { ...scope, diagnosticOnly: false, recallAssessment: true, assessmentCohortDay: { gte: period.start, lte: period.end } },
-        select: { assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true },
+        select: { wordId: true, assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true, exposureGapSeconds:true, answerSupport:true },
       }),
       this.prisma.wordSkillState.groupBy({ by: ['skill'], where: scope, _count: { _all: true } }),
       this.prisma.wordSkillState.groupBy({
-        by: ['skill'], where: { ...scope, independentStreak: { gte: 2 }, dueAt: { gt: now } }, _count: { _all: true },
+        by: ['skill'], where: { ...scope, independentStreak: { gte: 2 }, lastError:null, dueAt: { gt: now } }, _count: { _all: true },
       }),
       this.prisma.roomContextEvidence.groupBy({
         by: ['activity'], where: { childId: child.id, completedAt: { gte: from, lte: now } },
         _count: { _all: true }, _sum: { independentCorrect: true, assisted: true, stepCount: true },
       }),
+      recentPace(this.prisma, child.id, now),
     ]);
     const recallWindows = await Promise.all(ASSESSMENT_DAYS.map(async days => {
-      const assigned = await this.prisma.reviewState.count({
+      const cohort = await this.prisma.reviewState.findMany({
         where: {
           ...scope, createdAt: {
             gte: new Date(from.getTime() - days * DAY_MS),
             lte: new Date(now.getTime() - days * DAY_MS),
           },
         },
+        select: { wordId:true, createdAt:true, recallAssessedAt:true, recall30AssessedAt:true },
       });
-      const shots = samples.filter(sample => sample.assessmentDays === days);
+      const assigned = cohort.length;
+      const byId = new Map(cohort.map(row => [row.wordId,row]));
+      const shots = samples.filter(sample => sample.assessmentDays === days && byId.has(sample.wordId));
       const timely = shots.filter(sample => !sample.outsideWindow);
-      const clean = timely.filter(sample => !sample.assisted && !sample.recentExposure);
+      const clean = timely.filter(sample => !sample.assisted && !sample.recentExposure &&
+        sample.answerSupport === 'independent' && (sample.exposureGapSeconds ?? 0) >= 86400);
+      const isolated = days === 30 ? clean.filter(s => !byId.get(s.wordId)?.recallAssessedAt) : [];
+      const remaining = cohort.filter(row => !(days === 7 ? row.recallAssessedAt : row.recall30AssessedAt));
+      const closes = remaining.map(row => row.createdAt.getTime() + days * DAY_MS + ASSESSMENT_WINDOW_MS)
+        .filter(stamp => stamp > now.getTime());
       return {
         days, assigned, tested: timely.length,
+        pending:closes.length, missed:remaining.length - closes.length,
+        nextClose:closes.length ? new Date(Math.min(...closes)).toISOString() : undefined,
+        ...(days === 30 ? { withoutEarlierTest:isolated.length, withoutEarlierCorrect:isolated.filter(s=>s.correct).length } : {}),
         independentCorrect: timely.filter(sample => sample.correct && !sample.assisted).length,
         recentExposure: timely.filter(sample => sample.recentExposure).length,
         cleanSample: clean.length, cleanCorrect: clean.filter(sample => sample.correct).length,
@@ -180,7 +193,7 @@ export class ReportsService {
 
     return {
       child: toPublicChild(child),
-      period, reviewLoad,
+      period, reviewLoad, recallPace,
       delayedRecall: { total: recalls.length, correct: recalled, accuracy: recalls.length ? Math.round(recalled / recalls.length * 100) : null },
       recallCoverage: { assessed, eligible },
       recallWindows,

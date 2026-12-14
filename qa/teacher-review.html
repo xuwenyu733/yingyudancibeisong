@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>单词闯关 · 教材校对</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f8f4;color:#1e3546;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{max-width:980px;margin:auto;padding:20px 16px 60px}
+h1{font-size:28px;margin:0}p{margin:6px 0}small,aside{color:#52696a;font-size:14px}
+section,article{background:white;border:1px solid #d9e5df;border-radius:18px;box-shadow:0 6px 20px #283f3407;padding:16px;margin:12px 0}
+.flex,.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}
+.search{display:grid;gap:10px;grid-template-columns:1fr 1fr}
+input,textarea,select,button,.upload{font:inherit;padding:9px 12px;min-height:44px;min-width:0;max-width:100%;background:#fff;border:1px solid #bdcfc9;border-radius:12px;color:#173a35}
+textarea,input,select{width:100%}button,.upload{cursor:pointer;font-weight:650;color:#115843;background:#eef8f2}
+:focus-visible{outline:3px solid #1468a4;outline-offset:2px}
+button.primary{color:white;background:#12674f}button.mark{background:#fff2d8;color:#864300;border-color:#f1cd98}
+button:disabled{cursor:default;opacity:.55}strong{color:#075645}
+article{overflow-wrap:anywhere}h2{font-size:24px;margin:4px 0}article>p{margin:4px 0}article small{display:block}
+article label{display:block;margin:10px 0}article .en{font-weight:600}
+.warn{color:#8d4608}#notice{font-weight:600;color:#854600}#notice:empty{display:none}
+#items{min-height:100px}summary{cursor:pointer}progress{width:100%;accent-color:#12775b}
+input[type=file]{position:absolute;width:1px;height:1px;min-height:0;opacity:0;padding:0}.upload:focus-within{outline:3px solid #1468a4}
+@media(max-width:640px){.search{grid-template-columns:1fr}section,article{padding:12px}main{padding:14px 10px 50px}button,.upload{font-size:15px;padding:8px 10px}h1{font-size:24px}}
+</style>
+<main>
+<div class="top"><h1>人教词库校对</h1><div class="flex"><button id="save">导出校对记录</button><label class="upload">导入记录<input type="file" accept=".json" id="file"></label></div></div>
+<p id="progress"></p><progress id="bar" aria-label="已标注词目"></progress>
+<aside>请对照手里的教材核对顺序、释义、音标、例句和录音。自动标记仅供复核。意见只保存在本机，导出后可交给编辑，不会更改学生题库。</aside>
+<section><div class="search">
+<label>词书<select id="book"></select></label>
+<label>单元<select id="unit"></select></label>
+<label>搜索<input id="q" type="search" placeholder="输入单词、中文或例句"></label>
+<label>筛选<select id="filter"><option value="">全部词目</option><option value="flags">建议先核对</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
+</section>
+<div class="top"><strong id="summary" role="status"></strong><div class="flex"><button id="prev">上一页</button><button id="next">下一页</button></div></div>
+<div id="notice" role="status"></div><div id="items"></div>
+<aside>录音文件在同目录的 audio 文件夹，请一起保留。导入时仅接受本版词目，会保留本机已写的不同意见。请勿填写孩子姓名等个人信息。</aside>
+</main>
+<script>
+'use strict';
+const rows=/*REVIEW_DATA*/;
+const byId=new Map(rows.map(r=>[r.id,r]));
+const $=id=>document.getElementById(id);
+const key='wq-teacher-v1';
+const notes=new Map(),perPage=8;
+let page=0,sound,playingLabel,volatile=false;
+function node(type,text,cls){
+ const e=document.createElement(type);e.textContent=text||'';if(cls)e.className=cls;return e;
+}
+function button(label,action,cls){
+ const e=node('button',label,cls);e.onclick=action;return e;
+}
+function note(message){$('notice').textContent=message}
+function pack(){
+ return {version:1,items:[...notes.entries()].map(([id,x])=>{
+   const {revision,book,unit,position,spelling}=byId.get(id);
+   return {id,revision,book,unit,position,spelling,status:x.status,note:x.note};
+ })};
+}
+function merge(data){
+ if(data?.version!==1||!Array.isArray(data.items))throw Error();
+ let added=0,skip=0;
+ for(const item of data.items){
+   const row=byId.get(item?.id);
+   if(!row||row.revision!==item.revision||!['ok','issue','draft'].includes(item.status)||typeof item.note!=='string'||item.note.length>500||notes.has(item.id)){skip++;continue}
+   notes.set(item.id,{status:item.status,note:item.note});added++;
+ }
+ return '已读入 '+added+' 条，跳过 '+skip+' 条重复或版本不符的记录。';
+}
+function store(){
+ try{localStorage.setItem(key,JSON.stringify(pack()));volatile=false}
+ catch{volatile=true;note('浏览器无法写入，请先导出校对记录，再关闭页面。')}
+}
+window.addEventListener('beforeunload',e=>{if(volatile){e.preventDefault();e.returnValue=true}});
+try{const prior=localStorage.getItem(key);if(prior)merge(JSON.parse(prior))}catch{note('无法读取本机记录，可导入之前导出的文件。')}
+$('save').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify(pack(),null,2)],{type:'application/json'}));
+ const a=node('a');a.href=url;a.download='教材校对-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+ note('已请求导出 '+notes.size+' 条记录，请确认文件下载完成。');
+};
+$('file').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{if(f.size>12000000)throw Error();note(merge(JSON.parse(await f.text())));store();render()}
+ catch{note('请使用本工具导出的校对记录文件。')}
+};
+function stop(){if(sound){sound.onerror=null;sound.pause();sound=undefined;if(playingLabel)playingLabel.textContent=''}}
+function play(row,i,label){
+ stop();playingLabel=label;const a=sound=new Audio('audio/'+row.recordings[i]+'.mp3');
+ const bad=()=>{if(sound===a)label.textContent='录音播不了，请检查 audio 文件夹是否完整。'};
+ a.onerror=bad;a.onended=()=>{if(sound===a)label.textContent='播放完成'};
+ label.textContent=i?'正在播放例句':'正在播放单词';a.play().catch(bad);
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+const statusNames={todo:'未标注',draft:'待确认',ok:'已确认',issue:'需修改'};
+function update(){
+ const all=[...notes.values()],marked=all.filter(x=>x.status!=='draft').length;
+ $('progress').textContent=new Set(rows.map(x=>x.book)).size+' 册 · '+rows.length+' 词次 · 已标注 '+marked+' 条，其中需修改 '+all.filter(x=>x.status==='issue').length+' 条';
+ $('bar').max=rows.length;$('bar').value=marked;
+}
+function card(row){
+ const item=node('article'),state=node('strong'),voice=node('small');voice.setAttribute('role','status');
+ const header=node('div',null,'top');header.append(node('small',row.book+' · '+row.unit+' · 第 '+row.position+' 词'),state);
+ item.append(header,node('h2',row.spelling+'   '+(row.phonetic||'')),node('p',row.meaning));
+ if(row.flags.length)item.append(node('small','请复核 · '+row.flags.join('、'),'warn'));
+ if(row.usageCue)item.append(node('small','辨析提示 · '+row.usageCue));
+ const sentence=node('p',row.example,'en');sentence.lang='en';
+ const listen=node('div',null,'flex');listen.append(button('听单词',()=>play(row,0,voice)),button('听例句',()=>play(row,1,voice)),voice);
+ item.append(sentence,node('p',row.exampleZh),listen);
+ const label=node('label','修改意见'),memo=node('textarea');memo.maxLength=500;memo.rows=2;
+ memo.placeholder='例如，课本上的释义或录音里需要核对的地方';
+ memo.value=notes.get(row.id)?.note||'';label.append(memo);
+ function refresh(){state.textContent=statusNames[notes.get(row.id)?.status||'todo']}
+ function set(status){
+   if(status==='todo'){if(memo.value&&!confirm('清除这条意见和标记吗？'))return;memo.value='';notes.delete(row.id)}
+   else notes.set(row.id,{status,note:memo.value});
+   refresh();store();update()
+ }
+ memo.oninput=()=>set(memo.value||notes.has(row.id)?'draft':'todo');
+ const buttons=node('div',null,'flex');
+ buttons.append(button('核对无误',()=>set('ok'),'primary'),button('需要修改',()=>set('issue'),'mark'),button('清除标记',()=>set('todo')));
+ refresh();item.append(label,buttons);return item;
+}
+function render(){
+ stop();update();
+ const q=$('q').value.toLowerCase().trim(),book=$('book').value,unit=$('unit').value,filter=$('filter').value;
+ const list=rows.filter(x=>{
+  const status=notes.get(x.id)?.status||'todo';
+  return (!book||x.book===book)&&(!unit||x.unitId===unit)&&(!q||[x.spelling,x.meaning,x.example,x.exampleZh].join(' ').toLowerCase().includes(q))
+    && (!filter||(filter==='flags'?x.flags.length:filter===status));
+ });
+ const pages=Math.ceil(list.length/perPage);page=Math.max(0,Math.min(page,pages-1));
+ $('summary').textContent=list.length?'找到 '+list.length+' 条 · 第 '+(page+1)+' / '+pages+' 页':'没有匹配内容，请调整筛选';
+ $('prev').disabled=!page;$('next').disabled=page+1>=pages;
+ $('items').replaceChildren(...list.slice(page*perPage,(page+1)*perPage).map(card));
+}
+function units(){
+ const book=$('book').value;$('unit').replaceChildren(new Option('全部单元',''));
+ const options=new Map(rows.filter(x=>x.book===book).map(x=>[x.unitId,x.unit]));
+ $('unit').disabled=!book;
+ for(const [id,name]of options)$('unit').add(new Option(name,id));
+}
+$('book').add(new Option('全部词书',''));
+for(const name of new Set(rows.map(r=>r.book)))$('book').add(new Option(name,name));
+units();
+for(const id of ['book','unit','filter','q'])$(id).addEventListener(id==='q'?'input':'change',()=>{if(id==='book')units();page=0;render()});
+for(const [id,dir] of [['prev',-1],['next',1]])$(id).onclick=()=>{page+=dir;render();$('summary').scrollIntoView({block:'start'})};
+render();
+</script></html>

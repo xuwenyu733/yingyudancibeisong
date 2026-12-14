@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs';
 import { stat, writeFile, rm } from 'node:fs/promises';
 import { createServer, request as forwardHttp } from 'node:http';
 import { resolve, extname, sep, join } from 'node:path';
+import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { chromium, devices, webkit } from 'playwright';
 import { createAppServer } from '../pet-house/backend/server/server.mjs';
 import { loadConfig } from '../pet-house/backend/server/config.mjs';
@@ -58,6 +59,21 @@ function preview(directory) {
   return new Promise((accept,reject) => { server.once('error', reject); server.listen(0,'127.0.0.1', () => accept(server)); });
 }
 
+// newPage has no navigation timeout. A lost WebKit content process must
+// fail the run so its isolated servers and database can be released.
+async function openJourneyPage(context) {
+  if (!useWebKit) return context.newPage();
+  let timer;
+  try {
+    return await Promise.race([
+      context.newPage(),
+      new Promise((_,reject) => {
+        timer=setTimeout(()=>reject(new Error('WebKit did not create a new page in 45 seconds')),45_000);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 async function closeContext(context) {
   if (!useWebKit) return context.close();
   let timer;
@@ -71,7 +87,8 @@ async function closeContext(context) {
 
 async function checkListenerIsolation() {
   const ports=new Set([apiPort,learningPort,roomPort]);
-  if (ports.size!==(useWebKit?3:2) || [...ports].some(port=>!Number.isInteger(port)||port<1025||port>65535)) {
+  if (localVoice) ports.add(localVoice);
+  if (ports.size!==(useWebKit?3:2)+(localVoice?1:0) || [...ports].some(port=>!Number.isInteger(port)||port<1025||port>65535)) {
     throw new Error('Each test listener requires its own valid loopback port.');
   }
   const probes=[];
@@ -134,7 +151,7 @@ async function checkEntryWithStaleChild(browser, mobile, entry, {token, accountI
       localStorage.setItem('wq_token', token);
       localStorage.setItem('wq-practice-child:' + accountId, 'already-removed-child');
     }, { origin, token, accountId });
-    const page = await context.newPage();
+    const page = await openJourneyPage(context);
     const read = page.waitForResponse(response =>
       response.url() === apiBase + entry.endpoint && response.request().method() === 'GET');
     await page.goto(origin + (mobile ? '/#/pages/' + entry.mobile : '/' + entry.pc));
@@ -198,6 +215,12 @@ async function chooseExperienceAnswer(page, word, {wrong = false} = {}) {
   await choices.nth(alternative).click();
 }
 
+async function enterHouseTasks(page) {
+  await page.getByText('我的伙伴',{exact:true}).filter({visible:true}).first().click();
+  await page.locator('.task-entry:visible').first().click();
+  await page.getByText('主题课包',{exact:true}).filter({visible:true}).first().waitFor();
+}
+
 async function checkLearningExperience(browser, includePc) {
   const family = await request('/auth/family/register', {
     username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID(),
@@ -223,10 +246,11 @@ async function checkLearningExperience(browser, includePc) {
           localStorage.setItem('wq_token',token);
           localStorage.setItem(key,childId);
         },{origin,token:family.token,key:'wq-practice-child:'+account,childId:child.id});
-        const page=await context.newPage();
+        const page=await openJourneyPage(context);
         page.setDefaultTimeout(15000);
         const byText=label=>page.getByText(label,{exact:true});
         await page.goto(origin+(mobile?'/?sample=1#/pages/home/index':'/home'));
+        await enterHouseTasks(page);
         const pack=page.locator('[data-course-id="'+sample.course+'"]');
         await pack.waitFor();
         assert.deepEqual(await page.locator('[data-course-id]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-course-id'))),sample.choices);
@@ -327,7 +351,7 @@ async function checkReviewPacing(browser, mobile) {
     await context.addInitScript(({ origin, token }) => {
       if (location.origin === origin) localStorage.setItem('wq_token', token);
     }, { origin, token });
-    const page = await context.newPage();
+    const page = await openJourneyPage(context);
     const button = selector => page.locator(selector + ':visible').first();
     const save = async status => {
       const posted = page.waitForResponse(r => r.url() === apiBase + goal && r.request().method() === 'POST');
@@ -382,7 +406,7 @@ async function checkEvidenceBreakdown(browser, includePc) {
         localStorage.setItem('wq_token',token);
         localStorage.setItem('wq-practice-child:'+account,childId);
       },{origin,token,account,childId:child.id});
-      const page=await context.newPage();
+      const page=await openJourneyPage(context);
       page.setDefaultTimeout(12000);
       await page.route(apiBase+'/study/practice',route=>route.request().method()==='POST'
         ? route.fulfill({status:201,headers:{'Access-Control-Allow-Origin':origin},json:{...practice,words}})
@@ -427,7 +451,7 @@ async function checkSpellingRepair(browser, mobile) {
   const family = await request('/auth/family/register', credentials);
   const child = await request('/children', { nickname:'回想练习', grade:1, textbookId:'pep-g1a-v1' }, family.token);
   const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
-  const page = await context.newPage();
+  const page = await openJourneyPage(context);
   page.setDefaultTimeout(15000);
   const byText = name => page.getByText(name,{exact:true});
   const waitFor = endpoint => page.waitForResponse(r => r.url() === apiBase + '/study/' + endpoint
@@ -497,8 +521,22 @@ async function checkOffline(browser, mobile) {
   const family = await request('/auth/family/register', credentials);
   const child = await request('/children', { nickname:'离线花园', grade:2, textbookId:'original-g2-home-v1' }, family.token);
   const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
-  const page = await context.newPage();
+  const page = await openJourneyPage(context);
   let issued = 0;
+  await page.addInitScript(() => {
+    const Original = window.Audio;
+    window.recordingsPlayed = [];
+    window.Audio = function(src) {
+      const element = new Original(src);
+      element.addEventListener('ended', () => {
+        if (element.currentTime > 0.2 && element.currentTime >= element.duration - 0.05) {
+          window.recordingsPlayed.push(src);
+        }
+      });
+      return element;
+    };
+    window.Audio.prototype = Original.prototype;
+  });
   page.on('request', request => {
     if (request.method() === 'POST' && request.url() === apiBase + '/study/practice') issued++;
   });
@@ -524,7 +562,7 @@ async function checkOffline(browser, mobile) {
     await page.locator(mobile ? '#family-username input' : 'input[autocomplete=username]').fill(credentials.username);
     await page.locator(mobile ? '#family-password input' : 'input[type=password]').fill(credentials.password);
     await byText('进入学习').click();
-    await byText('主题课包').waitFor();
+    await enterHouseTasks(page);
     const prepared = page.waitForResponse(response =>
       response.ok() && response.request().method() === 'POST' && response.url() === apiBase + '/study/practice');
     const garden = page.locator('[data-course-id="garden-v1"]');
@@ -533,12 +571,15 @@ async function checkOffline(browser, mobile) {
     assert.equal(packet.childId, child.id);
     assert(packet.words.length >= 4);
     await garden.getByText('进入离线课', {exact:true}).waitFor();
-    // Simulate partial eviction, not a new lesson. Restore exactly one audio
-    // resource while keeping the ticket and answers belonging to this child.
+    // Repair one missing and one corrupt recording while keeping the original
+    // ticket and answers belonging to this child.
     const removed = await page.evaluate(async () => {
       const key = (await caches.keys()).find(name => name.startsWith('wq-course-assets-v1:'));
       const cache = await caches.open(key);
       const audio = (await cache.keys()).find(item => item.url.endsWith('/garden-v1/plant.mp3'));
+      const other = (await cache.keys()).find(item => item.url.endsWith('/garden-v1/leaf.mp3'));
+      if (!other) return '';
+      await cache.put(other, new Response('broken', {headers:{'Content-Type':'audio/mpeg'}}));
       return audio && await cache.delete(audio) ? audio.url : '';
     });
     assert(removed);
@@ -546,6 +587,7 @@ async function checkOffline(browser, mobile) {
     await garden.getByText('补齐音频和图片', {exact:true}).click();
     await garden.getByText('进入离线课', {exact:true}).waitFor();
     assert(await page.evaluate(async url => (await caches.match(url))?.ok, removed));
+    assert(await page.evaluate(async url => (await (await caches.match(url.replace('plant.mp3','leaf.mp3'))).blob()).size > 1000, removed));
     assert.equal(issued, 1, 'repair should not issue a second session');
     await simulateOutage(true);
     await garden.getByText('进入离线课', {exact:true}).click();
@@ -570,7 +612,13 @@ async function checkOffline(browser, mobile) {
       if (originalCount === 2) await page.reload({waitUntil:'domcontentloaded'});
       await byText('第 ' + originalCount + ' / ' + packet.words.length + ' 题').waitFor();
       if (word.exercise === 'listen') {
+        const played = await page.evaluate(() => window.recordingsPlayed.length);
         await byText('听发音').click();
+        if (localVoice || !useWebKit) {
+          await page.waitForFunction(n => window.recordingsPlayed.length > n, played, {timeout:9500});
+          const last = await page.evaluate(() => window.recordingsPlayed.at(-1));
+          console.log(mobile?'H5':'PC','offline clip ended',new URL(last).protocol,word.spelling);
+        }
         const clip = word.spelling.toLowerCase() + '.mp3';
         const loaded = await page.evaluate(async ({ relative, mobile }) => {
           const base = new URL(location.origin);
@@ -602,7 +650,7 @@ async function checkOffline(browser, mobile) {
         // Windows WebKit may fetch the cached bytes through the worker but fail
         // to decode that response via the system media player. Verify the exact
         // assisted outcome independently; never pass it off as a listening hit.
-        if (assisted) assert(useWebKit, 'Chromium must play the cached recording.');
+        if (assisted) assert(useWebKit && !localVoice, 'Prepared audio must play with a supported local decoder.');
         await byText(assisted ? '看词答对了' : '答对了').waitFor();
         listening.set(word.id, assisted);
         if (assisted) steps.splice(Math.min(index + 3, steps.length), 0, { word, repair:true });
@@ -694,7 +742,7 @@ async function checkFirstProfileAfterLostResponse(browser) {
   const credentials = { username:'qa-first-' + randomBytes(6).toString('hex'), password:randomUUID() };
   const family = await request('/auth/family/register',credentials);
   const context = await browser.newContext({ ...mobileDevice, serviceWorkers:'block' });
-  const page = await context.newPage();
+  const page = await openJourneyPage(context);
   const requests = [];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -745,6 +793,7 @@ async function checkFirstProfileAfterLostResponse(browser) {
 
 let learning, room, browser, browserServer, learningProxy;
 const previews = [];
+const localVoice = Number(process.env.QA_LOCAL_VOICE_PORT || 0);
 try {
   await checkListenerIsolation();
   const config = await loadConfig();
@@ -752,6 +801,14 @@ try {
   previews.push(await preview(process.env.QA_PC_DIST || 'frontend-English/dist'));
   previews.push(await preview(process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'));
   [pcUrl,mobileUrl] = previews.map(server => 'http://127.0.0.1:' + server.address().port);
+  if (localVoice) {
+    const player = createOfflineAudio();
+    await new Promise((accept,reject) => {
+      player.once('error',reject);
+      player.listen(localVoice,'127.0.0.1',accept);
+    });
+    previews.push(player);
+  }
   await writeFile(sqlite, '', { flag:'wx' });
   const env = { ...process.env, NODE_ENV:'development', PORT:String(learningPort), LEARNING_HTTP_HOST:'127.0.0.1', AUTH_SECRET:randomBytes(32).toString('hex'),
     // A linked Prisma client can resolve a relative URL in its own package.

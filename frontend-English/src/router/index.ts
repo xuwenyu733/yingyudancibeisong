@@ -17,6 +17,7 @@ const router = createRouter({
     { path: '/library', redirect: '/home?section=units' },
     { path: '/wrong', redirect: '/home?section=review' },
     { path: '/partner', component: PartnerView },
+    { path: '/partner/tasks', component: () => import('../views/HouseTasksView.vue') },
     { path: '/parent', component: ParentView },
     { path: '/child', component: ChildView },
     { path: '/study', component: StudyView, meta: { bare: true } },

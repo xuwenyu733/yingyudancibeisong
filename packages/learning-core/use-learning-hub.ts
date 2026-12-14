@@ -1,8 +1,11 @@
 import { computed, ref } from '@client/utils/reactivity';
 import { fetchLearnedWords } from '@client/api';
+import { playWordAudio, prepareWordAudio } from '@client/utils/audio';
+import type { VoiceStatus } from './browser-audio';
+import { studyDay } from './study-day';
 import { errorMessage } from '@client/utils/format';
 import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
-import { bookLabel, isStudyBook, matchesBook } from './learning-copy';
+import { bookLabel, isStudyBook, matchesBook, voicePackLabel, canRetryVoicePack } from './learning-copy';
 import type { Textbook, TodayTask, UnitView, Word } from '../contracts/api';
 
 export type HubPanel = 'learned' | 'dictation' | 'tiles' | 'unitTest' | 'units';
@@ -23,6 +26,53 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const error = ref('');
   const loading = ref(false);
   const cover = ref(false);
+  const reverse = ref(false);
+  const voice = ref('');
+  const feedback = ref('');
+  let silence: (() => void) | undefined;
+  let audioSequence = 0;
+  function stopCardVoice() {
+    ++audioSequence;
+    silence?.();
+    silence = undefined;
+    voice.value = feedback.value = '';
+  }
+  function toggleCover(english: boolean) {
+    stopCardVoice();
+    const reset = cover.value && reverse.value === english;
+    cover.value = !reset;
+    reverse.value = !reset && english;
+    revealed.value = [];
+  }
+  function hidden(id: string) {
+    return cover.value && !revealed.value.includes(id);
+  }
+  function cardSound(item: Word, example = false) {
+    const audioUrl = example ? item.exampleAudioUrl : item.audioUrl;
+    if (example && (!found.value || target.value?.id !== item.id || !item.example)) return;
+    if (!valid() || active.value !== 'learned' || !audioUrl || !batch.value.some(w => w.id === item.id)) return;
+    if (reverse.value && hidden(item.id)) return;
+    stopCardVoice();
+    const run = audioSequence;
+    voice.value = example ? 'example:' + item.id : item.id;
+    const clip = example ? { ...item, spelling:item.example, audioUrl, phonetic:'' } : item;
+    silence = playWordAudio(clip, () => {
+      if (run !== audioSequence || !valid()) return;
+      voice.value = '';
+      feedback.value = example ? '例句暂时播不了，可以先看文字。' : '暂时播不了，稍后可以再听。';
+    }, () => {
+      if (run === audioSequence && valid()) voice.value = '';
+    });
+  }
+  function cardDue(item: Word) {
+    if (!item.nextReviewAt) return '';
+    const at = Date.parse(item.nextReviewAt);
+    if (!Number.isFinite(at)) return '';
+    const date = studyDay(at);
+    const today = props.plan.day || studyDay();
+    if (date <= today) return '今天可复习';
+    return Number(date.slice(5,7)) + ' 月 ' + Number(date.slice(8)) + ' 日复习';
+  }
   const revealed = ref<string[]>([]);
   let serial = 0;
 
@@ -70,6 +120,30 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const unitLabels = computed(() => units.value.map(entry => entry.title + ' · 已学 ' + learned(entry) + '/' + entry.wordCount +
       (entry.unitTest?.status === 'done' ? ' · 已测试' : entry.unitTest ? ' · 继续测试' : '')));
   const batch = computed(() => words.value.slice(group.value * 20, (group.value + 1) * 20));
+  // A learner may open these cards on another device or long after the
+  // original practice clips were evicted. Only prepare the visible batch.
+  const cardPack = ref<VoiceStatus>();
+  const packLabel = computed(() => voicePackLabel(cardPack.value, !!feedback.value));
+  const packRetry = computed(() => canRetryVoicePack(cardPack.value));
+  let stopPack: (() => void) | undefined;
+  let packSequence = 0;
+  function cancelPack() {
+    ++packSequence;
+    stopPack?.();
+    stopPack = undefined;
+    cardPack.value = undefined;
+  }
+  function prepareCards(manual = false) {
+    cancelPack();
+    if (active.value !== 'learned' || !valid() || !batch.value.length) return;
+    const run = packSequence;
+    stopPack = prepareWordAudio(batch.value, status => {
+      if (run === packSequence && valid() && active.value === 'learned') cardPack.value = status;
+    }, manual);
+  }
+  function reconnectCards() {
+    if (cardPack.value?.state === 'offline' || cardPack.value?.state === 'partial') prepareCards();
+  }
   const groupLabels = computed(() => Array.from({ length: Math.ceil(words.value.length / 20) },
     (_, i) => '第 ' + (20 * i + 1) + '–' + Math.min(20 * (i + 1), words.value.length) + ' 词'));
   const remaining = computed(() => Math.max(0, (unit.value?.wordCount ?? 0) - (unit.value?.learnedCount ?? 0)));
@@ -81,6 +155,67 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const due = computed(() => props.plan.reviewDue ?? 0);
   const wrong = computed(() => Math.min(40, props.mistakes ?? 0, props.plan.reviewRemaining ?? 40));
   const reviewLeft = computed(() => props.plan.reviewRemaining ?? 40);
+  // A local practice game: no extra attempt, score or changes to the study plan.
+  const trail = ref<Word[]>([]);
+  const choices = ref<Word[]>([]);
+  const collected = ref(0);
+  const missed = ref<string[]>([]);
+  const found = ref(false);
+  const clue = ref('');
+  const target = computed(() => trail.value[collected.value]);
+  function shuffled(items: Word[]) {
+    const copy = items.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+  const eligible = computed(() => {
+    const names = new Set<string>(), meanings = new Set<string>();
+    return batch.value.filter(item => {
+      const spelling = item.spelling.trim().toLowerCase();
+      const parts = item.meaning.split(/[，,、；;／/]/).map(part => part.trim()).filter(Boolean);
+      if (!spelling || !parts.length || names.has(spelling) || parts.some(p => meanings.has(p))) return false;
+      names.add(spelling);
+      parts.forEach(part => meanings.add(part));
+      return true;
+    });
+  });
+  function endTrail() {
+    stopCardVoice();
+    trail.value = []; choices.value = []; missed.value = [];
+    collected.value = 0; found.value = false; clue.value = '';
+  }
+  function startTrail(retry = false) {
+    if (!valid() || active.value !== 'learned' || eligible.value.length < 2) return;
+    const pool = shuffled(eligible.value);
+    const repeat = retry ? trail.value.filter(item => missed.value.includes(item.id)) : [];
+    if (retry && !repeat.length) return;
+    endTrail();
+    cover.value = reverse.value = false;
+    revealed.value = [];
+    trail.value = retry ? shuffled(repeat) : pool.slice(0, 4);
+    choices.value = shuffled([...trail.value, ...pool.filter(item =>
+      !trail.value.some(word => word.id === item.id))].slice(0, 4));
+  }
+  function chooseMeaning(item: Word) {
+    const current = target.value;
+    if (!valid() || !current || found.value || !choices.value.some(w => w.id === item.id)) return;
+    if (current.id !== item.id) {
+      if (!missed.value.includes(current.id)) missed.value.push(current.id);
+      clue.value = '“' + item.meaning + '”是 ' + item.spelling + ' 的意思，再找找看。';
+      return;
+    }
+    found.value = true;
+    clue.value = '找到啦！' + current.spelling + ' · ' + current.meaning;
+  }
+  function nextTreasure() {
+    if (!valid() || !found.value || !target.value) return;
+    stopCardVoice();
+    found.value = false; clue.value = ''; collected.value++;
+    choices.value = shuffled(choices.value);
+  }
   function valid() {
     return profile.childId === props.plan.child?.id && practiceProfileIsCurrent(profile);
   }
@@ -98,12 +233,16 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   }
   function pickBook(index: number) { bookId.value = books.value[index]?.id || ''; unitId.value = ''; }
   function pickUnit(index: number) { unitId.value = units.value[index]?.id || ''; }
-  function pickGroup(index: number) { group.value = index; revealed.value = []; }
+  function pickGroup(index: number) { endTrail(); group.value = index; revealed.value = []; prepareCards(); }
   function flip(id: string) {
-    if (!cover.value) return;
+    if (!cover.value || !valid()) return;
+    stopCardVoice();
     revealed.value = revealed.value.includes(id) ? revealed.value.filter(item => item !== id) : revealed.value.concat(id);
   }
   function clear() {
+    cancelPack();
+    endTrail();
+    reverse.value = false;
     serial++;
     words.value = []; error.value = ''; loading.value = false;
     group.value = 0; cover.value = false; revealed.value = [];
@@ -118,6 +257,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
       const result = await fetchLearnedWords(id);
       if (request === serial && valid() && id === unit.value?.id && profile.childId === result.childId) {
         words.value = result.items;
+        prepareCards();
       }
     } catch (cause) {
       if (request === serial && valid()) error.value = errorMessage(cause);
@@ -125,6 +265,8 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   }
   function launch(kind: HubPanel | 'due' | 'mistakes') {
     if (!valid()) return;
+    stopCardVoice();
+    cancelPack();
     if (kind === 'due' || kind === 'mistakes') {
       if (kind === 'due' ? due.value : wrong.value) start({ mode: 'review', focus: kind === 'due' ? undefined : 'mistakes' });
       return;
@@ -139,8 +281,9 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
       start({ mode: 'review', focus: kind, unitId: id, group: group.value ? String(group.value) : undefined });
     }
   }
-  return { active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
+  return { cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
     search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
-    flip, load, clear, launch };
+    flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+    eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure };
 }

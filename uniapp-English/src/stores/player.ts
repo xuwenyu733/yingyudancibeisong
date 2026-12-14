@@ -114,6 +114,8 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   function setBalance(balance: number, earned = 0) {
+    // A wallet read started before this receipt may still be in flight.
+    ++walletRequest;
     hydrate();
     points.value = Math.max(0, Math.floor(balance));
     if (earned > 0) lastEarned.value = earned;

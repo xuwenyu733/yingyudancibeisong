@@ -8,6 +8,8 @@ import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceP
 import { learningSessionIsCurrent } from './learning-session';
 import { coursePracticeRequest, courseTrackSuffix, decorateCoursePacket, loadCourseCatalog, type CourseId } from '@client/utils/course-packs';
 import { testReceipt, matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
+import type { VoiceStatus } from './browser-audio';
+import { voicePackLabel, canRetryVoicePack } from './learning-copy';
 import { playWordAudio, prepareWordAudio } from '@client/utils/audio';
 import { errorMessage } from '@client/utils/format';
 
@@ -42,6 +44,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const typed = ref('');
   const listeningFallback = ref(false);
   const audioNotice = ref('');
+  const audioWaiting = ref('');
   const error = ref('');
   const loading = ref(true);
   const saving = ref(false);
@@ -50,12 +53,31 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   let active = true;
   let sequence = 0;
   let audioAttempt = 0;
+  let audioWait: ReturnType<typeof setTimeout> | undefined;
+  function clearAudioWait() {
+    clearTimeout(audioWait);
+    audioWait = undefined;
+    audioWaiting.value = '';
+  }
   let stopPreparing: (() => void) | undefined;
-  function prepareAudio() {
+  const voiceStatus = ref<VoiceStatus>();
+  const voiceLabel = computed(() => draft.value?.waitingForSync ? '' :
+    voicePackLabel(voiceStatus.value, !!audioNotice.value && !audioWaiting.value));
+  const voiceRetry = computed(() => canRetryVoicePack(voiceStatus.value));
+  function prepareAudio(manual = false) {
     const group = draft.value;
-    if (!group || group.unitTest || group.assessmentDays || group.waitingForSync || group.syncedResult) return;
+    if (!group || group.unitTest || group.assessmentDays || group.waitingForSync || group.syncedResult || !checkProfile()) return;
     stopPreparing?.();
-    stopPreparing = prepareWordAudio(group.words);
+    const run = sequence;
+    stopPreparing = prepareWordAudio(group.words, status => {
+      if (active && sequence === run && !paused.value && draft.value === group && practiceProfileIsCurrent(loadedProfile)) {
+        voiceStatus.value = status;
+      }
+    }, manual);
+  }
+  function reconnect() {
+    resumePending();
+    if (voiceStatus.value && !['ready','loading','limited','full'].includes(voiceStatus.value.state)) prepareAudio();
   }
   let cancelPlayback: (() => void) | undefined;
   let resolvedSession = '';
@@ -81,6 +103,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const preview = computed(() => canPreview.value && !!draft.value?.previewOpen);
   const revealed = computed(() => !assessment.value && (preview.value || !!draft.value?.picked));
   const hearing = computed(() => !preview.value && (audioSpelling.value || exercise.value === 'listen') && !listeningFallback.value);
+  const canRestoreListening = computed(() => listeningFallback.value && !preview.value &&
+    !assessment.value && !draft.value?.picked && !!word.value);
   const soundCue = computed(() => {
     const item = word.value;
     return hearing.value && audioSpelling.value && !assessment.value && !revealed.value &&
@@ -227,6 +251,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (paused.value || !active) return;
     const serial = ++sequence;
     stopPreparing?.();
+    voiceStatus.value = undefined;
     resetPracticeAudio();
     listeningFallback.value = false;
     lesson = prepareId;
@@ -244,7 +269,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         draft.value = saved;
         typed.value = saved.typed || '';
         title.value = saved.title;
-        listeningFallback.value = !!saved.readingFallbackNow;
+        listeningFallback.value = !!saved.readingFallbackNow && !saved.listeningRestored;
         if (checkSettled()) return;
         if (saved.settlementUnconfirmed && !saved.syncedResult) {
           saveFailed.value = true;
@@ -308,7 +333,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     state.picked = answer;
     state.correct = correct;
     if (!step.retry) {
-      state.answers[step.word] = { wordId: item.id, answer, ...(listeningFallback.value ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
+      state.answers[step.word] = { wordId: item.id, answer, ...(state.readingFallbackNow ? { readingFallback: true } : {}), ...(state.assisted ? { assisted: true } : {}) };
     } else if (correct && !assessment.value) {
       (state.corrections ??= []).push({wordId:item.id,support:support(state),exercise:exercise.value});
     }
@@ -355,7 +380,13 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         state.settlementUnconfirmed = true;
         persist();
         error.value = unconfirmedMessage(!storageFailed.value);
-      } else error.value = errorMessage(e);
+      } else {
+        const reason = errorMessage(e);
+        const saved = !storageFailed.value && readPractice(savedTrack, true);
+        error.value = /^网络(连接失败|响应较慢)/.test(reason) && saved && saved.sessionId === state.sessionId && saved.waitingForSync
+          ? '答案已保存在这台设备上。联网后会自动重试，也可以点「重试保存」。'
+          : reason;
+      }
     } finally { saving.value = false; }
   }
 
@@ -368,17 +399,27 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     state.cursor++;
     state.picked = ''; state.correct = false;
     state.assisted = false; state.previewOpen = false; state.initialHint = false;
-    state.audioStarted = false; state.readingFallbackNow = false;
+    state.audioStarted = false; state.readingFallbackNow = false; state.listeningRestored = false;
     typed.value = ''; listeningFallback.value = false;
     persist();
   }
 
   function resetPracticeAudio() {
     ++audioAttempt;
+    clearAudioWait();
     audioNotice.value = '';
     const cancel = cancelPlayback;
     cancelPlayback = undefined;
     cancel?.();
+  }
+
+  function silencePractice() {
+    if (cancelPlayback || audioWait !== undefined) resetPracticeAudio();
+  }
+
+  function visibilityChanged() {
+    if (typeof document !== 'undefined' && document.hidden) silencePractice();
+    checkProfile();
   }
 
   // Keep unsaved answers in this page only. Switching back does not silently
@@ -422,17 +463,28 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const cursor = state.cursor, attempt = audioAttempt;
     const current = () => active && attempt === audioAttempt && draft.value === state &&
       state.cursor === cursor && practiceProfileIsCurrent(profile);
+    audioWait = setTimeout(() => {
+      if (!current()) return;
+      audioWaiting.value = example ? 'example' : speed < 1 ? 'slow' : 'word';
+      audioNotice.value = example ? '正在准备例句发音…' : speed < 1 ? '正在准备慢速发音…' : '正在准备发音…';
+    }, 450);
     const cancel = playWordAudio(example ? { ...item, spelling: item.example, audioUrl: item.exampleAudioUrl } : item, () => {
       if (!current()) return;
-      if (!example && hearing.value && !state.picked) {
+      clearAudioWait();
+      if (!example && hearing.value && state.audioStarted && !state.picked) {
+        // A replay failure must not reveal the answer or turn a first
+        // successful listen into an assisted attempt.
+        audioNotice.value = '这次没能重播，可以再听一次，或按刚才听到的作答。';
+      } else if (!example && hearing.value && !state.picked) {
         useReading();
-        audioNotice.value = audioSpelling.value ? '声音暂时播不了，这题可以看中文继续。' : '暂时播不了，这题改成看词作答。';
+        audioNotice.value = audioSpelling.value ? '声音暂时播不了，可以再点「听发音」，也可以看中文继续。' : '暂时播不了，这题改成看词作答。';
       }
       else audioNotice.value = example
         ? '例句暂时播不了，可以先读句子，稍后再听。'
         : '暂时播不了，可以看词继续，稍后再听。';
     }, () => {
       if (!current()) return;
+      clearAudioWait();
       audioNotice.value = '';
       if (!example && hearing.value) {
         state.audioStarted = true;
@@ -458,8 +510,23 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function useReading() {
     if (checkProfile() && hearing.value && draft.value && !draft.value.picked) {
-      resetPracticeAudio(); listeningFallback.value = true; draft.value.readingFallbackNow = true; persist();
+      resetPracticeAudio();
+      listeningFallback.value = true;
+      draft.value.readingFallbackNow = true;
+      draft.value.listeningRestored = false;
+      persist();
     }
+  }
+
+  function restoreListening() {
+    const state = draft.value;
+    if (!state || !canRestoreListening.value || !checkProfile() || saving.value) return;
+    listeningFallback.value = false;
+    state.listeningRestored = true;
+    // Re-enter the same question, preserving the letters, evidence and cursor.
+    state.audioStarted = false;
+    persist();
+    replay();
   }
 
   function showHint() {
@@ -489,5 +556,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

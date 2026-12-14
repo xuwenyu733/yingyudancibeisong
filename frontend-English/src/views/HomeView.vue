@@ -5,8 +5,7 @@ import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../utils/use-learning-hub';
-import CoursePacks from '../components/CoursePacks.vue'
-import { capturePracticeProfile, latestPracticeToContinue, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
+import { capturePracticeProfile, localPracticeChoices, type PracticeReturn, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../utils/practice-storage'
 import { reviewPreviewText } from '../utils/practice-recap'
 import { studyDay, untilNextStudyDay } from '../utils/study-day'
 import { useSessionStore } from '../stores/session'
@@ -28,10 +27,6 @@ function startFromHub(query: HubQuery) {
   if (launching || !stillShown(shownPlan)) return;
   launching = true;
   void router.push({ path:'/study', query }).finally(() => { launching = false; });
-}
-const shelf = ref<InstanceType<typeof CoursePacks> | null>(null)
-function startTheme() {
-  if (stillShown(shownPlan)) shelf.value?.startSuggestion()
 }
 const books = ref<Textbook[]>([])
 const weekly = ref<WeeklyReport | null>(null)
@@ -59,20 +54,24 @@ const progress = computed(() => {
   return Math.min(100, Math.round((newToday.value / limit) * 100))
 })
 const localDraft = ref(readPractice('normal||today|'))
-const continuation = ref(latestPracticeToContinue())
+const localChoices = ref(localPracticeChoices())
+const continuation = computed(() => localChoices.value.find(entry => !entry.fresh))
+const returnCards = computed(() => {
+  if (errorText.value) return localChoices.value;
+  const last = continuation.value;
+  return last && (!last.isDaily || dueCount.value || last.waiting) ? [last] : [];
+})
 const lastRecap = ref(readPracticeRecap())
 let shownPractice = capturePracticeProfile()
 let shownPlan = shownPractice
-const practiceChild = ref(shownPractice.childId)
 const nextReview = computed(() => reviewPreviewText(
   task.value ? task.value.nextReview : lastRecap.value?.result.nextReview,
   task.value?.day,
 ))
 function refreshPractice() {
   shownPractice = capturePracticeProfile()
-  practiceChild.value = shownPractice.childId
   localDraft.value = readPractice('normal||today|')
-  continuation.value = latestPracticeToContinue()
+  localChoices.value = localPracticeChoices()
   lastRecap.value = readPracticeRecap()
 }
 const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0)
@@ -123,31 +122,43 @@ function checkStudyDay() {
 const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading')
 let routeRevision = 0;
 
-async function loadRoute() {
+async function loadRoute(keepCurrent = false) {
   const serial = ++routeRevision;
   const version = loadVersion
   const profile = capturePracticeProfile()
   const current = () => serial === routeRevision && version === loadVersion && practiceProfileIsCurrent(profile)
-  routeStatus.value = 'loading'
-  books.value = []
+  if (!keepCurrent) {
+    routeStatus.value = 'loading'
+    books.value = []
+  }
   try {
     const result = await fetchTextbooks()
     if (!current()) return
     books.value = result.items
     routeStatus.value = 'ready'
   } catch {
-    if (current()) routeStatus.value = 'failed'
+    if (current() && !keepCurrent) routeStatus.value = 'failed'
   }
 }
 
-async function load() {
+function load() { return readHome(false); }
+function reconnectHome() {
+  // Keep the open unit and flipped cards while reconciling the same plan.
+  const sameDay = checkedDay === studyDay();
+  void readHome(sameDay && !!task.value?.child && !errorText.value &&
+    routeStatus.value === 'ready' && practiceProfileIsCurrent(shownPlan));
+}
+
+async function readHome(keepCurrent: boolean) {
   const version = ++loadVersion
   checkedDay = studyDay()
   scheduleDayCheck()
   errorText.value = ''
-  task.value = null
-  weekly.value = null
-  wrongCount.value = undefined
+  if (!keepCurrent) {
+    task.value = null
+    weekly.value = null
+    wrongCount.value = undefined
+  }
   refreshPractice()
   if (navigator.onLine === false) {
     errorText.value = '当前离线。联网后会刷新今日计划。'
@@ -157,7 +168,8 @@ async function load() {
   try {
     await fetchChildren()
     if (!inView()) return
-    void loadRoute()
+    if (keepCurrent && !practiceProfileIsCurrent(shownPlan)) { void load(); return; }
+    void loadRoute(keepCurrent)
     const profile = capturePracticeProfile()
     const current = () => inView() && practiceProfileIsCurrent(profile)
     refreshPractice()
@@ -198,7 +210,7 @@ function onStorage(event: StorageEvent) {
 watch(() => [session.token, session.profileVersion], load)
 onMounted(() => {
   window.addEventListener('storage', onStorage)
-  window.addEventListener('online', load)
+  window.addEventListener('online', reconnectHome)
   window.addEventListener('focus', checkStudyDay)
   document.addEventListener('visibilitychange', checkStudyDay)
   void load()
@@ -207,7 +219,7 @@ onUnmounted(() => {
   loadVersion++
   window.clearTimeout(dayTimer)
   window.removeEventListener('storage', onStorage)
-  window.removeEventListener('online', load)
+  window.removeEventListener('online', reconnectHome)
   window.removeEventListener('focus', checkStudyDay)
   document.removeEventListener('visibilitychange', checkStudyDay)
 })
@@ -232,9 +244,12 @@ function start() {
   void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
 }
 
-function continuePractice() {
-  if (!stillShown(shownPractice)) return
-  if (continuation.value) void router.push({ path: '/study', query: continuation.value.query })
+function continuePractice(entry: PracticeReturn) {
+  if (!stillShown(shownPractice)) return;
+  // A second tab may have finished or replaced the draft since the last paint.
+  const saved = localPracticeChoices().find(item => item.sessionId === entry.sessionId);
+  if (!saved) { void load(); return; }
+  void router.push({ path: '/study', query: saved.query })
 }
 
 function openRecap() {
@@ -252,18 +267,18 @@ function openRecap() {
         <p class="muted">{{ heroTitle }}</p>
       </div>
       <div class="top-meta">
-        <span class="chip">📅 {{ streakMessage(task?.streak) }}</span>
+        <span class="chip">📅 {{ errorText ? '本机练习' : streakMessage(task?.streak) }}</span>
         <span v-if="weekly" class="chip">📖 近 7 天练习 {{ weeklyCount }} 词次</span>
         <router-link class="parent" to="/parent">家长入口</router-link>
       </div>
     </header>
 
-    <aside v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
+    <aside v-for="entry in returnCards" :key="entry.sessionId" class="card last-practice" aria-label="继续未完成的练习">
       <div>
-        <strong>{{ continuation.title }}</strong>
-        <p class="muted">{{ practiceReturnLabel(continuation) }}</p>
+        <strong class="last-practice-title">{{ entry.title }}</strong>
+        <p class="muted last-practice-note">{{ practiceReturnLabel(entry) }}</p>
       </div>
-      <button class="btn line" type="button" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
+      <button class="btn line" type="button" @click="continuePractice(entry)">{{ entry.waiting ? '查看提交状态' : entry.fresh ? '从第一题开始' : '继续上次练习' }}</button>
     </aside>
 
     <aside v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
@@ -302,8 +317,7 @@ function openRecap() {
             <p v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</p>
             <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
-              <button v-if="!canStart && !pacedGoal(task) && shelf?.suggested" class="btn wq-start" @click="startTheme">去主题课学新词</button>
-              <button v-else class="btn wq-start" @click="start">{{ ctaLabel }}</button>
+              <button class="btn wq-start" @click="start">{{ ctaLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
               <p v-if="canStart" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</p>
             </div>
@@ -336,7 +350,7 @@ function openRecap() {
             <p v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</p>
             <div v-else-if="routeStatus === 'failed' || (task?.textbook && !currentBook)">
               <p role="status" class="muted">{{ canStart ? '路线暂时没加载出来，今天的练习可以照常做。' : '路线暂时没加载出来，请再试一次。' }}</p>
-              <button class="btn line" type="button" @click="loadRoute">重新加载路线</button>
+              <button class="btn line" type="button" @click="loadRoute()">重新加载路线</button>
             </div>
             <p v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</p>
           </div>
@@ -389,7 +403,6 @@ function openRecap() {
         </div>
       </div>
     </div>
-    <CoursePacks ref="shelf" @review="showHub('learned')" :plan="task" :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
   </section>
 </template>
 
@@ -433,6 +446,7 @@ function openRecap() {
 
 .board {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -635,7 +649,7 @@ li small {
 
 @media (max-width: 980px) {
   .top-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .route {
@@ -660,7 +674,7 @@ li small {
   padding:clamp(22px,2.3vw,36px);grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px 0;overflow:hidden;}
 .hero h2 {text-wrap:balance;font-size:clamp(26px,2.35vw,42px);color:var(--wq-ink);line-height:1.28;}
 .hero .tag {background:#fffefa;color:var(--wq-accent);}
-.hero-copy > p {margin:7px 0;}
+.hero-copy > p {margin:7px 0;text-wrap:balance;}
 .hero .progress {margin:12px 0 20px;background:var(--wq-rail);}
 .hero-actions {gap:8px 14px;}
 .hero-actions .btn {min-height:49px;min-width:min(160px,100%);font-size:17px;}

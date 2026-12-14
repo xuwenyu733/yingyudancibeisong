@@ -36,9 +36,12 @@
           <text class="day">{{ item.date.slice(5) }}</text>
         </view>
       </view>
-      <button class="btn action" :disabled="!report || making" @click="makePoster">
-        {{ making ? "生成中..." : "生成分享海报" }}
-      </button>
+      <view class="muted poster-note">分享版只展示练习量和天数。家庭版含昵称、正确率和错词，请留给家人查看。</view>
+      <view class="poster-options">
+        <button class="btn" :disabled="making" @click="makePoster(false)">生成分享海报</button>
+        <button class="btn btn-line" :disabled="making" @click="makePoster(true)">生成家庭海报</button>
+      </view>
+      <view v-if="making" role="status">正在生成海报…</view>
       <view v-if="posterError" class="poster-error" role="alert">{{ posterError }}</view>
     </view>
     <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
@@ -46,10 +49,10 @@
         <view class="heading">海报预览</view>
         <button class="btn" @click="savePoster">保存海报</button>
       </view>
-      <text class="muted">含昵称和练习记录，保存后不会自动分享。</text>
-      <image class="poster" :src="posterPath" :alt="title" mode="widthFix" @click="preview" />
+      <text class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}保存后不会自动分享。</text>
+      <image class="poster" :src="posterPath" :alt="familyPoster ? title : '单词成长周记'" mode="widthFix" @click="preview" />
       <!-- #ifdef MP-WEIXIN -->
-      <button class="btn btn-line" open-type="share">分享给好友</button>
+      <button v-if="!familyPoster" class="btn btn-line" open-type="share">分享给好友</button>
       <!-- #endif -->
     </view>
 
@@ -86,6 +89,7 @@ import { useGuardianPage } from "../../utils/use-guardian-page";
 
 const report = ref<WeeklyReport | null>(null);
 const posterPath = ref("");
+const familyPoster = ref(false);
 const posterVersion = ref(0);
 const making = ref(false);
 const posterError = ref("");
@@ -118,10 +122,12 @@ function goBack() {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-function makePoster() {
+function makePoster(familyOnly = false) {
   const profile = scope.start();
   if (!profile || !report.value || making.value) return;
   posterError.value = "";
+  posterPath.value = "";
+  familyPoster.value = familyOnly;
   making.value = true;
   const generation = ++exportNumber;
   const live = () => scope.current(profile) && generation === exportNumber;
@@ -151,7 +157,7 @@ function makePoster() {
   exportTimer = setTimeout(fail, 8000);
   try {
     const ctx = uni.createCanvasContext("weeklyPoster");
-    drawWeeklyPoster(ctx, { title: title.value, report: report.value });
+    drawWeeklyPoster(ctx, { familyOnly, title: title.value, report: report.value });
     ctx.draw(false, () => {
       if (!live()) return;
       try {
@@ -178,7 +184,7 @@ function savePoster() {
   if (!scope.start() || !posterPath.value) return;
   // #ifdef H5
   const link = document.createElement("a");
-  link.download = "学习周报.png";
+  link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png';
   link.href = posterPath.value;
   document.body.append(link);
   link.click();
@@ -199,11 +205,11 @@ function savePoster() {
   // #endif
 }
 
-onShareAppMessage(() => scope.start() && posterPath.value ? {
-  title: title.value,
+onShareAppMessage(() => scope.start() && posterPath.value && !familyPoster.value ? {
+  title: '我的单词成长周记',
   path: "/pages/home/index",
   imageUrl: posterPath.value,
-} : { title: "单词闯关", path: "/pages/home/index" });
+} : { title: "单词闯关", path: "/pages/home/index", imageUrl: '/static/illustrations/xiaoyu-avatar-sq.png' });
 
 const scope = useGuardianPage(() => {
   // #ifdef H5
@@ -228,6 +234,9 @@ onUnload(scope.hide);
 </script>
 
 <style scoped>
+.poster-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:10px; }
+.poster-options .btn { margin:0; width:100%; min-height:46px; font-size:16px; }
+.poster-note { margin:20px 0 12px; font-size:14px; line-height:1.6; }
 .heading {
   margin: 8rpx 0 16rpx;
   font-size: 36rpx;

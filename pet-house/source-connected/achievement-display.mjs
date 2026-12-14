@@ -38,6 +38,10 @@ export function emblemDataUrl(doc, badge, gender) {
   try { createAchievementEmblem(holder, badge, gender); } catch { return null; }
   const svg = holder.querySelector('svg');
   if (!svg) return null;
+  // A viewBox alone has no intrinsic pixel size. Give the standalone texture
+  // a fixed 2x raster size for WebGL without changing the frame geometry.
+  svg.setAttribute('width', '240');
+  svg.setAttribute('height', '264');
   const xml = new XMLSerializer().serializeToString(svg);
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
 }

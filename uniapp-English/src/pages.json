@@ -19,6 +19,12 @@
       }
     },
     {
+      "path": "pages/pet/tasks",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/parent/index",
       "style": {
         "navigationStyle": "custom"

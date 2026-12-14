@@ -71,7 +71,8 @@ export function mountRoom(options={}) {
   // 空闲省电（清单106）：静止无操作时自动降到低帧率，任意手指/键盘交互立刻恢复流畅。动态生效、可回退。
   let idleSince=win.performance.now(),idleFps=false;
   const adaptive=createAdaptiveQuality({enabled:(options.quality||'auto')==='auto',...quality,pixelRatio:quality.maxPixelRatio,devicePixelRatio:win.devicePixelRatio,onChange:next=>{if(!renderer||disposed)return;quality.maxPixelRatio=next.maxPixelRatio;quality.autoDowngraded=next.level>0;applySceneQuality({renderer,light:sun,scene,next});resize();notify('quality-adjusted',{level:next.level});}});
-  const touchActivity=()=>{idleFps=false;idleSince=win.performance.now();};
+  let idleTimer=0;
+  const touchActivity=()=>{idleFps=false;idleSince=win.performance.now();if(idleTimer){win.clearTimeout(idleTimer);idleTimer=0;schedule();}};
   const assetsBaseUrl=options.assetsBaseUrl===undefined?null:new URL(options.assetsBaseUrl,doc.baseURI||win.location?.href).href;
   const events=new win.AbortController(),eventOptions={signal:events.signal},loadAbort=new win.AbortController();
   const sfx=createSfx(); // 程序化音效：Node/无 AudioContext 时静默 no-op，不崩溃
@@ -458,7 +459,7 @@ function setPresentationPaused(enabled){
   if(enabled===presentationPaused)return true;
   if(lifecycle==='context-lost'){presentationPaused=enabled;updateStatus();return true;}
   if(enabled){activities?.cancel('panel');studio.clearInteraction();capturePoster();presentationPaused=true;viewPinch.cancel();releaseKeys();hintTarget=null;renderHint();}
-  else{presentationPaused=false;renderSurface?.resume();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
+  else{presentationPaused=false;renderSurface?.resume();touchActivity();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
   updateStatus();return true;
 }
 function setTheme(mode){
@@ -1507,7 +1508,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     if(actor)disposeCharacter(actor.character);
   }
   function dispose(preserveError=false){
-    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearInterval(giftTimer);voice.dispose();win.cancelAnimationFrame(frameId);
+    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearInterval(giftTimer);voice.dispose();cancelFrame();
     resumeInitialization=null;
     resizeObserver?.disconnect();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
     activities?.dispose();studio.dispose();decoration?.dispose();if(decorationReady){decorationReady(false);decorationReady=null;}
@@ -1535,7 +1536,27 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   }
   const furnitureIndex=id=>{let i=0;for(const key of furniture.keys()){if(key===id)return i;i++;}return 0;};
   let swayStamp=0;
-  function schedule(){if(shouldRender()&&!frameId)frameId=win.requestAnimationFrame(frame);}
+  function schedule(){
+    if(!shouldRender()||frameId||idleTimer)return;
+    frameId=win.requestAnimationFrame(frame);
+  }
+  function cancelFrame(){
+    if(idleTimer)win.clearTimeout(idleTimer);
+    idleTimer=0;
+    win.cancelAnimationFrame(frameId);frameId=0;
+  }
+  function scheduleNext(fps){
+    // Sleep only between idle draws. Let the display clock decide the actual
+    // render timestamp, keeping fractional cadence on 60, 90 and 120 Hz panels.
+    if(idleFps&&lastRender&&!frameId&&!idleTimer&&shouldRender()){
+      const wait=lastRender+1000/fps-win.performance.now()-9;
+      if(wait>10){
+        idleTimer=win.setTimeout(()=>{idleTimer=0;schedule();},wait);
+        return;
+      }
+    }
+    schedule();
+  }
   function frame(now){
     frameId=0;if(!shouldRender())return;
     // 空闲省电（清单106）：连续无操作 60 秒后切到低帧率，触摸/键盘活动立即恢复。
@@ -1546,7 +1567,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     }
     const effectiveFPS=(typeof idleFps==='boolean'&&idleFps)?18:quality.maxFPS;
     const clock=frameTime(now,previous,lastRender,effectiveFPS);
-    if(!clock){schedule();return;}
+    if(!clock){scheduleNext(effectiveFPS);return;}
     const {interval,dt}=clock,frameStart=win.performance.now();
     previous=now;lastRender=clock.lastRender;
     try {
@@ -1569,7 +1590,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
         if(!presentationPaused){fps=metricsFrames*1000/Math.max(1,now-lastMetrics);updateStatus();}
         metricsFrames=0;lastMetrics=now;
       }
-      schedule();
+      scheduleNext(effectiveFPS);
     } catch(error){lastError={code:'RENDER_FAILED',message:String(error.message)};lifecycle='error';notify('error',lastError);dispose(true);}
   }
   function visibility(){
@@ -1591,7 +1612,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
           else if(!entrance.allowed)setTimeout(()=>{if(!disposed)fx?.say(entrance.message,3800);},2600);
         }
       }}
-    if(!shouldRender()){win.cancelAnimationFrame(frameId);frameId=0;}
+    if(!shouldRender())cancelFrame();
     else {touchActivity();previous=0;lastRender=0;lastMetrics=win.performance.now();metricsFrames=0;schedule();}
   }
 

@@ -77,11 +77,19 @@ test('achievement display disposal rejects late textures for both wall and cabin
   doc.createElement = make;
   doc.createElementNS = (_ns, tag) => make(tag);
   const previousSerializer = globalThis.XMLSerializer;
-  globalThis.XMLSerializer = class { serializeToString() { return '<svg xmlns="http://www.w3.org/2000/svg"/>'; } };
+  const sizes = [];
+  globalThis.XMLSerializer = class {
+    serializeToString(svg) {
+      sizes.push([svg.attributes.width, svg.attributes.height]);
+      return '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    }
+  };
   const resolvers = [], scene = new THREE.Scene();
   try {
     const display = createAchievementDisplays({ scene, THREE, doc, unlocked: BADGES.slice(0, WALL_CAP + 1).map(badge => badge.id), textureLoader: { loadAsync() { return new Promise(resolve => resolvers.push(resolve)); } } });
     assert.equal(resolvers.length, WALL_CAP + 1, '包含墙面和展柜的待加载纹理');
+    assert.deepEqual(sizes, Array.from({ length: WALL_CAP + 1 }, () => ['240', '264']),
+      '墙面和展柜的 SVG 都必须有明确的纹理像素尺寸');
     let before = 0;
     display.group.traverse(() => before++);
     display.dispose(); display.dispose();

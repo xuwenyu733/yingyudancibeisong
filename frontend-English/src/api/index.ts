@@ -1,6 +1,7 @@
 import type {
   Child,
   PublicUser,
+  MissionStatus,
   SessionResult,
   PracticePacket,
   PracticeFocus,
@@ -142,4 +143,27 @@ export function setReminderEnabled(enabled: boolean) {
 
 export function previewReminder() {
   return request<ReminderSendResult>('/reminders/preview', { method: 'POST' })
+}
+
+export function fetchMissions() {
+  return request<MissionStatus>("/economy/missions");
+}
+
+export function postCheckIn() {
+  return request<{
+    already: boolean;
+    day: string;
+    streak: number;
+    reward: number;
+    balance: number;
+  }>("/economy/check-in", { method: "POST" });
+}
+
+export function claimDailyTask(taskId: string) {
+  return request<{
+    already: boolean;
+    reward: number;
+    balance: number;
+    status: MissionStatus;
+  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST" });
 }

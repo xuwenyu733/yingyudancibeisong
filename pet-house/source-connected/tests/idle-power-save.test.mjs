@@ -26,7 +26,7 @@ test('frame saves power and defers old companion writes during a server command'
     updateStatus() {}, schedule() {}, sfx: { play() {} }, lastSnore: 0,
     forklift: null, sofaRoot: null, sleepZzz: null,
     frameId: 0,
-    idleFps: false, idleSince: now,
+    idleFps: false, idleSince: now, idleTimer:0, scheduleNext(){},
     touchActivity: null,
   };
   const activityLine=source.split('\n').find(line=>line.includes('const touchActivity='));
@@ -75,4 +75,25 @@ test('frame saves power and defers old companion writes during a server command'
   frame(now+4000);assert.equal(touches,0,'a paused life/shop panel does not trigger background writes');
   context.presentationPaused=false;frame(now+5000);
   assert.equal(touches,1,'deferred activity is saved once normal play resumes');
+});
+
+test('idle sleep runs a single timer, wakes on input and cancels on hide or disposal',()=>{
+  const source=readFileSync(new URL('../room.js',import.meta.url),'utf8');
+  const timers=new Map(),calls=new Map();
+  let id=0;
+  const win={performance:{now:()=>1001},
+    setTimeout(fn,ms){assert.ok(ms>35&&ms<56);timers.set(++id,fn);return id;},
+    clearTimeout(key){timers.delete(key);},
+    requestAnimationFrame(fn){calls.set(++id,fn);return id;},cancelAnimationFrame(key){calls.delete(key);}};
+  const ctx={win,idleSince:0,idleFps:true,frameId:0,idleTimer:0,frame(){},lastRender:1000,shouldRender:()=>true};
+  const methods=source.slice(source.indexOf('  function schedule(){'),source.indexOf('  function frame(now){'));
+  const touch=source.split('\n').find(line=>line.includes('const touchActivity='));
+  const api=new Function('ctx','with(ctx){'+touch+methods+';return {schedule,scheduleNext,cancelFrame,touchActivity}}')(ctx);
+  api.scheduleNext(18);api.scheduleNext(18);api.schedule();
+  assert.equal(timers.size,1);assert.equal(calls.size,0);
+  api.touchActivity();assert.equal(timers.size,0);assert.equal(calls.size,1);assert.equal(ctx.idleFps,false);
+  api.cancelFrame();assert.equal(calls.size,0);
+  ctx.idleFps=true;api.scheduleNext(18);api.cancelFrame();assert.equal(timers.size,0);assert.equal(calls.size,0);
+  api.scheduleNext(18);const wake=timers.get(ctx.idleTimer);timers.clear();wake();
+  assert.equal(ctx.idleTimer,0);assert.equal(calls.size,1);
 });

@@ -23,6 +23,8 @@ export interface PracticeDraft extends PracticePacket {
   initialHint?: boolean;
   audioStarted?: boolean;
   readingFallbackNow?: boolean;
+  // Hiding the clue again does not erase the fact that it was shown.
+  listeningRestored?: boolean;
   waitingForSync?: boolean;
   settlementUnconfirmed?: boolean;
   finishedAt?: number;
@@ -314,18 +316,21 @@ export type PracticeReturn = {
   query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestReceipt?: string };
   isDaily: boolean;
   waiting: boolean;
+  sessionId: string;
+  fresh: boolean;
 };
 
-export function practiceReturnLabel({ waiting, retry, position, total }: PracticeReturn) {
+export function practiceReturnLabel({ waiting, retry, position, total, fresh }: PracticeReturn) {
+  if (fresh) return '已备好 ' + total + ' 道题，联网后提交';
   if (waiting) return '答案已写在这台设备上，等待提交。';
   return (retry ? '继续加练，已答 ' : '上次做到第 ') + position + ' / ' + total + ' 题';
 }
 
-export function latestPracticeToContinue(): PracticeReturn | null {
+export function localPracticeChoices(): PracticeReturn[] {
   try {
     const prefix = draftKey('');
-    if (!prefix) return null;
-    let latest: { at: number; practice: PracticeReturn } | null = null;
+    if (!prefix) return [];
+    const entries: { at: number; practice: PracticeReturn }[] = [];
     for (const key of keys()) {
       if (!key.startsWith(prefix)) continue;
       const track = key.slice(prefix.length);
@@ -337,24 +342,26 @@ export function latestPracticeToContinue(): PracticeReturn | null {
       const draft = readPractice(track);
       if (!draft || !draft.steps[draft.cursor]) continue;
       const typed = typeof draft.typed === 'string' && draft.typed.trim();
-      if (!draft.waitingForSync && !draft.picked && !draft.answers.length && !typed) continue;
+      const fresh = !draft.waitingForSync && !draft.picked && !draft.answers.length && !typed;
+      // A prepared theme already has its own offline entry on the course shelf.
+      if (fresh && draft.courseId && readPreparedLesson(draft.courseId)) continue;
       const retestReceipt = words && recapHistory(recapKey(draft.childId)).find(recap =>
         recap?.childId === draft.childId && validPracticeReceipt(recap.sessionId) &&
         recap.wrongs?.map(entry => entry.wordId).join(',') === words)?.sessionId;
       if (words && !retestReceipt) continue;
       const at = draft.writtenAt || 0;
-      if (latest && latest.at >= at) continue;
       const savedCourse = isSampleCourseId(course) ? course :
         draft.courseId === 'garden-v1' || draft.courseId === 'science-v1' ? draft.courseId : undefined;
       const { position, total, retry } = practiceProgress(draft);
-      latest = { at, practice: {
+      entries.push({ at, practice: {
+        sessionId: draft.sessionId, fresh,
         title: draft.title || '上次练习', position, total, retry,
         query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestReceipt: retestReceipt || undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
-      } };
+      } });
     }
-    return latest?.practice ?? null;
-  } catch { return null; }
+    return entries.sort((a,b) => b.at - a.at).map(item => item.practice);
+  } catch { return []; }
 }
 
 export function writePractice(track: string, draft: PracticeDraft) {

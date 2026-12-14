@@ -195,30 +195,8 @@ export function equipInventoryItem(itemId: string, enabled = true) {
   );
 }
 
-export interface MissionTask {
-  id: string;
-  key: string;
-  title: string;
-  desc: string;
-  target: number;
-  reward: number;
-  progress: number;
-  complete: boolean;
-  claimed: boolean;
-  claimable: boolean;
-}
-
-export interface MissionStatus {
-  day: string;
-  balance: number;
-  checkIn: {
-    done: boolean;
-    streak: number;
-    reward: number;
-    rewardPreview: number;
-  };
-  tasks: MissionTask[];
-}
+import type { MissionStatus } from '../types/api';
+export type { MissionTask, MissionStatus } from '../types/api';
 
 export function fetchMissions() {
   return request<MissionStatus>("/economy/missions");
@@ -240,5 +218,5 @@ export function claimDailyTask(taskId: string) {
     reward: number;
     balance: number;
     status: MissionStatus;
-  }>(`/economy/tasks/${taskId}/claim`, { method: "POST" });
+  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST" });
 }

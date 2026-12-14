@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "build:release": "node ../uniapp-English/scripts/check-app-release.mjs pc && npm run build",
     "dev": "vite",
     "build": "vue-tsc -b && vite build && node scripts/build-offline-shell.mjs dist",
     "preview": "vite preview"

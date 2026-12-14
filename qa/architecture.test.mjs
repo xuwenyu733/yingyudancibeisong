@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { spellingFeedback } from '../packages/learning-core/spelling-feedback.ts';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createHash, randomUUID, webcrypto } from 'node:crypto';
+import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { checkLearningAssets } from './check-learning-assets.mjs';
 import { createPath } from '../pet-house/source-connected/navigation.mjs';
 import {
@@ -131,7 +132,7 @@ test('weekly reports distinguish an empty week and bound long phrases and word c
   };
   const report = {studiedCount:0, accuracy:0, streak:0, wrongTop:[], daily:Array.from({length:7},(_,i)=>({date:'2026-01-0'+(i+1), count:0}))};
   assert.equal(weeklyAccuracy(report),'—');
-  paintWeeklyPoster(pen, {title:'学生'.repeat(30), report});
+  paintWeeklyPoster(pen, {title:'学生'.repeat(30), report, familyOnly:true});
   assert.equal(bars.length, 0);
   assert.ok(labels.some(x=>x.value==='—'));
   assert.ok(!labels.some(x=>x.value==='0%'));
@@ -139,11 +140,16 @@ test('weekly reports distinguish an empty week and bound long phrases and word c
   report.studiedCount = report.daily[6].count = 3;
   report.wrongTop = [1,2,3].map(i => ({spelling:'environmental protection', meaning:'保护环境'.repeat(10), wrongCount:i}));
   assert.equal(weeklyAccuracy(report),'0%');
-  paintWeeklyPoster(pen, {title:'孩子的学习周报',report});
+  paintWeeklyPoster(pen, {title:'孩子的学习周报',report, familyOnly:true});
   assert.equal(bars.length, 1);
   assert.ok(labels.every(x => x.x >= 0 && x.right <= 600 && x.y < 900));
   assert.equal(labels.filter(x=>x.value.startsWith('答错 ')).length,3);
   assert.ok(labels.filter(x=>x.y>630 && x.y<825 && !x.value.startsWith('答错 ')).every(x=>x.right<410));
+  labels.length = 0;
+  paintWeeklyPoster(pen, {title:'不公开的昵称',report});
+  assert(labels.some(x=>x.value.includes('成长周记')));
+  assert(!labels.some(x=>/昵称|答错|正确率|%/.test(x.value)));
+  for (const word of report.wrongTop) assert(!labels.some(x=>x.value.includes(word.spelling)));
 });
 
 test('local voice can take over mid-recording without a false timeout, duplicate readiness, or stale cancellation', async () => {
@@ -492,5 +498,134 @@ test('lesson caching validates complete clips, omits identity, respects data sav
   } finally {
     if (original===undefined) delete globalThis.window;
     else globalThis.window=original;
+  }
+});
+
+test('local MP3 player serves indexed recordings and ranges only; both course packages match the audio index',async t=>{
+  const server=createOfflineAudio();
+  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok);});
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const base='http://127.0.0.1:'+server.address().port;
+  const index=JSON.parse(text('packages/offline-audio/clips.json'));
+  const lessons=JSON.parse(text('frontend-English/public/course-packs/manifest.json')).lessons;
+  const expected=new Set(lessons.flatMap(l=>l.words.flatMap(w=>[w.audio,w.exampleAudio])).filter(Boolean));
+  assert.deepEqual(new Set(Object.keys(index)),expected);
+  for(const [key,id] of Object.entries(index)){
+    const get=await fetch(base+'/voice/'+id+'.mp3');
+    assert.equal(get.status,200);
+    const data=Buffer.from(await get.arrayBuffer());
+    for(const app of ['frontend-English/public','uniapp-English/src/static']){
+      assert.deepEqual(data,readFileSync(new URL('../'+app+'/course-packs/'+key,import.meta.url)));
+    }
+  }
+  const file=base+'/voice/'+index['garden-v1/plant.mp3']+'.mp3';
+  const original=Buffer.from(await (await fetch(file)).arrayBuffer());
+  for(const [range,start,end] of [['0-1',0,2],['-3',original.length-3,original.length],['27-',27,original.length]]){
+    const response=await fetch(file,{headers:{Range:'bytes='+range}});
+    assert.equal(response.status,206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),original.subarray(start,end));
+  }
+  assert.equal((await fetch(file,{headers:{Range:'bytes=9000000-'}})).status,416);
+  assert.equal((await fetch(file,{method:'POST'})).status,405);
+  assert.equal((await fetch(file+'?child=abc')).status,404);
+  assert.equal((await fetch(file,{headers:{Origin:'https://example.org'}})).status,403);
+  assert.equal((await fetch(base+'/voice/index.json')).status,404);
+});
+
+test('a resolved cache write that cannot be read is not counted as an offline recording', async()=>{
+  const original = globalThis.window;
+  const bytes = Buffer.alloc(4201, 24);
+  const id = createHash('sha256').update(bytes).digest('hex').slice(0,24);
+  const source = 'https://school.example/api/';
+  const valid = () => new Response(bytes,{headers:{'content-type':'audio/mpeg','content-length':String(bytes.length)}});
+  let complete;
+  try {
+    globalThis.window = {
+      location:{href:source},navigator:{onLine:true,connection:{}},AbortController,
+      crypto:webcrypto, setTimeout, clearTimeout: handle => { clearTimeout(handle); complete(); },
+      caches:{open:async()=>({match:async()=>undefined,keys:async()=>[],put:async()=>{}})},
+      fetch:async()=>valid(),
+    };
+    const states=[];
+    await new Promise(resolve=>{
+      complete=resolve;
+      prepareBrowserAudio([{audioUrl:'pronunciation/'+id+'.mp3'}],source,state=>states.push(state));
+    });
+    assert.deepEqual(states.map(({state,saved})=>[state,saved]),[['loading',0],['partial',0]]);
+  } finally {
+    if(original===undefined) delete globalThis.window;
+    else globalThis.window=original;
+  }
+});
+
+test('an online cache hit avoids the network and a blocked or late lookup cannot interrupt the new recording', async()=>{
+  const globals={window:globalThis.window,Audio:globalThis.Audio};
+  const bytes=Buffer.alloc(3101,9);
+  const id=createHash('sha256').update(bytes).digest('hex').slice(0,24);
+  const audioUrl='https://school.example/api/pronunciation/'+id+'.mp3';
+  const clip=()=>new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}});
+  const attempts=[];
+  try{
+    globalThis.window={setTimeout,clearTimeout,crypto:webcrypto,navigator:{onLine:true},
+      location:new URL('https://school.example/'),caches:{match:async()=>clip()}};
+    globalThis.Audio=class{
+      constructor(src){ attempts.push(src); }
+      pause(){}
+      play(){return Promise.resolve();}
+    };
+    const play=()=>new Promise(resolve=>playBrowserAudio({spelling:'seed',audioUrl},()=>resolve(false),()=>resolve(true)));
+    assert.equal(await play(),true);
+    assert.equal(attempts.length,1);
+    assert.match(attempts[0],/^blob:/);
+    let late;
+    window.caches.match=()=>new Promise(resolve=>{late=resolve});
+    assert.equal(await play(),true);
+    assert.equal(attempts[1],audioUrl);
+    late(clip());
+    await new Promise(resolve=>setTimeout(resolve,25));
+    assert.equal(attempts.length,2);
+    Object.defineProperty(window,'caches',{get(){throw new Error('storage unavailable')}});
+    assert.equal(await play(),true);
+    assert.equal(attempts[2],audioUrl);
+    assert.equal(attempts.length,3);
+  }finally{
+    stopBrowserAudio();
+    for(const [k,v] of Object.entries(globals))if(v===undefined)delete globalThis[k];else globalThis[k]=v;
+  }
+});
+
+test('offline fallback does not read a rejected Blob twice or call a local helper from a remote page', async()=>{
+  const original={window:globalThis.window,Audio:globalThis.Audio};
+  const bytes=Buffer.alloc(3021,4);
+  const id=createHash('sha256').update(bytes).digest('hex').slice(0,24);
+  const audioUrl='http://127.0.0.1:3023/api/pronunciation/'+id+'.mp3';
+  const attempts=[];
+  try{
+    globalThis.window={
+      setTimeout,clearTimeout,crypto:webcrypto,navigator:{onLine:false},
+      location:new URL('http://127.0.0.1:5213/'),document:{querySelector:()=>({content:'5215'})},
+      caches:{match:async()=>new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Length':String(bytes.length)}})},
+    };
+    globalThis.Audio=class {
+      constructor(src){this.src=src;attempts.push(src)}
+      pause(){}
+      play(){return this.src.startsWith('blob:')?Promise.reject(new Error('Unsupported media')):Promise.resolve()}
+    };
+    async function play(){
+      return new Promise(resolve=>playBrowserAudio({spelling:'seed',audioUrl},()=>resolve(false),()=>resolve(true)));
+    }
+    assert.equal(await play(),true);
+    assert.equal(attempts.length,2);
+    assert.equal(attempts[1],'http://127.0.0.1:5215/voice/'+id+'.mp3');
+    window.location=new URL('https://school.example/');
+    assert.equal(await play(),false);
+    assert.equal(attempts.length,3);
+    assert.match(attempts.at(-1),/^blob:/);
+    playBrowserAudio({spelling:'seed',audioUrl},()=>assert.fail('late fallback'),()=>assert.fail('late ready'))();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(attempts.length,3);
+  }finally{
+    stopBrowserAudio();
+    for(const [k,v] of Object.entries(original))if(v===undefined)delete globalThis[k];else globalThis[k]=v;
   }
 });

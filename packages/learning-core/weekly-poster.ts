@@ -3,6 +3,7 @@ import type { WeeklyReport } from '../contracts/api';
 export interface PosterPayload {
   title: string;
   report: WeeklyReport;
+  familyOnly?: boolean;
 }
 
 export function weeklyAccuracy(report: Pick<WeeklyReport, 'studiedCount' | 'accuracy'> | null) {
@@ -26,7 +27,7 @@ interface PosterCanvas {
   };
 }
 
-export function paintWeeklyPoster(pen: PosterCanvas, { title, report }: PosterPayload) {
+export function paintWeeklyPoster(pen: PosterCanvas, { title, report, familyOnly = false }: PosterPayload) {
   const ctx = pen.shape;
   const ink = '#143F3A', green = '#08725A', muted = '#466760';
   function box(x: number, y: number, w: number, h: number, color: string, corner = 0) {
@@ -79,10 +80,11 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report }: PosterPa
   const days = report.daily.slice(-7);
   const period = days.length ? days[0].date.slice(5) + ' 至 ' + days[days.length - 1].date.slice(5) : '近 7 天';
   label(period, 558, 62, 20, '#D8F7E6', 265, 'right');
-  label(title, 40, 132, 34, '#FFFFFF', 520, 'left', true);
+  // Never paint a child's nickname, grade, score or error list on a shareable image.
+  label(familyOnly ? title : '我的单词成长周记', 40, 132, 34, '#FFFFFF', 520, 'left', true);
 
   box(26, 162, 548, 130, '#FFFFFF', 24);
-  const stats = [[String(report.studiedCount), '学习词次'], [weeklyAccuracy(report), '正确率'], [String(report.streak), '连续天数']];
+  const stats = [[String(report.studiedCount), '学习词次'], familyOnly ? [weeklyAccuracy(report), '正确率'] : [String(days.filter(d => d.count > 0).length), '练习天数'], [String(report.streak), '连续天数']];
   stats.forEach(([value, name], i) => {
     const x = 124 + i * 176;
     if (i) box(x - 88, 190, 2, 72, '#E1EFE9');
@@ -104,6 +106,20 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report }: PosterPa
   });
 
   box(26, 570, 548, 262, '#FFFFFF', 24);
+  if (!familyOnly) {
+    label('我的下一次小挑战', 54, 615, 25, ink, 470, 'left', true);
+    const ideas = report.studiedCount
+      ? ['挑一个喜欢的词，先不看答案。','想一想它的意思，再把它读出来。','用这个词，给家人说一句话吧！']
+      : ['听一听第一个单词。','跟着读一遍，猜猜它是什么意思。','合上词卡，试着再说一次。'];
+    ideas.forEach((idea, i) => {
+      const y = 666 + 57 * i;
+      box(53, y - 23, 34, 34, '#DDF5E8', 14);
+      label(String(i+1), 70, y, 18, green, 28, 'center', true);
+      label(idea, 103, y, 21, ink, 440);
+    });
+    label('单词闯关   ·   每次进步都值得记录', 300, 875, 21, muted, 530, 'center');
+    return;
+  }
   label('近 7 天答错的词', 54, 615, 25, ink, 360, 'left', true);
   const words = report.wrongTop.slice(0, 3);
   if (!words.length) {

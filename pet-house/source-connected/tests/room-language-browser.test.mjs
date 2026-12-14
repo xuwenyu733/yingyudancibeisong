@@ -195,6 +195,25 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     assert.deepEqual(fallbackRecord, { stepId: 'water', firstCorrect: true, assisted: true });
     assert.equal(await fallback.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
+    // Some speech providers immediately report end without producing audio.
+    const silent = await browser.newPage({ viewport:{ width:360, height:700 }, hasTouch:true });
+    await silent.addInitScript(() => {
+      window.Audio = class { play(){ return Promise.reject(new Error('missing')); } pause(){} };
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:() => [{ localService:true,lang:'en' }], speak(item){ item.onend?.(); }, cancel(){},
+      }});
+      window.SpeechSynthesisUtterance = class {};
+    });
+    await silent.goto(base + '/?lightOnly=1');
+    const silentLesson = silent.locator('.room-language');
+    await silentLesson.locator('.room-language-listen').first().tap();
+    await silentLesson.locator('.room-language-transcript').waitFor({ timeout:3000 });
+    await silentLesson.locator('[data-choice="can"]').tap();
+    await silentLesson.locator('[data-choice="plant"]').tap();
+    await silentLesson.getByRole('button', { name:'看任务小结' }).tap();
+    assert.deepEqual(await silent.evaluate(() => completed[0].steps), [{stepId:'water',firstCorrect:true,assisted:true}]);
+    await silent.close();
+
     const forced = await browser.newPage({ viewport:{ width:320, height:660 }, hasTouch:true });
     const sceneImports = [];
     forced.on('request', request => {

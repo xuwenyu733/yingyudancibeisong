@@ -68,7 +68,7 @@ jobs:
       - if: matrix.build == 'build:mp-weixin'
         run: node ../qa/check-mini-package.mjs dist/build/mp-weixin
       - if: matrix.build == 'build:mp-weixin'
-        run: node --test qa/mobile/mini-room.test.mjs
+        run: node --test qa/mobile/mini-room.test.mjs qa/mobile/mini-voice.test.mjs
         working-directory: .
       - if: matrix.build == 'build:app'
         run: node --test qa/native-app-package.test.mjs

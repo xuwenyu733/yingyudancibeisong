@@ -11,6 +11,7 @@ import { useGuardianPage } from '../utils/use-guardian-page'
 const report = ref<WeeklyReport | null>(null)
 const errorText = ref('')
 const posterUrl = ref('')
+const familyPoster = ref(false)
 const making = ref(false)
 const previewPanel = ref<HTMLElement>()
 const title = computed(() =>
@@ -22,13 +23,16 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-async function makePoster() {
+async function makePoster(familyOnly = false) {
   const profile = scope.start()
   if (!profile || !report.value || making.value) return
   making.value = true
   errorText.value = ''
   try {
+    posterUrl.value = ''
+    familyPoster.value = familyOnly
     posterUrl.value = createWeeklyPosterDataUrl({
+      familyOnly,
       title: title.value,
       report: report.value,
     })
@@ -47,7 +51,7 @@ function downloadPoster() {
   if (!scope.start() || !posterUrl.value) return
   const link = document.createElement('a')
   link.href = posterUrl.value
-  link.download = `${title.value}.png`
+  link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png'
   link.click()
 }
 
@@ -87,9 +91,12 @@ onUnmounted(scope.hide)
           <span>{{ item.date.slice(5) }}</span>
         </div>
       </div>
-      <button class="btn" :disabled="!report || making" @click="makePoster">
-        {{ making ? '生成中...' : '生成分享海报' }}
-      </button>
+      <p class="muted poster-note">分享版只展示练习量和天数。家庭版含昵称、正确率和错词，请留给家人查看。</p>
+      <div class="poster-options">
+        <button class="btn" :disabled="making" @click="makePoster(false)">生成分享海报</button>
+        <button class="btn line" :disabled="making" @click="makePoster(true)">生成家庭海报</button>
+      </div>
+      <p v-if="making" role="status">正在生成海报…</p>
       <p v-if="errorText" role="alert">{{ errorText }}</p>
     </div>
     <section v-if="posterUrl" ref="previewPanel" class="card preview" tabindex="-1" aria-label="海报预览">
@@ -97,8 +104,8 @@ onUnmounted(scope.hide)
         <h2>海报预览</h2>
         <button class="btn" @click="downloadPoster">下载 PNG</button>
       </div>
-      <p class="muted">含昵称和练习记录，下载后不会自动分享。</p>
-      <img class="poster" :src="posterUrl" :alt="title" width="600" height="900" />
+      <p class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}下载后不会自动分享。</p>
+      <img class="poster" :src="posterUrl" :alt="familyPoster ? title : '单词成长周记'" width="600" height="900" />
     </section>
     <LearningEvidence :report="report" />
     <div v-if="report" class="card">
@@ -114,6 +121,9 @@ onUnmounted(scope.hide)
 </template>
 
 <style scoped>
+.poster-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:10px; }
+.poster-options .btn { margin:0; width:100%; min-height:46px; font-size:16px; }
+.poster-note { margin:20px 0 12px; font-size:14px; line-height:1.6; }
 .bars {
   display: flex;
   align-items: flex-end;

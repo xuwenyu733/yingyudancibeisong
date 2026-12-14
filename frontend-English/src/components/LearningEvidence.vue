@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
-import { useFamilyPractice } from '../utils/family-practice';
+import { useFamilyPractice, checkDetails } from '../utils/family-practice';
 import type { WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
 const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
@@ -23,15 +23,22 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
       <span class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</span>
     </div>
     <div v-if="timeWindows.length" class="evidence-grid">
-      <article v-for="window in timeWindows" :key="window.days">
-        <h3>第 {{ window.days }} 天小测</h3>
-        <p v-if="window.tested">独立答对 {{ window.independentCorrect }} / {{ window.tested }} 词</p>
-        <p v-else>{{ window.late ? '部分单词未按时测验' : '到期后再测' }}</p>
+      <article v-for="window in timeWindows" :key="window.days" class="recall-window" :class="{ 'recall-month': window.days === 30 }">
+        <div class="recall-head">
+          <h3>第 {{ window.days }} 天小测</h3>
+          <span v-if="window.pending" class="recall-state">{{ window.pending }} 词待测</span>
+        </div>
+        <p v-if="window.tested" class="recall-result">独立答对 {{ window.independentCorrect }} / {{ window.tested }} 词</p>
+        <p v-else>{{ window.pending ? '可先做小测，再复习' : window.missed || window.late ? '本次未按时完成' : '到期后再测' }}</p>
         <p class="muted">应测 {{ window.assigned }} 个词，按时测了 {{ window.tested }} 个<span v-if="window.late"> · {{ window.late }} 个词在小测结束后补测</span></p>
-        <p v-if="window.cleanSample" class="muted">小测前 24 小时没练过的词，答对 {{ window.cleanCorrect }} / {{ window.cleanSample }}</p>
+        <p v-for="(note,i) in checkDetails(window)" :key="note" class="muted" :class="{ 'recall-due': i === 0 && !!window.pending }">{{ note }}</p>
       </article>
     </div>
     <p v-else class="muted">学过新词后，可以在第 7 天和第 30 天做小测，看看哪些词还记得。</p>
+    <div v-if="report.recallPace?.tested" class="recall-pace">
+      <span class="pace-title">复习节奏</span>
+      <span>近 60 天内，最近 {{ report.recallPace.tested }} 次有效小测首答中，独立答对 {{ report.recallPace.correct }} 次。{{ report.recallPace.shortenHardWords ? '反复出错的词会提前复习，连续独立写对后恢复原节奏。' : report.recallPace.tested < 8 ? '还在收集记录，暂按原计划复习。' : '按原计划复习。' }}</span>
+    </div>
     <div v-if="practicedSkills.length" class="skill-line">
       <span>记得较稳的词 / 累计练过的词</span>
       <span v-for="skill in practicedSkills" :key="skill.skill">{{ labels[skill.skill] }} {{ skill.secure }} / {{ skill.attempted }} 词</span>
@@ -85,4 +92,14 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
 .parent-actions .family-flip,.parent-actions .family-close{width:auto;margin:0;background:#12654f;color:white;font-size:15px;font-weight:700;padding:10px 16px;border:1px solid #12654f;line-height:1.4;min-height:44px;border-radius:14px;cursor:pointer}
 .parent-actions .family-close{color:#12654f;background:#fff}
 .parent-actions button:focus-visible{outline:3px solid #c1650a;outline-offset:2px}
+.evidence-grid .recall-window{display:grid;align-content:start;gap:8px;min-width:0;padding:15px;border:1px solid #d1e7db;border-radius:16px;background:#f4fbf6;line-height:1.55;overflow-wrap:anywhere}
+.evidence-grid .recall-month{background:#f5f8ff;border-color:#dbe3f7}
+.recall-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;color:#173c36}
+.recall-head .recall-state{display:inline-flex;align-items:center;font-size:13px;font-weight:700;line-height:1.5;color:#704301;background:#fff0c7;padding:3px 9px;border-radius:14px}
+.recall-window .recall-result{font-size:18px;font-weight:750;color:#12634c}
+.recall-month .recall-result{color:#284f8b}
+.recall-window .muted,.evidence .recall-pace{display:block;font-size:14px;line-height:1.6;color:#415d61}
+.recall-window .recall-due{color:#744407;font-weight:650;background:#fff7e0;padding:7px 9px;border-radius:10px}
+.evidence .recall-pace{padding:12px 14px;border-left:4px solid #65b899;background:#f6faf8;border-radius:6px 12px 12px 6px}
+.recall-pace .pace-title{display:block;font-size:15px;font-weight:750;color:#155642;margin-bottom:3px}
 </style>

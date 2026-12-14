@@ -40,6 +40,8 @@ test('an upgraded room opens the live entry and uses only the unscoped index as 
   const [html,source]=await Promise.all(['index.html','sw.js'].map(name=>readFile(new URL('../'+name,import.meta.url),'utf8')));
   const revision=/quality-(\d+)'/.exec(source)[1];
   assert.ok(html.includes('&amp;shell='+revision+'"'));
+  const script = /src="(\.\/bootstrap\.js\?[^"]+)"/.exec(html)?.[1].replaceAll('&amp;', '&');
+  assert.ok(script && source.includes("'" + script + "'"), 'precache and rendered entry must use the same module URL');
   const handlers={},origin='https://room.example',puts=[],matches=[];
   let online=true;
   const cache={

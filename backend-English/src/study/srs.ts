@@ -25,6 +25,7 @@ export interface ReviewProof {
   unresolved: boolean;
   guidedFormat: boolean;
   readInstead?: boolean;
+  shortenHardWords?: boolean;
 }
 
 export function applyRating(
@@ -53,7 +54,12 @@ export function applyRating(
   const switched = rating === 2 && proof?.readInstead;
   const box = promote ? Math.min(ceiling, Math.max(1, current.box) + 1)
     : switched ? Math.min(ceiling, 4, Math.max(1, current.box)) : 1;
-  const intervalDays = REVIEW_GAPS[box - 1];
+  const standardDays = REVIEW_GAPS[box - 1];
+  // Use actual delayed recall only on a difficult word at a scheduled step.
+  // Keep its box, so a recovered skill immediately returns to the normal path.
+  const shorten = promote && proof?.shortenHardWords && current.lapses >= 2 &&
+    proof.productionStreak < 3 && standardDays >= 7;
+  const intervalDays = shorten ? Math.ceil(standardDays * 0.75) : standardDays;
   return {
     box, intervalDays, lastRating: rating,
     ease: switched ? current.ease : Math.max(1.3, Math.min(3, current.ease + (rating === 1 ? -0.2 : rating === 2 ? -0.05 : 0.05))),

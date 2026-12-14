@@ -2,6 +2,8 @@
   "name": "word-quest",
   "private": true,
   "scripts": {
+    "check:release": "node uniapp-English/scripts/check-app-release.mjs all",
+    "review:teacher": "node qa/build-teacher-review.mjs",
     "build:room-models": "node qa/build-room-geometry.mjs && npm --prefix uniapp-English run sync:room",
     "verify:core": "node --test qa/architecture.test.mjs && node qa/check-course-assets.mjs",
     "dev:server": "npm run start:dev --prefix backend-English",

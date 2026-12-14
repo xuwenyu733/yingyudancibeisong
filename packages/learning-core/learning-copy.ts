@@ -1,4 +1,25 @@
 import type { Textbook } from '../contracts/api';
+import type { VoiceStatus } from './browser-audio';
+
+export function voicePackLabel(status?: VoiceStatus, playbackFailed = false) {
+  if (!status) return '';
+  const count = status.saved + ' / ' + status.total;
+  switch (status.state) {
+    case 'loading': return '正在准备本组录音…';
+    case 'ready': return (playbackFailed ? '本组录音已保存' : '本组录音可离线听') + ' · ' + status.saved + ' 段';
+    case 'offline': return status.saved ? '已缓存 ' + count + ' 段，联网后可补齐' :
+      '还没存好录音，可以试试播放，或联网后补齐';
+    case 'manual': return '未连接 Wi-Fi，可用流量准备录音';
+    case 'limited': return '已开省流或网络较慢，可手动准备录音';
+    case 'full': return '空间不足，已存 ' + count + ' 段，腾出空间后可重试';
+    case 'unsupported': return '当前设备无法预存录音，可联网听';
+    default: return '已存 ' + count + ' 段录音，可点「补齐录音」重试';
+  }
+}
+
+export function canRetryVoicePack(status?: VoiceStatus) {
+  return !!status && ['partial', 'limited', 'manual', 'full'].includes(status.state);
+}
 
 type Book = Pick<Textbook, 'id' | 'name'> & Partial<Pick<Textbook, 'publisher' | 'volume' | 'grade'>>;
 

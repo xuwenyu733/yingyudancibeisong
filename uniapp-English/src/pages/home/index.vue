@@ -7,18 +7,18 @@
         <text class="muted">{{ heroTitle }}</text>
       </view>
       <view class="meta">
-        <text class="meta-item chip">📅 {{ streakMessage(task?.streak) }}</text>
-        <text class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
+        <text class="meta-item chip">📅 {{ errorText ? '本机练习' : streakMessage(task?.streak) }}</text>
+        <text v-if="!errorText" class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
         <button class="meta-item parent" @click="goParent">家长入口</button>
       </view>
     </view>
 
-    <view v-if="continuation && (!continuation.isDaily || dueCount || errorText || continuation.waiting)" class="card last-practice" aria-label="继续未完成的练习">
+    <view v-for="entry in returnCards" :key="entry.sessionId" class="card last-practice" aria-label="继续未完成的练习">
       <view>
-        <text class="last-practice-title">{{ continuation.title }}</text>
-        <text class="muted last-practice-note">{{ practiceReturnLabel(continuation) }}</text>
+        <text class="last-practice-title">{{ entry.title }}</text>
+        <text class="muted last-practice-note">{{ practiceReturnLabel(entry) }}</text>
       </view>
-      <button class="btn btn-line" @click="continuePractice">{{ continuation.waiting ? '查看提交状态' : '继续上次练习' }}</button>
+      <button class="btn btn-line" @click="continuePractice(entry)">{{ entry.waiting ? '查看提交状态' : entry.fresh ? '从第一题开始' : '继续上次练习' }}</button>
     </view>
 
     <view v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
@@ -54,8 +54,7 @@
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
             <text v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</text>
             <text v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
-            <button v-if="!canStart && !pacedGoal(task) && shelf?.suggested" class="btn action wq-start" @click="startTheme">去主题课学新词</button>
-            <button v-else class="btn action wq-start" @click="start">{{ startLabel }}</button>
+            <button class="btn action wq-start" @click="start">{{ startLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
           </view>
           <image class="hero-art" aria-hidden="true" mode="aspectFit"
@@ -89,7 +88,7 @@
         <view v-if="routeStatus === 'loading'" role="status" class="muted">正在读取路线…</view>
         <view v-else-if="routeStatus === 'failed' || (task?.textbook && !currentBook)">
           <view class="muted" role="status">{{ canStart ? '路线暂时没加载出来，今天的练习可以照常做。' : '路线暂时没加载出来，请再试一次。' }}</view>
-          <button class="btn btn-line" @click="loadRoute">重新加载路线</button>
+          <button class="btn btn-line" @click="loadRoute()">重新加载路线</button>
         </view>
         <text v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</text>
       </view>
@@ -131,7 +130,6 @@
 
 
     </template>
-    <CoursePacks ref="shelf" @review="showHub('learned')" :plan="task" :child-id="practiceChild" :grade="task?.child?.grade" :receipt="lastRecap?.sessionId" />
     <BrandBar :child-text="brandChildText" />
   </view>
 </template>
@@ -144,8 +142,7 @@ import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
 import LearningHub from '../../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../../utils/use-learning-hub';
-import CoursePacks from '../../components/CoursePacks.vue';
-import { capturePracticeProfile, latestPracticeToContinue, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
+import { capturePracticeProfile, localPracticeChoices, type PracticeReturn, practiceReturnLabel, practiceProfileIsCurrent, readPractice, readPracticeRecap } from '../../utils/practice-storage';
 import { reviewPreviewText } from '../../utils/practice-recap';
 import { studyDay, untilNextStudyDay } from '../../utils/study-day';
 import { takeSection } from '../../utils/home-section';
@@ -180,10 +177,6 @@ function startFromHub(query: HubQuery) {
   const location = Object.entries(query).filter(([, v]) => !!v).map(([k, v]) => k + '=' + encodeURIComponent(v!)).join('&');
   uni.navigateTo({ url: '/pages/study/play?' + location, complete: () => { launching = false; } });
 }
-const shelf = ref<InstanceType<typeof CoursePacks> | null>(null);
-function startTheme() {
-  if (stillShown(shownPlan)) shelf.value?.startSuggestion()
-}
 const books = ref<Textbook[]>([]);
 const weekly = ref<WeeklyReport | null>(null);
 const wrongCount = ref<number>();
@@ -208,21 +201,25 @@ const progress = computed(() =>
   dailyGoal.value ? Math.min(100, Math.round(100 * newToday.value / dailyGoal.value)) + '%' : '0%',
 );
 const localDraft = ref(readPractice('normal||today|'));
-const continuation = ref(latestPracticeToContinue());
+const localChoices = ref(localPracticeChoices());
+const continuation = computed(() => localChoices.value.find(entry => !entry.fresh));
+const returnCards = computed(() => {
+  if (errorText.value) return localChoices.value;
+  const last = continuation.value;
+  return last && (!last.isDaily || dueCount.value || last.waiting) ? [last] : [];
+});
 const lastRecap = ref(readPracticeRecap());
 let shownPractice = capturePracticeProfile();
 let shownPlan = shownPractice;
-const practiceChild = ref(shownPractice.childId);
 const nextReview = computed(() => reviewPreviewText(
   task.value ? task.value.nextReview : lastRecap.value?.result.nextReview,
   task.value?.day,
 ));
 function refreshPractice() {
   shownPractice = capturePracticeProfile();
-  practiceChild.value = shownPractice.childId;
   player.hydrate();
   localDraft.value = readPractice('normal||today|');
-  continuation.value = latestPracticeToContinue();
+  localChoices.value = localPracticeChoices();
   lastRecap.value = readPracticeRecap();
 }
 const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0);
@@ -280,34 +277,46 @@ function checkStudyDay() {
 const routeStatus = ref<'loading' | 'ready' | 'failed'>('loading');
 let routeRevision = 0;
 
-async function loadRoute() {
+async function loadRoute(keepCurrent = false) {
   const serial = ++routeRevision;
   const version = loadVersion;
   const profile = capturePracticeProfile();
   const current = () => serial === routeRevision && version === loadVersion && practiceProfileIsCurrent(profile);
-  routeStatus.value = 'loading';
-  books.value = [];
+  if (!keepCurrent) {
+    routeStatus.value = 'loading';
+    books.value = [];
+  }
   try {
     const result = await fetchTextbooks();
     if (!current()) return;
     books.value = result.items;
     routeStatus.value = 'ready';
   } catch {
-    if (current()) routeStatus.value = 'failed';
+    if (current() && !keepCurrent) routeStatus.value = 'failed';
   }
 }
 
-async function load() {
+function load() { return readHome(false); }
+function reconnectHome() {
+  // Keep the open unit and flipped cards while reconciling the same plan.
+  const sameDay = checkedDay === studyDay();
+  void readHome(sameDay && !!task.value?.child && !errorText.value &&
+    routeStatus.value === 'ready' && practiceProfileIsCurrent(shownPlan));
+}
+
+async function readHome(keepCurrent: boolean) {
   const version = ++loadVersion;
   const current = () => active && version === loadVersion;
   checkedDay = studyDay();
   scheduleDayCheck();
-  loading.value = true;
+  loading.value = !keepCurrent;
   errorText.value = "";
   refreshPractice();
-  task.value = null;
-  weekly.value = null;
-  wrongCount.value = undefined;
+  if (!keepCurrent) {
+    task.value = null;
+    weekly.value = null;
+    wrongCount.value = undefined;
+  }
   // #ifdef H5
   if (navigator.onLine === false) {
     errorText.value = '当前离线。联网后会刷新今日计划。';
@@ -319,7 +328,8 @@ async function load() {
   try {
     await fetchChildren();
     if (!current()) return;
-    void loadRoute();
+    if (keepCurrent && !practiceProfileIsCurrent(shownPlan)) { void load(); return; }
+    void loadRoute(keepCurrent);
     const profile = capturePracticeProfile();
     const stillSelected = () => current() && practiceProfileIsCurrent(profile);
     refreshPractice();
@@ -383,9 +393,12 @@ function start() {
   uni.navigateTo({ url: "/pages/study/play?focus=today" + (dueCount.value ? "&mode=review" : "") });
 }
 
-function continuePractice() {
-  if (!stillShown(shownPractice) || !continuation.value) return;
-  const query = Object.entries(continuation.value.query).filter(([, value]) => value)
+function continuePractice(entry: PracticeReturn) {
+  if (!stillShown(shownPractice)) return;
+  // A second tab may have finished or replaced the draft since the last paint.
+  const saved = localPracticeChoices().find(item => item.sessionId === entry.sessionId);
+  if (!saved) { void load(); return; }
+  const query = Object.entries(saved.query).filter(([, value]) => value)
     .map(([key, value]) => key + '=' + encodeURIComponent(value!)).join('&');
   uni.navigateTo({ url: '/pages/study/play?' + query });
 }
@@ -406,7 +419,7 @@ function goReport() {
 }
 
 function connectivityChanged(event: { isConnected: boolean }) {
-  if (event.isConnected && active) void load();
+  if (event.isConnected && active) reconnectHome();
 }
 
 // #ifdef H5
@@ -429,7 +442,7 @@ onShow(() => {
     document.addEventListener('visibilitychange',checkStudyDay);
     window.addEventListener('focus',checkStudyDay);
     window.addEventListener('storage',storageChanged);
-    window.addEventListener('online',load);
+    window.addEventListener('online',reconnectHome);
     // #endif
   }
   active = true;
@@ -446,7 +459,7 @@ onHide(() => {
   document.removeEventListener('visibilitychange',checkStudyDay);
   window.removeEventListener('focus',checkStudyDay);
   window.removeEventListener('storage',storageChanged);
-  window.removeEventListener('online',load);
+  window.removeEventListener('online',reconnectHome);
   // #endif
 });
 </script>

@@ -1,6 +1,25 @@
 import type { WeeklyReport } from '../contracts/api';
 import { computed, ref } from '@client/utils/reactivity';
 
+type CheckWindow = NonNullable<WeeklyReport['recallWindows']>[number];
+
+// Use the server's time window, rendered in the same calendar as the planner.
+export function checkDetails(item: CheckWindow) {
+  const notes: string[] = [];
+  if (item.pending) {
+    const end = Date.parse(item.nextClose || '');
+    const local = Number.isFinite(end) ? new Date(end + 8 * 3600000).toISOString() : '';
+    notes.push('还有 ' + item.pending + ' 个词可在首页小测' +
+      (local ? '，最早截止于 ' + local.slice(5,10) + ' ' + local.slice(11,16) + '（北京时间）' : '') + '。');
+  }
+  if (item.missed) notes.push(item.missed + ' 个词已过小测时间，仍可正常复习。');
+  if (item.recentExposure) notes.push(item.recentExposure + ' 个词在小测前 24 小时内练过。');
+  if (item.cleanSample) notes.push('前 24 小时没有练习记录的词，独立答对 ' + item.cleanCorrect + ' / ' + item.cleanSample + ' 词。');
+  if (item.days === 30 && item.withoutEarlierTest) notes.push('其中没做过第 7 天小测的词，答对 ' +
+    item.withoutEarlierCorrect + ' / ' + item.withoutEarlierTest + '。');
+  return notes;
+}
+
 // No server writes: the adult controls the reveal, and a spoken answer must
 // never affect independent spelling scores or a child's learning schedule.
 export function useFamilyPractice(source: () => WeeklyReport | null) {

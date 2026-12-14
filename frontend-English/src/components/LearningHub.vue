@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, watch } from 'vue';
+import { nextTick, onMounted, onUnmounted, watch } from 'vue';
 import { useLearningHub, type HubPanel, type HubQuery } from '../utils/use-learning-hub';
 import type { Textbook, TodayTask } from '../types/api';
 const props = defineProps<{ plan: TodayTask; books: Textbook[]; mistakes?: number; status: 'loading' | 'ready' | 'failed' }>();
 const emit = defineEmits<{ (event: 'start', query: HubQuery): void; (event: 'retry'): void }>();
-const { active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
+const { cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
   search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
   reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
-  flip, load, clear, launch } = useLearningHub(props, query => emit('start', query));
-watch(() => [active.value, unit.value?.id, unit.value?.learnedCount, props.plan.child?.id], () => void load(), { flush: 'sync' });
+  flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+  eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure } = useLearningHub(props, query => emit('start', query));
+watch([() => trail.value.length, () => target.value?.id, found], async ([size], [was]) => {
+  if ((!size && !was) || !document.querySelector('.learning-hub button:focus-visible, .learning-hub uni-button:focus-visible')) return;
+  await nextTick();
+  const button = document.querySelector<HTMLElement>(size
+    ? '.treasure .trail-next, .treasure .trail-option, .treasure .hub-shortcuts button, .treasure .hub-shortcuts uni-button'
+    : '.trail-open');
+  button?.focus();
+});
+watch([active, () => unit.value?.id, () => unit.value?.learnedCount, () => props.plan.child?.id], () => void load(), { flush: 'sync' });
 onUnmounted(clear);
+function onVisibility() { if (document.hidden) stopCardVoice(); }
+onMounted(() => document.addEventListener('visibilitychange', onVisibility));
+onMounted(() => window.addEventListener('online', reconnectCards));
+onUnmounted(() => window.removeEventListener('online', reconnectCards));
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisibility));
 function toggle(panel: HubPanel) {
   if (active.value === panel) active.value = undefined;
   else {
@@ -91,19 +105,69 @@ defineExpose({ show });
           <div v-else-if="loading" class="hub-tip" role="status">正在读取学过的词…</div>
           <div v-else-if="error" class="hub-tip" role="alert">{{ error }}<button type="button" class="hub-link" @click="load">重试</button></div>
           <div v-else-if="!batch.length" class="hub-tip">这个单元暂时没有学过的词，换个单元试试。</div>
+          <div v-else-if="active === 'learned' && trail.length" class="treasure" aria-label="词义寻宝">
+            <div class="trail-head">
+              <span>词义寻宝</span>
+              <span class="trail-stars" aria-hidden="true"><span v-for="(w,i) in trail" :key="w.id" :class="{ lit:i < collected || (i === collected && found) }">★</span></span>
+              <button type="button" class="hub-link" @click="endTrail">回到词卡</button>
+            </div>
+            <template v-if="target">
+              <div class="trail-cue" role="status" aria-live="polite">
+                <span>第 {{ collected + 1 }} / {{ trail.length }} 个 · 找到它的中文意思</span>
+                <span class="trail-word" lang="en">{{ target.spelling }}</span>
+              </div>
+              <button v-if="target.audioUrl" type="button" class="recall-voice" @click="cardSound(target)">{{ voice === target.id ? '准备中' : '听发音' }}</button>
+              <div v-if="feedback" role="status" class="hub-tip">{{ feedback }}</div>
+              <div v-if="!found" class="trail-grid" :class="{ trio: choices.length === 3 }">
+                <button type="button" class="trail-option" v-for="choice in choices" :key="choice.id" @click="chooseMeaning(choice)">{{ choice.meaning }}</button>
+              </div>
+              <div class="trail-feedback" role="status" aria-live="polite">{{ clue }}</div>
+              <div v-if="found && target.example" class="trail-example">
+                <span lang="en">{{ target.example }}</span>
+                <span v-if="target.exampleZh">{{ target.exampleZh }}</span>
+                <button v-if="target.exampleAudioUrl" type="button" class="recall-voice trail-example-voice" @click="cardSound(target, true)">{{ voice === 'example:' + target.id ? '准备中' : '听例句' }}</button>
+              </div>
+              <button v-if="found" type="button" class="hub-action trail-next" @click="nextTreasure">{{ collected + 1 === trail.length ? '查看收获' : '找下一个' }}</button>
+            </template>
+            <template v-else>
+              <div class="trail-cue" role="status">
+                <span class="trail-word">收集了 {{ collected }} 颗星</span>
+                <span>一次找到 {{ collected - missed.length }} 个{{ missed.length ? '，再试找到 ' + missed.length + ' 个' : '，全找对啦！' }}</span>
+              </div>
+              <div class="hub-shortcuts">
+                <button v-if="missed.length" type="button" class="hub-action retry-trail" @click="startTrail(true)">再练刚才的 {{ missed.length }} 个词</button>
+                <button type="button" class="hub-link" @click="startTrail()">再玩一次</button>
+              </div>
+            </template>
+            <div class="trail-note">自由练习，不计积分，不占今天的复习次数。</div>
+          </div>
           <template v-else>
             <div class="hub-tip" v-if="active !== 'learned'">{{ active === 'dictation' ? '先听发音，再用键盘写出英文。' : '先听发音，再按顺序点字母。点错了可以撤回。' }}可以多听几遍。</div>
             <div class="hub-shortcuts">
               <button type="button" class="hub-action" @click="launch(active)">{{ active === 'learned' ? '开始复习' : active === 'dictation' ? '开始听写' : '开始拼词' }} · {{ batch.length }} 个词</button>
-              <button v-if="active === 'learned'" class="hub-link" type="button" :aria-pressed="cover" @click="cover = !cover; revealed = []">{{ cover ? '显示全部释义' : '遮住中文，试试自己想' }}</button>
+              <button v-if="active === 'learned'" class="hub-link" type="button" :aria-pressed="cover && !reverse" @click="toggleCover(false)">{{ cover && !reverse ? '显示全部释义' : '遮住中文' }}</button>
+              <button type="button" v-if="active === 'learned'" class="hub-link" :aria-pressed="reverse" @click="toggleCover(true)">{{ reverse ? '显示全部英文' : '遮住英文' }}</button>
+              <button v-if="active === 'learned' && eligible.length > 1" type="button" class="hub-link trail-open" @click="startTrail()">词义寻宝</button>
+            </div>
+            <div v-if="active === 'learned' && packLabel" class="hub-tip card-audio-status" :class="{ ready: cardPack?.state === 'ready' }">
+              <span role="status">{{ packLabel }}</span>
+              <button type="button" v-if="packRetry" class="hub-link" @click="prepareCards(true)">{{ cardPack?.state === 'limited' || cardPack?.state === 'manual' ? '准备录音' : '补齐录音' }}</button>
             </div>
             <div class="hub-tip" v-if="batch.length > reviewLeft">今天还可计入 {{ reviewLeft }} 个复习词，其余只作巩固，不重复发积分。</div>
+            <div v-if="active === 'learned' && cover" class="hub-tip" role="status">{{ reverse ? '看中文，试着说出英文。' : '看英文，试着说出中文。' }}点卡片核对，再点就能盖住。已翻开 {{ revealed.length }} / {{ batch.length }} 张</div>
+            <div v-if="feedback" class="hub-tip" role="status">{{ feedback }}</div>
             <div v-if="active === 'learned'" class="hub-words">
-              <button v-for="item in batch" :key="item.id" type="button" class="hub-word"
-                :disabled="!cover" :aria-pressed="!cover || revealed.includes(item.id)" @click="flip(item.id)">
-                <span class="hub-english">{{ item.spelling }}</span>
-                <span>{{ cover && !revealed.includes(item.id) ? '点一下看中文' : item.meaning }}</span>
-              </button>
+              <div v-for="(item,i) in batch" :key="item.id" class="recall-card">
+                <button type="button" class="hub-word" :disabled="!cover" :aria-pressed="!hidden(item.id)" @click="flip(item.id)">
+                  <span class="hub-english" lang="en" v-if="!reverse || !hidden(item.id)">{{ item.spelling }}</span>
+                  <span v-else class="recall-peek">点一下看英文</span>
+                  <span :class="{ 'recall-peek': !reverse && hidden(item.id) }">{{ !reverse && hidden(item.id) ? '点一下看中文' : item.meaning }}</span>
+                </button>
+                <div v-if="item.audioUrl || item.nextReviewAt" class="recall-foot">
+                  <span>{{ cardDue(item) }}</span>
+                  <button type="button" v-if="item.audioUrl && (!reverse || !hidden(item.id))" class="recall-voice" :aria-label="'听第 ' + (i + 1) + ' 个词的发音'" @click="cardSound(item)">{{ voice === item.id ? '准备中' : '听读' }}</button>
+                </div>
+              </div>
             </div>
           </template>
         </template>

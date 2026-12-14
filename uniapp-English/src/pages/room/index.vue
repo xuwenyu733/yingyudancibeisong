@@ -4,6 +4,7 @@
       <button class="page-back" :aria-label="fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
       <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
+        <button v-if="roomSrc && !profileChanged" class="back task-entry" @click="openTasks">任务列表</button>
         <!-- #ifdef APP-PLUS -->
         <button class="back ghost" @click="toggleOrientation">横竖切换</button>
         <!-- #endif -->
@@ -246,6 +247,14 @@ function toggleOrientation() {
   else scheduleLayout();
 }
 // #endif
+
+let openingTasks = false;
+function openTasks() {
+  checkRoomProfile();
+  if (!roomSrc.value || profileChanged.value || openingTasks) return;
+  openingTasks = true;
+  uni.navigateTo({ url: '/pages/pet/tasks', complete: () => { openingTasks = false; } });
+}
 
 function back() {
   checkRoomProfile();
@@ -497,4 +506,9 @@ onHide(() => {
 .bar .title {color:#245343;}
 .bar .back {height:40px;line-height:38px;font-size:13px;border-radius:14px;}
 .room-page .page-back {background:#fff;border-color:#d1e0d3;}
+@media(max-width: 480px) {
+  .bar .back { padding: 0 7px; min-width: 42px; font-size: 12px; white-space: nowrap; }
+  .bar .bar-actions { gap: 4px; }
+  .bar .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 </style>

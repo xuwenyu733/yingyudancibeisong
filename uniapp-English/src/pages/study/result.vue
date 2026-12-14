@@ -37,6 +37,9 @@
         <text v-if="earned > 0" class="muted balance">进屋时会同步同额小屋积分，两边可以分开使用。</text>
         <text v-if="balance >= 0" class="muted balance">本组结算后商城积分 {{ balance }}</text>
         <text v-if="completedActivity" class="muted balance">小屋任务已完成。</text>
+        <button v-if="route.from === 'tasks' || route.from === 'partner'" class="btn btn-line action" @click="returnToTasks(route.from === 'tasks' ? 'tasks' : 'partner')">
+          {{ route.from === 'tasks' ? '返回任务列表' : '返回今日任务' }}
+        </button>
         <button class="btn action" @click="home">完成，回到首页</button>
       </view>
 
@@ -72,6 +75,7 @@ import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 import { takePracticeResultFocus } from '../../utils/practice-result-focus';
 // #endif
 
+import { returnToTasks } from '../../utils/task-origin';
 const route = ref<Record<string, unknown>>({});
 const resultHeading = ref<unknown>(null);
 const recap = ref<PracticeRecap | null>(null);

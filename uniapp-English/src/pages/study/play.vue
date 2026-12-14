@@ -25,8 +25,8 @@
       <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
       <view class="card quiz" :class="{ auditory: audioSpelling, expanded: revealed || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
-          <view v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</view>
-          <view v-else-if="hearing" class="spell ghost">🔊</view>
+          <button v-if="revealed || exercise === 'read'" class="spell sound-target" :aria-label="'听单词发音 ' + word.spelling" @click="replay">{{ word.spelling }}</button>
+          <button v-else-if="hearing" class="spell ghost sound-target" aria-label="播放题目发音" @click="replay">🔊</button>
           <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</view>
           <text v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</text>
           <text v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</text>
@@ -41,14 +41,15 @@
           <text v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</text>
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
           <view class="study-tools" :class="{ previewing: preview }">
-            <button v-if="revealed || hearing || exercise === 'read'" class="play" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
-            <button v-if="revealed || hearing || exercise === 'read'" class="play slow-play" @click="replaySlow">慢速听</button>
-            <button v-if="revealed && word.exampleAudioUrl" class="play" @click="replayExample">听例句</button>
+            <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+            <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>
+            <button v-if="revealed && word.exampleAudioUrl" class="play" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">听例句</button>
             <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
             <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
             <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
+            <button v-if="canRestoreListening" class="play resume-listening" @click="restoreListening">{{ audioSpelling ? (isTiles ? '切回听音拼词' : '切回听写') : '切回听音' }}</button>
           </view>
-          <view class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
+          <view class="muted audio-notice" :class="{ preparing: !!audioWaiting }" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</view>
         </view>
         <image class="quiz-art" src="/static/illustrations/study-card.png" mode="aspectFit" aria-hidden="true" />
       </view>
@@ -65,7 +66,7 @@
           </view>
         </view>
         <view v-if="typedExercise && !draft.picked && !preview" class="write-box">
-        <input id="study-spelling" v-if="!isTiles" :disabled="!listeningReady" autocapitalize="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" :placeholder="inputCue" @confirm="confirmSpelling" />
+        <input id="study-spelling" v-if="!isTiles" :disabled="!listeningReady" autocapitalize="off" autocorrect="off" autocomplete="off" :spellcheck="false" v-model="typed" @input="persist" class="write-input" type="text" aria-label="英文拼写" maxlength="200" :placeholder="inputCue" @confirm="confirmSpelling" />
         <button class="btn submit" :disabled="!listeningReady || !typed.trim()" @click="choose(typed)">提交</button>
         <button class="btn btn-line" :disabled="!listeningReady" @click="choose('—')">我想不起来</button>
       </view>
@@ -79,6 +80,10 @@
         <button class="btn" tabindex="0" :disabled="saving" @click="next">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? (draft.unitTest ? '交卷' : '完成练习') : '下一题' }}</button>
       </view>
       <view v-if="error" class="card" role="status">{{ error }}</view>
+      <view v-if="voiceLabel" class="voice-pack" :class="{ ready: voiceStatus?.state === 'ready' }">
+        <text role="status">{{ voiceLabel }}</text>
+        <button v-if="voiceRetry" @click="practice.prepareAudio(true)">{{ voiceStatus?.state === 'limited' || voiceStatus?.state === 'manual' ? '准备录音' : '补齐录音' }}</button>
+      </view>
     </view>
     </template>
   </view>
@@ -86,11 +91,11 @@
 
 <script setup lang="ts">
 import { practiceFocus, practiceGroup } from '../../utils/learning-drills';
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 // #ifdef APP-PLUS
 import { onBackPress } from '@dcloudio/uni-app';
 // #endif
-import { ref } from 'vue';
+import { ref, onUnmounted } from 'vue';
 import { usePlayerStore } from '../../stores/player';
 import { isCourseId, type CourseId } from '../../utils/course-packs';
 import { readPracticeRecap } from '../../utils/practice-storage';
@@ -122,23 +127,34 @@ function choiceMark(option: string, index: number) {
 }
 
 const retestUnavailable = ref(false);
+import { returnToTasks } from '../../utils/task-origin';
+let taskOrigin: 'tasks' | 'partner' | undefined;
 let completed = false;
+let visible = true;
+let disposed = false;
+let pendingReceipt = '';
+function openResult(query: string) {
+  if (disposed) return;
+  if (!visible) { pendingReceipt = query; return; }
+  pendingReceipt = '';
+  uni.redirectTo({ url: '/pages/study/result?' + query });
+}
 let permittedExit = false;
 let confirmingExit = false;
 const practice = usePractice((result, recap, alreadyCompleted) => {
   completed = true;
   if (alreadyCompleted) void player.refreshWallet().catch(() => undefined);
   else if (!result.unitTest) player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, childId: draft.value?.childId });
-  const query = 'receipt=' + encodeURIComponent(recap.sessionId) + (alreadyCompleted ? '&alreadyCompleted=1' : '');
+  const query = 'receipt=' + encodeURIComponent(recap.sessionId) + (taskOrigin ? '&from=' + taskOrigin : '') + (alreadyCompleted ? '&alreadyCompleted=1' : '');
   // #ifdef H5
   if (keyboardFinishSession && draft.value?.sessionId === keyboardFinishSession && document.activeElement?.matches('.rate-card .btn')) {
     rememberPracticeResultFocus(recap?.sessionId);
   }
   keyboardFinishSession = '';
   // #endif
-  uni.redirectTo({ url: '/pages/study/result?' + query });
+  openResult(query);
 });
-const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, showHint, picture, persist } = practice;
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -246,12 +262,13 @@ onBackPress(() => {
 // #endif
 
 onLoad((query) => {
+  if (query?.from === 'tasks' || query?.from === 'partner') taskOrigin = query.from;
   // #ifdef H5
   watchBrowserExit();
   window.addEventListener('storage',onStudyStorage);
   window.addEventListener('focus',practice.checkProfile);
   window.addEventListener('pageshow',practice.checkProfile);
-  document.addEventListener('visibilitychange',practice.checkProfile);
+  document.addEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
   discardUnscopedWrongDetails();
   mode = query?.mode === 'review' ? 'review' : 'normal';
@@ -263,17 +280,51 @@ onLoad((query) => {
   const course = query?.course;
   courseId = isCourseId(course) ? course : undefined;
   void practice.load({ mode, unitId: unitId || undefined, focus: practiceFocus(focus), group: practiceGroup(query?.group), wordIds }, courseId);
-  uni.onNetworkStatusChange?.(networkChanged);
 });
-onShow(practice.checkProfile);
-function networkChanged(event: { isConnected: boolean }) { if (event.isConnected) practice.resumePending(); }
+function onReconnect() {
+  if (disposed || completed || !visible) return;
+  // #ifdef H5
+  // A cached hash route can briefly outlive its DOM and its page unload hook.
+  const root = studyForm.value as { $el?: HTMLElement } | null;
+  if (!root?.$el?.isConnected || !root.$el.getClientRects().length) return;
+  // #endif
+  practice.reconnect();
+}
+function networkChanged(event: { isConnected: boolean }) { if (event.isConnected) onReconnect(); }
+function stopListening() {
+  // #ifdef H5
+  window.removeEventListener('online', onReconnect);
+  // #endif
+  // #ifndef H5
+  uni.offNetworkStatusChange?.(networkChanged);
+  // #endif
+}
+onShow(() => {
+  if (disposed) return;
+  visible = true;
+  // #ifdef H5
+  window.addEventListener('online', onReconnect);
+  // #endif
+  // #ifndef H5
+  uni.onNetworkStatusChange?.(networkChanged);
+  // #endif
+  if (practice.checkProfile() && pendingReceipt) openResult(pendingReceipt);
+});
+onHide(() => {
+  visible = false;
+  stopListening();
+  practice.silencePractice();
+});
 // #ifdef H5
 function onStudyStorage(event: StorageEvent) {
   practice.checkProfile();
-  if (event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled();
+  if (visible && event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled();
 }
 // #endif
-onUnload(() => {
+function cleanup() {
+  if (disposed) return;
+  disposed = true;
+  stopListening();
   // #ifdef H5
   removeBrowserGuard?.();
   removePracticeFocus?.();
@@ -281,12 +332,15 @@ onUnload(() => {
   window.removeEventListener('storage',onStudyStorage);
   window.removeEventListener('focus',practice.checkProfile);
   window.removeEventListener('pageshow',practice.checkProfile);
-  document.removeEventListener('visibilitychange',practice.checkProfile);
+  document.removeEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
-  uni.offNetworkStatusChange?.(networkChanged);
   practice.dispose();
-});
+}
+onUnload(cleanup);
+onUnmounted(cleanup);
 function back() {
+  const origin = taskOrigin;
+  if (origin) return askToLeave(() => returnToTasks(origin, () => { permittedExit = false; }));
   askToLeave(() => uni.switchTab({
     url: '/pages/home/index',
     fail: () => { permittedExit = false; },
@@ -295,6 +349,10 @@ function back() {
 </script>
 
 <style scoped>
+.voice-pack { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; justify-content:center; color:#536675; margin:12px auto 0; font-size:13px; line-height:1.55; text-align:center; }
+.voice-pack.ready { color:#22634f }
+.voice-pack button { margin:0; padding:0 13px; font:inherit; font-weight:bold; background:#effaf4; color:#126048; min-height:44px; border:1px solid #a8d8c6; border-radius:14px; cursor:pointer; }
+.voice-pack button::after { border:0; }
 .unsaved-note { display: grid; gap: 12rpx; justify-items: start; border: 1px solid #dbc49f; background: #fff8e9; color: #634827; }
 .choice-illustration { display: inline-block; width: 70rpx; height: 70rpx; flex: none; margin-right: 8rpx; border-radius: 12rpx; background-repeat: no-repeat; }
 
@@ -444,8 +502,17 @@ function back() {
   line-height: 1.2;
 }
 
-.spell.ghost {
-  color: #9ab0a4;
+.spell.sound-target {
+  display:block; width:fit-content; min-width:44px; min-height:44px; max-width:100%;
+  padding:0; margin:0; border:0; border-radius:10px; background:transparent;
+  color:#1d3557; text-align:inherit; white-space:normal; overflow-wrap:anywhere;
+  cursor:pointer; touch-action:manipulation; font-family:inherit;
+}
+.spell.sound-target::after { border:0; }
+.spell.sound-target:focus-visible { outline:3px solid #ba620d; outline-offset:3px; }
+.spell.sound-target:active { background:#daf3e9; }
+@media (hover:hover) {
+  .spell.sound-target:hover { color:#086450; background:#ebf9f2; }
 }
 
 .meaning {
@@ -646,6 +713,15 @@ function back() {
   margin-top: 28rpx;
 }
 .audio-notice { margin: 0; }
+/* Keep the live announcement available without moving the answers under a finger. */
+.quiz .audio-notice.preparing:not(:empty) {
+  position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip-path:inset(50%);
+}
+.quiz .study-tools .play.preparing { position:relative; color:transparent; background:#d6efe7; }
+.quiz .study-tools .play.preparing::before {
+  content:'准备中'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:#095d50; pointer-events:none;
+}
 .audio-notice:not(:empty) { margin-top: 8px; }
 .study {background:radial-gradient(ellipse at 100% 0%,#fff6db,transparent 46%),linear-gradient(140deg,#e1f6ef,#f4faf8 70%);}
 .exit {min-height:44px;border-radius:14px;color:#194942;font-size:14px;line-height:1.3;}
@@ -728,4 +804,5 @@ function back() {
   .quiz .study-tools.previewing .memory-toggle {flex-basis:100%}
 }
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
+.quiz .study-tools .play.resume-listening { color:#fff; background:#08745b; border-color:#07654f; font-weight:700; }
 </style>

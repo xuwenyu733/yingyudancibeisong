@@ -1,0 +1,62 @@
+// Export the same PEP content the lesson API uses, without connecting to
+// a family database. No logins, network requests or learner details.
+import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const flag = name => process.argv.find(s => s.startsWith('--'+name+'='))?.slice(name.length+3);
+const dist = resolve(flag('dist') || join(root,'backend-English/dist'));
+const out = resolve(flag('out') || join(homedir(),'Desktop','单词闯关-教材校对-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)));
+if (existsSync(out)) throw Error('目标目录已存在。请用 --out=新文件夹 保留之前的校对记录。');
+const {pepBooks,pepUnits,pepWords} = require(join(dist,'data/pep-catalog.js'));
+const {toPublicWord} = require(join(dist,'common/word.js'));
+const digest = value => createHash('sha256').update(value).digest('hex').slice(0,24);
+const clips = new Map(), used = new Set();
+const media = join(dist,'pronunciation/media');
+for (const [key,parts] of Object.entries(require(join(media,'index.json')))) {
+  if (!/^[ws][0-3][a-f0-9]$/.test(key)) throw Error('未识别的语音包');
+  const bytes = readFileSync(join(media,key+'.mp3'));
+  for (const [id,start,length] of parts) {
+    const data = bytes.subarray(start,start+length);
+    if (!/^[a-f0-9]{24}$/.test(id) || start < 0 || data.length !== length || digest(data)!==id || clips.has(id)) {
+      throw Error('语音索引或内容校验失败');
+    }
+    clips.set(id,data);
+  }
+}
+const books = new Map(pepBooks.map(b=>[b.id,b.name]));
+const units = new Map(pepUnits.map(u=>[u.id,u]));
+const counts = new Map();
+const rows = pepWords.map(entry=>{
+  const word = toPublicWord(entry);
+  const {id,unitId,spelling,meaning,phonetic,example,exampleZh,usageCue} = word;
+  const unit = units.get(unitId);
+  const book = books.get(unit.textbookId);
+  const position = (counts.get(unitId)||0)+1;
+  counts.set(unitId,position);
+  if (!book || !spelling || !meaning || !example || !exampleZh) throw Error('缺少教材内容 '+id);
+  const recordings = [word.audioUrl,word.exampleAudioUrl].map(file=>{
+    const key = /^pronunciation\/([0-9a-f]{24})\.mp3$/.exec(file)?.[1];
+    if (!clips.has(key)) throw Error('缺少录音 '+id);
+    used.add(key);
+    return key;
+  });
+  const flags = [];
+  if (!phonetic && /^[a-z]+$/i.test(spelling)) flags.push('单词未标音标');
+  if (!example.toLowerCase().includes(spelling.toLowerCase())) flags.push('核对例句中的词形或短语');
+  const row = {id,book,unit:unit.title,unitId,position,spelling,meaning,phonetic,example,exampleZh,usageCue,recordings,flags};
+  return {...row,revision:digest(JSON.stringify(row))};
+});
+const template = readFileSync(new URL('./teacher-review.html',import.meta.url),'utf8');
+const html = template.replace('/*REVIEW_DATA*/',()=>JSON.stringify(rows).replaceAll('<','\\u003c'));
+mkdirSync(out,{recursive:true});
+mkdirSync(join(out,'audio'));
+for (const id of used) writeFileSync(join(out,'audio',id+'.mp3'),clips.get(id),{flag:'wx'});
+writeFileSync(join(out,'教材校对.html'),html,{flag:'wx'});
+console.log(JSON.stringify({books:books.size,units:counts.size,entries:rows.length,uniqueClips:used.size,
+  marked:rows.filter(r=>r.flags.length).length,missingSinglePhonetic:rows.filter(r=>r.flags.includes('单词未标音标')).length,
+  checkForms:rows.filter(r=>r.flags.includes('核对例句中的词形或短语')).length}));

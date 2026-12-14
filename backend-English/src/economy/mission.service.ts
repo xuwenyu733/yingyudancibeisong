@@ -36,6 +36,7 @@ export class MissionService {
     const progressMap = await this.computeProgress(childId, day);
 
     return {
+      childId,
       day,
       balance: await this.wallet.getBalance(childId),
       checkIn: {
@@ -51,6 +52,7 @@ export class MissionService {
         return {
           id: def.id,
           key: def.key,
+          metric: def.metric,
           title: def.title,
           desc: def.desc,
           target: def.target,

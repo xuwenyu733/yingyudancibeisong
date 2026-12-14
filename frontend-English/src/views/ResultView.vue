@@ -9,6 +9,11 @@ import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
 const router = useRouter()
+function backToTasks() {
+  const to = route.query.from === 'tasks' ? '/partner/tasks' : '/partner'
+  if (window.history.state?.back?.split('?')[0] === to) router.back()
+  else void router.replace(to)
+}
 const session = useSessionStore()
 const resultHeading = ref<HTMLHeadingElement | null>(null)
 const recap = ref<PracticeRecap | null>(null)
@@ -96,6 +101,9 @@ const accuracy = computed(() =>
           <div v-if="reviewMistake(item)" class="fix-suggestion">{{ reviewMistake(item) }}</div>
         </div>
       </details>
+      <button v-if="route.query.from === 'tasks' || route.query.from === 'partner'" type="button" class="btn line" @click="backToTasks">
+        {{ route.query.from === 'tasks' ? '返回任务列表' : '返回今日任务' }}
+      </button>
       <router-link to="/home" class="btn">完成，回到首页</router-link>
       <div class="actions">
         <router-link v-if="activity" class="btn line" :to="{ path: '/partner', query: { activity, returnReceipt: recap?.sessionId }, state: { openRoomForReceipt: recap?.sessionId || '' } }">{{ completedActivity ? '回看小屋任务' : activityLabel(activity) }}</router-link>

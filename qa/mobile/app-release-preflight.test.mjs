@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appReleaseProblems } from '../../uniapp-English/scripts/check-app-release.mjs';
+import { appReleaseProblems, clientReleaseProblems } from '../../uniapp-English/scripts/check-app-release.mjs';
 
 const env = {
   VITE_API_BASE: 'https://learning.qa-wordquest.net/study/api',
@@ -45,4 +45,30 @@ test('release rejects a room URL that includes a path, including a normalized pa
     assert.equal(errors.length, 1);
     assert.match(errors[0], /^VITE_ROOM_API_BASE/);
   }
+});
+
+test('browser releases require explicit HTTPS learning and room entries and no trial helper',()=>{
+  for(const target of ['pc','h5']){
+    const cloud = {VITE_API_BASE:env.VITE_API_BASE, VITE_ROOM_URL:'https://room.qa-wordquest.net/index.html'};
+    assert.deepEqual(clientReleaseProblems(target,cloud),[]);
+    assert.equal(clientReleaseProblems(target,{}).length,2);
+    for(const value of ['http://127.0.0.1:8987/','https://host.internal/','https://user:pass@room.qa-wordquest.net/','https://room.qa-wordquest.net/?ticket=test']){
+      const errors=clientReleaseProblems(target,{...cloud,VITE_ROOM_URL:value});
+      assert.equal(errors.length,1);assert(!errors[0].includes(value));
+    }
+    assert.equal(clientReleaseProblems(target,{...cloud,WQ_LOCAL_VOICE_PORT:'5215'}).length,1);
+    assert.equal(clientReleaseProblems(target,{...cloud,VITE_ROOM_API_BASE:'http://localhost'}).length,1);
+  }
+});
+
+test('mini program release targets its own ID and supported room entry port',()=>{
+  const config={...env,VITE_ROOM_URL:'https://room.qa-wordquest.net/'};
+  const app={'mp-weixin':{appid:'wxabcdef0123456789'}};
+  assert.deepEqual(clientReleaseProblems('mp-weixin',config,app),[]);
+  assert.equal(clientReleaseProblems('mp-weixin',config,manifest).length,1);
+  for(const key of ['VITE_ROOM_URL','VITE_ROOM_API_BASE']){
+    const errors=clientReleaseProblems('mp-weixin',{...config,[key]:'https://room.qa-wordquest.net:8899/'},app);
+    assert.equal(errors.length,1);assert(errors[0].includes(key));
+  }
+  assert.equal(clientReleaseProblems('other',config).length,1);
 });

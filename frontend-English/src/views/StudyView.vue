@@ -9,6 +9,7 @@ import { usePractice } from '../utils/use-practice'
 const route = useRoute()
 const router = useRouter()
 const review = route.query.mode === 'review'
+const origin = route.query.from === 'tasks' || route.query.from === 'partner' ? route.query.from : undefined
 let complete = false
 let focusResult = false
 const promptHeading = ref<HTMLHeadingElement | null>(null)
@@ -20,10 +21,10 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
   void router.replace({
     path: '/result',
     state: { focusStudyResult: focusResult && document.activeElement === nextButton.value },
-    query: { receipt: recap.sessionId, alreadyCompleted: alreadyCompleted ? '1' : undefined },
+    query: { receipt: recap.sessionId, from: origin, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, showHint, picture, persist } = practice
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -91,11 +92,11 @@ function onStudyStorage(event: StorageEvent) {
 }
 onMounted(() => {
   window.addEventListener('keydown', onKey)
-  window.addEventListener('online', practice.resumePending)
+  window.addEventListener('online', practice.reconnect)
   window.addEventListener('storage', onStudyStorage)
   window.addEventListener('focus', practice.checkProfile)
   window.addEventListener('pageshow', practice.checkProfile)
-  document.addEventListener('visibilitychange', practice.checkProfile)
+  document.addEventListener('visibilitychange', practice.visibilityChanged)
   window.addEventListener('beforeunload', beforeUnload)
   const focus = route.query.focus
   const course = route.query.course
@@ -107,9 +108,15 @@ onMounted(() => {
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
   window.removeEventListener('pageshow', practice.checkProfile)
-  document.removeEventListener('visibilitychange', practice.checkProfile)
-  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.resumePending); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
-function back() { void router.push(review && route.query.focus !== 'today' ? '/home?section=review' : '/home') }
+  document.removeEventListener('visibilitychange', practice.visibilityChanged)
+  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
+function back() {
+  if (origin) {
+    const to = origin === 'tasks' ? '/partner/tasks' : '/partner'
+    if (window.history.state?.back?.split('?')[0] === to) router.back()
+    else void router.replace(to)
+  } else void router.push(review && route.query.focus !== 'today' ? '/home?section=review' : '/home')
+}
 </script>
 
 <template>
@@ -141,8 +148,8 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
         <h1 ref="promptHeading" class="prompt" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
         <div class="card quiz" :class="{ auditory: audioSpelling }">
           <div class="quiz-body"><div>
-            <div v-if="revealed || exercise === 'read'" class="spell">{{ word.spelling }}</div>
-            <div v-else-if="hearing" class="spell ghost">🔊</div>
+            <button v-if="revealed || exercise === 'read'" type="button" class="spell sound-target" :aria-label="'听单词发音 ' + word.spelling" @click="replay">{{ word.spelling }}</button>
+            <button v-else-if="hearing" type="button" class="spell ghost sound-target" aria-label="播放题目发音" @click="replay">🔊</button>
             <div v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</div>
             <p v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</p>
             <p v-if="revealed && word.phonetic" class="phonetic" lang="en">{{ word.phonetic }}</p>
@@ -157,14 +164,15 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
             <p v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</p>
             <p v-if="!assessment && expression" class="muted">{{ expression }}</p>
             <div class="study-tools" :class="{ previewing: preview }">
-              <button v-if="revealed || hearing || exercise === 'read'" class="play" type="button" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
-              <button v-if="revealed || hearing || exercise === 'read'" class="play slow-play" type="button" @click="replaySlow">慢速听</button>
-              <button v-if="revealed && word.exampleAudioUrl" class="play" type="button" @click="replayExample">听例句</button>
+              <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" type="button" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
+              <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" type="button" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>
+              <button v-if="revealed && word.exampleAudioUrl" class="play" type="button" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">听例句</button>
               <button v-if="canPreview" type="button" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
               <button v-if="canShowHint" class="play" type="button" @click="showQuestionHelp($event, showHint, true)">看首字母提示</button>
               <button v-if="hearing && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
+              <button v-if="canRestoreListening" class="play resume-listening" type="button" @click="restoreListening">{{ audioSpelling ? (isTiles ? '切回听音拼词' : '切回听写') : '切回听音' }}</button>
             </div>
-            <p class="muted audio-notice" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</p>
+            <p class="muted audio-notice" :class="{ preparing: !!audioWaiting }" role="status" aria-live="polite" aria-atomic="true">{{ audioNotice }}</p>
           </div></div>
           <img class="study-art" src="/illustrations/study-card.webp" alt="" />
         </div>
@@ -181,7 +189,7 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
           </div>
         </div>
         <form v-if="typedExercise && !draft.picked && !preview" class="write-box" @submit.prevent="answer(typed, true)">
-          <input ref="spellingInput" v-if="!isTiles" :disabled="!listeningReady" v-model="typed" @input="persist" type="text" class="write-input" aria-label="英文拼写" maxlength="200" autocapitalize="off" spellcheck="false" autocomplete="off" :placeholder="inputCue" />
+          <input ref="spellingInput" v-if="!isTiles" :disabled="!listeningReady" v-model="typed" @input="persist" type="text" class="write-input" aria-label="英文拼写" maxlength="200" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" :placeholder="inputCue" />
           <button class="btn" type="submit" :disabled="!listeningReady || !typed.trim()" @click.prevent="answer(typed, $event.detail === 0)">提交</button>
           <button class="btn line" type="button" :disabled="!listeningReady" @click="answer('—', $event.detail === 0)">我想不起来</button>
         </form>
@@ -195,12 +203,20 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
           <button ref="nextButton" class="btn next" type="button" :aria-disabled="saving" aria-describedby="question-feedback" @click="advance">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? (draft.unitTest ? '交卷' : '完成练习') : '下一题' }}</button>
         </footer>
         <p v-if="error" class="error" role="status">{{ error }}</p>
+        <div v-if="voiceLabel" class="voice-pack" :class="{ ready: voiceStatus?.state === 'ready' }">
+          <span role="status">{{ voiceLabel }}</span>
+          <button type="button" v-if="voiceRetry" @click="practice.prepareAudio(true)">{{ voiceStatus?.state === 'limited' || voiceStatus?.state === 'manual' ? '准备录音' : '补齐录音' }}</button>
+        </div>
       </template>
     </section>
   </div>
 </template>
 
 <style scoped>
+.voice-pack { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; justify-content:center; color:#536675; margin:12px auto 0; font-size:13px; line-height:1.55; text-align:center; }
+.voice-pack.ready { color:#22634f }
+.voice-pack button { margin:0; padding:0 13px; font:inherit; font-weight:bold; background:#effaf4; color:#126048; min-height:44px; border:1px solid #a8d8c6; border-radius:14px; cursor:pointer; }
+.voice-pack button::after { border:0; }
 .unsaved-note { display: grid; gap: 10px; justify-items: start; border: 1px solid #dbc49f; background: #fff8e9; color: #634827; }
 .choice-illustration { display: inline-block; width: 40px; height: 40px; margin-right: 8px; vertical-align: middle; border-radius: 8px; background-repeat: no-repeat; }
 
@@ -288,8 +304,17 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
   line-height: 1.1;
 }
 
-.spell.ghost {
-  color: #9ab0a4;
+.spell.sound-target {
+  display:block; width:fit-content; min-width:44px; min-height:44px; max-width:100%;
+  padding:0; margin:0; border:0; border-radius:10px; background:transparent;
+  color:#1d3557; text-align:inherit; white-space:normal; overflow-wrap:anywhere;
+  cursor:pointer; touch-action:manipulation; font-family:inherit;
+}
+.spell.sound-target::after { border:0; }
+.spell.sound-target:focus-visible { outline:3px solid #ba620d; outline-offset:3px; }
+.spell.sound-target:active { background:#daf3e9; }
+@media (hover:hover) {
+  .spell.sound-target:hover { color:#086450; background:#ebf9f2; }
 }
 
 .meaning {
@@ -439,6 +464,15 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
 @media(max-width:600px){.quiz{display:block;}.study-art{display:none;}.spell{font-size:clamp(36px,12vw,62px);}}
 
 .audio-notice { margin: 0; }
+/* Keep the live announcement available without moving the answers under a finger. */
+.quiz .audio-notice.preparing:not(:empty) {
+  position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip-path:inset(50%);
+}
+.quiz .study-tools .play.preparing { position:relative; color:transparent; background:#d6efe7; }
+.quiz .study-tools .play.preparing::before {
+  content:'准备中'; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:#095d50; pointer-events:none;
+}
 .audio-notice:not(:empty) { margin-top: 8px; }
 .study {background:radial-gradient(ellipse at 100% 0%,#fff6db,transparent 46%),linear-gradient(140deg,#e1f6ef,#f4faf8 70%);}
 .exit {min-height:44px;border-radius:14px;color:#194942;}
@@ -513,4 +547,5 @@ function back() { void router.push(review && route.query.focus !== 'today' ? '/h
   .quiz .study-tools.previewing .memory-toggle {flex-basis:100%}
 }
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
+.quiz .study-tools .play.resume-listening { color:#fff; background:#08745b; border-color:#07654f; font-weight:700; }
 </style>

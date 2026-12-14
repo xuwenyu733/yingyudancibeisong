@@ -25,6 +25,7 @@ import { DataStore } from '../store/data.store';
 import { SubmitSessionDto } from './dto/submit-session.dto';
 import { ContextEvidenceDto, ROOM_LESSON_STEPS } from './dto/context-evidence.dto';
 import { endOfShanghaiDay, Rating } from './srs';
+import { recentPace } from './recall-pace';
 import { dailyRecommendation } from './review-pace';
 
 import {
@@ -410,6 +411,8 @@ export class StudyService {
       })).map(word => [word.id, word]));
       const reviews = new Map((await db.reviewState.findMany({ where: scope })).map(row => [row.wordId, row]));
       const skills = assessmentDays ? [] : await db.wordSkillState.findMany({ where: scope });
+      const pace = !assessmentDays && [...reviews.values()].some(r => r.lapses >= 2 && r.box >= 3 && r.nextReviewAt <= endOfShanghaiDay(day))
+        ? await recentPace(db,child.id,now) : undefined;
       const byWord = new Map<string, typeof skills>();
       for (const row of skills) {
         const list = byWord.get(row.wordId) ?? [];
@@ -515,6 +518,7 @@ export class StudyService {
           previous: existing,
           proof: {
             ...reviewEvidence(history, skill, skillProgress, guidedFormat),
+            shortenHardWords: pace?.shortenHardWords,
             readInstead: correct && readingFallback && exercise === 'listen' && !answer.assisted,
           },
           exercise: readingFallback ? (exercise === 'listen' ? 'read' : 'write') : exercise,

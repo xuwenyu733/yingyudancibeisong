@@ -79,16 +79,20 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     await page.getByText('本机体验', { exact: true }).first().click();
     await page.locator(mobile ? '#child-nickname input' : '#child-nickname').fill(name + suffix);
     await page.getByText(/创建档案，开始冒险/).click();
-    await page.locator('[data-course-id="balcony-v1"]').waitFor();
+    await page.getByText('我的伙伴', { exact: true }).filter({ visible: true }).first().waitFor();
     await page.goto(base + (mobile ? '/#/pages/pet/index' : '/partner'));
     const enter = mobile
       ? page.getByRole('button', { name: /进入学习小屋/ })
       : page.getByText('进入我的小屋', { exact: true });
     await enter.first().click();
-    await page.frameLocator('iframe').last().locator('[data-room-action="friends"]').waitFor({ timeout: 40_000 });
-    const room = page.frames().find(frame => frame.parentFrame() && new URL(frame.url()).searchParams.has('host'));
+    // A protected entry can show a recoverable graphics message before the
+    // toolbar exists. Capture the room lifecycle instead of timing out on it.
+    const frame = await page.locator('iframe').last().elementHandle({ timeout: 40_000 });
+    const room = await frame.contentFrame();
     assert(room, 'Protected room frame was not mounted');
+    await room.waitForURL(url => url.searchParams.has('host'), { waitUntil: 'commit', timeout: 40_000 });
     await waitForRoom(page, room, mobile ? 'H5' : 'PC');
+    await room.locator('[data-room-action="friends"]').waitFor({ timeout: 40_000 });
     return { page, room, publishes };
   }
 

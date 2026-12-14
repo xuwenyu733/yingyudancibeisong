@@ -1,4 +1,6 @@
 import { resolve } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { recordings } from '../packages/offline-audio/recordings.mjs';
 import { defineConfig, type Plugin } from 'vite';
 import uni from '@dcloudio/vite-plugin-uni';
 import { bundleRoom } from './scripts/room-assets.mjs';
@@ -33,6 +35,15 @@ function bundledAppRoom(): Plugin {
       const output = process.env.UNI_OUTPUT_DIR;
       if (!output) throw new Error('小屋构建缺少 App 输出目录');
       bundleRoom(resolve(output, 'hybrid/html/room'));
+      // Only the installed App carries the textbook library. Keep the mini
+      // program and H5 light. No microphone or external storage is needed.
+      const dir = resolve(output, 'static/pronunciation');
+      const library = resolve(__dirname, '../backend-English/src/pronunciation/media');
+      for (const [id, bytes] of recordings(library)) {
+        const shard = resolve(dir, id.slice(0,2));
+        mkdirSync(shard, { recursive:true });
+        writeFileSync(resolve(shard, id + '.mp3'), bytes);
+      }
     },
   };
 }
