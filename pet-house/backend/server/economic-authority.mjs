@@ -123,8 +123,10 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
      raw.claims.learning.push(row.eventId);
      storage.setItem(key,JSON.stringify(raw));
      ctx=context(account,ctx.map,null,now);
-     const seconds=row.delta*120;
-     for(let remaining=seconds;remaining>0;remaining-=86400*90)success(ctx.profile.addStudyTime(Math.min(remaining,86400*90)));
+     // Only the learning service's bounded duration can change learning time.
+     // Legacy credits still earn exactly the same points.
+     const seconds=Number.isSafeInteger(row.activeSeconds)&&row.activeSeconds>0&&row.activeSeconds<=14400?row.activeSeconds:0;
+     if(seconds)success(ctx.profile.addStudyTime(seconds));
      success(ctx.companion.learning(row.eventId,seconds));
      ctx=context(account,ctx.map,null,now);
      changed++;

@@ -195,6 +195,38 @@ describe('AppController (e2e)', () => {
     expect((await today()).body.nextReview).toEqual({ day: dayAfter, count: 1 });
   });
 
+  it('binds observed study time to one child and receipt without minting extra credit on retry', async () => {
+    const api = request(app.getHttpServer());
+    const parent = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const post = (path: string) => api.post('/api' + path).auth(parent.token, { type: 'bearer' });
+    const child = (await post('/children').send({ nickname: '计时甲', grade: 2 }).expect(201)).body;
+    const db = app.get(PrismaService);
+    const unitId = 'original-g2-home-v1-garden';
+    const word = await db.word.findFirstOrThrow({ where: { unitId, retired: false } });
+    const pack = (await post('/study/practice').send({ unitId, wordIds: [word.id] }).expect(201)).body;
+    const item = pack.words[0];
+    const answer = ['spell', 'write', 'context'].includes(item.exercise) ? item.spelling : item.meaning;
+    const body = { sessionId: pack.sessionId, answers: [{ wordId: item.id, answer }] };
+    const submit = (activeSeconds: number) => post('/study/sessions').send({ ...body, activeSeconds });
+    await submit(-1).expect(400);
+    await submit(14401).expect(400);
+    await submit(2.5).expect(400);
+    const started = Date.now() - 30_000;
+    await db.practiceSession.update({ where: { id: pack.sessionId }, data: { createdAt: new Date(started) } });
+    const result = (await submit(14400).expect(201)).body;
+    expect(result.activeSeconds).toBeGreaterThanOrEqual(30);
+    expect(result.activeSeconds).toBeLessThanOrEqual(Math.floor((Date.now() - started) / 1000));
+    expect(result.earnedPoints).toBe(10);
+    expect((await submit(1).expect(201)).body).toEqual(result);
+    const credits = async (id: string) => (await api.get('/api/economy/wallet?rewardCursor=0')
+      .auth(parent.token, { type: 'bearer' }).set('X-Learning-Child', id).expect(200)).body.ledger;
+    const sibling = (await post('/children').send({ nickname: '计时乙', grade: 2 }).expect(201)).body;
+    expect(await credits(sibling.id)).toEqual([]);
+    expect(await credits(child.id)).toMatchObject([
+      { eventId: result.eventId, delta: 10, activeSeconds: result.activeSeconds },
+    ]);
+  });
+
   it('filters selected practice words before quota and opens subsequent units without a purchase', async () => {
     const api = request(app.getHttpServer());
     const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;

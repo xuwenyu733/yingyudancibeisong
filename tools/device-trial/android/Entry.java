@@ -1,0 +1,238 @@
+package cn.wordquest.trial.offline;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Build;
+import android.os.Bundle;
+import android.graphics.Color;
+import android.net.Uri;
+import android.graphics.Bitmap;
+import android.content.Intent;
+import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.res.AssetFileDescriptor;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.*;
+import android.widget.*;
+import android.util.Base64;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.*;
+
+public final class Entry extends Activity {
+  private static final String ORIGIN="https://appassets.androidplatform.net";
+  private static final String LAUNCH=ORIGIN+"/index.html";
+  private static final int PHOTO=241;
+  private static final int CREAM=0xfffff9ef;
+  private static final Pattern RANGE=Pattern.compile("bytes=(\\d+)-(\\d*)");
+  private WebView browser;
+  private FrameLayout surface;
+  private final AtomicBoolean saving=new AtomicBoolean();
+  private volatile byte[] pending;
+  private boolean exiting=false;
+  private int failures=0;
+  @Override public void onCreate(Bundle savedState) {
+    super.onCreate(savedState);
+    surface=new FrameLayout(this);
+    surface.setBackgroundColor(CREAM);
+    if(Build.VERSION.SDK_INT>=30){
+      getWindow().setDecorFitsSystemWindows(false);
+      surface.setOnApplyWindowInsetsListener((view,insets)->{
+        android.graphics.Insets pad=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+        view.setPadding(pad.left,pad.top,pad.right,pad.bottom);
+        return WindowInsets.CONSUMED;
+      });
+    }
+    setContentView(surface);
+    if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::goBack);
+    open();
+  }
+  private boolean local(Uri u){
+    return u!=null&&"https".equals(u.getScheme())&&"appassets.androidplatform.net".equals(u.getEncodedAuthority());
+  }
+  private void open(){
+    surface.removeAllViews();
+    if(browser!=null){browser.destroy();browser=null;}
+    WebView web;
+    try {web=new WebView(this);}
+    catch(Throwable unavailable){unavailable("请先在手机上启用或更新 Android 系统 WebView，然后重新打开。");return;}
+    WebView.setWebContentsDebuggingEnabled(false);
+    browser=web;
+    web.setBackgroundColor(CREAM);
+    web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    web.setVerticalScrollBarEnabled(false);
+    web.setHorizontalScrollBarEnabled(false);
+    web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+    WebSettings prefs=web.getSettings();
+    prefs.setJavaScriptEnabled(true);
+    prefs.setDomStorageEnabled(true);
+    prefs.setAllowFileAccess(false);
+    prefs.setAllowContentAccess(false);
+    prefs.setAllowFileAccessFromFileURLs(false);
+    prefs.setAllowUniversalAccessFromFileURLs(false);
+    prefs.setCacheMode(WebSettings.LOAD_NO_CACHE);
+    prefs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    prefs.setJavaScriptCanOpenWindowsAutomatically(false);
+    prefs.setSupportMultipleWindows(false);
+    prefs.setMediaPlaybackRequiresUserGesture(false);
+    prefs.setSupportZoom(false);
+    prefs.setGeolocationEnabled(false);
+    web.setWebChromeClient(new WebChromeClient(){
+       @Override public void onPermissionRequest(PermissionRequest r){r.deny();}
+       @Override public boolean onConsoleMessage(ConsoleMessage m){
+
+          return true;
+       }
+    });
+    web.setWebViewClient(new WebViewClient(){
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+        return file(r);
+      }
+      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
+        Uri u=r.getUrl();
+        return !local(u)||(r.isForMainFrame()&&!"/index.html".equals(u.getPath())&&!"/".equals(u.getPath()));
+      }
+      @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){orientation(url);}
+      @Override public void onPageFinished(WebView v,String url){orientation(url);}
+      @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){
+        if(r.isForMainFrame())unavailable("本机页面没有打开，请重试。你的学习档案仍保存在手机上。");
+      }
+      @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
+        if(browser==v){browser=null;surface.removeView(v);v.destroy();
+        if(++failures<2)surface.post(Entry.this::open);
+        else unavailable("手机暂时没有足够的运行空间，请关闭几个应用后重试。");}
+        return true;
+      }
+    });
+    web.addJavascriptInterface(new Vault(getNoBackupFilesDir()),"QuestVault");
+    web.addJavascriptInterface(new PhotoExport(),"DevicePhotos");
+    surface.addView(web,new FrameLayout.LayoutParams(-1,-1));
+    web.loadUrl(LAUNCH);
+  }
+  private void orientation(String address) {
+    if(address==null)return;
+    Uri u=Uri.parse(address);
+    if(!local(u))return;
+    String route=u.getFragment();
+    boolean room=route!=null&&(route.equals("/pages/room/index")||route.startsWith("/pages/room/index?"));
+    int want=room?ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR:ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    if(getRequestedOrientation()!=want)setRequestedOrientation(want);
+  }
+  private void unavailable(String text){
+    if(isDestroyed()||isFinishing())return;
+    new AlertDialog.Builder(this).setTitle("单词闯关").setMessage(text)
+       .setPositiveButton("重新打开",(d,b)->open()).setNegativeButton("退出",(d,b)->finish()).setCancelable(false).show();
+  }
+  private WebResourceResponse missing(){
+    return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+  }
+  private static String mime(String name) {
+    String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+    switch(ext){
+     case "html":return "text/html";
+     case "css":return "text/css";
+     case "js":case "mjs":return "text/javascript";
+     case "json":case "webmanifest":return "application/json";
+     case "wasm":return "application/wasm";
+     case "png":return "image/png";
+     case "jpg":case "jpeg":return "image/jpeg";
+     case "webp":return "image/webp";
+     case "gif":return "image/gif";
+     case "svg":return "image/svg+xml";
+     case "ico":return "image/x-icon";
+     case "mp3":return "audio/mpeg";
+     case "wav":return "audio/wav";
+     case "woff2":return "font/woff2";
+     case "ogg":return "audio/ogg";
+     case "mp4":return "video/mp4";
+     default:return "application/octet-stream";
+    }
+  }
+  private WebResourceResponse file(WebResourceRequest req){
+   Uri u=req.getUrl();
+   if(!local(u)||!"GET".equals(req.getMethod()))return missing();
+   String p=u.getPath();
+   if(p==null||!p.startsWith("/")||p.contains("..")||p.contains("\\")||p.indexOf(0)!=-1||p.contains("//"))return missing();
+   if(p.endsWith("/"))p+="index.html";
+   String name=p.substring(1);
+   String type=mime(name);
+   String enc=type.startsWith("text/")||"application/json".equals(type)?"UTF-8":null;
+   Map<String,String> headers=new HashMap<>();
+   headers.put("Cache-Control","no-store");
+   headers.put("X-Content-Type-Options","nosniff");
+   headers.put("Referrer-Policy","no-referrer");
+   if(type.equals("text/html")){
+    headers.put("Content-Security-Policy","default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'");
+   }
+   try {
+    if(type.startsWith("audio/")||type.startsWith("video/")){
+      try(AssetFileDescriptor desc=getAssets().openFd(name)){
+        long size=desc.getLength(),from=0,to=size-1;
+        String range=null;
+        for(Map.Entry<String,String> it:req.getRequestHeaders().entrySet())if(it.getKey().equalsIgnoreCase("Range"))range=it.getValue();
+        Matcher match=RANGE.matcher(range==null?"":range);
+        boolean partial=match.matches();
+        headers.put("Accept-Ranges","bytes");
+        if(partial){
+          from=Long.parseLong(match.group(1));if(!match.group(2).isEmpty())to=Math.min(to,Long.parseLong(match.group(2)));
+          if(from>to||to-from>8000000){headers.put("Content-Range","bytes */"+size);return new WebResourceResponse(type,null,416,"Invalid range",headers,null);}
+          headers.put("Content-Range","bytes "+from+"-"+to+"/"+size);
+        }
+        if(to-from<0||to-from>8000000)return missing();
+        byte[] bytes=new byte[(int)(to-from+1)];
+        try(DataInputStream stream=new DataInputStream(desc.createInputStream())){
+          if(from>0&&stream.skipBytes((int)from)!=from)return missing();
+          stream.readFully(bytes);
+        }
+        headers.put("Content-Length",String.valueOf(bytes.length));
+        return new WebResourceResponse(type,null,partial?206:200,partial?"Partial Content":"OK",headers,new ByteArrayInputStream(bytes));
+      }
+    }
+    return new WebResourceResponse(type,enc,200,"OK",headers,getAssets().open(name));
+   }catch(IOException|RuntimeException ex){return missing();}
+  }
+  private void goBack() {
+    if(exiting)return;
+    if(browser==null){finish();return;}
+    exiting=true;
+    browser.evaluateJavascript("typeof window.wordQuestGoBack==='function' && window.wordQuestGoBack()",v->{
+      exiting=false;
+      if(!"true".equals(v))moveTaskToBack(true);
+    });
+  }
+  @Override public void onBackPressed(){goBack();}
+  @Override protected void onPause(){if(browser!=null)browser.onPause();super.onPause();}
+  @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
+  @Override protected void onDestroy(){if(browser!=null){surface.removeView(browser);browser.destroy();browser=null;}pending=null;super.onDestroy();}
+  public final class PhotoExport {
+    @JavascriptInterface public boolean save(String uri){
+      final String head="data:image/jpeg;base64,";
+      if(uri==null||!uri.startsWith(head)||uri.length()>2200000||!saving.compareAndSet(false,true))return false;
+      try{
+        byte[] b=Base64.decode(uri.substring(head.length()),Base64.DEFAULT);
+        if(b.length<128||b[0]!=(byte)0xff||b[1]!=(byte)0xd8){saving.set(false);return false;}
+        pending=b;
+        runOnUiThread(()->{
+          try {
+            Intent request=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/jpeg").putExtra(Intent.EXTRA_TITLE,"WordQuest-"+System.currentTimeMillis()+".jpg");
+            startActivityForResult(request,PHOTO);
+          } catch(Exception e){pending=null;saving.set(false);Toast.makeText(Entry.this,"无法打开文件选择器，作品仍在应用内。",Toast.LENGTH_LONG).show();}
+        });
+        return true;
+      } catch(Exception e){pending=null;saving.set(false);return false;}
+    }
+  }
+  @Override protected void onActivityResult(int request,int result,Intent data) {
+    super.onActivityResult(request,result,data);
+    if(request!=PHOTO)return;
+    byte[] bytes=pending;pending=null;saving.set(false);
+    if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null)return;
+    try(OutputStream out=getContentResolver().openOutputStream(data.getData())){
+       if(out==null)throw new IOException();
+       out.write(bytes);
+       Toast.makeText(this,"照片已保存",Toast.LENGTH_SHORT).show();
+    }catch(IOException|SecurityException e){Toast.makeText(this,"照片没有导出，请重新选择保存位置。",Toast.LENGTH_LONG).show();}
+  }
+}

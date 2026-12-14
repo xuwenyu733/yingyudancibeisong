@@ -1,0 +1,5 @@
+# The App mirror has a checked-in SHA-256 manifest. Keep Git from rewriting its bytes.
+uniapp-English/hybrid/html/room/** text=auto eol=lf
+uniapp-English/hybrid/html/room/**/*.glb -text
+uniapp-English/hybrid/html/room/**/*.mp3 -text
+uniapp-English/hybrid/html/room/**/*.png -text

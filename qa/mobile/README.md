@@ -4,6 +4,10 @@
 
 ## 可复跑检查
 
+- 运行 `node --test qa/mobile/practice-time.test.mjs qa/mobile/browser-audio-rescue.test.mjs` 验证练习计时、录音长度与摘要、缓存异常及读取恢复。浏览器可用后运行 `node --test qa/mobile/offline-audio-browser.test.mjs`，强制普通缓存写满，刷新后断网，用真实的 IndexedDB 完成单词慢速播放与例句播放。浏览器结束事件不能替代真机扬声器和教学听校。
+- 运行 `node --test qa/mobile/profile-continuity.test.mjs`，在电脑和手机网页的生产构建上用模拟计时验证答题过程中切换孩子。原孩子 7.4 秒和 2.9 秒的练习合计提交 10 秒，中间 240 秒不计入。
+
+
 - 手机网页执行 `node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --interface`，电脑版执行 `node qa/mobile/h5-viewport.mjs frontend-English/dist --interface --desktop`。用独立档案检查跨单元地图、清除筛选、家长入口、遮住中文后逐词核对、昵称头像，以及手机商品插图和任务断网重试。设置 `QA_H5_ENGINE=webkit` 可用另一浏览器引擎复查。
 
 - `node --test qa/mobile/room-entry.test.mjs` 检查入屋凭据、网关异常、跨孩子切换及微信 HTTPS 业务地址。

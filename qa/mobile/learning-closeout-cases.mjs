@@ -60,6 +60,7 @@ export async function registerLearningCloseout(check, dependencies) {
   let retestRequest;
   await check('scoped-closeout-first-score-correction-reload-then-due-review', async (page,go) => {
     await go('home/index');
+    const startedAt = Date.now();
     await page.getByText('先复习 1 个词',{exact:true}).tap();
     await answerWithRechecks(page);
     await page.getByText('完成练习',{exact:true}).tap();
@@ -67,7 +68,9 @@ export async function registerLearningCloseout(check, dependencies) {
     await page.getByText('借提示答对 1 词',{exact:true}).waitFor();
     await page.getByText('再试时自己改对 1 词 · moon',{exact:true}).waitFor();
     await page.getByText(dateLabel(receipt.nextReview.day) + '有 2 个词到期。',{exact:true}).waitFor();
-    assert.deepEqual(payloads,[{sessionId:packet.sessionId,answers:[
+    const seconds = payloads[0]?.activeSeconds;
+    assert.ok(Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= Math.ceil((Date.now() - startedAt) / 1000));
+    assert.deepEqual(payloads,[{sessionId:packet.sessionId,activeSeconds:seconds,answers:[
       {wordId:wrongId,answer:firstWrong},{wordId:hintId,answer:'pond',assisted:true},
     ]}]);
     const params = new URLSearchParams(new URL(page.url()).hash.split('?').at(-1));

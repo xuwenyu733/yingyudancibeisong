@@ -103,8 +103,8 @@ export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string
   return request<PracticePacket>('/study/practice', { method: 'POST', data });
 }
 
-export function submitSession(sessionId: string, answers: PracticeAnswer[]) {
-  return request<SessionResult>('/study/sessions', { method: 'POST', data: { sessionId, answers } });
+export function submitSession(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number) {
+  return request<SessionResult>('/study/sessions', { method: 'POST', data: { sessionId, answers, activeSeconds } });
 }
 
 export function fetchReview() {

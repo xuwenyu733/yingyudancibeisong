@@ -13,16 +13,20 @@ function withServer(initialBalance, fn) {
 }
 
 test('server proto: creditLearning 幂等（eventId）且联动经验/时长', withServer(1000, async client => {
-  const first = await client.creditLearning({ eventId: 'lesson-1', learned: 10, reviewed: 5 });
+  const first = await client.creditLearning({ eventId: 'lesson-1', learned: 10, reviewed: 5, activeSeconds: 61 });
   assert.equal(first.ok, true);
   assert.equal(first.data.points, 25); // 10*2 + 5
-  assert.equal(first.data.totalStudySeconds, 10 * 1200 + 5 * 600);
+  assert.equal(first.data.totalStudySeconds, 61);
   const again = await client.creditLearning({ eventId: 'lesson-1', learned: 10, reviewed: 5 });
   assert.equal(again.ok, false);
   assert.equal(again.code, 'ALREADY_APPLIED');
   const state = await client.query();
   assert.equal(state.data.balance, 1000 + 25); // 只入账一次
   assert.equal(state.data.xp, 25);
+  assert.equal(state.data.totalStudySeconds, 61);
+  const legacy = await client.creditLearning({ eventId: 'lesson-legacy', learned: 1 });
+  assert.equal(legacy.data.points, 2);
+  assert.equal(legacy.data.totalStudySeconds, 61);
 }));
 
 test('server proto: checkin 同日判重、连续天数与本地一致', withServer(1000, async client => {

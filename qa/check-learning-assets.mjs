@@ -49,13 +49,22 @@ export function checkLearningAssets() {
   }
   assert.deepEqual(errors, []);
   assert.equal(expected.size, 0, 'Incomplete word bank');
+  const lessonIds = new Set();
+  for (const [id, word, gloss, example, clip, sentence] of read('lesson-speech-v1.json')) {
+    assert.ok(id && word && gloss && example && !lessonIds.has(id), id);
+    lessonIds.add(id);
+    assert.match(clip, /^[a-f0-9]{24}$/, id);
+    assert.match(sentence, /^[a-f0-9]{24}$/, id);
+    clips.add(clip);
+    clips.add(sentence);
+  }
   const dir = join(source, 'pronunciation', 'media');
   const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
   const files = readdirSync(dir).filter(file => file.endsWith('.mp3'));
   assert.deepEqual(files.sort(), Object.keys(index).map(key => key + '.mp3').sort());
   const found = new Set();
   for (const [key, items] of Object.entries(index)) {
-    assert.match(key, /^[ws][0-3][0-9a-f]$/);
+    assert.match(key, /^[ws][0-4][0-9a-f]$/);
     const bundle = readFileSync(join(dir, key + '.mp3'));
     let offset = 0;
     for (const [hash, start, size] of items) {

@@ -1,11 +1,18 @@
-import { readdirSync, lstatSync, readFileSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, lstatSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scripts,'../../pet-house/source-connected');
-const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+// Git can check the same source out with CRLF or LF. Produce exactly the
+// same text bytes on Windows and CI, while treating all media as opaque.
+function assetBytes(key, source) {
+  const bytes = readFileSync(source);
+  if (!/\.(?:js|mjs|css|html|json|txt)$|\/UNI-WEBVIEW-LICENSE$/.test(key) || !bytes.includes('\r\n')) return bytes;
+  return Buffer.from(bytes.toString('utf8').replaceAll('\r\n','\n'));
+}
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function roomAssets() {
   const files = new Map();
   function collect(directory, prefix = '') {
@@ -39,16 +46,18 @@ export function bundleRoom(target, verifyOnly=false) {
   if (!verifyOnly) ensure(target);
   for (const [key,source] of files) {
     const output=join(target,key);
+    const bytes = assetBytes(key,source);
     if (!verifyOnly) {
       ensure(dirname(output));
       if (lstatSync(output,{throwIfNoEntry:false})?.isSymbolicLink()) throw new Error('输出文件不能是软链接');
-      copyFileSync(source,output);
+      writeFileSync(output,bytes);
     }
-    manifest.files[key]=digest(source);
-    if (digest(output)!==manifest.files[key]) throw new Error('App 小屋与主源码不一致 '+key);
+    manifest.files[key]=digest(bytes);
+    if (!lstatSync(output).isFile() || digest(readFileSync(output))!==manifest.files[key]) throw new Error('App 小屋与主源码不一致 '+key);
   }
   const text=JSON.stringify(manifest,null,2)+'\n';
   const index=join(target,'room-assets.json');
+  if (lstatSync(index,{throwIfNoEntry:false})?.isSymbolicLink()) throw new Error('资源指纹文件不能是软链接');
   if (!verifyOnly) writeFileSync(index,text);
   else if (JSON.parse(readFileSync(index,'utf8')).version!==manifest.version || readFileSync(index,'utf8')!==text) throw new Error('App 小屋资源指纹不匹配');
   return files.size;

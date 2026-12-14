@@ -549,10 +549,15 @@ export class StudyService {
         childId: child.id, eventId, amount: assessmentDays ? 0 : learnedHits * 10 + reviewedHits * 5,
         reason: '学习结算 · 新学 ' + learnedHits + ' / 复习 ' + reviewedHits,
       }, db);
+      // Cap client observations by both the actual age of the issued session
+      // and the amount of work. Do not count days spent waiting offline.
+      const elapsed = Math.max(0, Math.floor((now.getTime() - session.createdAt.getTime()) / 1000));
+      const activeSeconds = typeof dto.activeSeconds === 'number' && Number.isSafeInteger(dto.activeSeconds) && dto.activeSeconds > 0
+        ? Math.min(dto.activeSeconds, elapsed, questions.length * 180, 14400) : 0;
       const correct = correctAnswers;
       const total = questions.length;
       const result = {
-        correct, total, accuracy: Math.round((correct / total) * 100), mode: assessmentDays ? 'review' : session.mode,
+        activeSeconds, correct, total, accuracy: Math.round((correct / total) * 100), mode: assessmentDays ? 'review' : session.mode,
         day,
         nextReview: assessmentDays ? undefined : await this.nextScheduledReview(db, child.id, day),
         studiedToday: await db.studyAttempt.count({ where: { childId: child.id, day, recallAssessment: false, diagnosticOnly: false } }),

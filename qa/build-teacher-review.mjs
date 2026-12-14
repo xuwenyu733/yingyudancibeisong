@@ -18,7 +18,7 @@ const digest = value => createHash('sha256').update(value).digest('hex').slice(0
 const clips = new Map(), used = new Set();
 const media = join(dist,'pronunciation/media');
 for (const [key,parts] of Object.entries(require(join(media,'index.json')))) {
-  if (!/^[ws][0-3][a-f0-9]$/.test(key)) throw Error('未识别的语音包');
+  if (!/^[ws][0-4][a-f0-9]$/.test(key)) throw Error('未识别的语音包');
   const bytes = readFileSync(join(media,key+'.mp3'));
   for (const [id,start,length] of parts) {
     const data = bytes.subarray(start,start+length);

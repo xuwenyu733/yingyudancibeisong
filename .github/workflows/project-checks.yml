@@ -90,7 +90,7 @@ jobs:
       - run: node qa/check-course-assets.mjs
       - run: node --test qa/pilot.test.mjs
       - run: node --test qa/mobile/room-entry.test.mjs
-      - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs
+      - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs qa/mobile/practice-time.test.mjs qa/mobile/browser-audio-rescue.test.mjs
 
   journeys:
     runs-on: ubuntu-24.04
@@ -145,6 +145,7 @@ jobs:
           echo "PET_ROOM_MYSQL_CONFIG=$PET_ROOM_QA_CONFIG" >> "$GITHUB_ENV"
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
       - run: npx playwright install --with-deps chromium
+      - run: node --test qa/mobile/offline-audio-browser.test.mjs
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
       - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"

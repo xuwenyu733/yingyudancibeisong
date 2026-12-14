@@ -1,3 +1,4 @@
+import { practiceSeconds } from './practice-time';
 import { submitSession } from '@client/api';
 import { ApiResponseError } from '@client/api/http';
 import type { PracticeAnswer, SessionResult } from '../contracts/api';
@@ -11,12 +12,12 @@ export function isSettlementConflict(error: unknown) {
   return error instanceof ApiResponseError && error.status === 409 && error.serverMessage === '这组练习已用另一份答案提交';
 }
 
-export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[]) {
+export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number) {
   const session = captureLearningSession();
   const key = JSON.stringify([session.token, session.generation, sessionId]);
   const active = inFlight.get(key);
   if (active) return active;
-  const job = submitSession(sessionId, answers).finally(() => { inFlight.delete(key); });
+  const job = submitSession(sessionId, answers, activeSeconds).finally(() => { inFlight.delete(key); });
   inFlight.set(key, job);
   return job;
 }
@@ -37,7 +38,7 @@ export function syncPendingPractice(): Promise<boolean> {
       if (clearSettledDraft(key, draft)) { submitted = true; continue; }
       if (draft.settlementUnconfirmed) continue;
       try {
-        const result = await submitPracticeOnce(draft.sessionId, draft.answers);
+        const result = await submitPracticeOnce(draft.sessionId, draft.answers, practiceSeconds(draft));
         if (current()) {
           savePendingResult(key, draft.sessionId, result);
           submitted = true;

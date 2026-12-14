@@ -7,15 +7,43 @@ import { requestDeadline } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spellingFeedback } from '../packages/learning-core/spelling-feedback.ts';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempDisposableSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ensureStaticAssets } from '../uniapp-English/scripts/ensure-static.mjs';
 import { createHash, randomUUID, webcrypto } from 'node:crypto';
 import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { checkLearningAssets } from './check-learning-assets.mjs';
+import { fileURLToPath } from 'node:url';
+import { bundleRoom } from '../uniapp-English/scripts/room-assets.mjs';
 import { createPath } from '../pet-house/source-connected/navigation.mjs';
 import {
   ROOM_LESSONS, createRoomLessonState, parseRoomLessonState, currentRoomLessonStep,
   advanceRoomLesson, answerRoomLesson, roomLessonEvidence, markRoomLessonHint,
 } from '../pet-house/source-connected/room-language-lesson.mjs';
+
+test('the checked-in App room and its fingerprint match the canonical source byte for byte', () => {
+  const room = fileURLToPath(new URL('../uniapp-English/hybrid/html/room/', import.meta.url));
+  assert.ok(bundleRoom(room, true) > 0);
+});
+
+test('a successful mobile build restores missing navigation icons and refuses corrupt or unexpected resources', t => {
+  const fixture = mkdtempDisposableSync(join(tmpdir(), 'wq-art-'));
+  t.after(() => fixture.remove());
+  const src = join(fixture.path,'source');
+  const dest = join(fixture.path,'output');
+  mkdirSync(join(src,'tab'), {recursive:true});
+  const image = Buffer.from([137, 80, 78, 71, 13, 10, 0]);
+  writeFileSync(join(src,'tab','pet.png'),image);
+  assert.deepEqual(ensureStaticAssets(src,dest), {total:1, restored:1});
+  assert.deepEqual(readFileSync(join(dest,'tab','pet.png')),image);
+  assert.deepEqual(ensureStaticAssets(src,dest), {total:1, restored:0});
+  writeFileSync(join(dest,'tab','pet.png'),'bad');
+  assert.throws(() => ensureStaticAssets(src,dest), /differs/);
+  writeFileSync(join(dest,'tab','pet.png'),image);
+  writeFileSync(join(src,'.env'),'not an image');
+  assert.throws(() => ensureStaticAssets(src,dest), /Unexpected/);
+});
 
 const text = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 

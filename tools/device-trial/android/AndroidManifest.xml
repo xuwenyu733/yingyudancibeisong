@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.wordquest.trial.offline" android:versionName="1.0.0-test.4" android:versionCode="10004">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <application android:label="单词闯关" android:icon="@drawable/quest" android:roundIcon="@drawable/quest" android:theme="@style/QuestTheme" android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true" android:debuggable="false" android:enableOnBackInvokedCallback="true" android:supportsRtl="true">
+        <activity android:name=".Entry" android:screenOrientation="portrait" android:launchMode="singleTask" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="keyboardHidden|keyboard|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density" android:resizeableActivity="true">
+          <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+          </intent-filter>
+        </activity>
+    </application>
+</manifest>

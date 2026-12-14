@@ -1,0 +1,45 @@
+# 单词闯关手机测试版
+
+用 Windows 打出个人试用的离线 APK、iPhone 网页和可供 Mac 签名的 Xcode 工程。正式 App、手机网页和小程序仍按各自的发布流程构建。
+
+## 能试什么
+
+本机档案、教材学习、错词复习、听写、单元测试、家长页和 3D 小屋都可以试用。安卓 APK 内置单词和例句录音。设备需要较新的系统 WebView。小屋需要 WebGL 2，图形不可用时可以继续轻量学习。网页只适合在受信任的测试网络或独立的 HTTPS 站点试用，首次打开需要加载资源。
+
+- 这是独立的个人试用空间，仅使用昵称。进度、照片与积分都在当前设备。卸载、清除数据、换浏览器或更换网页来源后可能无法继续使用原档案。用同一个包名和同一把测试密钥进行覆盖升级，不要先卸载。
+- 不接正式账号、线上好友、跨设备同步和公开展厅。内置 Worker 仅适用于单设备模拟，不能作为网络服务对外提供认证或结算。不要在同一来源放置第三方脚本、家庭资料或正式服务。
+- iPhone 使用网页时，在 Safari 中打开受信任的试用地址，先添加到主屏幕，再从图标建档。原生安装仍需在 Mac 上用 Xcode 和自己的团队签名。Windows 构建只生成 Xcode 源码包。
+
+## 从干净的检出构建
+
+使用 Node.js 24、Python 3、JDK 17、Android SDK Platform 35 及 Build Tools 35.0.0。把 `ANDROID_HOME` 指向 SDK。请使用独立的工作副本，留足临时空间。在项目根目录用 PowerShell 运行下列命令，任一步出错都先停下检查。
+
+```powershell
+npm ci --prefix backend-English
+npm ci --prefix uniapp-English
+npm ci --prefix tools/device-trial --ignore-scripts
+npm --prefix backend-English run prisma:generate
+npm --prefix backend-English run build
+npm --prefix uniapp-English run build:app
+node --test qa/native-app-package.test.mjs
+npm --prefix tools/device-trial run build
+```
+
+打包前会校验内置小屋的每个文件与当前源码是否一致。如果提示小屋资源指纹不匹配，请先重新执行上面的 `build:app` 和原生包检查。
+
+构建器每次在 `tools/device-trial/output/trial-*/` 创建独立目录。它在新建的空 SQLite 文件执行迁移，只写入课程和商品数据，核实没有学生、家庭、管理员和答题记录。脚本在本次构建目录内组装练习页面，使用共享的课程、判题、复习和积分逻辑，单独打包本机数据层。不要将个人数据库放进构建目录。
+
+测试密钥默认保存在 `tools/device-trial/signing/`。可通过 `WQ_TRIAL_SIGNING_DIR` 指定受保护、仅自己可访问的目录。该目录内的文件应一起妥善保管，切勿上传。这个签名只供试用。
+
+产物位于构建目录的 `delivery` 下。
+
+- `Android/WordQuest-Android.apk` 及 `Android/SHA256.txt`。构建时校验签名、ZIP 完整性、对齐和每一段录音的摘要。
+- `iPhone/WordQuest-Web.zip` 含独立手机网页。要用独立的站点根目录提供静态资源，为 JS 和 MJS 返回正确的 MIME 类型，支持 MP3 的字节范围请求。不要从文件管理器直接打开 HTML。
+- `iPhone/WordQuest-Xcode.zip` 含工程和与 APK 相同的课程资源。见压缩包内的 README。
+
+## 设备复测
+
+1. 安卓在飞行模式下建两个测试档案。用其中一个档案听普通和慢速发音，答完后听例句，再回到首页。另一个档案不应出现前一个孩子的答案、积分或照片。
+2. 从「我的伙伴」进小屋，移动家具并保存，在「生活」拍照存入私人相册。返回学习后强制关闭，重新打开核对布局、相册和学习记录。
+3. 用同签名包覆盖更新，再次检查档案、照片、积分和背词计划。网络版另测邀请、家庭同步和跨设备登录。
+4. 运行 `npm audit --prefix tools/device-trial --omit=dev`，检查构建日志。真机音量、低端设备帧率、系统切换与苹果签名需要在对应设备上确认。

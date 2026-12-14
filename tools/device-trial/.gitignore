@@ -1,0 +1,10 @@
+/output/
+/signing/
+*.p12
+*.keystore
+*.jks
+*.mobileprovision
+*.ipa
+*.apk
+*.zip
+signing-pass

@@ -437,7 +437,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
   }
   function creditLearning(input){
     return transaction('learning',candidate=>{
-      const copy=inputCopy(input,['eventId','learned','reviewed','checkIn']);
+      const copy=inputCopy(input,['eventId','learned','reviewed','checkIn','activeSeconds']);
       const {eventId,learned=0,reviewed=0,checkIn=false}=copy;
       if(!validId(eventId))fail('INVALID_EVENT_ID','学习事件需要非空短编号');
       if(!natural(learned)||learned>100||!natural(reviewed)||reviewed>100||typeof checkIn!=='boolean')fail('INVALID_LEARNING','新词、复习各限 0–100 个整数，签到必须为布尔值');

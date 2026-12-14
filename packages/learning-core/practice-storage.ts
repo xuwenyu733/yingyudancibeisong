@@ -18,6 +18,7 @@ export interface PracticeDraft extends PracticePacket {
   correct: boolean;
   typed: string;
   writtenAt: number;
+  activeMilliseconds?: number;
   assisted?: boolean;
   previewOpen?: boolean;
   initialHint?: boolean;

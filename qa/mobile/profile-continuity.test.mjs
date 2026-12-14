@@ -135,19 +135,29 @@ for (const mobile of [false,true]) {
     await other.goto(origin + '/blank');
     const choose = id => other.evaluate(([key,id])=>localStorage.setItem(key,id),[childKey,id]);
     await page.bringToFront();
+    // Advance only the performance clock. Four background minutes with the
+    // sibling active must not count towards this child's receipt.
+    await page.addInitScript(() => {
+      let tick = 0;
+      window.advancePractice = milliseconds => { tick += milliseconds; };
+      Object.defineProperty(window.performance, 'now', { value: () => tick });
+    });
     await page.goto(study);
     const button = name=>page.getByText(name,{exact:true}).first();
     await page.locator('.write-box input').fill('waetr');
+    await page.evaluate(() => window.advancePractice(7400));
     await button('提交').click();
     await page.getByText(/「et」顺序反了/).first().waitFor();
     await choose('second');
     await button('学习档案已切换').waitFor();
     assert.equal(await page.locator('.quiz').count(),0);
     assert.equal(await button('继续这组练习').count(),0);
+    await page.evaluate(() => window.advancePractice(240000));
     await choose('first');
     await button('继续这组练习').click();
     await button('下一题').click();
     await page.locator('.write-box input').fill('water');
+    await page.evaluate(() => window.advancePractice(2900));
     await button('提交').click();
     await page.evaluate(()=>{
       const write = Storage.prototype.setItem;
@@ -163,7 +173,7 @@ for (const mobile of [false,true]) {
     await button('首次作答 · 正确率 0%').waitFor();
     assert.equal(await page.locator('.score').count(),0);
     await page.getByText(/本机空间不足，刷新后可能无法回看/).first().waitFor();
-    assert.deepEqual(submissions,[{sessionId,answers:[{wordId:'water',answer:'waetr'}]}]);
+    assert.deepEqual(submissions,[{sessionId,activeSeconds:10,answers:[{wordId:'water',answer:'waetr'}]}]);
     assert.deepEqual([...new URLSearchParams(page.url().split('?').at(-1))],[['receipt',sessionId]]);
     if (!mobile) await page.locator('.mistakes summary').click();
     await page.getByText(/第一次答了「waetr」/).first().waitFor();

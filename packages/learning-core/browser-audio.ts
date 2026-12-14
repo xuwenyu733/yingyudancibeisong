@@ -24,13 +24,37 @@ function installedClip(id: string) {
 // Only cache complete content-addressed school recordings. Never persist a
 // partial HTTP range, credentials, an arbitrary URL, or a login/error page.
 async function verifiedAudio(response: Response | undefined, id: string) {
-  if (response?.status !== 200 || response.headers.get('content-type')?.split(';')[0] !== 'audio/mpeg') return;
-  const length = Number(response.headers.get('content-length'));
-  if (!Number.isSafeInteger(length) || length < 1800 || length > 64000) return;
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength !== length) return;
-  const key = await clipDigest(bytes);
-  if (key === id) return bytes;
+  if (response?.status !== 200 || response.headers.has('content-range') ||
+      response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'audio/mpeg') return;
+  const declared = response.headers.get('content-length');
+  const limit = declared === null ? 64000 : Number(declared);
+  if (!Number.isSafeInteger(limit) || limit < 1800 || limit > 64000) return;
+  let bytes: ArrayBuffer;
+  const reader = response.body?.getReader?.();
+  if (reader) {
+    // Even a response with no length (or an incorrect length) must use bounded memory.
+    const buffer = new Uint8Array(limit);
+    let size = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (size + value.byteLength > limit) {
+          void reader.cancel().catch(() => {});
+          return;
+        }
+        buffer.set(value, size);
+        size += value.byteLength;
+      }
+    } finally { reader.releaseLock(); }
+    if (size < 1800 || (declared !== null && size !== limit)) return;
+    bytes = size === limit ? buffer.buffer : buffer.buffer.slice(0, size);
+  } else {
+    if (declared === null) return;
+    bytes = await response.arrayBuffer();
+    if (bytes.byteLength !== limit) return;
+  }
+  if (await clipDigest(bytes) === id) return bytes;
 }
 
 async function downloadClip(url: string, id: string, signal: AbortSignal) {
@@ -48,21 +72,35 @@ async function downloadClip(url: string, id: string, signal: AbortSignal) {
 let alternate: Promise<IDBDatabase | undefined> | undefined;
 function alternateStore() {
   if (alternate) return alternate;
-  alternate = new Promise<IDBDatabase | undefined>(resolve => {
+  let storage: IDBFactory;
+  try { storage = window.indexedDB; } catch { return; }
+  if (!storage) return;
+  const opening = new Promise<IDBDatabase | undefined>(resolve => {
+    let settled = false;
+    const finish = (db?: IDBDatabase) => {
+      if (settled) { db?.close(); return; }
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = window.setTimeout(() => finish(), 1200);
     try {
-      if (!window.indexedDB) return resolve(undefined);
-      const request = window.indexedDB.open('wq-voice-recovery-v1', 1);
+      const request = storage.open('wq-voice-recovery-v1', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('clips');
-      request.onerror = () => resolve(undefined);
+      request.onerror = request.onblocked = () => finish();
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => { db.close(); alternate = undefined; };
-        db.onclose = () => { alternate = undefined; };
-        resolve(db);
+        const release = () => { if (alternate === opening) alternate = undefined; };
+        db.onversionchange = () => { db.close(); release(); };
+        db.onclose = release;
+        finish(db);
       };
-    } catch { resolve(undefined); }
+    } catch { finish(); }
   });
-  return alternate;
+  alternate = opening;
+  // A transient denial must not disable a whole family session.
+  void opening.then(db => { if (!db && alternate === opening) alternate = undefined; });
+  return opening;
 }
 
 async function recoveryClip(id: string, bytes?: ArrayBuffer, keep?: Set<string>) {
@@ -127,7 +165,9 @@ export function groupClips(words: readonly Word[]) {
 }
 
 async function prepareClips(urls: string[], signal: AbortSignal, allowDownload: boolean, progress: {saved:number;full:boolean}) {
-  const cache = await window.caches.open(publicCache);
+  let cache: Cache | undefined;
+  try { cache = await window.caches?.open(publicCache); } catch { /* Try the independent store. */ }
+  if (!cache && !await alternateStore()) throw new Error('Voice storage unavailable');
   const keep = new Set(urls.map(url => clipId(new URL(url)) || ''));
   let index = 0;
   async function worker() {
@@ -136,10 +176,11 @@ async function prepareClips(urls: string[], signal: AbortSignal, allowDownload: 
       const id = clipId(new URL(url));
       if (!id) continue;
       try {
-        const saved = await cache.match(url);
-        if ((saved && await verifiedAudio(saved, id)) || await recoveryClip(id)) { progress.saved++; continue; }
+        try {
+          if (cache && await verifiedAudio(await cache.match(url), id)) { progress.saved++; continue; }
+        } catch { /* A denied or unreadable cache can still use IndexedDB. */ }
+        if (await recoveryClip(id)) { progress.saved++; continue; }
         if (!allowDownload || signal.aborted || progress.full) continue;
-        if (saved) await cache.delete(url);
         if (signal.aborted) break;
         let bytes = await downloadClip(url, id, signal);
         if (!bytes && !signal.aborted) {
@@ -147,24 +188,33 @@ async function prepareClips(urls: string[], signal: AbortSignal, allowDownload: 
           if (installed) bytes = await downloadClip(installed, id, signal);
         }
         if (!bytes || signal.aborted) continue;
-        await cache.put(url, new Response(bytes, {
-          headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.byteLength) },
-        }));
-        // Successful writes are not proof that the player can read this clip.
-        if (await verifiedAudio(await cache.match(url), id) ||
-            (!signal.aborted && await recoveryClip(id, bytes, keep))) progress.saved++;
+        let quota = false;
+        if (cache) {
+          try {
+            await cache.put(url, new Response(bytes, {
+              headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.byteLength) },
+            }));
+            // Successful writes are not proof that the player can read this clip.
+            if (await verifiedAudio(await cache.match(url), id)) { progress.saved++; continue; }
+          } catch (error) { quota = (error as Error)?.name === 'QuotaExceededError'; }
+        }
+        if (signal.aborted) break;
+        if (await recoveryClip(id, bytes, keep)) progress.saved++;
+        else if (quota) progress.full = true;
       } catch (error) {
         if ((error as Error)?.name === 'QuotaExceededError') progress.full = true;
       }
     }
   }
   await Promise.all([worker(), worker()]);
-  if (signal.aborted || !allowDownload) return;
-  const keys = await cache.keys();
+  if (signal.aborted || !allowDownload || !cache) return;
+  // Eviction is best effort. It must not downgrade an already verified backup.
+  const primary = cache;
+  const keys = await primary.keys().catch(() => []);
   // Preserve this packet even if it reuses some of the oldest recordings.
   const excess = Math.max(0, keys.length - maxClips);
   const unused = keys.filter(key => !urls.includes(key.url)).slice(0, excess);
-  await Promise.all(unused.map(key => cache.delete(key)));
+  await Promise.allSettled(unused.map(key => primary.delete(key)));
 }
 
 export function prepareBrowserAudio(words: readonly Word[], apiBase: string, report?: VoiceListener, manual = false) {
@@ -173,7 +223,7 @@ export function prepareBrowserAudio(words: readonly Word[], apiBase: string, rep
   if (!total) return;
   const unsupported = () => { report?.({ total, saved:0, state:'unsupported' }); };
   try {
-    if (!window.caches || !window.crypto?.subtle || !window.AbortController || !window.fetch) { unsupported(); return; }
+    if (!window.crypto?.subtle || !window.AbortController || !window.fetch) { unsupported(); return; }
     const connection = (window.navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     const offline = window.navigator.onLine === false;
     const limited = !manual && (connection?.saveData || connection?.effectiveType?.endsWith('2g'));
@@ -189,14 +239,27 @@ export function prepareBrowserAudio(words: readonly Word[], apiBase: string, rep
       controller.abort();
       if (currentGroup === urls) currentGroup = [];
     };
-    const timeout = window.setTimeout(() => controller.abort(), 20000);
-    report?.({total, saved:0, state:'loading'});
-    void prepareClips(urls, controller.signal, !offline && !limited, progress).then(() => {
+    const finish = () => {
       if (cancelled) return;
       const state = progress.saved === total ? 'ready' : progress.full ? 'full' :
         window.navigator.onLine === false ? 'offline' : limited ? 'limited' : 'partial';
       report?.({total, saved:progress.saved, state});
-    }).catch(() => { if (!cancelled) unsupported(); }).finally(() => window.clearTimeout(timeout));
+    };
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      finish();
+    }, 20000);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      window.clearTimeout(timeout);
+    };
+    controller.signal.addEventListener('abort', release, { once:true });
+    report?.({total, saved:0, state:'loading'});
+    void prepareClips(urls, controller.signal, !offline && !limited, progress).then(() => {
+      if (!controller.signal.aborted) finish();
+    }).catch(() => { if (!controller.signal.aborted) unsupported(); }).finally(release);
     return stop;
   } catch { unsupported(); return; }
 }

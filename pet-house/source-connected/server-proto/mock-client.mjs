@@ -26,8 +26,8 @@ export class RoomServerClient {
     }
   }
 
-  creditLearning({ eventId, learned = 0, reviewed = 0 } = {}) {
-    return this.command('creditLearning', { eventId, learned, reviewed });
+  creditLearning({ eventId, learned = 0, reviewed = 0, activeSeconds } = {}) {
+    return this.command('creditLearning', { eventId, learned, reviewed, activeSeconds });
   }
   checkin(date) { return this.command('checkin', { date }); }
   purchase(sku, requestId) { return this.command('purchase', { sku }, requestId); }

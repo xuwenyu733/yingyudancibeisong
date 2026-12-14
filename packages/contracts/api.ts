@@ -140,6 +140,7 @@ export interface ScoredSpelling {
 }
 
 export interface SessionResult {
+  activeSeconds?: number;
   unitTest?: {
     unitId: string; title: string;
     wrongs: ScoredSpelling[];

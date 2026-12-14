@@ -1,3 +1,4 @@
+import { createPracticeTimer, practiceSeconds } from './practice-time';
 import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
 import { completePictures, pictureFor, choiceContrast, dictationCue, practiceChoices, soundContrast } from './practice-choices';
 import { listeningDifference } from './spelling-feedback';
@@ -220,10 +221,22 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     return currentStep.value?.retry ? '这次自己答对了' : '答对了';
   });
 
+  const timer = createPracticeTimer();
+  let pageShown = true;
+  function markPractice() {
+    const shown = pageShown && (typeof document === 'undefined' || !document.hidden);
+    timer.mark(draft.value, active && shown && !paused.value && !resolvedSession);
+  }
+  function showPractice(shown: boolean) {
+    pageShown = shown;
+    markPractice();
+  }
+
   function persist() {
     if (!draft.value) return;
     if (!checkProfile()) return;
     if (checkSettled()) return;
+    markPractice();
     draft.value.typed = typed.value;
     storageFailed.value = !writePractice(track, draft.value);
     checkSettled();
@@ -264,6 +277,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       if (saved && (!saved.unitTest || saved.waitingForSync)) {
         if (prepareId && !saved.courseId) saved.courseId = prepareId;
         draft.value = saved;
+        markPractice();
         typed.value = saved.typed || '';
         title.value = saved.title;
         listeningFallback.value = !!saved.readingFallbackNow && !saved.listeningRestored;
@@ -298,6 +312,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       }
       if (raw.unitTest && saved?.unitTest && saved.sessionId === raw.sessionId) {
         draft.value = saved;
+        markPractice();
         title.value = saved.title;
         typed.value = saved.typed || '';
         checkSettled();
@@ -347,13 +362,14 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (checkSettled()) return;
     if (state.settlementUnconfirmed && !state.syncedResult) { error.value = unconfirmedMessage(!storageFailed.value); return; }
     const savedTrack = track;
+    timer.mark(state, false);
     saving.value = true; error.value = ''; saveFailed.value = false;
     state.waitingForSync = true;
     state.finishedAt ??= Date.now();
     persist();
     try {
       if (resolvedSession === state.sessionId) return;
-      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers);
+      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state));
       if (!learningSessionIsCurrent(started.session)) return;
       if (serial === sequence && checkSettled()) return;
       const recap = practiceRecap(state, result);
@@ -415,6 +431,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   }
 
   function visibilityChanged() {
+    markPractice();
     if (typeof document !== 'undefined' && document.hidden) silencePractice();
     checkProfile();
   }
@@ -425,6 +442,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!active) return false;
     if (!paused.value && practiceProfileIsCurrent(loadedProfile)) return true;
     if (!paused.value) {
+      timer.mark(null);
       paused.value = true;
       stopPreparing?.();
       ++sequence;
@@ -457,6 +475,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!state || !active || !checkProfile()) return;
     resetPracticeAudio();
     const profile = loadedProfile;
+    markPractice();
     const cursor = state.cursor, attempt = audioAttempt;
     const current = () => active && attempt === audioAttempt && draft.value === state &&
       state.cursor === cursor && practiceProfileIsCurrent(profile);
@@ -551,7 +570,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     return showPictures.value ? pictureFor(choice) : undefined;
   }
 
-  function dispose() { active = false; stopPreparing?.(); resetPracticeAudio(); }
+  function dispose() { timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

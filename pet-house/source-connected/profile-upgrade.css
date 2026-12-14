@@ -97,3 +97,4 @@
   .pet-room-view .room-profile-level-name{display:none;}
   .pet-room-view .room-profile-hud-emblem{width:29px;height:32px;}
 }
+.pet-room-view .room-profile-time-note{margin:5px 0 10px;font-size:12px;line-height:1.55;color:var(--room-text-soft);}

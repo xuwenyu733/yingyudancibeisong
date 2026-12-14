@@ -145,7 +145,7 @@ let confirmingExit = false;
 const practice = usePractice((result, recap, alreadyCompleted) => {
   completed = true;
   if (alreadyCompleted) void player.refreshWallet().catch(() => undefined);
-  else if (!result.unitTest) player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, childId: draft.value?.childId });
+  else if (!result.unitTest) player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, activeSeconds: result.activeSeconds, childId: draft.value?.childId });
   const query = 'receipt=' + encodeURIComponent(recap.sessionId) + (taskOrigin ? '&from=' + taskOrigin : '') + (alreadyCompleted ? '&alreadyCompleted=1' : '');
   // #ifdef H5
   if (keyboardFinishSession && draft.value?.sessionId === keyboardFinishSession && document.activeElement?.matches('.rate-card .btn')) {
@@ -303,6 +303,7 @@ function stopListening() {
 onShow(() => {
   if (disposed) return;
   visible = true;
+  practice.showPractice(true);
   // #ifdef H5
   window.addEventListener('online', onReconnect);
   // #endif
@@ -313,6 +314,7 @@ onShow(() => {
 });
 onHide(() => {
   visible = false;
+  practice.showPractice(false);
   stopListening();
   practice.silencePractice();
 });

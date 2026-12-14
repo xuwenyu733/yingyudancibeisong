@@ -59,10 +59,11 @@ test('Android package configuration disables storage and phone prompts and OAID'
   assert.equal(android.enableOAID, false);
 });
 
-test('every textbook word and sentence has its exact offline recording in the native App', async () => {
+test('every textbook and built-in lesson has its exact offline word and example recordings', async () => {
   const { createHash } = await import('node:crypto');
   const rows = JSON.parse(await readFile(new URL('../backend-English/src/data/pep-scenes-v1.json', import.meta.url), 'utf8'));
-  const ids = [...new Set(rows.flatMap(row => [row[4],row[5]]))];
+  const lessons = JSON.parse(await readFile(new URL('../backend-English/src/data/lesson-speech-v1.json', import.meta.url), 'utf8'));
+  const ids = [...new Set([...rows, ...lessons].flatMap(row => [row[4],row[5]]))];
   assert(ids.length > 0);
   for (let i=0; i<ids.length; i+=16) {
     await Promise.all(ids.slice(i,i+16).map(async id => {

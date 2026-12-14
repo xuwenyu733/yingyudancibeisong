@@ -23,6 +23,7 @@ interface PendingLearning {
   eventId: string;
   learned: number;
   reviewed: number;
+  activeSeconds?: number;
   checkIn?: boolean;
   estimatedPoints: number;
   createdAt: number;
@@ -129,6 +130,7 @@ export const usePlayerStore = defineStore("player", () => {
     eventId?: string;
     learned?: number;
     reviewed?: number;
+    activeSeconds?: number;
     childId?: string;
   }) {
     const earned = Math.max(0, Math.floor(payload.earnedPoints || 0));
@@ -143,6 +145,7 @@ export const usePlayerStore = defineStore("player", () => {
         eventId: payload.eventId,
         learned: payload.learned || 0,
         reviewed: payload.reviewed || 0,
+        activeSeconds: payload.activeSeconds,
         estimatedPoints: earned,
         createdAt: Date.now(),
       });

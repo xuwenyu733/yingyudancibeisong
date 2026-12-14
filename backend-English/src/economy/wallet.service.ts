@@ -100,6 +100,30 @@ export class WalletService {
     return { balance, applied: true, delta: -amount };
   }
 
+  // The immutable receipt owns the time for this exact learning event.
+  // Read one batch for this child. Old receipts with no observation stay unknown.
+  private async includePracticeTimes<T extends { eventId: string }>(childId: string, rows: T[]) {
+    const prefix = 'study:' + childId + ':';
+    const ids = rows.filter(row => row.eventId.startsWith(prefix)).map(row => row.eventId.slice(prefix.length));
+    if (!ids.length) return rows;
+    const records = await this.prisma.practiceSession.findMany({
+      where: { childId, id: { in: ids }, result: { not: null } },
+      select: { id: true, result: true },
+    });
+    const times = new Map<string, number>();
+    for (const row of records) {
+      try {
+        if (!row.result) continue;
+        const receipt = JSON.parse(row.result) as { eventId: string; activeSeconds: number };
+        const seconds = receipt.activeSeconds;
+        if (receipt.eventId === prefix + row.id && Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 14400) {
+          times.set(receipt.eventId, seconds);
+        }
+      } catch { /* A legacy receipt must not block point reconciliation. */ }
+    }
+    return rows.map(row => times.has(row.eventId) ? { ...row, activeSeconds: times.get(row.eventId) } : row);
+  }
+
   async listRoomCredits(childId: string, after: number) {
     if (!await this.prisma.roomLearningBackfill.findUnique({ where: { childId } })) {
       const prefix = 'study:' + childId + ':';
@@ -118,7 +142,7 @@ export class WalletService {
       take: 129,
       select: { sequence: true, eventId: true, delta: true },
     });
-    const ledger = page.slice(0, 128);
+    const ledger = await this.includePracticeTimes(childId, page.slice(0, 128));
     return { ledger, nextCursor: ledger.at(-1)?.sequence ?? after, hasMore: page.length > ledger.length };
   }
 

@@ -1306,10 +1306,10 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
     const result=economy.creditLearning(event);
     if(result.ok&&!result.unchanged&&result.code!=='ALREADY_CLAIMED'){
-      // 学习成果顺带累计到个人主页时长（每个新词约 20 分钟、每次复习约 10 分钟）。
+      // 本机版使用本组练习的前台活跃时长。联网版只接受学习服务的结算记录。
       const learned=Number.isFinite(event?.learned)?event.learned:0,reviewed=Number.isFinite(event?.reviewed)?event.reviewed:0;
-      const seconds=learned*1200+reviewed*600;
-      if(learned||reviewed){const study=profile.addStudyTime(seconds);if(!study.ok)notify('study-save-warning',{message:study.message});companionStore.learning(event.eventId,seconds);feel?.react('clap');fx?.say('{owner}，学会新本领啦！小花也长高了一点～');syncCompanion();
+      const seconds=Number.isSafeInteger(event.activeSeconds)&&event.activeSeconds>0&&event.activeSeconds<=14400?event.activeSeconds:0;
+      if(learned||reviewed){const study=profile.addStudyTime(seconds);if(!study.ok)notify('study-save-warning',{message:study.message});companionStore.learning(event.eventId,seconds);feel?.react('clap');fx?.say(seconds?'{owner}，学会新本领啦！小花也长高了一点～':'{owner}，完成练习啦！');syncCompanion();
         // 学习光点（清单32）：台灯光晕短暂亮起又缓缓回落，像"学会啦"的一颗小星星。
         try{if(!lampOn)setLamp(true);pulseLamp();vibrate([18,30,18]);sfx.play('click');}catch{/* 光点增强失败不影响学习奖励 */}
       }

@@ -34,6 +34,7 @@ function buildRoomUrl(childId: string) {
     eventId: event.eventId,
     learned: event.learned,
     reviewed: event.reviewed,
+    activeSeconds: event.activeSeconds,
     checkIn: event.checkIn || false,
   }));
   const storageKey = encodeURIComponent("word-quest-room-account-v1");

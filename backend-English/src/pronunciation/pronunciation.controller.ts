@@ -10,7 +10,7 @@ import bundles from './media/index.json';
 type Segment = { file: string; offset: number; length: number };
 const clips = new Map<string, Segment>();
 for (const [name, rows] of Object.entries(bundles)) {
-  if (!/^[ws][0-3][a-f0-9]$/.test(name)) throw new Error('Invalid pronunciation bundle');
+  if (!/^[ws][0-4][a-f0-9]$/.test(name)) throw new Error('Invalid pronunciation bundle');
   const file = join(__dirname, 'media', name + '.mp3');
   for (const [id, offset, length] of rows) {
     if (typeof id !== 'string' || typeof offset !== 'number' || typeof length !== 'number' ||

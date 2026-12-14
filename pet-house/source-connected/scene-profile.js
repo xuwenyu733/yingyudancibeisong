@@ -11,6 +11,7 @@ const number = value => Number.isFinite(value) ? value : 0;
 const format = value => number(value).toLocaleString('zh-CN');
 const hoursText = seconds => {
   const s = number(seconds);
+  if (s < 60) return s + " 秒";
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h > 0 ? `${h} 小时 ${m} 分钟` : `${m} 分钟`;
 };
@@ -229,8 +230,10 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   for (const key of ['study', 'streak', 'total', 'month', 'recent']) {
     const cell = el('div', 'room-profile-stat', null, stats);
     el('div', 'room-profile-stat-value', '–', cell).dataset.value = key;
-    el('div', 'room-profile-stat-name', { study: '学习时长', streak: '连续坚持', total: '累计签到', month: '本月签到', recent: '近 30 天' }[key], cell);
+    el('div', 'room-profile-stat-name', { study: '练习用时', streak: '连续坚持', total: '累计签到', month: '本月签到', recent: '近 30 天' }[key], cell);
   }
+  const timeNote = el('p', 'room-profile-time-note', '只统计获得积分的练习，旧档案可能含估算时间。', body);
+  timeNote.hidden = true;
   // 近 7 天签到点阵（周报，v2.7/batch1）
   const weekly = el('div', 'room-profile-weekly', null, body);
   weekly.hidden = true;
@@ -546,6 +549,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     barFill.style.width = `${(pct * 100).toFixed(1)}%`;
     barText.textContent = info.reached ? '已满级，签到只发积分' : `${format(info.intoLevel ?? 0)} / ${format(info.need ?? 1)} 经验`;
     body.querySelector('[data-value="study"]').textContent = hoursText(next.totalStudySeconds);
+    timeNote.hidden = !next.totalStudySeconds;
     body.querySelector('[data-value="streak"]').textContent = `${number(next.streakDays)} 天`;
     body.querySelector('[data-value="total"]').textContent = `${number(next.totalCheckIns)} 次`;
     const statsData = next.stats || {};

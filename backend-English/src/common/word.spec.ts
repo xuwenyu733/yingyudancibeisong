@@ -1,5 +1,6 @@
 import { pepWords } from '../data/pep-catalog';
-import { toPublicWord } from './word';
+import { WORDS } from '../data/seed';
+import { publishedPronunciation, toPublicWord } from './word';
 
 describe('locally edited school material', () => {
   it('selects the indexed sense and tense without changing teacher corrections', () => {
@@ -21,6 +22,25 @@ describe('locally edited school material', () => {
     expect(custom.phonetic).toBe('自定义');
     expect(custom.example).toBe('');
     expect(toPublicWord({ ...source, meaning: '别的词义', example: '' }).exampleZh).toBeUndefined();
+  });
+
+  it('serves the built-in practice words and examples as complete offline recordings', () => {
+    expect(WORDS).toHaveLength(254);
+    for (const word of WORDS) {
+      const item = toPublicWord(word);
+      for (const clip of [item.audioUrl, item.exampleAudioUrl]) {
+        expect(clip).toMatch(/^pronunciation\/[a-f0-9]{24}\.mp3$/);
+        expect(publishedPronunciation(clip!.slice('pronunciation/'.length, -4))).toBe(true);
+      }
+    }
+    const read = WORDS.find(item => item.spelling === 'read')!;
+    const original = toPublicWord(read);
+    const present = pepWords.find(item => item.spelling === 'read' && item.phonetic === '/riːd/')!;
+    expect(original.audioUrl).toEqual(toPublicWord(present).audioUrl);
+    expect(toPublicWord({ ...read, example:'My own example.' }).exampleAudioUrl).toBeUndefined();
+    expect(toPublicWord({ ...read, meaning:'读了' }).audioUrl).not.toBe(original.audioUrl);
+    expect(toPublicWord({ ...read, spelling:'red' }).exampleAudioUrl).toBeUndefined();
+    expect(toPublicWord({ ...read, id:'class-only' }).exampleAudioUrl).toBeUndefined();
   });
 
   it('explains the difference between two school targets without changing the original definition', () => {

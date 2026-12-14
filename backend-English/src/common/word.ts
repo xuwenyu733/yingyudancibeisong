@@ -1,5 +1,6 @@
 import type { Word } from '../domain/types';
 import scenes from '../data/pep-scenes-v1.json';
+import lessons from '../data/lesson-speech-v1.json';
 import cues from '../data/pep-usage-v1.json';
 import forms from '../data/pep-example-forms-v1.json';
 import { recordingPhonetic, schoolPhonetic } from '../data/pep-phonetics';
@@ -14,6 +15,14 @@ for (const [spelling, meaning, en, zh, clip, spoken] of scenes) {
   clips.add(spoken);
   index.set(spelling + '\0' + meaning, { en, zh, clip, spoken });
 }
+
+// Sample and themed lessons use their own authored examples. Keep a recording
+// only for the exact seed identity, spelling and sense that it was made for.
+const lessonAudio = new Map(lessons.map(([id, spelling, meaning, example, clip, spoken]) => {
+  clips.add(clip);
+  clips.add(spoken);
+  return [id, { spelling, meaning, example, clip, spoken }] as const;
+}));
 
 // An editor's new sentence must not inherit a note for another example.
 const examples = new Map(forms.map(([spelling, meaning, en, phrase, note]) =>
@@ -59,6 +68,9 @@ export function wordAudioUrl(spelling: string): string {
 
 export function toPublicWord(word: Word) {
   const scene = word.id.startsWith('pep-g') ? index.get(word.spelling + '\0' + word.meaning) : undefined;
+  const authored = lessonAudio.get(word.id);
+  const lesson = authored && authored.spelling === word.spelling && authored.meaning === word.meaning ? authored : undefined;
+  const clip = scene?.clip ?? lesson?.clip;
   const usageCue = schoolUsage(word);
   const example = word.example || scene?.en || '';
   const form = scene && example === scene.en ? examples.get([word.spelling, word.meaning, example].join('\0')) : undefined;
@@ -74,7 +86,8 @@ export function toPublicWord(word: Word) {
     usageCue,
     ...(usageCue ? { usageContrasts: contrasts.get(word.meaning)?.filter(row => row.spelling !== word.spelling) } : {}),
     example,
-    audioUrl: scene?.clip ? 'pronunciation/' + scene.clip + '.mp3' : wordAudioUrl(word.spelling),
+    audioUrl: clip ? 'pronunciation/' + clip + '.mp3' : wordAudioUrl(word.spelling),
+    ...(lesson && example === lesson.example ? { exampleAudioUrl: 'pronunciation/' + lesson.spoken + '.mp3' } : {}),
     ...(scene && example === scene.en ? { exampleZh: scene.zh, exampleAudioUrl: 'pronunciation/' + scene.spoken + '.mp3' } : {}),
   };
 }

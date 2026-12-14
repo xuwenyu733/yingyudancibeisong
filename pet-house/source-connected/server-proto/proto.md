@@ -29,7 +29,7 @@
 
 | command | params | 幂等键 | 说明 |
 |---|---|---|---|
-| `creditLearning` | `eventId`, `learned`, `reviewed`, `checkIn?` | `eventId` | 学习积分入账；`learned*2 + reviewed*1` 积分，联动经验/时长 |
+| `creditLearning` | `eventId`, `learned`, `reviewed`, `activeSeconds?`, `checkIn?` | `eventId` | 学习积分入账；`learned*2 + reviewed*1` 积分，未上报练习秒数时仅增加经验 |
 | `checkin` | `date` | `date` 业务判重 | 连续天数与本地一致：`3+min(d-1,29)` 积分、`5+2*min(d-1,29)` 经验，每满 7 天 +10/+20 |
 | `purchase` | `sku` | `requestId` | 目录：clover-planter 120 / reading-shelf 260 / cloud-table 180 / moon-ornament 220 |
 | `expandRoom` | — | `requestId` | 逐级扩建：600 / 1500 |

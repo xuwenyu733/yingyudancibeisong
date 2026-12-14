@@ -1,0 +1,27 @@
+const fs=require("node:fs");
+const {DatabaseSync}=require("node:sqlite");
+const {rooted,local}=require('./base.cjs');
+const {pepBooks,pepUnits,pepWords}=require(rooted('backend-English/dist/data/pep-catalog.js'));
+const {SHOP_CATALOG,DAILY_TASKS,TEXTBOOKS,UNITS,WORDS}=require(rooted('backend-English/dist/data/seed.js'));
+const {toPublicWord}=require(rooted('backend-English/dist/common/word.js'));
+const target=local('assets/library.db');
+fs.copyFileSync(local('build/fresh.db'),target);
+const db=new DatabaseSync(target);
+db.exec("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;");
+const seed=(table,cols,values)=>{
+ const names=cols.split(" ");
+ const stmt=db.prepare('insert into "' + table + '" ('+names.map(n=>'"'+n+'"').join()+') values ('+names.map(()=>'?').join()+')');
+ for(const item of values) stmt.run(...names.map(n=>typeof item[n]==='boolean'?Number(item[n]):item[n]??null));
+};
+seed("Textbook","id name publisher grade volume",[...pepBooks,...TEXTBOOKS]);
+seed("Unit","id textbookId title order free",[...pepUnits,...UNITS]);
+seed("Word","id unitId spelling phonetic meaning example",[...pepWords,...WORDS]);
+seed("ShopItem","id name category price desc roomAction active",SHOP_CATALOG.map(e=>({...e,roomAction:JSON.stringify(e.roomAction),active:true})));
+seed("DailyTaskDef","id key title desc metric target reward sort active",DAILY_TASKS.map(e=>({...e,active:true})));
+db.exec('COMMIT; VACUUM;');
+const safe=['AdminUser','StudyAttempt','Parent','FamilyCredential','Wallet','Child','Order','PracticeSession','RoomContextEvidence'];
+for (let table of safe) if(db.prepare('SELECT COUNT(*) AS count FROM "' + table + '"').get().count) throw Error("No pre-existing data!");
+if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('pragma foreign_key_check').all().length) throw Error('database check');
+console.log({pepBooks:pepBooks.length,pepUnits:pepUnits.length,pepWords:pepWords.length,theme:WORDS.length,allBooks:db.prepare('select count(*) as total from Textbook').get().total,size:fs.statSync(target).size,administrators:0,parents:0,children:0});
+let coverage={};for(const w of [...pepWords,...WORDS]){let r=toPublicWord(w);let k=(w.id.startsWith('pep-')?'textbook':w.id.startsWith('demo-')?'demo':'theme')+(r.audioUrl.includes('pronunciation')?'_recorded':'_other');coverage[k]=(coverage[k]||0)+1;} console.log(coverage);
+db.close();

@@ -88,7 +88,7 @@ export function createMockServer({ initialBalance = 1000, filePath = null } = {}
     const points = learned * 2 + reviewed;
     account.balance += points;
     account.profile.xp += points;
-    account.profile.totalStudySeconds += learned * 1200 + reviewed * 600; // 与本地语义对齐：新词20分钟、复习10分钟
+    if (Number.isSafeInteger(params.activeSeconds) && params.activeSeconds > 0 && params.activeSeconds <= 14400) account.profile.totalStudySeconds += params.activeSeconds;
     account.learning.push({ eventId, learned, reviewed, points, at: new Date().toISOString() });
     return reply(true, 'OK', '学习奖励已入账', { balance: account.balance, points, totalStudySeconds: account.profile.totalStudySeconds });
   }

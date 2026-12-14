@@ -155,3 +155,113 @@ test('delayed local English voices wait for the list, respect cancellation and n
   assert.equal(await result,true);
   assert.deepEqual(spoken,[['hello','en_GB',true]]);
 });
+
+// A real clip may arrive over HTTP/2 or a streaming proxy with no Content-Length.
+// Invalid clips must remain unavailable, including when presented by a cache.
+function prepareOne() {
+  return new Promise(resolve => {
+    prepareBrowserAudio([{ audioUrl: name }], source, state => {
+      if (state.state !== 'loading') resolve(state);
+    });
+  });
+}
+
+function fakeClips(t) {
+  const entries = new Map();
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { objectStore: () => ({
+        get(id) { return { result: entries.get(id)?.slice(0) }; },
+        put(bytes, id) { entries.set(id, bytes.slice(0)); },
+        getAllKeys() { return { result: [...entries.keys()] }; },
+      }) };
+      queueMicrotask(() => tx.oncomplete());
+      return tx;
+    },
+  };
+  window.indexedDB = { open() {
+    const op = { result: db };
+    queueMicrotask(() => op.onsuccess());
+    return op;
+  } };
+  t.after(() => db.onclose?.());
+  return entries;
+}
+
+test('complete streamed recordings are verified, partial ranges and oversized bodies stay out', async t => {
+  player(t);
+  window.navigator.onLine = true;
+  window.location = new URL('https://school.example/');
+  const store = new Map();
+  window.caches.open = async () => ({
+    keys: async () => [], match: async key => store.get(key)?.clone(), put: async (key,res) => store.set(key,res),
+  });
+  const headers = { 'content-type':'audio/mpeg' };
+  const cases = [
+    () => new Response(data, { status:206, headers }),
+    () => new Response(data, { headers:{ ...headers, 'content-range':'bytes 0-2431/5000', 'content-length':String(data.length) } }),
+    () => new Response(data, { headers:{ ...headers, 'content-length':'2100' } }),
+    () => new Response(Buffer.alloc(2432, 98), { headers }),
+    () => new Response(data, { headers:{ 'content-type':'text/html' } }),
+  ];
+  for (const build of cases) {
+    window.fetch = async () => build();
+    assert.equal((await prepareOne()).saved, 0);
+    assert.equal(store.size, 0);
+  }
+  let cancelled = false;
+  window.fetch = async () => new Response(new ReadableStream({
+    start(stream) { stream.enqueue(new Uint8Array(64001)); },
+    cancel() { cancelled = true; },
+  }), { headers });
+  assert.equal((await prepareOne()).saved, 0);
+  assert.equal(store.size, 0);
+  assert.equal(cancelled,true);
+  window.fetch = async () => new Response(new ReadableStream({
+    start(stream) { stream.enqueue(data.subarray(0, 128)); stream.enqueue(data.subarray(128)); stream.close(); },
+  }), { headers });
+  assert.deepEqual(await prepareOne(), { total:1, saved:1, state:'ready' });
+  assert.ok(store.has(clip));
+  assert.deepEqual(Buffer.from(await store.get(clip).arrayBuffer()), data);
+});
+
+for (const failure of ['open', 'put', 'denied']) {
+  test('verified recordings still work offline when CacheStorage fails at ' + failure, async t => {
+    const { hear, downloads, output } = player(t);
+    window.navigator.onLine = true;
+    const entries = fakeClips(t);
+    window.caches = {
+      match: async () => undefined,
+      open: async () => {
+        if (failure === 'open') throw new DOMException('Blocked', 'SecurityError');
+        return { match:async () => undefined, keys:async () => [],
+          put:async () => { throw new DOMException('Over quota', 'QuotaExceededError'); } };
+      },
+    };
+    if (failure === 'denied') Object.defineProperty(window, 'caches', {
+      get() { throw new DOMException('Blocked', 'SecurityError'); },
+    });
+    assert.deepEqual(await prepareOne(), { total:1, saved:1, state:'ready' });
+    assert.equal(entries.size, 1);
+    window.navigator.onLine = false;
+    assert.equal(await hear(clip, 0.8), true);
+    assert.deepEqual(downloads, [clip]);
+    assert.deepEqual(output, [0.8]);
+  });
+}
+
+test('blocked storage finishes with a clear outcome and a later attempt can open the database', {timeout:4000}, async t => {
+  player(t);
+  window.navigator.onLine = true;
+  window.caches = undefined;
+  window.indexedDB = { open() {
+    const op = {};
+    queueMicrotask(() => op.onblocked?.());
+    return op;
+  } };
+  assert.deepEqual(await prepareOne(), { total:1, saved:0, state:'unsupported' });
+  const entries = fakeClips(t);
+  assert.deepEqual(await prepareOne(), { total:1, saved:1, state:'ready' });
+  assert.equal(entries.size,1);
+});

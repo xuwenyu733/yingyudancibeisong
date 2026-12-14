@@ -1,0 +1,135 @@
+import {createRoomLandscape} from './room-landscape.mjs';
+import {applyPendingCredits,notifyHost} from './host-credits.mjs';
+import {createRoomGraphicsRecovery} from './room-graphics-recovery.js';
+import {createRoomLanguageView} from './room-language-ui.js';
+import {isRoomLesson} from './room-language-lesson.mjs';
+import {newLifeState,validateLifeState,applyLifeAction} from './life-engine.mjs';
+import {HOME_CHALLENGES,evaluateHomeChallenge} from './room-adventures.mjs';
+import {LIFE_CATALOG} from './life-catalog.mjs';
+import {createLifePanel} from './life-ui.js';
+import {BUILTIN_STORAGE,SHOP_CATALOG} from './economy.mjs';
+
+const params=new URLSearchParams(location.search),childId=params.get('childId'),activity=params.get('activity');
+const region=document.getElementById('app');
+const key='local-'+childId;
+const exit=()=>notifyHost('room-access-exit',{});
+const evidence=record=>notifyHost('room-lesson-completed',record);
+let room,controller,life,graphics;
+const storageId=key+':life-v1';
+let previous;
+function storeForRoom(){
+ let bag;
+ const native=location.hostname==="appassets.androidplatform.net",slot="album-"+childId, vault=window.QuestVault;
+ return {
+   async read(){
+     if(native){const saved=vault.read(slot);if(saved){const n=saved.indexOf("\n");if(n<1)throw Error("相册读取失败，请重新进入。");const item=JSON.parse(saved.slice(n+1));item.version=Number(saved.slice(0,n));return item;}}
+     bag=bag||await new Promise((ok,no)=>{
+      const r=indexedDB.open('wordquest-local-album',1);
+      r.onupgradeneeded=()=>r.result.createObjectStore('works');
+      r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+     });
+     const value=await new Promise((ok,no)=>{
+       const q=bag.transaction('works').objectStore('works').get(storageId);
+       q.onsuccess=()=>ok(q.result||{state:newLifeState(),photos:[],version:0});q.onerror=()=>no(q.error);
+     });
+     if(native)value.version=0;
+     return value;
+   },
+   async write(item){
+     if(native){
+       const ok=vault.write(slot,item.version,JSON.stringify({...item,version:item.version+1}));
+       if(!ok)throw Error('相册未能保存，请检查剩余空间，或重新打开后再试。');
+       return;
+     }
+     const tx=bag.transaction('works','readwrite',{durability:'strict'}),box=tx.objectStore('works');
+     return new Promise((ok,no)=>{
+       const r=box.get(storageId);r.onsuccess=()=>{
+        if((r.result?.version||0)!==item.version){tx.abort();return;}
+        box.put({...item,version:item.version+1},storageId);
+       };
+       tx.oncomplete=()=>ok();tx.onabort=()=>no(Error('未能存入手机，请检查存储空间再重试。'));
+     });
+   }
+ };
+}
+const album=storeForRoom();
+function contextFor(item){
+ const api=room.api, estate=api.getEstate().estate, shop=api.getShop(), companion=api.getCompanion()?.companion;
+ const active=estate.rooms.find(r=>r.id===estate.activeRoomId);
+ const owned=shop.owned,stored=new Set(shop.stored||[]);
+ const placed=[...new Set([...BUILTIN_STORAGE.map(f=>f.id),...owned.filter(s=>SHOP_CATALOG.some(v=>v.sku===s))])].filter(id=>!stored.has(id));
+ const roomId=estate.activeRoomId, roomName=active?.name||shop.roomName;
+ return {now:Date.now(),placed,owned,roomId,roomName,roomArt:companion?.roomArt||'original',hasDrawing:!!companion?.wallDrawing?.strokes?.length,photoCount:item.photos.length,roomPhotoCount:item.photos.filter(p=>p.roomId===roomId).length};
+}
+const service={
+  async refresh(){
+    const item=await album.read(),ctx=contextFor(item);
+    if(item.awaitingReward) {
+     room.api.receiveCraftedReward(item.awaitingReward);delete item.awaitingReward;
+     await album.write(item);item.version++;
+    }
+    const state=validateLifeState(item.state);
+    const challenges=HOME_CHALLENGES.map(c=>evaluateHomeChallenge(c.id,{state,...ctx}));
+    previous={ok:true,catalog:LIFE_CATALOG,state,photos:item.photos,challenges,roomName:ctx.roomName,roomArt:ctx.roomArt,activeRoomId:ctx.roomId,lifeRevision:item.version,homeRevision:0,ownedFurniture:ctx.owned,placedFurniture:ctx.placed,serverNow:ctx.now};
+    return previous;
+  },
+  get data(){return previous},
+  async act(action){
+    const item=await album.read(),ctx=contextFor(item);
+    if(previous&&previous.activeRoomId!==ctx.roomId)throw Error('楼层已切换，请重新打开生活面板。');
+    let message='已保存在本机',photoTitle;
+    if(action.type==='photo-save'){
+      const old=item.photos.find(i=>i.id===action.draftId);
+      if(old)return {...await this.refresh(),replayed:true,photoTitle:old.title,message:'相册已有这张明信片。'};
+      if(item.photos.length>=8)throw Error('相册已有 8 张照片。请先下载作品，或整理相册后再保存。');
+      if(!action.draftId||!action.image?.startsWith('data:image/jpeg;base64,')||action.image.length>2000000)throw Error('请重拍一张清晰的照片。');
+      photoTitle=action.title.trim();
+      item.photos.unshift({id:action.draftId,title:photoTitle,roomId:ctx.roomId,image:action.image,createdAt:new Date().toISOString()});
+      message='明信片已保存到这台设备的私人相册。';
+    }else if(action.type==='photo-delete'){
+      item.photos=item.photos.filter(p=>p.id!==action.id);
+      message='已删除所选照片。';
+    }else{
+      const result=applyLifeAction(item.state,action,ctx);item.state=result.state;message=result.message;
+      if(result.grants.length||result.gifts.length||result.outfitHat)item.awaitingReward={grants:result.grants,gifts:result.gifts,outfitHat:result.outfitHat};
+    }
+    await album.write(item);
+    return {...await this.refresh(),message,photoTitle};
+  },
+  async gallery(){throw Error('本机测试版仅开放私人相册。')}
+};
+async function start(){
+ if(!/^[a-f0-9-]{36}$/.test(childId||''))throw Error('请从学习档案进入自己的小屋。');
+ const template=document.getElementById('room-presentation');
+ document.head.append(template.content);template.remove();
+ const landscape=createRoomLandscape({allowPortrait:true,onExit:exit,onChange:()=>{}});
+ const api=()=>room?.api;
+ graphics=createRoomGraphicsRecovery({
+   getApi:api,getTransport:()=>null,retryRoom:()=>controller?controller.retry():location.reload(),leaveRoom:exit,
+   makeLesson:(container,onClose)=>createRoomLanguageView({
+      container,activity:isRoomLesson(activity)?activity:Number(params.get('grade'))>=7?'garden-junior':'garden',
+      accountKey:key,childId,onEvidence:evidence,lightOnly:true,closeLabel:'返回小屋说明',onClose
+   })
+ });
+ if(!window.WebGL2RenderingContext){graphics.show('unavailable');return;}
+ const {startDemo}=await import('./demo-app.js');
+ life=createLifePanel({client:service,lessonAccountKey:key,lessonChildId:childId,allowHouseholdPractice:true,onLessonEvidence:evidence,
+ getApi:api,onWarehouse:()=>document.querySelector('.pet-room-view .room-shop__storage-trigger')?.click(),onInvite:()=>{},onDesign:()=>{}});
+ controller=startDemo({
+   directHomeKey:key,demo:false,initialPoints:0,pointsLabel:'小屋积分',
+   extraApi:{getAvailableAgeModes:()=>['kindergarten','primary','junior'],openLife:tab=>life.open(tab),getLifeState:()=>service.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
+   onReady:async current=>{
+     room=current;
+     if(graphics.recovering)graphics.restored();
+     const profile=api().getProfile?.();
+     if(profile?.ok&&!profile.profile.name)await api().setProfileName(params.get('nickname')||'小主人');
+     const summary=await applyPendingCredits(api()); notifyHost('host-credits-applied',summary);
+     if(isRoomLesson(activity)&&!graphics.lessonOpen&&!life.opened)life.openLesson(activity);
+   },
+   onGameEvent:async type=>{if(type==='context-lost')graphics.show('lost');if(type==='context-restored')graphics.restored();},
+   onGraphicsUnavailable:()=>{room=null;graphics.show('unavailable')}
+ });
+ window.addEventListener('pagehide',()=>{graphics.dispose();life?.dispose?.();room?.dispose?.();},{once:true});
+}
+region.textContent='正在打开你的小屋…';
+start().catch(e=>{console.error(e);region.textContent='小屋暂时打不开，可以返回学习，稍后再试。';});

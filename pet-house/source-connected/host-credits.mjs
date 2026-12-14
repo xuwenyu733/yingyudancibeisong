@@ -28,6 +28,7 @@ export async function applyPendingCredits(api) {
         eventId,
         learned,
         reviewed,
+        ...(Number.isSafeInteger(event.activeSeconds) ? { activeSeconds: event.activeSeconds } : {}),
         checkIn: Boolean(event.checkIn),
       });
       if (result?.ok) {
