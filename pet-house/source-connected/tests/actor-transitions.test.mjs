@@ -48,6 +48,35 @@ function fixture(t,{angle=0,scale=1}={}) {
   return {actor,history,until,advance,obstacles,furniture,scene,bounds};
 }
 
+test('a paused render loop can finish only a cancelled seat transition for editing',t=>{
+  for(const state of ['hopping-on','sitting-down','seated','standing-up','hopping-off']){
+    const {actor,until}=fixture(t);
+    const floor={x:actor.ctrl.x,z:actor.ctrl.z};
+    actor.toggleSeat('ottoman-a');
+    assert.deepEqual(actor.seatOrigin,floor);
+    const leaving=['standing-up','hopping-off'].includes(state);
+    until(()=>actor.state===(leaving?'seated':state));
+    if(!leaving)assert.equal(actor.finishSeatExit(),false,'must not interrupt an intentional sit');
+    actor.toggleSeat('ottoman-a');
+    if(leaving)until(()=>actor.state===state);
+    assert.equal(actor.finishSeatExit(),true,state);
+    assert.equal(actor.state,'idle');
+    assert.equal(actor.seatId,null);
+    assert.equal(actor.desiredSeated,false);
+    assert.equal(actor.pose.amount,0);
+    assert.ok(close(actor.root.position,actor.approachWorld));
+  }
+});
+
+test('a pending walk after leaving the sofa is never fast forwarded by the editor',t=>{
+  const {actor,until}=fixture(t);
+  actor.toggleSeat('sofa');until(()=>actor.state==='seated');
+  const point={x:3.6,z:2.6};actor.walkTo(point);
+  assert.equal(actor.finishSeatExit(),false);
+  assert.deepEqual(actor.pendingPoint,point);
+  until(()=>actor.state==='idle'&&close(actor.root.position,point));
+});
+
 test('after its first real sit, a ground request reaches the goal and clears seat/queue state',t=>{
   const {actor,until}=fixture(t);actor.toggleSeat('sofa');until(()=>actor.state==='seated');
   assert.equal(actor.seatId,'sofa');assert.equal(actor.pendingSeatId,null);

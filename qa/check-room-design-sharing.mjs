@@ -64,9 +64,13 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
   const suffix = randomBytes(3).toString('hex');
 
   async function open(base, mobile, name) {
+    // Exercise the automatic nighttime sofa routine on PC and daylight on
+    // mobile, independent of the runner's timezone. Don't change ticket time.
+    const offset=(new Date().getUTCHours()-(mobile?14:2)+36)%24-12;
+    const timezoneId='Etc/GMT'+(offset>0?'+':'')+offset;
     const context = await browser.newContext({
       ...(mobile ? mobileDevice : { viewport: { width: 1180, height: 760 } }),
-      serviceWorkers: 'block', reducedMotion: 'reduce',
+      serviceWorkers: 'block', reducedMotion: 'reduce', timezoneId,
     });
     contexts.push(context);
     const page = await context.newPage();
@@ -100,6 +104,10 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     const sofaPosition = () => room.evaluate(() => window.HamsterRoom.getLayout().furniture.sofa.position);
     const before = await sofaPosition();
     await room.getByRole('button', exact('装修')).click();
+    await room.waitForFunction(()=>{
+      const state=window.HamsterRoom?.getState();
+      return state?.decoration && state.petState==='idle' && !state.seatId;
+    },undefined,{polling:100});
     await room.locator('[data-strip-sku="sofa"]').click();
     const groupTools = room.locator('.studio-group-tools');
     if (!(await groupTools.evaluate(details => details.open))) {

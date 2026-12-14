@@ -331,12 +331,13 @@ export function createLayoutManager({ furniture, definitions: initialDefinitions
   }
   // Resizing changes the walking boundary while the pet may still be standing
   // in the old extension. Find a safe spot without changing furniture or state.
-  function findSafePetPosition({checkSeats=true}={}) {
+  function findSafePetPosition({checkSeats=true,preferred=null}={}) {
     if(typeof checkSeats!=='boolean')return null;
     refresh();
     const pet=getPet(),safe=point=>pointValid(point)&&inside(point,navigationBounds)&&!obstacles.some(box=>inside(point,box));
     const approaches=seatApproaches().map(entry=>entry.point);
     const candidates=[];
+    if(pointValid(preferred))candidates.push({x:preferred.x,z:preferred.z});
     const inset=petRadius+.06;
     if(pointValid(pet))candidates.push({x:pet.x,z:pet.z},{x:Math.max(navigationBounds.minX+inset,Math.min(navigationBounds.maxX-inset,pet.x)),z:Math.max(navigationBounds.minZ+inset,Math.min(navigationBounds.maxZ-inset,pet.z))});
     candidates.push(...approaches,{x:.65,z:2.83});

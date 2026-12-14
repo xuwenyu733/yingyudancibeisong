@@ -852,6 +852,7 @@ function runFurnitureInteraction(id,options={}){
   return false;
 }
 function prepareDecoration() {
+  const returnPoint=!commerceBusy&&actor?.seatId?actor.seatOrigin:null;
   visitInteractions?.cancel();
   activities?.cancel('decoration');studio.clearInteraction();feel?.interrupt();play?.interrupt();
   if(presentationPaused)setPresentationPaused(false);schedule();
@@ -859,9 +860,38 @@ function prepareDecoration() {
   keys.clear();down=null;if(decorationReady){decorationReady(false);decorationReady=null;}if(!actor)return false;
   actor.desiredSeated=false;actor.pendingPoint=null;actor.pendingSeatId=null;actor.pendingWater=false;
   if(['walking','approaching','watering'].includes(actor.state)){actor.ctrl.stop();actor.path=[];actor.seatId=null;actor.facing.rotation.x=0;actor.pose?.setWatering?.(0);actor.setState('idle');}
-  if(actor.state==='idle')return true;
-  if(['seated','sitting-down'].includes(actor.state))actor.standUp();
-  return new Promise(resolve=>{decorationReady=resolve;});
+  const pet=actor;
+  function standClear(){
+    if(disposed||actor!==pet||pet.state!=='idle')return false;
+    if(returnPoint&&decoration?.pending){
+      // A seat's landing point may obstruct the very first furniture nudge.
+      // Keep collision checks and all seat paths, including after a remodel.
+      const safe=layoutManager.findSafePetPosition({preferred:returnPoint});
+      if(safe){
+        pet.ctrl.stop();pet.ctrl.x=safe.x;pet.ctrl.z=safe.z;
+        pet.update(0,{x:0,z:0});pet.root.updateMatrixWorld(true);
+      }
+    }
+    return true;
+  }
+  if(pet.state==='idle')return standClear();
+  if(['seated','sitting-down'].includes(pet.state))pet.standUp();
+  if(reducedMotion)return pet.finishSeatExit()&&standClear();
+  return new Promise(resolve=>{
+    // On slow GPUs the simulation caps dt to keep walking collision-safe.
+    // Let a normal dismount play; bound only the wait to enter the editor.
+    const done=ready=>{
+      win.clearTimeout(timer);
+      if(decorationReady===done)decorationReady=null;
+      resolve(ready&&standClear());
+    };
+    const timer=win.setTimeout(()=>{
+      if(decorationReady!==done)return;
+      const valid=!disposed&&actor===pet&&lifecycle==='ready'&&(commerceBusy||decoration?.pending);
+      done(valid&&pet.finishSeatExit());
+    },1800);
+    decorationReady=done;
+  });
 }
 
   function canEdit(){return !disposed&&lifecycle==='ready'&&actor?.state==='idle'&&!decoration?.dragging&&!decoration?.previewing&&!commerceBusy;}

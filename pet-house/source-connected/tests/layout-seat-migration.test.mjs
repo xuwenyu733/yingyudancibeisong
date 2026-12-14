@@ -27,6 +27,15 @@ test('strict default still rejects unreachable seats, while migration retains ex
   assert.deepEqual(legacy.manager.findSafePetPosition(),legacy.pet);
 });
 
+test('a previous standing point cannot override current walls, bounds or seat paths',()=>{
+  const {manager,pet}=fixture({grandfather:true});
+  assert.deepEqual(manager.findSafePetPosition({preferred:{x:9,z:4}}),{x:9,z:4});
+  for(const preferred of [{x:5,z:5},{x:12,z:1},{x:2,z:4},{x:NaN,z:2}]){
+    assert.deepEqual(manager.findSafePetPosition({preferred}),pet);
+  }
+  assert.deepEqual(pet,{x:8,z:5});
+});
+
 test('legacy exceptions do not permit blocking a previously reachable seat',()=>{
   const f=fixture({grandfather:true}),before=f.manager.snapshot();
   assert.equal(f.manager.previewTransform('reachable',{position:[2,0,7]}),true);

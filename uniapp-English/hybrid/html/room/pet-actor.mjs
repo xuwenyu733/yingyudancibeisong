@@ -116,6 +116,9 @@ class PetActor {
   goToSeat(seatId) {
     this.pendingSeatId=null;
     if(!this.useSeat(seatId)){this.desiredSeated=false;this.seatId=null;return;}
+    // Keep the original standing point so the editor can clear the space
+    // immediately in front of the seat. Revalidate it against the live layout.
+    this.seatOrigin={x:this.ctrl.x,z:this.ctrl.z};
     if(this.routeTo(this.approachWorld,'approaching'))return;
     this.desiredSeated=false;this.pendingSeatId=null;this.seatId=null;
   }
@@ -152,6 +155,15 @@ class PetActor {
   }
   sitDown() { this.pose.sit();this.setState('sitting-down'); }
   standUp() { this.pose.stand();this.setState('standing-up'); }
+  finishSeatExit() {
+    // Advance only the finite stand / hop sequence. Never skip walking,
+    // route a queued destination or advance any other room activity.
+    if(this.desiredSeated||this.pendingPoint||this.pendingSeatId||this.pendingWater)return false;
+    const exiting=['hopping-on','standing-up','hopping-off'];
+    const still={x:0,z:0};
+    for(let i=0;i<48&&exiting.includes(this.state);i++)this.update(.08,still);
+    return this.state==='idle';
+  }
   update(dt,axis) {
     this.elapsed+=dt; this.pose.update(dt);
     const mobile=['idle','walking','approaching'].includes(this.state);
