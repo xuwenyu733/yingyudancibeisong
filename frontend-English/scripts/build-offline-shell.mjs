@@ -7,7 +7,7 @@ const included = ['assets/', 'static/illustrations/', 'illustrations/'];
 const files = (await readdir(root, { recursive: true }))
   .map(path => path.replaceAll('\\', '/'))
   .filter(path => path === 'index.html' || path === 'icons.svg' || path === 'favicon.svg'
-    || path === 'static/illustrations/xiaoyu-avatar-sq.png'
+    || path === 'illustrations/fox.png' || path === 'static/illustrations/xiaoyu-avatar-sq.png'
     || (included.some(prefix => path.startsWith(prefix)) && /\.(?:js|css|webp|svg|woff2?)$/.test(path))
     || /^(?:static\/)?illustrations\/study-(?:card|play)\.png$/.test(path))
   .sort();

@@ -3,6 +3,11 @@ export function resolveQuality(request='auto',environment={}) {
   if(!['auto','low','balanced','high'].includes(request))throw new TypeError('未知画质档位');
   const profile=request==='auto'?(environment.coarsePointer||environment.deviceMemory<=4?'low':'balanced'):request;
   const profiles={low:{maxPixelRatio:1.25,shadowSize:512,maxFPS:30},balanced:{maxPixelRatio:1.5,shadowSize:1024,maxFPS:60},high:{maxPixelRatio:2,shadowSize:2048,maxFPS:60}};
+  // Use the denser handheld drawing buffer only with reported memory headroom.
+  // Keep the mobile shadow and frame-rate budgets, and respect manual Low.
+  if(request==='auto'&&environment.coarsePointer&&environment.deviceMemory>=6&&environment.devicePixelRatio>=2){
+    profiles.low.maxPixelRatio=1.625;
+  }
   return Object.freeze({profile,...profiles[profile]});
 }
 /** canvas 可能属于另一个 iframe；默认存储必须来自它的窗口。 */

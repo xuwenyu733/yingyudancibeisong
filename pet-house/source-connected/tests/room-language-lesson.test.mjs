@@ -90,3 +90,12 @@ test('novel balcony evidence requires completion, separates support, and is repe
   assert.equal(parseRoomLessonState(JSON.stringify({ ...state, version: 2 }), 'garden-transfer'), null);
   assert.equal(parseRoomLessonState(JSON.stringify({ ...state, steps: state.steps.slice(1) }), 'garden-transfer'), null);
 });
+
+test('every replayable room phrase has its own Chinese meaning, independent of the action hint', () => {
+  for (const [id, step] of Object.entries(ROOM_LESSON_STEPS)) {
+    assert.match(step.meaning, /[\u4e00-\u9fff]/, id);
+    assert.ok(step.meaning.length < 60, id);
+  }
+  assert.equal(ROOM_LESSON_STEPS.water.meaning, '给小苗浇水。');
+  assert.notEqual(ROOM_LESSON_STEPS.water.meaning, ROOM_LESSON_STEPS.water.cue);
+});

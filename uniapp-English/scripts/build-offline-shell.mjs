@@ -4,14 +4,26 @@ import { resolve } from 'node:path';
 
 const root = resolve(process.argv[2]);
 const included = ['assets/', 'static/illustrations/', 'illustrations/'];
+// Uni swaps the icon URL on selection. The inactive image can be the first
+// request made after losing the connection, even for a tab visited online.
+const pages = JSON.parse(await readFile(new URL('../src/pages.json', import.meta.url), 'utf8'));
+const tabIcons = new Set(pages.tabBar.list.flatMap(item => [item.iconPath, item.selectedIconPath]));
+const illustrations = new Set([
+  'fox.png', 'xiaoyu-avatar.png', 'xiaoyu-avatar-sq.png', 'home-primary.png',
+  'home-junior.png', 'parent-tip.png', 'study-card.png', 'study-play.png',
+].map(name => 'static/illustrations/' + name));
 const files = (await readdir(root, { recursive: true }))
   .map(path => path.replaceAll('\\', '/'))
   .filter(path => path === 'index.html' || path === 'icons.svg' || path === 'favicon.svg'
-    || path === 'static/illustrations/xiaoyu-avatar-sq.png'
-    || (included.some(prefix => path.startsWith(prefix)) && /\.(?:js|css|webp|svg|woff2?)$/.test(path))
-    || /^(?:static\/)?illustrations\/study-(?:card|play)\.png$/.test(path))
+    || illustrations.has(path) || tabIcons.has(path)
+    || (included.some(prefix => path.startsWith(prefix)) && /\.(?:js|css|webp|svg|woff2?)$/.test(path)))
   .sort();
 if (!files.includes('index.html')) throw new Error('学习网页离线缓存缺少构建入口');
+for (const icon of tabIcons) {
+  if (!/^static\/tab\/[\w-]+\.png$/.test(icon) || !files.includes(icon)) {
+    throw new Error('学习网页缺少有效的导航图标 ' + icon);
+  }
+}
 // Only the local trial explicitly opts in. Never probe local ports from a public release.
 const port = process.env.WQ_LOCAL_VOICE_PORT;
 if (port && (!/^\d{4,5}$/.test(port) || +port < 1024 || +port > 65535)) throw Error('Invalid local voice port');

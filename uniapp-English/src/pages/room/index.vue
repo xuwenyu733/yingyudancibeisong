@@ -1,10 +1,10 @@
 <template>
   <view class="room-page">
     <view class="bar" :style="barStyle">
-      <button class="page-back" :aria-label="fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
+      <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
       <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
-        <button v-if="roomSrc && !profileChanged" class="back task-entry" @click="openTasks">任务列表</button>
+        <button v-if="roomSrc && !profileChanged && !fromTaskList" class="back task-entry" @click="openTasks">任务列表</button>
         <!-- #ifdef APP-PLUS -->
         <button class="back ghost" @click="toggleOrientation">横竖切换</button>
         <!-- #endif -->
@@ -48,7 +48,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { onHide, onLoad, onReady, onShow } from "@dcloudio/uni-app";
 import { usePlayerStore } from "../../stores/player";
-import { roomActivity, recordRoomEvidence, syncRoomEvidence, type RoomActivity } from "../../utils/room-lesson";
+import { roomActivity, takeCourseActivity, recordRoomReport, syncRoomEvidence, type RoomActivity } from "../../utils/room-lesson";
 import { buildAuthenticatedRoomUrl, createNativeRoomOrientation } from "../../utils/room-bridge";
 import { capturePracticeProfile, practiceProfileIsCurrent, type PracticeProfile } from "../../utils/practice-storage";
 import { acknowledgedRoomRewards, readRoomHostMessage } from "../../utils/room-entry-contract";
@@ -76,12 +76,24 @@ const tipFading = ref(false);
 let activity: RoomActivity | undefined;
 let handoff: Awaited<ReturnType<typeof buildAuthenticatedRoomUrl>> | undefined;
 const fromPracticeResult = ref(false);
+const fromTaskList = ref(false);
 onLoad(query => {
-  activity = roomActivity(query?.activity);
   const pages = getCurrentPages();
+  fromTaskList.value = query?.from === 'tasks' && pages[pages.length - 2]?.route === 'pages/pet/tasks';
+  activity = fromTaskList.value ? takeCourseActivity() : roomActivity(query?.activity);
+  if (fromTaskList.value && !activity) {
+    uni.showToast({ title: '任务已更新，请重新选择。', icon: 'none' });
+    uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/pet/index' }) });
+  }
   fromPracticeResult.value = !!activity && pages[pages.length - 2]?.route === 'pages/study/result';
 });
 let roomGeneration = 0;
+let stopReport: (() => void) | undefined;
+
+function dismissReport() {
+  stopReport?.();
+  stopReport = undefined;
+}
 let pageActive = false;
 let layoutTimer: ReturnType<typeof setTimeout> | null = null;
 let tipTimer: ReturnType<typeof setTimeout> | null = null;
@@ -177,11 +189,13 @@ function checkRoomProfile() {
   ++roomGeneration;
   clearEntryHint();
   connecting.value = false;
+  dismissReport();
   handoff = undefined;
   openingProfile = undefined;
   roomSrc.value = "";
   activity = undefined;
   fromPracticeResult.value = false;
+  fromTaskList.value = false;
   clearLayoutTimer();
   dismissTip();
   signedOut.value = !capturePracticeProfile().session.token;
@@ -193,6 +207,7 @@ async function refresh() {
   const serial = ++roomGeneration;
   clearEntryHint();
   connecting.value = true;
+  dismissReport();
   handoff = undefined;
   openingProfile = capturePracticeProfile();
   player.hydrate(); hydrateSafeArea(); roomSrc.value = "";
@@ -235,6 +250,7 @@ function reload() {
 
 function roomLoadFailed() {
   if (!pageActive || !roomSrc.value) return;
+  dismissReport();
   roomSrc.value = "";
   showTip("小屋网页未能打开，请检查网络后点刷新。", true);
 }
@@ -263,7 +279,7 @@ function back() {
   clearLayoutTimer();
   ++roomGeneration;
   roomOrientation.leave();
-  let returnToPreviousPage = fromPracticeResult.value;
+  let returnToPreviousPage = fromPracticeResult.value || fromTaskList.value;
   // #ifdef APP-PLUS
   returnToPreviousPage = !profileChanged.value && getCurrentPages().length > 1;
   // #endif
@@ -285,12 +301,14 @@ function acceptRoomMessage(value: unknown) {
   if (message.event === "room-lesson-completed") {
     // Validate the lesson completed in the current handoff, including follow-up
     // activities selected in the same visit after the requested lesson.
-    const recorded = recordRoomEvidence(message.detail, room.childId);
-    if (pageActive) showTip(recorded ? "已存到本机，联网后同步" : "暂时无法保存任务记录。");
+    dismissReport();
+    stopReport = recordRoomReport(message.detail, room.childId, text => {
+      if (pageActive && room === handoff) showTip(text);
+    });
   } else if (message.event === "host-credits-applied") {
     handleCreditsApplied(room, message.detail);
   } else {
-    return true;
+    return message.event === "room-access-exit" || message.event === "host-exit";
   }
   return false;
 }
@@ -323,7 +341,6 @@ onReady(scheduleLayout);
 
 onMounted(() => {
   uni.onWindowResize(scheduleLayout);
-  uni.onNetworkStatusChange?.(onRoomNetworkChange);
   // #ifdef H5
   window.addEventListener("message", onWindowMessage);
   window.addEventListener("storage", checkRoomProfile);
@@ -333,15 +350,13 @@ onMounted(() => {
   // #endif
 });
 
-function onRoomNetworkChange(event: { isConnected: boolean }) { if (event.isConnected) void syncRoomEvidence(); }
-
 onUnmounted(() => {
   clearEntryHint();
-  uni.offNetworkStatusChange?.(onRoomNetworkChange);
   pageActive = false;
   uni.offWindowResize(scheduleLayout);
   clearLayoutTimer();
   ++roomGeneration;
+  dismissReport();
   handoff = undefined;
   openingProfile = undefined;
   clearTipTimer();
@@ -371,12 +386,29 @@ onShow(() => {
         previous.session.generation === current.session.generation) {
       activity = undefined;
       fromPracticeResult.value = false;
+      fromTaskList.value = false;
     } else checkRoomProfile();
   }
-  if (profileChanged.value) return;
+  if (profileChanged.value || (fromTaskList.value && !activity)) return;
+  // #ifdef H5
+  // The system photo picker temporarily backgrounds this same document. Its
+  // FileList is delivered to the original iframe on return, never a new frame.
+  if (roomSrc.value && handoff && practiceProfileIsCurrent(handoff.profile)) {
+    scheduleLayout();
+    return;
+  }
+  // #endif
   void refresh();
 });
 onHide(() => {
+  // #ifdef H5
+  // A visible page navigating elsewhere still releases its room as usual.
+  if (document.visibilityState === "hidden" && roomSrc.value && handoff && practiceProfileIsCurrent(handoff.profile)) {
+    pageActive = false;
+    clearLayoutTimer();
+    return;
+  }
+  // #endif
   clearEntryHint();
   // #ifdef H5
   scheduleOrientationCheck();
@@ -385,6 +417,7 @@ onHide(() => {
   clearLayoutTimer();
   ++roomGeneration;
   roomSrc.value = "";
+  dismissReport();
   clearTipTimer();
   roomOrientation.leave();
 });
@@ -409,41 +442,34 @@ onHide(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-right: 12px;
-  padding-left: 8px;
-  background: rgba(247, 244, 238, 0.98);
-  border-bottom: 1px solid #e5dcc7;
-  backdrop-filter: blur(8px);
+  padding-right: max(10px,env(safe-area-inset-right));
+  padding-left: max(8px,env(safe-area-inset-left));
+  background: linear-gradient(105deg,#fffdf6,#f4fbf4 58%,#e9f7f1);
+  border-bottom: 1px solid #c9e1d5;
 }
 
 .title {
   flex: 1;
   min-width: 0;
-  text-align: center;
+  text-align: left;
+  letter-spacing: .035em;
   font-weight: 800;
   font-size: 15px;
-  color: #465341;
+  color: #194837;
 }
 
 .bar-actions { display: flex; align-items: center; gap: 6px; }
 
 .back {
   min-width: 56px;
-  height: 32px;
-  line-height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
   margin: 0;
   border: 0;
-  background: #587553;
-  color: #ffffff;
-  font-size: 12px;
 }
 
 .back.ghost {
-  background: #fffdfa;
-  color: #53674e;
-  border: 1px solid #dddcc9;
+  background: #fffefa;
+  color: #225947;
+  border: 1px solid #cde1d5;
 }
 .back::after { border: 0; }
 
@@ -498,17 +524,40 @@ onHide(() => {
 .bar .title-feedback.fade { opacity: 0; transition: opacity 0.28s ease; }
 @media (orientation: landscape) and (max-height: 500px) {
   .bar { padding-right: max(10px, env(safe-area-inset-right)); padding-left: max(10px, env(safe-area-inset-left)); gap: 6px; }
-  .back { height: 28px; line-height: 28px; font-size: 11px; }
   .title { font-size: 13px; }
   .tip { left: max(10px, env(safe-area-inset-left)); right: calc(86px + env(safe-area-inset-right)); padding: 5px 9px; font-size: 11px; pointer-events: none; }
 }
-.bar {background:#f9faf1; border-bottom-color:#d5e5d8;}
-.bar .title {color:#245343;}
-.bar .back {height:40px;line-height:38px;font-size:13px;border-radius:14px;}
-.room-page .page-back {background:#fff;border-color:#d1e0d3;}
-@media(max-width: 480px) {
-  .bar .back { padding: 0 7px; min-width: 42px; font-size: 12px; white-space: nowrap; }
-  .bar .bar-actions { gap: 4px; }
-  .bar .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .page-back {
+  flex:none;width:44px;height:44px;padding:0;margin:0;border:0;border-radius:50%;
+  background:radial-gradient(circle,#fffefa 55%,#cde1d5 57%,transparent 61%);
+}
+.room-page .bar .page-back::before {margin-left:3px;border-color:#12634f;}
+.bar .back {
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  height:40px;line-height:1.2;font-size:13px;font-weight:650;border-radius:24px;
+  padding:0 14px;white-space:nowrap;box-sizing:border-box;
+}
+.bar .task-entry {
+  color:#fff;background:linear-gradient(#10826b,#086b57);border:1px solid #086b57;
+  box-shadow:inset 0 1px #ffffff30,0 3px 7px #086b571a;
+}
+.bar .task-entry::before {
+  content:"";width:12px;height:14px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:3px;
+  background:linear-gradient(currentColor,currentColor) center 30% / 60% 1.5px no-repeat,
+             linear-gradient(currentColor,currentColor) center 70% / 60% 1.5px no-repeat;
+}
+.bar button:active {filter:brightness(.95);}
+.bar button:focus-visible {outline:2px solid #b47d29;outline-offset:-2px;}
+@media(max-width:480px) {
+  .bar .back {padding:0 11px;min-width:46px;}
+  .bar .bar-actions {gap:6px;}
+  .bar .title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+}
+@media(max-width:359px) {
+  .room-page .bar {gap:4px;padding-left:max(5px,env(safe-area-inset-left));padding-right:max(5px,env(safe-area-inset-right));}
+  .bar .back {min-width:42px;padding:0 7px;font-size:12px;}
+  .bar .bar-actions {gap:4px;}
+  .bar .task-entry::before {display:none;}
+  .bar .title {letter-spacing:0;font-size:14px;}
 }
 </style>

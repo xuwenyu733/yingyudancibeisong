@@ -22,6 +22,7 @@ const links = [
 
 let generation = 0
 let shownProfile = capturePracticeProfile()
+const offline = () => navigator.onLine === false
 
 function clearChildBadge(name: string) {
   childName.value = name
@@ -37,7 +38,12 @@ async function loadChild() {
     clearChildBadge('未建档')
     return
   }
-  if (!practiceProfileIsCurrent(shownProfile)) clearChildBadge('正在读取档案')
+  const unchanged = practiceProfileIsCurrent(shownProfile)
+  if (offline()) {
+    if (!unchanged) clearChildBadge('联网后读取档案')
+    return
+  }
+  if (!unchanged) clearChildBadge('正在读取档案')
   try {
     const result = await fetchChildren()
     if (generationAtStart !== generation) return
@@ -56,6 +62,7 @@ async function loadChild() {
     }
   } catch {
     if (generationAtStart !== generation || !practiceProfileIsCurrent(requested)) return
+    if (unchanged && offline()) return
     shownProfile = requested
     clearChildBadge('档案暂不可用')
   }
@@ -72,12 +79,14 @@ function onProfileStorage(event: StorageEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener('online', loadChild)
   window.addEventListener('storage', onProfileStorage)
   window.addEventListener('focus', refreshChangedBadge)
   document.addEventListener('visibilitychange', refreshChangedBadge)
 })
 onUnmounted(() => {
   generation++
+  window.removeEventListener('online', loadChild)
   window.removeEventListener('storage', onProfileStorage)
   window.removeEventListener('focus', refreshChangedBadge)
   document.removeEventListener('visibilitychange', refreshChangedBadge)

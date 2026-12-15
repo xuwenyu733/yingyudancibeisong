@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { activityLabel, recordRoomEvidence, roomActivity, roomTaskCompleted, syncRoomEvidence } from '../utils/room-lesson'
+import { activityLabel, takeCourseActivity, type RoomActivity, recordRoomReport, roomActivity, roomTaskCompleted, syncRoomEvidence } from '../utils/room-lesson'
 import { capturePracticeProfile, practiceProfileIsCurrent, readPracticeRecap, type PracticeProfile } from '../utils/practice-storage'
 import { validPracticeReceipt } from '../utils/practice-recap'
 import TaskBoard from '../components/TaskBoard.vue'
@@ -19,7 +19,8 @@ let pending: AbortController | undefined
 let roomOrigin = ''
 let boundChild = ''
 let boundProfile: PracticeProfile | undefined
-const requestedActivity = computed(() => roomActivity(route.query.activity))
+const courseActivity = ref<RoomActivity>()
+const requestedActivity = computed(() => courseActivity.value ?? roomActivity(route.query.activity))
 const returnReceipt = computed(() => !sharedDesign.value && requestedActivity.value &&
   validPracticeReceipt(route.query.returnReceipt) ? route.query.returnReceipt : undefined)
 const enterLabel = computed(() => {
@@ -29,6 +30,7 @@ const enterLabel = computed(() => {
   return roomTaskCompleted(requestedActivity.value) ? '回看小屋任务' : activityLabel(requestedActivity.value)
 })
 const reportStatus = ref('')
+let stopReport: (() => void) | undefined
 const slowEntry = ref(false)
 let entryTimer: number | undefined
 
@@ -39,6 +41,8 @@ function clearEntryHint() {
 }
 
 function detachRoom() {
+  stopReport?.()
+  stopReport = undefined
   clearEntryHint()
   pending?.abort()
   pending = undefined
@@ -52,6 +56,7 @@ function detachRoom() {
 function checkRoomProfile() {
   if (!boundProfile || practiceProfileIsCurrent(boundProfile)) return
   detachRoom()
+  courseActivity.value = undefined
   errorText.value = '档案已切换，之前的小屋已关闭。请重新进入自己的小屋。'
   if (!capturePracticeProfile().session.token) void router.replace('/login')
   else if (requestedActivity.value || sharedDesign.value) void router.replace('/partner')
@@ -123,6 +128,12 @@ async function closeRoom() {
   checkRoomProfile()
   if (!boundProfile) return
   detachRoom()
+  if (courseActivity.value) {
+    const previous = router.options.history.state.back
+    if (typeof previous === 'string' && router.resolve(previous).path === '/partner/tasks') router.back()
+    else await router.replace('/partner/tasks')
+    return
+  }
   const receipt = returnReceipt.value
   if (receipt && readPracticeRecap(receipt)) {
     const back = router.options.history.state.back
@@ -139,17 +150,18 @@ function receive(event: MessageEvent) {
       event.origin !== roomOrigin || event.source !== frame.value?.contentWindow ||
       event.data?.protocolVersion !== 1 || event.data?.type !== 'event') return
   if (event.data.event === 'room-access-exit') { void closeRoom(); return }
-  if (event.data.event === 'host-credits-applied' || event.data.event === 'room-lesson-completed') clearEntryHint()
+  if (event.data.event === 'host-credits-applied' || event.data.event === 'room-lesson-completed' || event.data.event === 'room-recovery-shown') clearEntryHint()
   if (event.data.event === 'room-lesson-completed') {
     // The entry activity chooses the first lesson only. Children can switch
     // to another registered activity without leaving this verified frame.
-    reportStatus.value = recordRoomEvidence(event.data.detail, boundChild)
-      ? '任务记录已保存，联网后会同步到家长周报。' : '任务记录暂时无法保存。'
+    stopReport?.()
+    stopReport = recordRoomReport(event.data.detail, boundChild, message => {
+      reportStatus.value = message
+    })
   }
 }
 onMounted(() => {
   window.addEventListener('message', receive)
-  window.addEventListener('online', syncRoomEvidence)
   window.addEventListener('storage', checkRoomProfile)
   window.addEventListener('focus', checkRoomProfile)
   window.addEventListener('pageshow', checkRoomProfile)
@@ -157,7 +169,12 @@ onMounted(() => {
   void syncRoomEvidence()
   // Only consume an explicit result-page action once. Reloads and shared URLs stay on the lobby.
   const state = window.history.state
-  if (state?.reopenHouse === capturePracticeProfile().childId && state.reopenHouse) {
+  if (state?.openCourse) {
+    window.history.replaceState({ ...state, openCourse: null }, '')
+    courseActivity.value = takeCourseActivity()
+    if (courseActivity.value) void openRoom()
+    else errorText.value = '档案或任务已更新，请重新打开任务列表。'
+  } else if (state?.reopenHouse === capturePracticeProfile().childId && state.reopenHouse) {
     window.history.replaceState({ ...state, reopenHouse: null }, '')
     void openRoom()
   } else if (state?.openRoomForReceipt) {
@@ -172,7 +189,6 @@ onMounted(() => {
 onUnmounted(() => {
   detachRoom()
   window.removeEventListener('message', receive)
-  window.removeEventListener('online', syncRoomEvidence)
   window.removeEventListener('storage', checkRoomProfile)
   window.removeEventListener('focus', checkRoomProfile)
   window.removeEventListener('pageshow', checkRoomProfile)
@@ -205,13 +221,13 @@ onUnmounted(() => {
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">
     <header>
-      <button ref="closeButton" class="pill" @click="closeRoom">{{ returnReceipt ? '‹ 返回练习结果' : '‹ 返回伙伴页' }}</button>
+      <button ref="closeButton" class="pill" @click="closeRoom">{{ courseActivity ? '‹ 返回任务列表' : returnReceipt ? '‹ 返回练习结果' : '‹ 返回伙伴页' }}</button>
       <strong v-if="!slowEntry">我的伙伴小屋</strong>
       <template v-else>
         <span role="status" class="muted">小屋还没显示？</span>
         <button class="pill" @click="reconnectRoom">重新连接</button>
       </template>
-      <router-link class="pill task-entry" to="/partner/tasks?via=room">任务列表</router-link>
+      <router-link v-if="!courseActivity" class="pill task-entry" to="/partner/tasks?via=room">任务列表</router-link>
       <span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span>
     </header>
     <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay" allowfullscreen />
@@ -256,7 +272,6 @@ onUnmounted(() => {
 }
 .hero img { mix-blend-mode: multiply; }
 .room-stage { position:fixed; inset:0; z-index:30; background:#f5f0e6; display:grid;grid-template-rows:auto minmax(0,1fr); }
-.room-stage header { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 12px;background:#fffdfa; }
 .room-stage iframe { width:100%; height:100%; border:0; }
 .hero {position:relative;overflow:hidden;min-height:clamp(350px,46vh,520px);padding:clamp(24px,4vw,66px);
   grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;
@@ -271,10 +286,40 @@ onUnmounted(() => {
 .paths article:nth-child(2) img {background:#e6f2fc;}
 .paths article:last-child img {background:#e6faf3;padding:0;object-fit:cover;object-position:right;}
 .paths p,.paths h3 {margin:4px 0;}
-.room-stage header {background:#f9faf1;border-bottom:1px solid #dbdfc9;color:#285344;}
-.room-stage .pill {color:#205e4b;}
+.room-stage header {
+  display:flex;flex-wrap:wrap;align-items:center;padding:6px 16px;
+  background:linear-gradient(105deg,#fffdf6,#f4fbf4 58%,#e9f7f1);
+  color:#194837;border-bottom:1px solid #c9e1d5;gap:8px 16px;
+}
+.room-stage header strong {font-size:17px;letter-spacing:.04em;}
+.room-stage .pill {
+  display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 16px;
+  color:#1d5b49;background:#fffefa;border:1px solid #cde1d5;border-radius:24px;
+  box-shadow:0 2px 4px #173f2a0a;font-size:15px;font-weight:700;
+}
+.room-stage header .pill:focus-visible {outline:3px solid #dca24e;outline-offset:1px;}
 .task-entry {display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:42px;}
-.room-stage .task-entry {margin-left:auto;color:#fff;background:#0c745b;}
+.room-stage .task-entry {
+  margin-left:auto;color:#fff;gap:8px;background:linear-gradient(#10826b,#086b57);
+  border-color:#086b57;box-shadow:inset 0 1px #ffffff30,0 3px 8px #086b5721;
+}
+.room-stage .task-entry::before {
+  content:"";width:13px;height:15px;box-sizing:border-box;border:1.6px solid currentColor;border-radius:3px;
+  background:linear-gradient(currentColor,currentColor) center 30% / 60% 1.5px no-repeat,
+             linear-gradient(currentColor,currentColor) center 70% / 60% 1.5px no-repeat;
+}
+@media (hover:hover) {
+  .room-stage header button.pill:hover {background:#e6f5ec;border-color:#84b99f;}
+  .room-stage .task-entry:hover {background:#065e4b;}
+}
+@media (max-width:540px) {
+  .room-stage header {padding:4px 8px;gap:6px;}
+  .room-stage .pill {font-size:13px;padding-inline:10px;}
+  .room-stage header strong {font-size:14px;letter-spacing:0;}
+}
+@media (max-width:384px) {
+  .room-stage header strong {display:none;}
+}
 @media(max-width:1040px){.paths{grid-template-columns:1fr;gap:9px;}.paths article{padding:12px 16px;}.paths img{width:46px;height:46px;}}
 @media(max-width:700px){.hero{grid-template-columns:1fr;text-align:center;padding:18px;}.hero img{grid-row:1;max-width:225px;}.actions{justify-content:center;}.hero .muted{font-size:15px;margin:8px auto;}}
 </style>

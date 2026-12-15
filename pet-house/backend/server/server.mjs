@@ -164,7 +164,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         const namespace=url.searchParams.get('namespace');if(!validNamespace(namespace))return json(res,400,{ok:false,message:'账户存档编号无效'});
         if(social){const me=await getIdentity();if(me.accountKey!==namespace)return json(res,403,{ok:false,message:'不能读取或修改其他账号的私人存档'});}
         guard('save:'+namespace,{max:90,concurrency:2});
-        if(req.method==='GET')return json(res,200,await repository.load(namespace));
+        if(req.method==='GET')return json(res,200,await repository.load(namespace,{includePlayerReceipt:true}));
         if(req.method==='PUT'){
           guard('assets:global',{max:600,concurrency:4});
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON存档'});

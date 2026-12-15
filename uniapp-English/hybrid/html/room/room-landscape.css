@@ -5,7 +5,7 @@
 .room-landscape-help[hidden]{display:none}.room-landscape-help p{margin:3px 0 0;font-size:12px}.room-landscape-help button{flex:none;min-height:42px;padding:6px 10px;border:1px solid #d1dbc5;border-radius:10px;background:#eaf0e2;color:#476140;font:600 12px/1.4 system-ui;cursor:pointer}
 
 html:not([data-room-landscape-active]) [data-room-orientation] span:last-child,
-html[data-room-landscape-active] [data-room-orientation] span:first-child{display:none}
+html[data-room-landscape-active] [data-room-orientation] span:first-of-type{display:none}
 
 html[data-room-landscape-layout] .pet-room-view{--room-mobile-bottom:0px;--room-landscape-rail:calc(84px + env(safe-area-inset-right))}
 html[data-room-landscape-layout] .pet-room-view .room-mobile-dock{display:grid;left:auto;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));bottom:max(8px,env(safe-area-inset-bottom));width:66px;min-height:0;padding:4px;grid-template-columns:1fr;grid-template-rows:repeat(var(--room-action-count,4),minmax(0,1fr));gap:2px;border-radius:17px;transform:none}

@@ -3,11 +3,11 @@
 .wq-host-exit {
   position: fixed;
   top: max(10px, env(safe-area-inset-top, 0px));
-  left: 10px;
+  left: max(8px,env(safe-area-inset-left,0px));
   z-index: 40;
-  min-width: 56px;
-  height: 32px;
-  padding: 0 12px;
+  min-width: 48px;
+  height: 44px;
+  padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: #2eb086;
@@ -21,40 +21,23 @@
   z-index: 12 !important;
 }
 
+/* The standalone Plus webview has an extra back button. Browser and offline
+   builds already have their own bar and keep the full corner. */
+body:has(.wq-host-exit) .pet-room-view .room-shop__topbar {
+  left:calc(max(8px,env(safe-area-inset-left,0px)) + 56px)!important;
+}
+body:has(.wq-host-exit) .pet-room-view .room-camera-tools {
+  left:-57px;
+}
+body:has(.pet-room-view[data-room-profile-open],.room-shop[data-open="true"],.pet-room-view[data-room-decorating="true"],.pet-room-view[data-studio-trial-open]) .wq-host-exit {
+  visibility:hidden;
+}
+@media(max-width:419px){
+  body:has(.wq-host-exit) .pet-room-view .room-hud-right{flex-direction:column;align-items:flex-end;}
+  body:has(.wq-host-exit) .pet-room-view .room-shop__topbar{max-width:calc(100% - 166px)!important;}
+}
+
 @media (max-width: 720px) {
-  .pet-room-nameplate {
-    top: auto !important;
-    bottom: calc(var(--room-mobile-bottom,68px) + 8px) !important;
-    left: 10px !important;
-    right: auto !important;
-    transform: none !important;
-    max-width: min(58vw, 220px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 12px !important;
-    font-weight: 700 !important;
-    padding: 5px 10px !important;
-    border-radius: 12px !important;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12) !important;
-  }
-
-  .pet-room-view .room-shop__topbar {
-    left: 8px !important;
-    right: auto !important;
-    top: max(8px, env(safe-area-inset-top)) !important;
-    max-width: calc(100% - 118px) !important;
-    flex-wrap: wrap !important;
-    gap: 6px !important;
-  }
-
-  .pet-room-view .room-hud-right {
-    right: 8px !important;
-    top: max(8px, env(safe-area-inset-top)) !important;
-    flex-direction: column !important;
-    align-items: flex-end !important;
-    gap: 6px !important;
-  }
-
   .pet-room-view .room-shop__wallet-label {
     display: none !important;
   }

@@ -25,6 +25,9 @@ public final class Entry extends Activity {
   private static final String ORIGIN="https://appassets.androidplatform.net";
   private static final String LAUNCH=ORIGIN+"/index.html";
   private static final int PHOTO=241;
+  private static final int AVATAR=242;
+  private static final String[] AVATAR_TYPES={"image/jpeg","image/png","image/webp"};
+  private ValueCallback<Uri[]> avatarPicker;
   private static final int CREAM=0xfffff9ef;
   private static final Pattern RANGE=Pattern.compile("bytes=(\\d+)-(\\d*)");
   private WebView browser;
@@ -53,6 +56,7 @@ public final class Entry extends Activity {
     return u!=null&&"https".equals(u.getScheme())&&"appassets.androidplatform.net".equals(u.getEncodedAuthority());
   }
   private void open(){
+    finishAvatar(null);
     surface.removeAllViews();
     if(browser!=null){browser.destroy();browser=null;}
     WebView web;
@@ -80,6 +84,9 @@ public final class Entry extends Activity {
     prefs.setSupportZoom(false);
     prefs.setGeolocationEnabled(false);
     web.setWebChromeClient(new WebChromeClient(){
+       @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
+          return chooseAvatar(view,callback,params);
+       }
        @Override public void onPermissionRequest(PermissionRequest r){r.deny();}
        @Override public boolean onConsoleMessage(ConsoleMessage m){
 
@@ -100,7 +107,7 @@ public final class Entry extends Activity {
         if(r.isForMainFrame())unavailable("本机页面没有打开，请重试。你的学习档案仍保存在手机上。");
       }
       @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
-        if(browser==v){browser=null;surface.removeView(v);v.destroy();
+        if(browser==v){finishAvatar(null);browser=null;surface.removeView(v);v.destroy();
         if(++failures<2)surface.post(Entry.this::open);
         else unavailable("手机暂时没有足够的运行空间，请关闭几个应用后重试。");}
         return true;
@@ -205,7 +212,60 @@ public final class Entry extends Activity {
   @Override public void onBackPressed(){goBack();}
   @Override protected void onPause(){if(browser!=null)browser.onPause();super.onPause();}
   @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
-  @Override protected void onDestroy(){if(browser!=null){surface.removeView(browser);browser.destroy();browser=null;}pending=null;super.onDestroy();}
+  @Override protected void onDestroy(){finishAvatar(null);if(browser!=null){surface.removeView(browser);browser.destroy();browser=null;}pending=null;super.onDestroy();}
+  // Accept only one image from the system picker. The app never needs library-wide access.
+  private void finishAvatar(Uri image){
+    ValueCallback<Uri[]> callback=avatarPicker;
+    avatarPicker=null;
+    if(callback!=null)callback.onReceiveValue(image==null?null:new Uri[]{image});
+  }
+  private boolean chooseAvatar(WebView view,ValueCallback<Uri[]> callback,WebChromeClient.FileChooserParams params){
+    String url=view.getUrl();
+    if(view!=browser||url==null||!local(Uri.parse(url))||avatarPicker!=null||
+       params.getMode()!=WebChromeClient.FileChooserParams.MODE_OPEN){
+      callback.onReceiveValue(null);
+      return true;
+    }
+    boolean image=false;
+    for(String type:params.getAcceptTypes()){
+      if("image/*".equals(type)||Arrays.asList(AVATAR_TYPES).contains(type)){image=true;break;}
+    }
+    if(!image){
+      callback.onReceiveValue(null);
+      return true;
+    }
+    avatarPicker=callback;
+    if(Build.VERSION.SDK_INT>=33){
+      try {
+        startActivityForResult(new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"),AVATAR);
+        return true;
+      } catch(android.content.ActivityNotFoundException|SecurityException unavailable){ /* Use the system document picker below. */ }
+    }
+    try {
+      Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+          .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,AVATAR_TYPES);
+      startActivityForResult(open,AVATAR);
+    }catch(android.content.ActivityNotFoundException|SecurityException unavailable){
+      finishAvatar(null);
+      Toast.makeText(this,"无法打开相册，请启用手机的照片或文件选择器后再试。",Toast.LENGTH_LONG).show();
+    }
+    return true;
+  }
+  private void receiveAvatar(int result,Intent data){
+    if(avatarPicker==null)return;
+    Uri image=null;
+    if(result==RESULT_OK&&data!=null&&browser!=null){
+      Uri selected=data.getData();
+      if(selected==null&&data.getClipData()!=null&&data.getClipData().getItemCount()==1)
+        selected=data.getClipData().getItemAt(0).getUri();
+      try {
+        if(selected!=null&&"content".equals(selected.getScheme())&&
+            Arrays.asList(AVATAR_TYPES).contains(getContentResolver().getType(selected)))image=selected;
+      } catch(RuntimeException unavailable){ /* Expired or unsupported provider. */ }
+      if(image==null)Toast.makeText(this,"请选择一张能打开的 JPG、PNG 或 WebP 图片。",Toast.LENGTH_LONG).show();
+    }
+    finishAvatar(image);
+  }
   public final class PhotoExport {
     @JavascriptInterface public boolean save(String uri){
       final String head="data:image/jpeg;base64,";
@@ -226,6 +286,7 @@ public final class Entry extends Activity {
   }
   @Override protected void onActivityResult(int request,int result,Intent data) {
     super.onActivityResult(request,result,data);
+    if(request==AVATAR){receiveAvatar(result,data);return;}
     if(request!=PHOTO)return;
     byte[] bytes=pending;pending=null;saving.set(false);
     if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null)return;

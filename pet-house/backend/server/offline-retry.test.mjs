@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabaseStorage} from '../../source-connected/database-sync.mjs';
+import {createHash} from 'node:crypto';
+import {stableEntries} from './validation.mjs';
 
 function fakeStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -18,6 +20,40 @@ function fakeStorage(initial = {}) {
   };
 }
 const noopWin = { setTimeout: () => 0, clearTimeout() {}, addEventListener() {}, removeEventListener() {} };
+
+for(const condition of ['different-content','no-proof','wrong-revision','later-edit','corrupt-proof','unrelated-account']){
+ test('a later server revision cannot replace pending changes without their exact receipt — '+condition,async()=>{
+  const key='protected-room',entry=key+'-estate-v1',storage=fakeStorage();
+  let remote={ok:true,revision:0,entries:null};
+  const fetcher=async(_url,options)=>{
+    if(options.method==='GET')return Response.json(remote);
+    const sent=JSON.parse(options.body).entries;
+    const receipt={revision:1,sha256:createHash('sha256').update(stableEntries(sent)).digest('hex')};
+    remote={ok:true,revision:3,entries:{[entry]:'另一套装修'},playerReceipt:receipt};
+    if(condition==='no-proof')delete remote.playerReceipt;
+    if(condition==='different-content')receipt.sha256='f'.repeat(64);
+    if(condition==='corrupt-proof')receipt.sha256='not-a-hash';
+    if(condition==='wrong-revision')receipt.revision=2;
+    if(condition==='unrelated-account')receipt.sha256=createHash('sha256').update(stableEntries({'other-room-1':'本机装修'})).digest('hex');
+    throw Error('lost');
+  };
+  const options={storageKey:key,storage,fetcher,win:noopWin};
+  const room=await openDatabaseStorage(options);
+  room.adapter.setItem(entry,'本机装修');
+  assert.equal((await room.flush()).code,'SYNC_OFFLINE');
+  if(condition==='later-edit')room.adapter.setItem(entry,'还没传的新装修');
+  room.dispose();
+  const before=new Map(storage.map);
+  await assert.rejects(openDatabaseStorage(options),error=>{
+    assert.equal(error.code,'SYNC_CONFLICT');
+    const backup=error.recovery.exportBackup();
+    assert.equal(backup.local.entries[entry],before.get(entry));
+    assert.equal(backup.remote.entries[entry],'另一套装修');
+    return true;
+  });
+  assert.deepEqual(storage.map,before);
+ });
+}
 
 test('断网：本机修改只写本地并保持待上传，连接恢复后重试成功并确认 revision', async () => {
   const key = 'offline-verify-room';

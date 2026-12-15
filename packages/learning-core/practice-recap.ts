@@ -130,7 +130,7 @@ export function firstAnswerText(first: ReturnType<typeof checkedFirstEvidence>) 
 
 // Lead with observed progress. Only independently corrected words can earn
 // that wording, and delayed assessments must not reveal the answers early.
-export function practiceHighlight(recap: PracticeRecap | null) {
+export function practiceHighlight(recap: PracticeRecap | null, completedActivity?: RoomActivity) {
   if (!recap) return null;
   if (recap.result.assessment || recap.result.unitTest) {
     if (!recap.wrongs.length) return null;
@@ -150,6 +150,10 @@ export function practiceHighlight(recap: PracticeRecap | null) {
     tip = missed.exercise === 'read' || missed.exercise === 'listen'
       ? '过一会儿，试着说出「' + missed.spelling + '」的意思。'
       : '过一会儿，试着拼出「' + missed.meaning + '」的英文。';
+  } else if (correct === total && recap.roomActivity && recap.roomActivity === completedActivity) {
+    tip = recap.roomActivity === 'room-water' ? '还记得「给小苗浇水」用英语怎么说吗？'
+      : recap.roomActivity === 'room-share' ? '还记得「和宠物分享草莓」用英语怎么说吗？'
+      : '你在小屋里用过这些词了。还记得哪一句英语？';
   } else if (correct === total && !recap.roomActivity && !recap.first.independent && recap.first.choice) {
     tip = '已经认出来了。下次试试合上选项，自己拼一遍。';
   } else if (correct === total) {

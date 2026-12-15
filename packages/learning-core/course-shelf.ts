@@ -1,6 +1,7 @@
 import { computed, ref } from '@client/utils/reactivity';
-import { isCourseMediaReady, loadCourseCatalog, prepareCourse, type CoursePack } from '@client/utils/course-packs';
-import { courseMatchesGrade } from './course-samples';
+import { coverForCourse, isCourseMediaReady, loadCourseCatalog, prepareCourse, type CoursePack } from '@client/utils/course-packs';
+import { courseMatchesGrade, courseRoomActivity } from './course-samples';
+import { activityLabel, queueCourseActivity, roomTaskCompleted } from './room-lesson';
 import { courseDraft } from './course-preparation';
 import { capturePracticeProfile, practiceProfileIsCurrent, readPreparedLesson, selectedPracticeChild } from './practice-storage';
 
@@ -8,9 +9,10 @@ import type { TodayTask } from '../contracts/api';
 
 export function courseOffer(pack: CoursePack, task?: TodayTask | null) {
   if (!task?.courseWords || task.newRemaining == null || task.reviewRemaining == null) return;
-  const ids = pack.sample ? new Set(pack.words.map(word => word.id)) : null;
-  const words = task.courseWords.filter(word => word.unitId === pack.unitId && (!ids || ids.has(word.id)));
+  const byId = new Map(task.courseWords.filter(word => word.unitId === pack.unitId).map(word => [word.id, word]));
+  const words = pack.words.flatMap(word => byId.get(word.id) || []);
   const known = words.filter(word => word.review).length;
+  const complete = known > 0 && known === pack.words.length && new Set(pack.words.map(word => word.id)).size === known;
   const fresh = Math.min(words.length - known, task.newRemaining);
   const review = Math.min(known, task.reviewRemaining);
   const parts = [fresh && ('学 ' + fresh + ' 个新词'), review && ('复习 ' + review + ' 个词')].filter(Boolean);
@@ -18,7 +20,10 @@ export function courseOffer(pack: CoursePack, task?: TodayTask | null) {
     : !task.newRemaining && !task.reviewRemaining ? '今天的新词和复习目标都完成啦！'
     : !task.newRemaining && known < words.length ? '今天的新词目标已达成，明天再来学这课吧。'
     : '今天的复习已完成，明天再来吧。';
-  return { fresh, review, blocked: !parts.length, label: parts.length ? '这次可以' + parts.join('，') : reason };
+  const action = !fresh && review ? '复习本课' : known ? '继续学词' : '开始本课';
+  const activity = complete ? courseRoomActivity(pack.words, undefined, pack.id) : undefined;
+  const progress = known ? '学过 ' + known + ' / ' + pack.words.length + ' 词' : '';
+  return { fresh, review, known, activity, progress, action, blocked: !parts.length, label: parts.length ? '这次可以' + parts.join('，') : reason };
 }
 
 export function useCourseShelf(props: { grade?: number; childId?: string; plan?: TodayTask | null }) {
@@ -35,6 +40,18 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
   const packs = computed(() => all.value.filter(pack =>
     courseMatchesGrade(pack.id, props.grade) || prepared.value.includes(pack.id) || unfinished.value.includes(pack.id)));
 
+  // Short lessons reuse the relevant word's existing illustration. Its sheet
+  // is already part of the offline course, so no second download is needed.
+  const covers = computed(() => Object.fromEntries(packs.value.map(pack => {
+    const picture = pack.sample ? pack.words.find(word => word.image)?.image : undefined;
+    const src = coverForCourse(picture ? { ...pack, cover: picture.src } : pack);
+    const style = picture ? {
+      width: picture.columns * 100 + '%', height: picture.rows * 100 + '%',
+      left: -picture.column * 100 + '%', top: -picture.row * 100 + '%',
+    } : {};
+    return [pack.id, { src, style }] as const;
+  })));
+
   // Prepared lessons already have a server packet and must remain usable
   // through a goal change, offline refresh or a delayed submission.
   const offers = computed(() => {
@@ -47,6 +64,27 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
     }
     return result;
   });
+  const challenges = computed(() => {
+    const result: Record<string, { done: boolean; label: string }> = {};
+    for (const pack of packs.value) {
+      const activity = offers.value[pack.id]?.activity;
+      if (!activity || !props.childId || props.childId !== selectedPracticeChild()) continue;
+      const done = roomTaskCompleted(activity, props.childId);
+      result[pack.id] = { done, label: done ? '回看小屋任务' : activityLabel(activity) };
+    }
+    return result;
+  });
+  function beginChallenge(pack: CoursePack) {
+    const activity = offers.value[pack.id]?.activity;
+    if (opening.value || changing.value || !activity || !props.childId) return false;
+    if (!queueCourseActivity(activity, props.childId)) {
+      message.value = '档案已切换，请重新打开任务列表。';
+      return false;
+    }
+    opening.value = true;
+    message.value = '';
+    return true;
+  }
   const suggested = computed(() => packs.value.find(pack => offers.value[pack.id]?.fresh));
 
   async function refresh() {
@@ -102,5 +140,5 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
       }
     }
   }
-  return { packs, offers, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare };
+  return { packs, covers, offers, challenges, beginChallenge, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare };
 }

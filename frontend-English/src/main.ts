@@ -11,8 +11,13 @@ import { startLearningShell } from './utils/learning-shell'
 startLearningShell()
 const stopPageDrag = installDragScroll(document, { mobileOnly: true })
 if (import.meta.hot) import.meta.hot.dispose(stopPageDrag)
-window.addEventListener('online', syncRoomEvidence)
+// The application owns reconnects even when a child has left the room.
+function syncOnReconnect() {
+  void syncPendingPractice('reconnect')
+  void syncRoomEvidence('reconnect')
+}
+window.addEventListener('online', syncOnReconnect)
+if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('online', syncOnReconnect))
 void syncRoomEvidence()
-window.addEventListener('online', syncPendingPractice)
 
 createApp(App).use(createPinia()).use(router).mount('#app')

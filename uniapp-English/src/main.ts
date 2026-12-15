@@ -14,10 +14,23 @@ if (retired) {
 startLearningShell();
 // #endif
 
+function syncOnReconnect() {
+  void syncPendingPractice('reconnect');
+  void syncRoomEvidence('reconnect');
+}
+
+// The web connection API also changes on disconnect and bandwidth shifts.
+// Only the browser's online event represents a web reconnect.
+// #ifdef H5
+window.addEventListener('online', syncOnReconnect);
+// #endif
+
 export function createApp() {
   const app = createSSRApp(App);
   app.use(createPinia());
-  uni.onNetworkStatusChange?.(event => { if (event.isConnected) { void syncPendingPractice(); void syncRoomEvidence(); } });
+  // #ifndef H5
+  uni.onNetworkStatusChange?.(event => { if (event.isConnected) syncOnReconnect(); });
+  // #endif
   return {
     app,
   };

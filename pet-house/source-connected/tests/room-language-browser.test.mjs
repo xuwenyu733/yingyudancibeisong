@@ -111,11 +111,21 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     assert.equal(await choice('plant').count(), 0, 'Two contacts must not choose either scene object.');
     await page.mouse.click(point.x, point.y);
     await choice('plant').waitFor();
+    await page.reload();
+    await choice('plant').waitFor();
+    await page.waitForFunction(() => window.lessonSceneFixture?.targets.has('plant'));
+    assert.equal(await choice('plant').isDisabled(), false, 'The previous correct tool selection unlocks the next action after reload.');
+    assert.equal(await lesson.locator('.room-language-transcript').isVisible(), false);
+    assert.match(await lesson.locator('.room-language-prompt').innerText(), /水壶选好了/);
     await lesson.locator('.room-language-task .room-language-listen').click();
     assert.equal(await choice('plant').isDisabled(), false, 'Replaying an already heard step must leave its choices available.');
     const plantPoint = await modelPoint('plant');
     await page.touchscreen.tap(plantPoint.x, plantPoint.y);
     await lesson.getByRole('button', { name: '下一步', exact: true }).waitFor();
+    await lesson.locator('.room-language-task .room-language-listen').click();
+    await page.waitForFunction(() => !document.querySelector('.room-language-task .room-language-listen').innerText.includes('正在播放'));
+    assert.match(await lesson.locator('.room-language-feedback').innerText(), /完成啦/);
+    assert.doesNotMatch(await lesson.locator('.room-language-prompt').innerText(), /接下来/);
     await page.setViewportSize({ width: 760, height: 390 });
     await lesson.getByRole('button', { name: '轻量场景' }).click();
     await lesson.getByRole('button', { name: '下一步', exact: true }).click();
@@ -125,6 +135,7 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     await lesson.locator('.room-language-progress').waitFor();
     assert.equal(await lesson.locator('.room-language-progress').innerText(), '第 2 / 4 步');
 
+    assert.equal(await choice('berries-2').isDisabled(), true, 'A new instruction must be heard or deliberately revealed.');
     const sameChildTab = await page.context().newPage();
     await sameChildTab.goto(base);
     assert.equal(await sameChildTab.locator('.room-language-progress').innerText(), '第 2 / 4 步');
@@ -140,7 +151,15 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     await page.evaluate(() => openLesson('garden-transfer', 'learner-b'));
     assert.equal(await lesson.locator('.room-language-progress').innerText(), '第 1 / 2 步');
     await lesson.getByRole('button', { name: '看中文提示' }).click();
+    await lesson.getByRole('button', { name: '收起中文提示' }).click();
+    assert.equal(await lesson.locator('.room-language-cue').isVisible(), false);
+    assert.equal(await lesson.locator('.room-language-transcript').isVisible(), true);
+    await lesson.getByRole('button', { name: '收起英文字幕' }).click();
+    assert.equal(await lesson.locator('.room-language-transcript').isVisible(), false);
+    assert.equal(await choice('blue-pot').isDisabled(), false);
     await choice('blue-pot').click();
+    assert.ok(await lesson.locator('.room-language-transcript').isVisible());
+    assert.ok(await lesson.locator('.room-language-help').isHidden());
     await lesson.getByRole('button', { name: '下一步', exact: true }).click();
     await lesson.getByRole('button', { name: '显示英文字幕' }).click();
     await choice('plate').click();
@@ -149,6 +168,21 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     assert.equal(result.activity, 'garden-transfer');
     assert.equal(result.childId, 'learner-b');
     assert.deepEqual(result.steps.map((record) => record.assisted), [true, true]);
+    const cards = lesson.locator('.room-language-review');
+    assert.equal(await cards.count(), 2);
+    assert.match(await lesson.locator('.room-language-done').innerText(), /借提示完成 2 步/);
+    const last = cards.last();
+    await last.locator('[data-review-recall]').click();
+    assert.ok(await last.locator('[lang="en"]').isHidden());
+    assert.ok(await last.getByText('把熟透的草莓放到盘子上。', {exact:true}).isVisible());
+    await cards.first().locator('[data-review-listen]').click();
+    await last.locator('[data-review-listen]').click();
+    assert.equal(await cards.first().locator('[data-review-listen]').getAttribute('aria-busy'), null);
+    await page.waitForFunction(() => !document.querySelector('[data-review-listen][aria-busy]'));
+    assert.ok(await last.locator('[lang="en"]').isHidden());
+    await last.locator('[data-review-recall]').click();
+    assert.ok(await last.locator('[lang="en"]').isVisible());
+    assert.deepEqual(await page.evaluate(() => completed), [result], 'recall is optional and never submits another completion');
     assert.deepEqual(errors, []);
 
     // Warm the same service worker shipped with the room, then play an untouched prompt offline.

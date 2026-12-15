@@ -44,8 +44,8 @@ export const BUILTIN_STORAGE = Object.freeze([
   Object.freeze({id:'plant-shelf',name:'花架'}),
   Object.freeze({id:'wall-pictures',name:'装饰画'}),
   Object.freeze({id:'floor-pot',name:'地面盆栽'}),
-  Object.freeze({id:'ottoman-a',name:'软凳A'}),
-  Object.freeze({id:'ottoman-b',name:'软凳B'}),
+  Object.freeze({id:'ottoman-a',name:'黄色软凳'}),
+  Object.freeze({id:'ottoman-b',name:'绿色软凳'}),
   Object.freeze({id:'front-fence',name:'前栅栏'}),
 ]);
 // 仓库可收纳的完整目录：商店家具（需产权）+ 房间固有家具。

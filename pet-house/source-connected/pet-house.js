@@ -72,6 +72,7 @@ export function mountPetHouse(options={}){
       onState(state){if(disposed||failed)return;view.updateState(state);shop?.update(state);profile?.update(state);companion?.update(state);creativePanel?.update(state);navigation?.update(state);safe(roomOptions.onState,state);},
       onEvent(type,detail){
         if(disposed||failed)return;
+        if(type==='profile-change'&&['set-avatar','set-gender'].includes(detail?.operation))profile?.updateAvatar(detail.state);
         if(type!=='ready')connection?.emit(type,detail);safe(roomOptions.onEvent,type,detail);
         if(type==='error'&&!disposed){
           failed=true;releasePanels();theme?.dispose();styleToken?.dispose();

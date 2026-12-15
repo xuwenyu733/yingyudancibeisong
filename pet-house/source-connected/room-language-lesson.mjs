@@ -17,7 +17,7 @@ export const ROOM_LESSONS = Object.freeze({
 });
 
 const option = (id, label, icon, color, kind = id) => ({ id, label, icon, color, kind });
-const step = (text, cue, scene, stages) => ({ text, cue, scene, stages });
+const step = (text, meaning, cue, scene, stages) => ({ text, meaning, cue, scene, stages });
 const select = (choices, correct) => ({ choices, correct });
 
 const can = option('can', '水壶', '🚿', '#6b9da3');
@@ -47,47 +47,47 @@ const everyday = {
 };
 
 export const ROOM_LESSON_STEPS = Object.freeze({
-  'sit-down': step("Find the sofa.", "找一张有靠背、可以坐下的沙发。", "客厅", [select([everyday.book, everyday.sofa, everyday.lamp], 'sofa')]),
-  'light-up': step("Turn on the lamp.", "lamp 是灯。找能照亮阅读角的物品。", "客厅", [select([everyday.lamp, shelf, everyday.sofa], 'lamp')]),
-  'bed-time': step("Where can I sleep?", "sleep 是睡觉。找一张可以躺下休息的床。", "卧室", [select([shelf, everyday.lamp, everyday.bed], 'bed')]),
-  'soft-pillow': step("I need a soft pillow.", "pillow 是枕头，躺下时可以把头放在上面。", "卧室", [select([everyday.hat, everyday.pillow, everyday.book], 'pillow')]),
-  'wear-hat': step("Put on your hat.", "hat 戴在头上，有宽宽的帽檐。", "衣帽间", [select([everyday.hat, everyday.shoes, everyday.book], 'hat')]),
-  'wear-shoes': step("Put your shoes on before you go out.", "shoes 是鞋子。出门前把它们穿在脚上。", "衣帽间", [select([everyday.pillow, everyday.hat, everyday.shoes], 'shoes')]),
-  'find-book': step("Pick a book to read.", "read 是阅读。找一本有封面和书页的书。", "书房", [select([bowl, everyday.book, plant], 'book')]),
-  'shelf-book': step("Put it on the shelf.", "shelf 是置物架。找能分层放书的家具。", "书房", [select([shelf, mat, everyday.bed], 'shelf')]),
-  'take-basket': step("Take a basket for your shopping.", "basket 是提篮，可以装买好的东西。", "商店", [select([plate, ruler, basket], 'basket')]),
-  'choose-apple': step("Buy a red apple.", "apple 是苹果。找一个红色的水果。", "商店", [select([everyday.apple, everyday.book, everyday.gift], 'apple')]),
-  'say-hello': step("Choose a gift for your friend.", "gift 是礼物。找扎着丝带的盒子。", "做客", [select([everyday.bed, everyday.lamp, everyday.gift], 'gift')]),
-  'serve-plate': step("Serve the fruit on a plate.", "plate 是盘子。选一个扁平的餐具装水果。", "做客", [select([basket, plate, notebook], 'plate')]),
-  'rain-ready': step("It is raining. Take an umbrella.", "raining 是正在下雨。找一件可以挡雨的东西。", "天气", [select([everyday.umbrella, everyday.book, everyday.lamp], 'umbrella')]),
-  'sun-ready': step("Now it is sunny. Wear a hat.", "sunny 是晴朗的。找一顶遮阳帽。", "天气", [select([everyday.apple, everyday.hat, mat], 'hat')]),
-  'birthday-cake': step("Find the birthday cake.", "birthday cake 是生日蛋糕，上面有奶油和蜡烛。", "庆祝日", [select([everyday.apple, basket, everyday.cake], 'cake')]),
-  'birthday-gift': step("Which box has a ribbon on it?", "ribbon 是丝带。找有蝴蝶结的礼物盒。", "庆祝日", [select([everyday.gift, everyday.pillow, everyday.cake], 'gift')]),
-  water: step('Water the plant.', '用水壶给小苗浇水。先找到工具，再选长着小苗的花坛。', 'garden', [
+  'sit-down': step("Find the sofa.", '找一找沙发。', "找一张有靠背、可以坐下的沙发。", "客厅", [select([everyday.book, everyday.sofa, everyday.lamp], 'sofa')]),
+  'light-up': step("Turn on the lamp.", '把台灯打开。', "lamp 是灯。找能照亮阅读角的物品。", "客厅", [select([everyday.lamp, shelf, everyday.sofa], 'lamp')]),
+  'bed-time': step("Where can I sleep?", '我可以在哪儿睡觉？', "sleep 是睡觉。找一张可以躺下休息的床。", "卧室", [select([shelf, everyday.lamp, everyday.bed], 'bed')]),
+  'soft-pillow': step("I need a soft pillow.", '我需要一个软软的枕头。', "pillow 是枕头，躺下时可以把头放在上面。", "卧室", [select([everyday.hat, everyday.pillow, everyday.book], 'pillow')]),
+  'wear-hat': step("Put on your hat.", '戴上你的帽子。', "hat 戴在头上，有宽宽的帽檐。", "衣帽间", [select([everyday.hat, everyday.shoes, everyday.book], 'hat')]),
+  'wear-shoes': step("Put your shoes on before you go out.", '出门前穿好鞋子。', "shoes 是鞋子。出门前把它们穿在脚上。", "衣帽间", [select([everyday.pillow, everyday.hat, everyday.shoes], 'shoes')]),
+  'find-book': step("Pick a book to read.", '挑一本书来读。', "read 是阅读。找一本有封面和书页的书。", "书房", [select([bowl, everyday.book, plant], 'book')]),
+  'shelf-book': step("Put it on the shelf.", '把它放在架子上。', "shelf 是置物架。找能分层放书的家具。", "书房", [select([shelf, mat, everyday.bed], 'shelf')]),
+  'take-basket': step("Take a basket for your shopping.", '购物时带上一个篮子。', "basket 是提篮，可以装买好的东西。", "商店", [select([plate, ruler, basket], 'basket')]),
+  'choose-apple': step("Buy a red apple.", '买一个红苹果。', "apple 是苹果。找一个红色的水果。", "商店", [select([everyday.apple, everyday.book, everyday.gift], 'apple')]),
+  'say-hello': step("Choose a gift for your friend.", '为你的朋友挑一份礼物。', "gift 是礼物。找扎着丝带的盒子。", "做客", [select([everyday.bed, everyday.lamp, everyday.gift], 'gift')]),
+  'serve-plate': step("Serve the fruit on a plate.", '把水果盛在盘子里端上来。', "plate 是盘子。选一个扁平的餐具装水果。", "做客", [select([basket, plate, notebook], 'plate')]),
+  'rain-ready': step("It is raining. Take an umbrella.", '下雨了，带把伞吧。', "raining 是正在下雨。找一件可以挡雨的东西。", "天气", [select([everyday.umbrella, everyday.book, everyday.lamp], 'umbrella')]),
+  'sun-ready': step("Now it is sunny. Wear a hat.", '现在出太阳了，戴顶帽子吧。', "sunny 是晴朗的。找一顶遮阳帽。", "天气", [select([everyday.apple, everyday.hat, mat], 'hat')]),
+  'birthday-cake': step("Find the birthday cake.", '找一找生日蛋糕。', "birthday cake 是生日蛋糕，上面有奶油和蜡烛。", "庆祝日", [select([everyday.apple, basket, everyday.cake], 'cake')]),
+  'birthday-gift': step("Which box has a ribbon on it?", '哪个盒子上系着丝带？', "ribbon 是丝带。找有蝴蝶结的礼物盒。", "庆祝日", [select([everyday.gift, everyday.pillow, everyday.cake], 'gift')]),
+  water: step('Water the plant.', '给小苗浇水。', '用水壶给小苗浇水。先找到工具，再选长着小苗的花坛。', 'garden', [
     select([basket, can, ruler], 'can'),
     select([bare, plant, option('stones', '石头花坛', '◉', '#a5b6bf', 'rock')], 'plant'),
   ]),
-  pick: step('Pick two strawberries.', '选出刚好有两颗草莓的一组。', 'garden', [
+  pick: step('Pick two strawberries.', '摘两颗草莓。', '选出刚好有两颗草莓的一组。', 'garden', [
     select([
       option('berries-3', '三颗草莓', '🍓🍓🍓', '#cf6582', 'berries'),
       option('berries-1', '一颗草莓', '🍓', '#cf6582', 'berries'),
       option('berries-2', '两颗草莓', '🍓🍓', '#cf6582', 'berries'),
     ], 'berries-2'),
   ]),
-  put: step('Put the strawberries in the bowl.', '把草莓放进碗里。', 'kitchen', [
+  put: step('Put the strawberries in the bowl.', '把草莓放进碗里。', '把草莓放进碗里。', 'kitchen', [
     select([bowl, plate, basket], 'bowl'),
   ]),
-  share: step('Share the strawberries with your pet.', '把草莓端到伙伴的餐垫旁。', 'kitchen', [
+  share: step('Share the strawberries with your pet.', '和你的宠物分享草莓。', '把草莓端到伙伴的餐垫旁。', 'kitchen', [
     select([shelf, basket, option('pet-place', '伙伴的餐垫', '🐾', '#d89596', 'mat')], 'pet-place'),
   ]),
-  dry: step('If the soil is dry, water it.', '只给土壤干燥的那盆浇水。观察土壤颜色和盆沿的提示。', 'lab', [
+  dry: step('If the soil is dry, water it.', '如果土干了，就浇点水。', '只给土壤干燥的那盆浇水。观察土壤颜色和盆沿的提示。', 'lab', [
     select([
       option('wet', '深色土壤，有水珠', '💧', '#83a8b4', 'wet'),
       option('dry', '浅色土壤，有干纹', '☀️', '#c79768', 'dry'),
       option('empty-pot', '空盆，里面没有土', '▧', '#ae9ab4', 'pot'),
     ], 'dry'),
   ]),
-  compare: step('Measure both plants. Which one is taller?', '先用尺子量一量，再选出更高的一株。', 'lab', [
+  compare: step('Measure both plants. Which one is taller?', '量一量这两株植物。哪一株更高？', '先用尺子量一量，再选出更高的一株。', 'lab', [
     select([notebook, ruler, jar], 'ruler'),
     select([
       option('plant-short', '左边的植物', '🌱', '#82a97c', 'short'),
@@ -95,24 +95,24 @@ export const ROOM_LESSON_STEPS = Object.freeze({
       option('plant-equal', '两株一样高', '＝', '#a7a9b9', 'notebook'),
     ], 'plant-tall'),
   ]),
-  record: step('Record the result in the notebook.', '把观察结果记到记录本里。', 'lab', [
+  record: step('Record the result in the notebook.', '把结果记在笔记本上。', '把观察结果记到记录本里。', 'lab', [
     select([ruler, jar, notebook], 'notebook'),
   ]),
-  explain: step('Why did you water the plant? Choose the best reason.', '想一想，需要浇水的线索来自哪里？', 'lab', [
+  explain: step('Why did you water the plant? Choose the best reason.', '你为什么给植物浇水？选出最合适的理由。', '想一想，需要浇水的线索来自哪里？', 'lab', [
     select([
       option('wet-reason', 'The soil was already wet.', '💧', '#a7bac2', 'wet'),
       option('dry-reason', 'The soil was dry.', '☀️', '#c79768', 'dry'),
       option('bowl-reason', 'The bowl was full.', '🥣', '#e1b86d', 'bowl'),
     ], 'dry-reason'),
   ]),
-  'transfer-water': step('The soil in the blue pot is dry. Water the plant in the blue pot.', '找一找，哪盆植物的花盆是蓝色？', 'balcony', [
+  'transfer-water': step('The soil in the blue pot is dry. Water the plant in the blue pot.', '蓝色花盆里的土干了。给蓝色花盆里的植物浇水。', '找一找，哪盆植物的花盆是蓝色？', 'balcony', [
     select([
       option('rose-pot', '红色花盆', '🔴', '#c67679', 'pot'),
       option('mint-pot', '绿色花盆', '🟢', '#77a68b', 'pot'),
       option('blue-pot', '蓝色花盆', '🔵', '#5e8fc2', 'pot'),
     ], 'blue-pot'),
   ]),
-  'transfer-put': step('Put the ripe strawberries on the plate.', '找盘子，把成熟的草莓放在上面。', 'balcony', [
+  'transfer-put': step('Put the ripe strawberries on the plate.', '把熟透的草莓放到盘子上。', '找盘子，把成熟的草莓放在上面。', 'balcony', [
     select([plate, bowl, basket], 'plate'),
   ]),
 });

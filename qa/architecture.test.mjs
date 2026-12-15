@@ -1,9 +1,11 @@
+import './mobile/offline-shell-cases.mjs';
+import { practiceHome, resumeLabel } from '../packages/learning-core/practice-home.ts';
 import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
 import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
 import { playBrowserAudio, prepareBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
 import { completePictures, pictureFor, choiceContrast, dictationCue, needsSoundCue, practiceChoices, soundContrast, treasureRound } from '../packages/learning-core/practice-choices.ts';
-import { requestDeadline } from '../packages/learning-core/request-policy.ts';
+import { requestDeadline, responseMessage } from '../packages/learning-core/request-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spellingFeedback } from '../packages/learning-core/spelling-feedback.ts';
@@ -21,6 +23,58 @@ import {
   ROOM_LESSONS, createRoomLessonState, parseRoomLessonState, currentRoomLessonStep,
   advanceRoomLesson, answerRoomLesson, roomLessonEvidence, markRoomLessonHint,
 } from '../pet-house/source-connected/room-language-lesson.mjs';
+
+test('unexpected server errors are readable on both clients without masking sign-in or conflict notices', () => {
+  for (const [status, reason] of [[500, 'Internal server error'], [502, '<html>Bad gateway</html>'],
+    [503, ['Service Unavailable']], [504, null], [500, '存储故障\nSQLITE_FULL']]) {
+    assert.equal(responseMessage(status, reason), '学习服务暂时不可用，请稍后再试。');
+  }
+  assert.equal(responseMessage(503, '本机体验未开启，请从微信小程序登录'), '本机体验未开启，请从微信小程序登录');
+  assert.equal(responseMessage(409, '这组练习已用另一份答案提交'), '这组练习已用另一份答案提交');
+  assert.equal(responseMessage(400, ['请填写昵称']), '请填写昵称');
+});
+
+test('result actions distinguish resuming a question, a correction and a saved submission', () => {
+  const progress = { position: 2, total: 7, retry: false, waiting: false };
+  assert.equal(resumeLabel(progress), '继续练习 · 第 2 / 7 题');
+  assert.equal(resumeLabel({ ...progress, retry: true }), '继续加练');
+  assert.equal(resumeLabel({ ...progress, retry: true, waiting: true }), '查看提交状态');
+});
+
+test('home separates a finished lesson from a draft and shows only one link per session', () => {
+  const receipt = { sessionId: 'garden', result: { correct: 3, total: 3 } };
+  const draft = { sessionId: 'unit', isDaily: true, query: { mode: 'normal', focus: 'today' } };
+  const other = { sessionId: 'review', query: { mode: 'review', focus: 'today', unitId: 'other' } };
+  const mixed = practiceHome([other, draft], 'unit', false, false, receipt);
+  assert.deepEqual(mixed.cards, [other]);
+  assert.equal(mixed.current, draft);
+  assert.equal(mixed.tag, '进行中');
+  assert.equal(mixed.action, '继续这组练习');
+  assert.equal(mixed.score, '已完成 · 答对 3 / 3 题');
+  assert.equal(mixed.recapAction, '回看成绩');
+  const settled = practiceHome([{ ...draft, sessionId: 'garden', waiting: true }], 'garden', false, false, receipt);
+  assert.equal(settled.current, undefined);
+  assert.deepEqual(settled.cards, []);
+  assert.equal(settled.recapAction, '回看上次练习');
+  const pending = practiceHome([{ ...draft, waiting: true }], 'unit', false, false, null);
+  assert.equal(pending.action, '查看提交状态');
+  assert.deepEqual(pending.cards, []);
+});
+
+test('a due review, a unit review and a pending daily draft retain their own destinations', () => {
+  const daily = { sessionId: 'daily', waiting: true, isDaily: true, query: {mode:'normal',focus:'today'} };
+  const unit = { sessionId: 'unit', query: {mode:'review',focus:'today',unitId:'unit1'} };
+  const review = { sessionId: 'due', query: {mode:'review',focus:'today'} };
+  const fresh = { sessionId: 'fresh', fresh: true, query: {mode:'normal',group:'spell'} };
+  const entries = [unit, daily, review, fresh];
+  const online = practiceHome(entries, 'daily', true, false, null);
+  assert.equal(online.current, review);
+  assert.deepEqual(online.cards, [unit, daily]);
+  const offline = practiceHome(entries, 'daily', true, true, null);
+  assert.equal(offline.current, undefined);
+  assert.deepEqual(offline.cards, entries);
+  assert.equal(practiceHome([unit], undefined, true, false, null).current, undefined);
+});
 
 test('the checked-in App room and its fingerprint match the canonical source byte for byte', () => {
   const room = fileURLToPath(new URL('../uniapp-English/hybrid/html/room/', import.meta.url));

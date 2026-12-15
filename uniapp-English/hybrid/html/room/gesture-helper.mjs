@@ -3,6 +3,16 @@ const valid=e=>e?.pointerType==='touch'&&Number.isFinite(e.pointerId)&&Number.is
 const pair=points=>{const [a,b]=[...points.values()];return {distance:Math.hypot(b.x-a.x,b.y-a.y),angle:Math.atan2(b.y-a.y,b.x-a.x)};};
 const turn=value=>Math.atan2(Math.sin(value),Math.cos(value));
 
+// Move only the excess past the quiet zone. A resting pet can sway without
+// moving the camera. With reduced motion, reframe once at the outer edge.
+export function petCameraShift(distance, span, scale, margin, reduce) {
+  const limit = Math.max(0, span * .5 - margin);
+  const zone = Math.min(limit, span * (reduce ? .30 : .13));
+  const delta = Math.abs(distance) - zone * scale;
+  if (delta < scale * .5) return 0;
+  return reduce ? distance : Math.sign(distance) * delta;
+}
+
 /** One two-finger transaction. A third finger cancels; remaining fingers must lift before retrying. */
 export function createTransformGesture({onStart=()=>true,onUpdate=()=>{},onEnd=()=>{},onCancel=()=>{}}={}){
   const points=new Map();let active=false,blocked=false,distance=0,angle=0,totalAngle=0;

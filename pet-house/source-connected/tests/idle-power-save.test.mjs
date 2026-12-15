@@ -23,7 +23,7 @@ test('frame saves power and defers old companion writes during a server command'
     disposed: false, lastIdleCheck: Number.MAX_SAFE_INTEGER, ritualPoints: [], decorationReady: null,
     waterFx: { visible: false }, presentationPaused: true, renderScene() {}, capturePoster() {},
     metricsFrames: 0, lastMetrics: Number.MAX_SAFE_INTEGER, lowFpsStreak: 0, applyAutoDowngrade() {},
-    updateStatus() {}, schedule() {}, sfx: { play() {} }, lastSnore: 0,
+    updateStatus() {}, followPet() {}, schedule() {}, sfx: { play() {} }, lastSnore: 0,
     forklift: null, sofaRoot: null, sleepZzz: null,
     frameId: 0,
     idleFps: false, idleSince: now, idleTimer:0, scheduleNext(){},

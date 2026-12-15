@@ -14,8 +14,8 @@ export const STORABLE_DECOR = Object.freeze([
   Object.freeze({id:'plant-shelf',name:'花架',position:[-3.67,0,-2.54]}),
   Object.freeze({id:'wall-pictures',name:'装饰画',position:[0,0,0]}),
   Object.freeze({id:'floor-pot',name:'地面盆栽',position:FLOOR_POT.position.slice()}),
-  Object.freeze({id:'ottoman-a',name:'软凳A',position:[-3.10,0,2.53]}),
-  Object.freeze({id:'ottoman-b',name:'软凳B',position:[-1.65,0,3.00]}),
+  Object.freeze({id:'ottoman-a',name:'黄色软凳',position:[-3.10,0,2.95]}),
+  Object.freeze({id:'ottoman-b',name:'绿色软凳',position:[-1.65,0,3.00]}),
   Object.freeze({id:'front-fence',name:'前栅栏',position:[3.76,0,1.35]}),
 ]);
 function decorCtx(scene,materials,room,palette){
@@ -86,7 +86,7 @@ function buildPot(ctx){const p=ctx.group(FLOOR_POT.id,FLOOR_POT.position);
   }
   return p;
 }
-function buildOttoman(ctx,id,x,z,color){const o=ctx.group(id,[x,0,z]),box=ctx.box,l=box.bind(null,o);
+function buildOttoman(ctx,id,color){const o=ctx.group(id,STORABLE_DECOR.find(def=>def.id===id).position),box=ctx.box,l=box.bind(null,o);
   l([1.12,.40,.88],[0,.53,0],color,.18);l([1.02,.08,.78],[0,.69,0],0xfff2c4,.14);l([1.18,.10,.94],[0,.24,0],ctx.palette.wood,.05);
   for(const xx of [-.46,.46])for(const zz of [-.32,.32])ctx.cylinder(o,.05,.058,.22,[xx,.12,zz],ctx.palette.wood,10);
   return o;
@@ -96,7 +96,7 @@ function buildFence(ctx){const f=ctx.group('front-fence',[3.76,0,1.35]),box=ctx.
   for(const y of [.28,.65])l([.095,.085,3.69],[0,y,.60],ctx.palette.cream,.03);
   return f;
 }
-const BUILTIN_BUILDERS={rug:buildRug,'lamp-cabinet':buildCabinet,'plant-shelf':buildShelf,'wall-pictures':buildPictures,'floor-pot':buildPot,'ottoman-a':ctx=>buildOttoman(ctx,'ottoman-a',-3.10,2.53,0xf6df90),'ottoman-b':ctx=>buildOttoman(ctx,'ottoman-b',-1.65,3.00,0xdce59b),'front-fence':buildFence};
+const BUILTIN_BUILDERS={rug:buildRug,'lamp-cabinet':buildCabinet,'plant-shelf':buildShelf,'wall-pictures':buildPictures,'floor-pot':buildPot,'ottoman-a':ctx=>buildOttoman(ctx,'ottoman-a',0xf6df90),'ottoman-b':ctx=>buildOttoman(ctx,'ottoman-b',0xdce59b),'front-fence':buildFence};
 // 把单个根的零件按材质合并（与 buildDecor 尾部相同），返回根已更新世界矩阵。
 function mergeRoot(root){
   const meshes=[];root.updateMatrixWorld(true);const inverse=root.matrixWorld.clone().invert(),batches=new Map();

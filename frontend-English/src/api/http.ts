@@ -1,4 +1,4 @@
-import { requestDeadline } from '../utils/request-policy';
+import { requestDeadline, responseMessage } from '../utils/request-policy';
 import { capturePracticeProfile } from '../utils/practice-storage'
 import { requireLearningSession, setLearningToken } from '../utils/learning-session'
 
@@ -16,8 +16,7 @@ export class ApiResponseError extends Error {
   readonly serverMessage: unknown
 
   constructor(status: number, serverMessage: unknown) {
-    const message = Array.isArray(serverMessage) ? serverMessage[0] : serverMessage
-    super(typeof message === 'string' && message ? message : '请求失败')
+    super(responseMessage(status, serverMessage))
     this.status = status
     this.serverMessage = serverMessage
   }

@@ -107,7 +107,10 @@ test('shop uses a static room presentation instead of continuously compositing W
   }));
 
   await t.test('a seated pet can stand for a purchase while the canvas stays hidden',()=>pageFor(async page=>{
-   await page.evaluate(()=>room.api.toggleSofa());await page.waitForFunction(()=>room.api.getState().petState==='seated',null,{timeout:20000});
+   // At night the pet may already be walking to the sofa. A second toggle cancels that walk.
+   await page.evaluate(()=>{if(!room.api.getState().desiredSeated)room.api.toggleSofa();});
+   await page.waitForFunction(()=>room.api.getState().petState==='seated',null,{timeout:20000});
+   assert.equal(await page.evaluate(()=>room.api.getState().seatId),'sofa');
    await openShop(page);await page.locator('[data-shop-tab="furniture"]').click();await page.locator('[data-shop-action="purchase"][data-sku="cloud-table"]').click();
    await page.waitForFunction(()=>room.api.getState().shop.owned.includes('cloud-table')&&!room.api.getState().shop.busy,null,{timeout:12000});
    const bought=await settlePresentation(page);assert.equal(bought.paused,true);assert.equal(bought.visibility,'hidden');assert.equal(await page.evaluate(()=>room.api.getState().petState),'idle');await page.waitForTimeout(650);assert.equal((await state(page)).count,bought.count);

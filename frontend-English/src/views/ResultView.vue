@@ -38,7 +38,7 @@ onMounted(() => {
   resultHeading.value?.focus()
 })
 onUnmounted(() => window.removeEventListener('storage', refreshReceipt))
-const highlight = computed(() => practiceHighlight(recap.value))
+const highlight = computed(() => practiceHighlight(recap.value, completedActivity.value))
 const result = computed(() => recap.value?.result)
 const breakdown = computed(() => practiceBreakdown(result.value))
 const correct = computed(() => result.value?.correct ?? Number(route.query.correct))

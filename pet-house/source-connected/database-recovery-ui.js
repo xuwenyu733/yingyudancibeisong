@@ -5,12 +5,18 @@ function node(doc,tag,text,parent){const n=doc.createElement(tag);if(text)n.text
 function download(doc,backup){const win=doc.defaultView,url=win.URL.createObjectURL(new win.Blob([JSON.stringify(backup,null,2)],{type:'application/json'})),a=node(doc,'a');a.href=url;a.download='仓鼠屋存档备份-'+backup.createdAt.replace(/[:.]/g,'-')+'.json';a.click();win.setTimeout(()=>win.URL.revokeObjectURL(url),1000);}
 export function showDatabaseConflict({app,error,onRecovered}){
  const doc=app.ownerDocument,box=node(doc,'section',null,app);box.className='room-entry-message room-sync-recovery';box.setAttribute('role','region');box.setAttribute('aria-label','存档恢复');
- node(doc,'h1','发现两份不同的存档',box);node(doc,'p','本机和数据库保存了不同版本的小屋。你的装修还在，可以先保留两份备份，再继续进入。',box);
- node(doc,'p','继续后使用数据库最新存档。本机版本会单独保留，可在“更多 → 存档备份”中下载。',box);
+ // This page already offers both recovery actions. The floating room retry
+ // covers its title on a phone and would just take the child back here.
+ doc.getElementById?.('database-sync-status')?.remove();
+ node(doc,'h1','发现两份不同的存档',box);
+ node(doc,'p','这台设备和服务器上的小屋不一样。两边的装修都还在。',box);
+ node(doc,'p','备份后会打开服务器上的小屋。要找回这台设备的布置，可以在「更多」里打开「存档备份」。',box);
  const status=node(doc,'output','',box);status.setAttribute('role','status');const enter=node(doc,'button','备份两份存档并进入小屋',box),exportButton=node(doc,'button','仅下载备份，暂不切换',box);
  let busy=false;async function run(action){if(busy)return;busy=true;enter.disabled=exportButton.disabled=true;status.textContent='正在检查并保留存档…';try{await action();}catch(cause){status.textContent=cause.message||'暂时无法恢复，原存档仍保留，请重试。';}finally{busy=false;enter.disabled=exportButton.disabled=false;}}
  enter.addEventListener('click',()=>void run(async()=>{await error.recovery.backupAndLoadRemote();await onRecovered();}));
  exportButton.addEventListener('click',()=>void run(async()=>{download(doc,error.recovery.exportBackup());status.textContent='已导出本机与已读取的数据库副本，当前存档没有切换。';}));
+ box.tabIndex=-1;
+ box.focus?.({preventScroll:true});
  return box;
 }
 export function showDatabaseBackups({storageKey,storage=globalThis.localStorage,doc=globalThis.document,getApi=()=>null,flush=async()=>({ok:true}),beforeRestore=flush}){

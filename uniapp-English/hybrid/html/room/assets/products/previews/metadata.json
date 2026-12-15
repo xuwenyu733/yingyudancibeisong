@@ -13,11 +13,11 @@
     },
     {
       "file": "decor.js",
-      "sha256": "6fc29e72cf57a65e5d9e0371c429fcb5230aa989e1506b04420f7995f49c1f5c"
+      "sha256": "65d94574864428cbe8facdea3cd186f59c7c975668b79452d09999335e1bff9a"
     },
     {
       "file": "layout.js",
-      "sha256": "2aae96d96acdab10346fabaec01b83beb6304183e3223a58f61ffdf9ee92a7dd"
+      "sha256": "face5c47447c65422abfe42b6e81884bbb95c6a82dc5a91c290c81e05bf32c68"
     },
     {
       "file": "surface-catalog.mjs",
@@ -25,7 +25,7 @@
     },
     {
       "file": "product-previews.mjs",
-      "sha256": "4c3a6426932b567aae85ed390845cb3b40943d6136980910ff3e934c3dde45da"
+      "sha256": "7e2c9b1aa924e91625cacc67abd41233a604eebe9bccc215bb8afbd1ed9b3ba3"
     },
     {
       "file": "visual-style.mjs",
@@ -962,7 +962,7 @@
           0.4699999988079071
         ]
       },
-      "name": "软凳A",
+      "name": "黄色软凳",
       "file": "ottoman-a.png",
       "width": 512,
       "height": 384,
@@ -986,7 +986,7 @@
           0.4699999988079071
         ]
       },
-      "name": "软凳B",
+      "name": "绿色软凳",
       "file": "ottoman-b.png",
       "width": 512,
       "height": 384,

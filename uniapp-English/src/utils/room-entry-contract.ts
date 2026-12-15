@@ -60,7 +60,7 @@ export function readRoomHostMessage(hostId: string, value: unknown) {
   const message = record(value);
   if (!hostId || message.hostId !== hostId) return undefined;
   const { event, detail } = message;
-  if (event === 'room-lesson-completed' || event === 'host-credits-applied' ||
+  if (event === 'room-lesson-completed' || event === 'host-credits-applied' || event === 'room-recovery-shown' ||
       event === 'room-access-exit' || event === 'host-exit') {
     return { event, detail };
   }

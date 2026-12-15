@@ -94,3 +94,27 @@
   .life-header { gap: 8px; padding-inline: 12px; }
   .life-header h2 { font-size: clamp(16px, 5cqw, 19px); }
 }
+
+/* Rehearsal sits outside scoring and stays usable in the lightweight room. */
+.room-language-done ul {grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px;}
+.room-language-done .room-language-review {
+  display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;
+  min-width:0;gap:6px;padding:12px;border:1px solid #d5e7d8;border-radius:15px;
+  background:var(--ui-card,#fff);color:var(--ui-text,#214438);overflow-wrap:anywhere;
+}
+.room-language-review small {font-weight:700;font-size:12px;line-height:1.5;color:var(--ui-muted,#3b6557);}
+.room-language-review small[data-support=hint] {color:var(--ui-gold,#875411);}
+.room-language-review strong {font-size:clamp(18px,2.3vw,22px);line-height:1.28;}
+.room-language-review p {font-size:14px;line-height:1.55;}
+.room-language-review-actions {width:100%;margin-top:auto;padding-top:4px;display:flex;flex-wrap:wrap;gap:8px;}
+.room-language .room-language-review-actions button {
+  flex:1 1 85px;border:1px solid #c7dfd1;border-radius:13px;min-height:44px;
+  background:var(--ui-card,#fff);color:var(--ui-text,#1c5447);font-weight:700;padding:7px 10px;
+}
+.room-language .room-language-review-actions button[data-review-listen] {
+  background:var(--ui-hover,#e6f5e8);color:var(--room-accent,#076147);
+}
+.room-language .room-language-review-actions button[aria-busy=true] {background:#066854;color:#fff;}
+.room-language-review-status {color:var(--ui-muted,#356451);}
+.room-language-review-status:empty {display:none;}
+.room-language-done-actions button {flex:1 1 auto;}

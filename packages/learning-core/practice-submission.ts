@@ -7,6 +7,7 @@ import { clearSettledDraft, listPendingPractice, markPendingSettlementUnconfirme
 
 const inFlight = new Map<string, Promise<SessionResult>>();
 const drains = new Map<string, Promise<boolean>>();
+let connectionRevision = 0;
 
 export function isSettlementConflict(error: unknown) {
   return error instanceof ApiResponseError && error.status === 409 && error.serverMessage === '这组练习已用另一份答案提交';
@@ -17,12 +18,23 @@ export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[],
   const key = JSON.stringify([session.token, session.generation, sessionId]);
   const active = inFlight.get(key);
   if (active) return active;
-  const job = submitSession(sessionId, answers, activeSeconds).finally(() => { inFlight.delete(key); });
+  // The page and the background queue share this promise. If the connection
+  // returns while the old request is pending, both must await the same replay.
+  const sentOn = connectionRevision;
+  const payload = answers.map(answer => ({ ...answer }));
+  const send = () => submitSession(sessionId, payload, activeSeconds);
+  const job = send().catch(error => {
+    if (sentOn === connectionRevision || !session.token || !learningSessionIsCurrent(session) ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        (error instanceof ApiResponseError && error.status >= 400 && error.status < 500)) throw error;
+    return send();
+  }).finally(() => { inFlight.delete(key); });
   inFlight.set(key, job);
   return job;
 }
 
-export function syncPendingPractice(): Promise<boolean> {
+export function syncPendingPractice(reason?: 'reconnect'): Promise<boolean> {
+  if (reason === 'reconnect') connectionRevision++;
   const session = captureLearningSession();
   const drainKey = JSON.stringify([session.token, session.generation]);
   const pending = drains.get(drainKey);

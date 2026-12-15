@@ -113,7 +113,7 @@ const scenarioWords: Readonly<Record<string,RoomActivity>> = {
   candle: 'home-party',
 };
 
-export function courseRoomActivity(words: PracticeWord[], assessmentDays?: number, courseId?: CourseId): RoomActivity | undefined {
+export function courseRoomActivity(words: ReadonlyArray<Pick<PracticeWord, 'id' | 'spelling'>>, assessmentDays?: number, courseId?: CourseId): RoomActivity | undefined {
   const includes = (unitId: string, spellings: string[]) => words.some(word =>
     word.id.startsWith(unitId + '-w') && spellings.includes(word.spelling.trim().toLowerCase()));
   const garden = includes(gardenUnit, ['water', 'plant', 'strawberry']);

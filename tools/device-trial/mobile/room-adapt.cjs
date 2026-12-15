@@ -25,4 +25,4 @@ change(phone+'life-ui.js',s=>s.replace("const theme=select(toolbar,'发布主题
  .replace("['gallery','好友展厅'],","").replace("['photo','memories','gallery']","['photo','memories']")
  .replace("button(toolbar,'邀请朋友参观',()=>{close();onInvite?.();});","")
  .replace("async function download(image,name){try{const result=",`async function download(image,name){try{if(typeof window.DevicePhotos?.save==='function'){const ok=window.DevicePhotos.save(image);say(ok?'请在系统窗口中选择保存位置。':'这张相片暂时不能导出。',!ok);return;}const result=`));
-fs.copyFileSync(local('mobile/on-device.js'),phone+'on-device.js');
+for(const file of ['on-device.js','profile-storage.mjs'])fs.copyFileSync(local('mobile/'+file),phone+file);

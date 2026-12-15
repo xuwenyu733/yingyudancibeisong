@@ -5,6 +5,13 @@ test('quality profiles bound mobile resolution and shadows without assuming desk
   assert.equal(resolveQuality('auto',{deviceMemory:2}).shadowSize,512);
   assert.equal(resolveQuality('auto',{}).maxPixelRatio,1.5);
   assert.equal(resolveQuality('high',{}).maxPixelRatio,2);
+  const dense = { coarsePointer:true, deviceMemory:8, devicePixelRatio:3 };
+  const mobile = resolveQuality('auto',dense);
+  assert(mobile.maxPixelRatio > 1.25);
+  assert.equal(mobile.maxFPS,30);
+  assert.equal(mobile.shadowSize,512);
+  assert.equal(resolveQuality('low',dense).maxPixelRatio,1.25);
+  assert.equal(resolveQuality('auto',{...dense,deviceMemory:4}).maxPixelRatio,1.25);
   assert.throws(()=>resolveQuality('wrong'));
 });
 test('asset directory can be relocated while unsafe resource names are rejected',()=>{

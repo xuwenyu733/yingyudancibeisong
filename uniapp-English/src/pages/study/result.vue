@@ -111,7 +111,7 @@ onMounted(async () => {
 onUnmounted(() => window.removeEventListener('storage', refreshReceipt));
 // #endif
 
-const highlight = computed(() => practiceHighlight(recap.value));
+const highlight = computed(() => practiceHighlight(recap.value, completedActivity.value));
 const result = computed(() => recap.value?.result);
 function count(name: string) {
   const value = Number(route.value[name] ?? 0);

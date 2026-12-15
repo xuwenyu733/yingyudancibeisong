@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils/learning-copy'
 import { batchHint, dailyHeading, pacedGoal, studyAction } from '../utils/today-plan'
+import { practiceHome } from '../utils/practice-home'
 import { gradeTheme } from '../../../packages/design-system/grade'
 import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
@@ -55,12 +56,6 @@ const progress = computed(() => {
 })
 const localDraft = ref(readPractice('normal||today|'))
 const localChoices = ref(localPracticeChoices())
-const continuation = computed(() => localChoices.value.find(entry => !entry.fresh))
-const returnCards = computed(() => {
-  if (errorText.value) return localChoices.value;
-  const last = continuation.value;
-  return last && (!last.isDaily || dueCount.value || last.waiting) ? [last] : [];
-})
 const lastRecap = ref(readPracticeRecap())
 let shownPractice = capturePracticeProfile()
 let shownPlan = shownPractice
@@ -76,6 +71,9 @@ function refreshPractice() {
 }
 const canStart = computed(() => !!localDraft.value || (task.value?.words.length || 0) > 0)
 const dueCount = computed(() => task.value?.reviewDue || 0)
+const homePractice = computed(() => practiceHome(
+  localChoices.value, localDraft.value?.sessionId, dueCount.value > 0, !!errorText.value, lastRecap.value,
+))
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id
   return books.value.find((item) => item.id === id) || null
@@ -92,7 +90,7 @@ const greeting = computed(() => {
 const heroTitle = computed(() =>
   isJunior.value ? '按自己的节奏，完成今天的学习' : '今天，去单词森林探险',
 )
-const ctaLabel = computed(() => studyAction(task.value, localDraft.value))
+const ctaLabel = computed(() => homePractice.value.action || studyAction(task.value, localDraft.value))
 const weeklyPeak = computed(() => Math.max(1, ...(weekly.value?.daily.map(item => item.count) || [])))
 const recentDays = computed(() => {
   const days = weekly.value?.daily.slice(-5) || []
@@ -240,6 +238,7 @@ function startNewBatch() {
 
 function start() {
   if (!stillShown(task.value ? shownPlan : shownPractice)) return
+  if (homePractice.value.current) return continuePractice(homePractice.value.current)
   if (!canStart.value) { showHub(task.value?.studiedToday ? 'learned' : 'units'); return; }
   void router.push({ path: '/study', query: { focus: 'today', mode: dueCount.value ? 'review' : undefined } })
 }
@@ -273,7 +272,7 @@ function openRecap() {
       </div>
     </header>
 
-    <aside v-for="entry in returnCards" :key="entry.sessionId" class="card last-practice" aria-label="继续未完成的练习">
+    <aside v-for="entry in homePractice.cards" :key="entry.sessionId" class="card last-practice" aria-label="继续未完成的练习">
       <div>
         <strong class="last-practice-title">{{ entry.title }}</strong>
         <p class="muted last-practice-note">{{ practiceReturnLabel(entry) }}</p>
@@ -284,10 +283,10 @@ function openRecap() {
     <aside v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
       <div>
         <p v-if="lastRecap?.evidenceVersion === 2 && lastRecap.corrected.length"><strong>上次自己改对了 {{ lastRecap.corrected.length }} 个词</strong><span> · {{ lastRecap.corrected.slice(0, 3).join('、') }}</span></p>
-        <p v-else-if="lastRecap"><strong>上次练习已完成</strong></p>
+        <p v-else-if="lastRecap"><strong>{{ homePractice.score }}</strong></p>
         <p v-if="nextReview" class="muted">{{ nextReview }}。</p>
       </div>
-      <button v-if="lastRecap" type="button" class="btn line" @click="openRecap">回看上次练习</button>
+      <button v-if="lastRecap" type="button" class="btn line" @click="openRecap">{{ homePractice.recapAction }}</button>
     </aside>
 
     <div v-if="errorText" class="card">{{ errorText }} <button class="btn line" type="button" @click="load">刷新今日计划</button></div>
@@ -302,7 +301,7 @@ function openRecap() {
       <div class="top-row">
         <div class="card hero wq-lesson-hero">
           <div class="hero-copy">
-            <span class="tag green">{{ dueCount ? '今日任务' : localDraft ? '上次练习' : task?.textbook ? bookLabel(task.textbook) : '今日任务' }}</span>
+            <span class="tag green">{{ homePractice.tag || (dueCount ? '今日任务' : task?.textbook ? bookLabel(task.textbook) : '今日任务') }}</span>
             <h2>
               {{
                 dailyHeading(task, canStart) || localDraft?.title || (isJunior
@@ -314,12 +313,12 @@ function openRecap() {
               {{ pacedGoal(task) ? '今日建议' : '今日新词目标' }} {{ dailyGoal }}{{ pacedGoal(task) ? ' 个新词' : ' 个' }}，已学 {{ newToday }} 个
             </p>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
-            <p v-if="continuation?.isDaily && !dueCount && !continuation.waiting" class="muted batch-hint">{{ practiceReturnLabel(continuation) }}</p>
+            <p v-if="homePractice.current" class="muted batch-hint">{{ practiceReturnLabel(homePractice.current) }}</p>
             <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
               <button class="btn wq-start" @click="start">{{ ctaLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
-              <p v-if="canStart" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</p>
+              <p v-if="canStart && !homePractice.current?.waiting" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</p>
             </div>
           </div>
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />

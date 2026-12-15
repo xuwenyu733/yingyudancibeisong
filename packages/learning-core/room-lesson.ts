@@ -1,6 +1,6 @@
 import { read, write } from '@client/utils/platform-storage';
 import { ApiResponseError, request } from '@client/api/http';
-import { capturePracticeProfile, readRoomEvidence, rememberRoomEvidenceRejection, writeRoomEvidence } from './practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, type PracticeProfile, readRoomEvidence, rememberRoomEvidenceRejection, writeRoomEvidence } from './practice-storage';
 import { captureLearningSession, learningSessionIsCurrent, type LearningSession } from './learning-session';
 
 export const roomActivities = ['garden', 'garden-junior', 'garden-transfer', 'garden-junior-transfer', 'room-water', 'room-share', 'home-lounge', 'home-bedroom', 'home-closet', 'home-study', 'home-market', 'home-visit', 'home-weather', 'home-party'] as const;
@@ -36,9 +36,25 @@ function completedActivities(key: string) {
   return roomActivities.filter(activity => Array.isArray(values) && values.includes(activity));
 }
 
-export function roomTaskCompleted(activity: RoomActivity) {
+// A shelf action is one navigation in this view, never a persistent link or a
+// transferable child identifier. A tab, account or selection change invalidates it.
+let pendingCourse: { profile: PracticeProfile; activity: RoomActivity; queuedAt: number } | undefined;
+export function queueCourseActivity(activity: RoomActivity, childId: string) {
+  const profile = capturePracticeProfile();
+  if (!childId || childId !== profile.childId || !profile.session.token || !roomActivity(activity)) return false;
+  pendingCourse = { profile, activity, queuedAt: Date.now() };
+  return true;
+}
+export function takeCourseActivity() {
+  const intent = pendingCourse;
+  pendingCourse = undefined;
+  if (!intent || Date.now() - intent.queuedAt > 30_000 || !practiceProfileIsCurrent(intent.profile)) return;
+  return intent.activity;
+}
+
+export function roomTaskCompleted(activity: RoomActivity, childId?: string) {
   try {
-    const key = completionKey();
+    const key = completionKey(childId);
     return !!key && completedActivities(key).includes(activity);
   } catch { return false; }
 }
@@ -86,7 +102,7 @@ function validated(value: unknown, childId: string, expected?: RoomActivity): Ro
   return { childId, activity: item.activity, attemptId: item.attemptId, version: 1, steps, startedAt: item.startedAt, completedAt: item.completedAt };
 }
 
-const drains = new Map<string,LearningSession>();
+const drains = new Map<string,{ session: LearningSession; reconnected: boolean }>();
 
 function sameAttempt(left: RoomEvidence, right: RoomEvidence) {
   return left?.attemptId === right?.attemptId && left?.childId === right?.childId;
@@ -113,24 +129,59 @@ export function recordRoomEvidence(value: unknown, childId: string, expected?: R
   const item = validated(value, childId, expected);
   if (!item) return false;
   const queue = readRoomEvidence();
-  if (!queue.events.some(event => sameAttempt(event, item)) &&
-      (!queue.key || queue.events.length >= 30 || !writeRoomEvidence(queue.key, [...queue.events, item]))) return false;
+  const prior = queue.events.find(event => sameAttempt(event, item));
+  // A conflicting replay must not inherit another task's success receipt.
+  if (prior && JSON.stringify(validated(prior, childId)) !== JSON.stringify(item)) return false;
+  if (!prior && (!queue.key || queue.events.length >= 30 || !writeRoomEvidence(queue.key, [...queue.events, item]))) return false;
   rememberRoomTask(item.activity, item.childId);
   void syncRoomEvidence();
   return true;
 }
 
-export async function syncRoomEvidence() {
+type ReportListener = (item: RoomEvidence, accepted: boolean) => void;
+const reportListeners = new Set<ReportListener>();
+
+/** Only an explicit receipt for this attempt may change the visible report status. */
+export function recordRoomReport(value: unknown, childId: string, show: (message: string) => void) {
+  const profile = capturePracticeProfile();
+  if (profile.childId !== childId || !recordRoomEvidence(value, childId)) {
+    show('任务记录未保存');
+    return;
+  }
+  // recordRoomEvidence has validated the payload and persisted it before the POST.
+  const attemptId = (value as RoomEvidence).attemptId;
+  const dispose = () => { reportListeners.delete(receive); };
+  const receive: ReportListener = (item, accepted) => {
+    if (item.childId !== childId || item.attemptId !== attemptId) return;
+    dispose();
+    if (practiceProfileIsCurrent(profile)) show(accepted ? '已同步到周报' : '周报未更新');
+  };
+  reportListeners.add(receive);
+  show('本机已存，待同步');
+  return dispose;
+}
+
+export async function syncRoomEvidence(reason?: 'reconnect') {
   const session = captureLearningSession();
   const queue = readRoomEvidence();
   const key = queue.key;
   const previous = drains.get(key);
-  if (!key || !queue.events.length || (previous && learningSessionIsCurrent(previous))) return;
-  drains.set(key,session);
+  if (!key || !queue.events.length) return;
+  if (previous && learningSessionIsCurrent(previous.session)) {
+    // A response can fail after the device is already back online. Coalesce
+    // actual reconnects during this POST without creating another writer.
+    if (reason === 'reconnect') previous.reconnected = true;
+    return;
+  }
+  const drain = { session, reconnected: false };
+  drains.set(key,drain);
+  const retryAfterReconnect = () => drain.reconnected &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false);
   try {
     for (;;) {
       const pending = readRoomEvidence();
       if (!learningSessionIsCurrent(session) || pending.key !== key || !pending.events.length) return;
+      drain.reconnected = false;
       const event = pending.events[0];
       const item = validated(event, event?.childId || '');
       let rejection: RoomEvidenceRejection | undefined;
@@ -141,16 +192,28 @@ export async function syncRoomEvidence() {
           const receipt = await request<{ ok?: boolean }>('/study/context-evidence', {
             method: 'POST', data: { ...item }, learningChildId: item.childId,
           });
-          if (receipt?.ok !== true) return;
+          if (receipt?.ok !== true) {
+            if (retryAfterReconnect()) continue;
+            return;
+          }
         } catch (error) {
           rejection = rejectedEvidence(error, item.attemptId);
-          if (!rejection) return;
+          if (!rejection) {
+            const refused = error instanceof ApiResponseError && error.status >= 400 && error.status < 500;
+            if (!refused && retryAfterReconnect()) continue;
+            return;
+          }
         }
       }
       const latest = readRoomEvidence();
       if (!learningSessionIsCurrent(session) || latest.key !== key ||
         !writeRoomEvidence(key, latest.events.filter(item => !sameAttempt(item, event)))) return;
       if (rejection) rememberRoomEvidenceRejection(key, rejection);
+      if (item) {
+        for (const notify of [...reportListeners]) {
+          try { notify(item, !rejection); } catch { /* A closing view cannot interrupt delivery of the next record. */ }
+        }
+      }
     }
-  } finally { if (drains.get(key) === session) drains.delete(key); }
+  } finally { if (drains.get(key) === drain) drains.delete(key); }
 }

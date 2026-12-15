@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createEstateStore} from '../../source-connected/estate-state.mjs';
-import {createValidator} from './validation.mjs';
+import {createValidator,stableEntries} from './validation.mjs';
 import {createSaveRepository} from './repository.mjs';
 import {createEconomicAuthority} from './economic-authority.mjs';
 import {projectArchive} from './projection.mjs';
 import {createHash} from 'node:crypto';
+
+import {openDatabaseStorage} from '../../source-connected/database-sync.mjs';
+
 const sourceRoot=fileURLToPath(new URL('../../source-connected',import.meta.url)),account='learner-authority-test';
 const validate=await createValidator(sourceRoot);
 function entries(points=0){const map=new Map();createEstateStore({storageAdapter:{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},storageKey:account,initialPoints:points});return Object.fromEntries(map);}
@@ -25,3 +28,53 @@ test('incremental projection avoids rewriting a thousand historical receipts for
 test('paid floor creation selects the new floor and safely preserves fresh shared bank during follow-up operations',async()=>{const f=fixture();await f.repository.save(account,0,entries(2000),{trustedAuthority:true});const service=await createEconomicAuthority(f.pool,{repository:f.repository,validate,sourceRoot,clock:f.clock});let seq=0;const act=async action=>service.act(account,{issuedAt:f.clock(),requestId:f.clock().toString(36)+'_floor'+(++seq),baseRevision:(await f.repository.load(account)).revision,action});const created=await act({type:'create-room',name:'新楼层'}),first=validate(account,created.home.entries).archive;assert.equal(first.estate.activeRoomId,'room-2');assert.equal(first.estate.bank.balance,1400);const purchased=await act({type:'purchase',sku:'cloud-table'});assert.equal(validate(account,purchased.home.entries).archive.estate.bank.balance,1220);const fake=structuredClone(first);fake.estate.bank.balance=999999;fake.estate.rooms[0].scene.maxRoomLevel=2;fake.estate.rooms[0].scene.roomLevel=2;const restored=await act({type:'restore-decoration',archive:fake}),final=validate(account,restored.home.entries).archive;assert.equal(final.estate.bank.balance,1220);assert.equal(final.estate.rooms[0].scene.maxRoomLevel,0);assert.equal(final.estate.rooms[0].scene.roomLevel,0);assert.equal(final.estate.rooms.length,2);});
 test('multiple upstream ledger credits verify child identity, exact amounts and duplicate IDs without trusting client amounts',async()=>{const f=fixture(),learningApi='http://127.0.0.1:3010/api',childId='wallet-child',key='learner-'+createHash('sha256').update(learningApi+'|'+childId).digest('hex').slice(0,48);const ledger=[{eventId:'study:'+childId+':1',delta:500,activeSeconds:43},{eventId:'study:'+childId+':2',delta:100},{eventId:'study:'+childId+':2',delta:100},{eventId:'study:other:3',delta:9999},{eventId:'buy:other',delta:-100}];const service=await createEconomicAuthority(f.pool,{repository:f.repository,validate,sourceRoot,clock:f.clock,learningApi,learningFetcher:async()=>Response.json({childId,ledger})});assert.equal((await service.syncLearning(key,'Bearer '+'a'.repeat(40))).credited,2);assert.equal(validate(key,(await f.repository.load(key)).entries).archive.estate.bank.balance,600);assert.equal(validate(key,(await f.repository.load(key)).entries).archive.profile.totalStudySeconds,43);assert.equal(validate(key,(await f.repository.load(key)).entries).archive.estate.companion.learningSeconds,43);assert.equal((await service.syncLearning(key,'Bearer '+'a'.repeat(40))).credited,0);assert.equal(validate(key,(await f.repository.load(key)).entries).archive.estate.bank.balance,600);await assert.rejects(service.syncLearning(account,'Bearer '+'a'.repeat(40)),{code:'LEARNING_UNVERIFIED'});const home=await f.repository.load(key);await assert.rejects(service.act(key,{requestId:f.clock().toString(36)+'_forged',issuedAt:f.clock(),baseRevision:home.revision,action:{type:'claim-learning',eventId:'fake'}}),{code:'LEARNING_UNVERIFIED'});const result=await service.act(key,{requestId:f.clock().toString(36)+'_verified',issuedAt:f.clock(),baseRevision:home.revision,action:{type:'claim-learning',eventId:ledger[0].eventId}});assert.equal(result.code,'ALREADY_CLAIMED');assert.equal(validate(key,result.home.entries).archive.estate.bank.balance,600);});
 test('server companion gifts and check-ins use Beijing dates while preserving absolute timestamps',async()=>{const f=fixture();f.advance(Date.UTC(2026,11,31,16,30)-f.clock());await f.repository.save(account,0,entries(),{trustedAuthority:true});const service=await createEconomicAuthority(f.pool,{repository:f.repository,validate,sourceRoot,clock:f.clock});let seq=0;const act=async action=>service.act(account,{issuedAt:f.clock(),requestId:f.clock().toString(36)+'_calendar'+(++seq),baseRevision:(await f.repository.load(account)).revision,action});await act({type:'visit'});await act({type:'check-in'});const result=await act({type:'redeem-secret',code:'新年快乐'}),archive=validate(account,result.home.entries).archive;assert.equal(archive.profile.lastCheckIn,'2027-01-01');assert(archive.estate.companion.visitDates.includes('2027-01-01'));assert.equal(archive.estate.companion.lastVisit,'2026-12-31T16:30:00.000Z');assert(archive.estate.companion.rewards.some(x=>x.id==='lantern-2027'));});
+
+test('a lost first room PUT followed by learning rewards reloads the verified layout without another PUT',async()=>{
+ const f=fixture(),learningApi='http://127.0.0.1:3010/api',childId='reopen-child';
+ const key='learner-'+createHash('sha256').update(learningApi+'|'+childId).digest('hex').slice(0,48);
+ const map=new Map(),storage={
+  get length(){return map.size;},key:i=>[...map.keys()][i]??null,
+  getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)
+ };
+ const win={setTimeout:()=>0,clearTimeout(){}};
+ let puts=0;
+ const load=()=>f.repository.load(key,{includePlayerReceipt:true});
+ const fetcher=async(_url,opts)=>{
+   if(opts.method!=='PUT')return Response.json(await load());
+   const body=JSON.parse(opts.body);
+   puts++;
+   assert.deepEqual(await f.repository.save(key,body.baseRevision,body.entries),{ok:true,revision:1});
+   throw Error('reply lost on navigation');
+ };
+ let sync=await openDatabaseStorage({storageKey:key,storage,fetcher,win});
+ const estate=createEstateStore({storageAdapter:sync.adapter,storageKey:key,initialPoints:0});
+ const before=JSON.parse(map.get(key+'-estate-v1')),saved=Object.fromEntries([...map].filter(([k])=>!k.endsWith('-mysql-sync-v1')));
+ assert.equal(estate.getState().activeRoomId,before.activeRoomId);
+ assert.equal((await sync.flush()).code,'SYNC_OFFLINE');
+ sync.dispose();
+ const receipt={revision:1,sha256:createHash('sha256').update(stableEntries(saved)).digest('hex')};
+ assert.deepEqual((await load()).playerReceipt,receipt);
+ assert.equal((await f.repository.load(key)).playerReceipt,undefined);
+ const ledger=[{eventId:'study:'+childId+':1',delta:30,activeSeconds:12}];
+ const service=await createEconomicAuthority(f.pool,{repository:f.repository,validate,sourceRoot,clock:f.clock,learningApi,learningFetcher:async()=>Response.json({childId,ledger})});
+ assert.equal((await service.syncLearning(key,'Bearer '+'b'.repeat(40))).credited,1);
+ assert.deepEqual((await load()).playerReceipt,receipt);
+ assert.equal((await load()).revision,2);
+ sync=await openDatabaseStorage({storageKey:key,storage,fetcher,win});
+ const after=JSON.parse(sync.adapter.getItem(key+'-estate-v1'));
+ assert.deepEqual(after.rooms,before.rooms);
+ assert.equal(after.bank.balance,30);
+ assert.equal(sync.revision,2);
+ assert.equal(sync.pending,false);
+ assert.equal((await sync.flush()).ok,true);
+ assert.equal(puts,1);
+ sync.dispose();
+ const next=await load();
+ const latest=structuredClone(next.entries);
+ const nextHome=JSON.parse(latest[key+'-estate-v1']);
+ nextHome.rooms[0].name='我的新布置';
+ latest[key+'-estate-v1']=JSON.stringify(nextHome);
+ assert.equal((await f.repository.save(key,2,latest)).ok,true);
+ assert.equal((await load()).playerReceipt.revision,3);
+ assert.notEqual((await load()).playerReceipt.sha256,receipt.sha256);
+});

@@ -230,6 +230,31 @@ test('embedded UI lifecycle and container behavior in Chromium', { skip: !playwr
       }), [1, true, 0, true]);
     }));
 
+    await t.test('a delayed profile read cannot overwrite a confirmed edit and a failed edit cannot replace either avatar', () => pageFor(async page => {
+      const result=await page.evaluate(async()=>{
+        makeRoom();makeRoom();
+        const room=rooms[0],other=rooms[1],root=room.view.root;
+        const flush=()=>new Promise(done=>setTimeout(done,0));
+        const avatar=()=>root.querySelector('.room-profile-entry-face').innerHTML;
+        const unchanged=()=>other.view.root.querySelector('.room-profile-entry-face').innerHTML;
+        await flush();
+        const original=avatar(),second=unchanged(),old=structuredClone(room.p);
+        let finish,read=0;
+        room.api.getProfile=()=>++read===1?new Promise(resolve=>{finish=resolve}):{ok:true,profile:structuredClone(room.p)};
+        root.querySelector('.room-profile-entry').click();await flush();
+        root.querySelector('[data-gender="female"].room-profile-gender').click();await flush();
+        const edited=avatar();
+        finish({ok:true,profile:old});await flush();
+        const stable=edited===avatar();
+        room.api.setProfileGender=()=>({ok:false,message:'未保存'});
+        root.querySelector('[data-gender="male"].room-profile-gender').click();await flush();
+        const retained=edited===avatar() && edited===root.querySelector('.room-profile-avatar').innerHTML;
+        room.profile.dispose();
+        return {changed:edited!==original,stable,retained,isolated:second===unchanged(),removed:!root.querySelector('.room-profile-entry')};
+      });
+      assert.deepEqual(result,{changed:true,stable:true,retained:true,isolated:true,removed:true});
+    }));
+
     await t.test('disposing during avatar file read prevents the avatar API call', () => pageFor(async page => {
       assert.deepEqual(await page.evaluate(async () => {
         makeRoom(); await new Promise(resolve => setTimeout(resolve, 0)); const room = rooms[0];

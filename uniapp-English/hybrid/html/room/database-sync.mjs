@@ -3,6 +3,16 @@
  * are uploaded, so a rejected local transaction cannot leak intermediate state.
  */
 import {saveDatabaseRecovery} from './database-recovery.mjs';
+// Match the server's stableEntries byte for byte. A missing crypto API or
+// an old server must keep both copies in the normal recovery flow.
+async function matchesPlayerReceipt(entries,receipt){
+  try{
+    const sorted=Object.fromEntries(Object.keys(entries).sort().map(key=>[key,entries[key]]));
+    const bytes=new TextEncoder().encode(JSON.stringify(sorted));
+    const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')===receipt.sha256;
+  }catch{return false;}
+}
 export async function openDatabaseStorage({storageKey,storage=globalThis.localStorage,fetcher=globalThis.fetch,onStatus=()=>{},win=globalThis}={}){
   if(typeof storageKey!=='string'||!storageKey.trim()||storageKey.length>160)throw new TypeError('数据库存档需要1至160字的独立名称');
   if(!storage||['getItem','setItem','removeItem','key'].some(k=>typeof storage[k]!=='function'))throw new TypeError('数据库同步需要可读写的本地Storage');
@@ -24,7 +34,17 @@ export async function openDatabaseStorage({storageKey,storage=globalThis.localSt
   function putMeta(value){const raw=JSON.stringify(value),result=storage.setItem(metaKey,raw);if(result?.then)throw new TypeError('同步标记需要同步存储');if(storage.getItem(metaKey)!==raw)throw error('SYNC_LOCAL_WRITE_FAILED','本机未能保留同步标记，数据尚未上传');}
   function metadata({pending:dirty=pending,revision:rev=revision,fingerprint:hash=readMeta()?.fingerprint||'',upload=readMeta()?.upload}={}){return {version:1,revision:rev,pending:dirty,fingerprint:hash,...(upload?{upload}:{})};}
   function validateEntries(value){if(!plain(value)||Object.keys(value).length>1000)throw error('SYNC_RESPONSE_INVALID','数据库返回的存档格式有误');const result=Object.create(null);let size=0;for(const [key,raw]of Object.entries(value)){if(!owns(key)||typeof raw!=='string'||(size+=key.length+raw.length)>16*1024*1024)throw error('SYNC_RESPONSE_INVALID','数据库存档超出当前小屋范围或过大');result[key]=raw;}return result;}
-  async function getRemote(){const response=await fetcher(endpoint,{method:'GET',credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store'});if(!response.ok)throw error('SYNC_NETWORK_FAILED','数据库暂时连不上，本机存档仍然保留');const value=await response.json();if(!plain(value)||value.ok!==true||!integer(value.revision)||value.entries!==null&&!plain(value.entries))throw error('SYNC_RESPONSE_INVALID','数据库返回了无法读取的存档');return lastRemote={revision:value.revision,entries:value.entries===null?null:validateEntries(value.entries)};}
+  async function getRemote(){
+    const response=await fetcher(endpoint,{method:'GET',credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store'});
+    if(!response.ok)throw error('SYNC_NETWORK_FAILED','数据库暂时连不上，本机存档仍然保留');
+    const value=await response.json();
+    if(!plain(value)||value.ok!==true||!integer(value.revision)||value.entries!==null&&!plain(value.entries))throw error('SYNC_RESPONSE_INVALID','数据库返回了无法读取的存档');
+    lastRemote={revision:value.revision,entries:value.entries===null?null:validateEntries(value.entries)};
+    const receipt=value.playerReceipt;
+    if(plain(receipt)&&integer(receipt.revision)&&receipt.revision>0&&receipt.revision<value.revision&&
+       typeof receipt.sha256==='string'&&/^[0-9a-f]{64}$/.test(receipt.sha256))lastRemote.playerReceipt={revision:receipt.revision,sha256:receipt.sha256};
+    return lastRemote;
+  }
   function exportBackup(){return {format:'pet-room-database-recovery',version:1,storageKey,createdAt:new Date().toISOString(),local:{entries:collect(),metadata:storage.getItem(metaKey)},remote:lastRemote};}
   async function backupAndLoadRemote(){
     const remote=await getRemote(),meta=readMeta();if(remote.entries===null)throw error('SYNC_RECOVERY_UNAVAILABLE','数据库中还没有完整存档，原存档未覆盖，请先下载备份。');
@@ -51,6 +71,20 @@ export async function openDatabaseStorage({storageKey,storage=globalThis.localSt
     if(remote.entries!==null&&meta&&remote.revision<meta.revision)throw conflict('数据库返回了较旧版本，已保留本机存档；请检查服务端备份或浏览器缓存后再恢复');
     if(remote.entries===null){revision=remote.revision;pending=Object.keys(current).length>0;putMeta(metadata({pending,fingerprint:pending?'':fingerprint(current)}));status(pending?'pending':'synced',pending?'正在把本机存档保存到数据库':'数据库已连接');return;}
     if(same(current,remote.entries)){revision=remote.revision;pending=false;putMeta(metadata({pending:false,fingerprint:fingerprint(current),upload:null}));status('synced','数据库与本机存档已一致');return;}
+    // Leaving for a lesson can cancel the reply to the first PUT. Learning
+    // credits then advance the server revision. Only hydrate if *all* local
+    // content equals that accepted PUT, including photos and furniture.
+    if(!changedDuringFetch&&meta?.pending&&meta.upload?.baseRevision===meta.revision&&
+       remote.playerReceipt?.revision===meta.revision+1&&meta.upload.fingerprint===fingerprint(current)){
+      const marker=storage.getItem(metaKey);
+      const verified=await matchesPlayerReceipt(current,remote.playerReceipt);
+      if(disposed||blocked||marker!==storage.getItem(metaKey)||!same(current,collect()))throw conflict();
+      if(verified){
+        hydrate(remote.entries,remote.revision);
+        status('synced','上次装修已保存，已载入最新的小屋记录');
+        return;
+      }
+    }
     // A response can be lost after MySQL commits. Adopt that acknowledged
     // content as the base only when it matches our durable in-flight marker;
     // later local edits remain pending. Another writer's distinct data conflicts.

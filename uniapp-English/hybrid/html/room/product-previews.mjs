@@ -15,7 +15,7 @@ const furniture=[
 const builtin=[
   ['sofa','大沙发','软包与抱枕'],['table','矮桌','圆角木作'],['lamp','小台灯','暖光灯饰'],['rug','大地毯','织物与流苏'],
   ['lamp-cabinet','小柜子','木柜与黄铜'],['plant-shelf','花架','木艺绿植'],['wall-pictures','装饰画','双联画框'],
-  ['floor-pot','地面盆栽','陶盆绿植'],['ottoman-a','软凳A','奶油软垫'],['ottoman-b','软凳B','薄荷软垫'],['front-fence','前栅栏','奶油木栅'],
+  ['floor-pot','地面盆栽','陶盆绿植'],['ottoman-a','黄色软凳','奶油软垫'],['ottoman-b','绿色软凳','薄荷软垫'],['front-fence','前栅栏','奶油木栅'],
 ].map(([sku,name,finish])=>({sku,name,category:sku==='rug'?'flooring':sku==='wall-pictures'?'wall':'builtin',finish,colors:[0xe8c38b,0xfff1d1,0xa7c77b]}));
 const finishes={honey:'奶油釉面',checker:'蜜桃釉面',diamond:'薄荷镶花',mosaic:'海盐马赛克',terrazzo:'樱花水磨石',parquet:'胡桃木拼花',marble:'金脉大理石',royal:'鎏金宫廷拼花',botanical:'原木植物画',daisy:'藤编花饰',rainbow:'彩虹云饰',butterfly:'玻璃感标本框',moon:'月光与珍珠',clock:'木作机械钟',ocean:'海景浮雕',sakura:'樱花金边折扇',mirror:'金边与宝石',crystal:'黄铜与水晶',celestial:'珐琅星轨',phoenix:'金边凤羽长屏'};
 export const PRODUCT_PREVIEW_ITEMS=Object.freeze([...furniture,...SURFACE_CATALOG.map(item=>({...item,finish:finishes[item.motif]})),...builtin].map(item=>Object.freeze(item)));

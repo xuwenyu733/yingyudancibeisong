@@ -15,12 +15,12 @@ export const SEATS = Object.freeze({
   'ottoman-a': Object.freeze({
     cushionLocal: [0, .73, 0],  // 座垫顶面（局部）
     approach: [0, 0, 1.02],     // 落点须越过“碰撞盒半深 + 宠物半径”的膨胀边界
-    facing: [0, 0, -1],         // 面朝房间前方
+    facing: [0, 0, 1],         // 面朝房间前方
   }),
   'ottoman-b': Object.freeze({
     cushionLocal: [0, .73, 0],
     approach: [0, 0, 1.02],
-    facing: [0, 0, -1],
+    facing: [0, 0, 1],
   }),
 });
 

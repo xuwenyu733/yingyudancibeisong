@@ -4,8 +4,8 @@ import {growthFor} from './growth.mjs';
 import {skinForAchievement,drawAchievementSkin} from './achievement-skins.mjs';
 import {drawFurnitureDrawing} from './drawing.mjs';
 /** Cosmetic meshes live outside the layout registry: animations never change saved transforms. */
-export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getSize,canVisit=()=>true,reducedMotion=false,appearanceOnly=false,allowPublicGrowth=false}){
-  let disposed=false,signature='',outfitRoot=null,worldRoot=null,stylesSignature='',reaction=null,walkRitual=null,night=false;
+export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getSize,canVisit=()=>true,reducedMotion=false,appearanceOnly=false,screenName=false,allowPublicGrowth=false}){
+  let disposed=false,signature='',outfitRoot=null,worldRoot=null,doorSign=null,stylesSignature='',reaction=null,walkRitual=null,night=false;
   const motions=new Map(),cosmetics=new Map(),ownedResources=new Set(),pivots=new Map();
   let scaledModel=null,modelBaseScale=null,currentActor=null,gaitBase=null,elapsed=0,hatAttachment=null,hatAnchor=null;
   const blinkRest=new Map(),jointRest=new Map();
@@ -35,7 +35,7 @@ export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getS
   }
   const mat=color=>new THREE.MeshLambertMaterial({color});
   const mesh=(geometry,color,x=0,y=0,z=0)=>{const node=new THREE.Mesh(geometry,mat(color));node.position.set(x,y,z);return node;};
-  function label(text,width=2.7,height=.6){const c=doc.createElement('canvas');c.width=768;c.height=192;const ctx=c.getContext('2d');if(!ctx)return null;ctx.fillStyle='#fff6dc';ctx.beginPath();ctx.roundRect?.(6,6,756,180,42);if(!ctx.roundRect)ctx.rect(6,6,756,180);ctx.fill();ctx.strokeStyle='#b58c57';ctx.lineWidth=12;ctx.stroke();ctx.fillStyle='#665139';ctx.font='bold 57px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(text).slice(0,20),384,100,700);const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;const node=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide}));return node;}
+  function label(text,width=2.7,height=.6,fontSize=57){const c=doc.createElement('canvas');c.width=768;c.height=192;const ctx=c.getContext('2d');if(!ctx)return null;ctx.fillStyle='#fff6dc';ctx.beginPath();ctx.roundRect?.(6,6,756,180,42);if(!ctx.roundRect)ctx.rect(6,6,756,180);ctx.fill();ctx.strokeStyle='#b58c57';ctx.lineWidth=12;ctx.stroke();ctx.fillStyle='#665139';ctx.font=`bold ${fontSize}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(text).slice(0,20),384,100,700);const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;const node=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide}));return node;}
   function star(color=0xf6cf65,size=.16){const shape=new THREE.Shape();for(let i=0;i<10;i++){const a=i*Math.PI/5+Math.PI/2,r=i%2?size*.44:size;const x=Math.cos(a)*r,y=Math.sin(a)*r;i?shape.lineTo(x,y):shape.moveTo(x,y);}shape.closePath();return new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide}));}
   function decoration(kind){const root=new THREE.Group();if(kind==='pumpkin'){for(let i=0;i<7;i++){const a=i/7*Math.PI*2;const lobe=mesh(new THREE.SphereGeometry(.15,10,8),0xf3a74c,Math.sin(a)*.10,.19,Math.cos(a)*.1);lobe.scale.y=1.1;root.add(lobe);}root.add(mesh(new THREE.CylinderGeometry(.025,.04,.12,8),0x7a985a,0,.39,0));for(const x of [-.08,.08])root.add(mesh(new THREE.SphereGeometry(.025,8,6),0xffed99,x,.22,.23));}
     else if(kind==='lantern'){root.add(mesh(new THREE.SphereGeometry(.2,12,10),0xf38e89,0,.3,0));root.add(mesh(new THREE.CylinderGeometry(.1,.1,.04,10),0xffd377,0,.5,0));root.add(mesh(new THREE.CylinderGeometry(.02,.02,.17,6),0xffd377,0,.05,0));}
@@ -48,7 +48,21 @@ export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getS
     const next=JSON.stringify([companion.petName,companion.roomName,companion.outfit,activeRewards,companion.garden,growth.id,size,night]);
     if(next!==signature||outfitRoot?.parent!==actor?.facing){signature=next;release(worldRoot);release(outfitRoot);worldRoot=null;
       if(!appearanceOnly){worldRoot=new THREE.Group();scene.add(worldRoot);
-      const plate=label(`⌂ ${companion.roomName}`);if(plate){plate.position.set(-size.width/2+1.5,1.25,size.depth/2-.16);worldRoot.add(plate);worldRoot.add(mesh(new THREE.CylinderGeometry(.035,.035,1.2,8),0xc0a276,plate.position.x,.6,plate.position.z));}
+      // Keep the front row clear for the pet and low seats. A child's wall art takes priority.
+      const plate=label(companion.roomName,2.55,.70,88);
+      doorSign=null;
+      if(plate){
+        doorSign=new THREE.Group();doorSign.name='room-wall-sign';
+        doorSign.position.set(-size.width/2+.13,3.45,size.depth/2-1.68);
+        doorSign.rotation.y=Math.PI/2;
+        doorSign.add(plate);
+        for(const x of [-.91,.91]){
+          const pin=mesh(new THREE.SphereGeometry(.046,8,6),0xbe8039,x,.49,0);
+          const tie=mesh(new THREE.CylinderGeometry(.022,.022,.28,6),0xae7740,x,.36,-.012);
+          doorSign.add(tie,pin);
+        }
+        worldRoot.add(doorSign);
+      }
       const garden=new THREE.Group();garden.position.set(size.width/2-.9,.03,size.depth/2-1.15);garden.add(mesh(new THREE.CylinderGeometry(.48,.36,.25,16),0xd8a882,0,.125,0));garden.add(mesh(new THREE.CylinderGeometry(.45,.45,.025,16),0x8d7056,0,.26,0));
       const flowers=Math.min(7,companion.garden?.flowers||0);for(let i=0;i<Math.max(1,flowers);i++){const f=decoration('flower');f.position.set(Math.cos(i*2.4)*.27,.27,Math.sin(i*2.4)*.24);f.scale.setScalar(flowers?(.65+Math.min(.4,flowers*.05)):.35);garden.add(f);}worldRoot.add(garden);
       activeRewards.forEach((item,i)=>{const r=decoration(item.kind);r.name=`companion-reward-${item.id}`;r.userData.companionRewardId=item.id;r.position.set(size.width/2-.75-(i%3)*.65,.04,size.depth/2-2.2-Math.floor(i/3)*.7);worldRoot.add(r);});
@@ -87,10 +101,13 @@ export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getS
         }
         if(o.scarf&&o.scarf!=='none'){const scarf=mesh(new THREE.TorusGeometry(.155,.045,7,18),o.scarf==='rose'?0xeaa3b5:0x91c8b8,0,.42,.01);scarf.rotation.x=Math.PI/2;outfitRoot.add(scarf);outfitRoot.add(mesh(new THREE.BoxGeometry(.07,.18,.04),o.scarf==='rose'?0xeaa3b5:0x91c8b8,.1,.31,.16));}
         if(o.backpack==='school'){outfitRoot.add(mesh(new THREE.BoxGeometry(.26,.28,.13),0xc6b7df,0,.35,-.21));for(const x of [-.1,.1])outfitRoot.add(mesh(new THREE.BoxGeometry(.025,.32,.025),0xf0cc91,x,.37,0));}
-        const name=appearanceOnly?null:label(companion.petName,1.15,.25);if(name){name.position.set(0,1.45,0);outfitRoot.add(name);}actor.facing.add(outfitRoot);track(outfitRoot);updateHat();}
+        const name=appearanceOnly||screenName?null:label(companion.petName,1.15,.25);if(name){name.position.set(0,1.45,0);outfitRoot.add(name);}actor.facing.add(outfitRoot);track(outfitRoot);updateHat();}
     }
     if(appearanceOnly)return;
     const furniture=getFurniture();
+    if(doorSign)doorSign.visible=![...furniture.values()].some(root=>root.userData.wallHanging&&
+      Math.abs(root.position.x-doorSign.position.x)<.65&&Math.abs(root.position.z-doorSign.position.z)<2.55&&
+      Math.abs(root.position.y-doorSign.position.y)<1.75);
     const styleNext=JSON.stringify([companion.roomArt,companion.furnitureStyles,profile.badges,[...furniture].map(([id,root])=>[id,root.uuid])]);
     if(styleNext!==stylesSignature){
       stylesSignature=styleNext;
@@ -214,5 +231,5 @@ export function createCompanionScene({THREE,scene,doc,getActor,getFurniture,getS
     if(reaction?.kind!=='snack')reaction=null;
     getActor()?.pose?.setCelebrate?.(0);
   }
-  return {sync,land,transition,react,shareMeal,startFurniture,ritual,setNight,fetchGift,frame,setReducedMotion,interrupt(){wake();cancelFetch();cancelMeal();restoreBlink();restoreJoints();reaction=walkRitual=null;},get sleeping(){return sleeping;},get active(){return !disposed&&(!!reaction||!!walkRitual||!!fetching||motions.size>0);},dispose(){if(disposed)return;disposed=true;wake();cancelFetch();cancelMeal();restoreGrowth();restoreBlink();restoreJoints();resetGait();if(scaledModel&&modelBaseScale)scaledModel.scale.copy(modelBaseScale);release(worldRoot);release(outfitRoot);for(const data of cosmetics.values())restoreMaterials(data);for(const root of [...pivots.keys()])unwrapPivot(root);for(const resource of [...ownedResources]){try{releaseResource(resource);}catch{}}ownedResources.clear();motions.clear();cosmetics.clear();reaction=walkRitual=null;hatAttachment=hatAnchor=scaledModel=currentActor=null;}};
+  return {get nameAnchor(){return outfitRoot;},sync,land,transition,react,shareMeal,startFurniture,ritual,setNight,fetchGift,frame,setReducedMotion,interrupt(){wake();cancelFetch();cancelMeal();restoreBlink();restoreJoints();reaction=walkRitual=null;},get sleeping(){return sleeping;},get active(){return !disposed&&(!!reaction||!!walkRitual||!!fetching||motions.size>0);},dispose(){if(disposed)return;disposed=true;wake();cancelFetch();cancelMeal();restoreGrowth();restoreBlink();restoreJoints();resetGait();if(scaledModel&&modelBaseScale)scaledModel.scale.copy(modelBaseScale);release(worldRoot);release(outfitRoot);for(const data of cosmetics.values())restoreMaterials(data);for(const root of [...pivots.keys()])unwrapPivot(root);for(const resource of [...ownedResources]){try{releaseResource(resource);}catch{}}ownedResources.clear();motions.clear();cosmetics.clear();reaction=walkRitual=null;hatAttachment=hatAnchor=scaledModel=currentActor=null;}};
 }

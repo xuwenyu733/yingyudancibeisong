@@ -92,7 +92,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
       ? {label:kind==='water'?'给这一层的盆栽浇水':'和自己的伙伴分享一口',run:()=>practiceInRoom(kind)}
       : undefined;
     const onPostcard=allowHouseholdPractice&&lesson.photoPhrase?()=>openLessonPostcard(lesson.photoPhrase):undefined;
-    lessonView=createRoomLanguageView({container:body,activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard});
+    lessonView=createRoomLanguageView({container:body,activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard,
+      onProgress:phase=>say(phase==='complete'?'遮住英文，试着把这句话说给伙伴听。':phase==='answered'?'做到了！可以再听一次。':phase==='continue'?'接着选，也可以再听一次。':'听指令，在场景里完成动作。')});
     body.scrollTop=scrollTop;
     setBusy();
     return;
@@ -452,7 +453,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   ++loadGeneration;
   opened=true;
   active='lesson';body.scrollTop=0;shade.hidden=false;pause(true);
-  render();say('听指令，在场景里完成动作。');
+  render();
   exit.focus({preventScroll:true});
  }
  async function open(tab='home',preferredPhrase){

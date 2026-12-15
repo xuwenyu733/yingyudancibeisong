@@ -122,13 +122,21 @@ class PetActor {
     if(this.routeTo(this.approachWorld,'approaching'))return;
     this.desiredSeated=false;this.pendingSeatId=null;this.seatId=null;
   }
-  useSeat(seatId) {
-    const root=furniture.get(seatId);if(!root)return false;
-    const fitted=fitSeat(root,seatId);if(!fitted)return false;
+  planSeat(seatId,from=this.ctrl) {
+    const root=furniture.get(seatId);
+    const fitted=root&&fitSeat(root,seatId);
+    if(!fitted)return null;
     if(seatId==='sofa'){resolveSeat();fitted.seatWorld=world.seatWorld;}
-    if(!insidePetBounds(fitted.seatWorld,bounds)){notify('seat-blocked',{id:seatId,message:'这里太靠近房间边缘啦，先把座椅往屋里挪一点吧～'});return false;}
-    const approach=resolveSeatApproach(root,seatId,{obstacles:world.obstacles,bounds,from:{x:this.ctrl.x,z:this.ctrl.z},petRadius:PET_BODY_RADIUS});
-    if(!approach){notify('seat-blocked',{id:seatId,message:'座椅边的通道太窄啦，先调整家具留出屋内通道吧～'});return false;}
+    if(!insidePetBounds(fitted.seatWorld,bounds))return {message:'这里太靠近房间边缘啦，先把座椅往屋里挪一点吧～'};
+    const approach=resolveSeatApproach(root,seatId,{obstacles:world.obstacles,bounds,from:{x:from.x,z:from.z},petRadius:PET_BODY_RADIUS});
+    if(!approach)return {message:'座椅边的通道太窄啦，先调整家具留出屋内通道吧～'};
+    return {fitted,approach};
+  }
+  useSeat(seatId) {
+    const plan=this.planSeat(seatId);
+    if(!plan)return false;
+    if(plan.message){notify('seat-blocked',{id:seatId,message:plan.message});return false;}
+    const {fitted,approach}=plan;
     this.seatId=seatId;
     this.seatWorld.copy(fitted.seatWorld);this.approachWorld.copy(approach);this.seatYaw=fitted.seatYaw;
     return true;

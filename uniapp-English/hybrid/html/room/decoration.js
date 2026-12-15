@@ -592,7 +592,9 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   },options);
   return {
     get active(){return active;},get pending(){return pending;},get selected(){return selected;},get dragging(){return Boolean(drag||gestureSession||dockDrag?.started);},get busy(){return trading;},get previewing(){return Boolean(blueprint);},
-    get selection(){return [...selection];},transformGroup,selectItem(id,add=false){if(previewBlocked()||!active||!furniture.has(id)||manager.definitions[id]?.draggable===false)return false;multi=!!add;groupTools.querySelector('input').checked=multi;select(id);return true;},
+    get selection(){return [...selection];},transformGroup,selectItem(id,add=false){if(previewBlocked()||!active||!furniture.has(id)||manager.definitions[id]?.draggable===false)return false;multi=!!add;groupTools.querySelector('input').checked=multi;select(id);
+      if(!add&&uiRoot.dataset.roomLayout==='phone'&&!collapsed){setCollapsed(true);onPanelResize();}
+      return true;},
     enter,exit,refresh:()=>{fillInspector();refreshStorageStrip();},
     cancelCanvasDrag(){cancelGestures();cancelDrag('双指缩放视野，家具已回到原位');},
     dispose(){if(disposed)return;cancelBlueprint();cancelGestures();cancelDockDrag(false);disposed=true;generation++;pending=false;trading=false;cancelPending?.(false);cancelPending=null;if(drag)cancelDrag();if(active&&manager.finishEdit)manager.finishEdit({save:false,persist:false});active=false;selected=null;session=null;history.clear();selection.clear();updatePlacementState();clearSuggestion();assist.remove();markers.dispose();groupTools.remove();abort.abort();win.clearTimeout(feedbackTimer);entry.disabled=true;entry.hidden=false;entry.textContent='装修';panel.hidden=true;if(storageStrip)storageStrip.hidden=true;feedback.hidden=true;canvas.style.cursor='';if(canvasLabel===null)canvas.removeAttribute('aria-label');else canvas.setAttribute('aria-label',canvasLabel);delete uiRoot.dataset.roomDecorating;delete canvas.dataset.placementValid;stripCards.clear();storageMeta.clear();},

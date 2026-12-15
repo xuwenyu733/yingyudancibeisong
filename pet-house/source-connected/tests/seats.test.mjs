@@ -4,7 +4,9 @@ import {Group,Vector3} from '../vendor/three/three.module.js';
 import {SEATS,fitSeat,resolveSeatApproach,WATER_TARGETS,fitWater,resolveWaterApproach} from '../seats.mjs';
 import {createFurnitureCollider,toPathObstacles} from '../colliders.mjs';
 import {createPath} from '../navigation.mjs';
-import {FLOOR_POT} from '../decor.js';
+import {FLOOR_POT,STORABLE_DECOR} from '../decor.js';
+import {FURNITURE,ROOM} from '../layout.js';
+import {petNavigationBounds} from '../pet-boundary.mjs';
 
 const near=(actual,expected,message='')=>assert.ok(Math.abs(actual-expected)<1e-6,message||`${actual} != ${expected}`);
 
@@ -34,7 +36,7 @@ test('ottoman fitSeat places the seat top on the cushion and the approach outsid
   const p=fitted.approachWorld;
   assert.ok(p.z>obstacle.maxZ,`approach z ${p.z} must clear inflated maxZ ${obstacle.maxZ}`);
   near(p.y,.09,'approach rests on the floor');
-  near(fitted.seatYaw,Math.PI,'facing -Z from an unrotated ottoman');
+  near(fitted.seatYaw,0,'an unrotated ottoman faces the open front (+Z), like the sofa');
 });
 
 test('rotated ottoman keeps its cushion height and rotates the facing with the furniture',()=>{
@@ -45,7 +47,7 @@ test('rotated ottoman keeps its cushion height and rotates the facing with the f
   // 局部 +Z 落点在旋转 90° 后落到局部 +X：世界 x 增加、z 不变。
   near(fitted.approachWorld.x,-1.65+1.02);
   near(fitted.approachWorld.z,3.00);
-  near(fitted.seatYaw,-Math.PI/2,'facing (0,0,-1) rotated 90° points -X');
+  near(fitted.seatYaw,Math.PI/2,'facing (0,0,1) rotated 90° points +X');
 });
 
 test('sofa fitSeat derives the approach and facing from the sofa matrix like the room does',()=>{
@@ -105,13 +107,13 @@ const navigationBoundsWater={minX:-4.36,maxX:4.36,minZ:-4.06,maxZ:4.06};
 function roomObstacles() {
   // 与房间一致的默认家具：位置/旋转/缩放来自 layout.js FURNITURE 与 decor.js 摆放；软凳与栅栏为无旋转缩放。
   const specs=[
-    ['sofa',[1.12,0,-2.28],-Math.PI/2,3.7,[.712,.494,1],[0,.247,0]],
-    ['table',[-.55,0,.87],0,1.9,[.990,.411,1],[0,.2055,0]],
+    ['sofa',FURNITURE.sofa.position,FURNITURE.sofa.rotation[1],FURNITURE.sofa.scale,[.712,.494,1],[0,.247,0]],
+    ['table',FURNITURE.table.position,0,1.9,[.990,.411,1],[0,.2055,0]],
     ['lamp',[-2.37,1.12,-2.45],0,.83,[.871,1,.870],[0,.5,0]],
     ['lamp-cabinet',[-2.37,0,-2.45],0,1,[1.27,1.05,1.14],[0,.595,0]],
     ['plant-shelf',[-3.67,0,-2.54],0,1,[.94,2.20,.75],[0,1.355,0]],
-    ['ottoman-a',[-3.10,0,2.53],0,1,[1.24,.69,.99],[0,.365,0]],
-    ['ottoman-b',[-1.65,0,3.00],0,1,[1.24,.69,.99],[0,.365,0]],
+    ['ottoman-a',STORABLE_DECOR.find(item=>item.id==='ottoman-a').position,0,1,[1.24,.69,.99],[0,.365,0]],
+    ['ottoman-b',STORABLE_DECOR.find(item=>item.id==='ottoman-b').position,0,1,[1.24,.69,.99],[0,.365,0]],
     ['front-fence',[3.76,0,1.35],0,1,[.095,.89,3.69],[0,.49,.60]],
   ];
   return toPathObstacles(specs.map(([id,position,rotY,scale,size,center])=>{
@@ -162,4 +164,19 @@ test('rotated shop planter keeps a reachable watering spot beside it',()=>{
     boxes:[{center:[0,.485,0],size:[.82,.97,.82]}]})],{padding:.48});
   const resolved=resolveWaterApproach(root,'shop-clover-planter',{obstacles,bounds:navigationBoundsWater,from:{x:0,z:2}});
   assert.ok(resolved);assert.ok(!blocked(resolved,obstacles));
+});
+
+test('in an unedited home all three seats share the same walkable area, including from the sofa',()=>{
+  const obstacles=roomObstacles(),bounds=petNavigationBounds(ROOM.width,ROOM.depth);
+  for(const order of [['sofa','ottoman-a','ottoman-b'],['ottoman-b','ottoman-a','sofa']]){
+    let from={x:.65,z:2.83};
+    for(const id of order){
+      const spec=id==='sofa'?FURNITURE.sofa:STORABLE_DECOR.find(item=>item.id===id);
+      const seat=seatedGroup(id,spec.position,spec.rotation?.[1]??0);seat.scale.setScalar(spec.scale??1);
+      const point=resolveSeatApproach(seat,id,{obstacles,bounds,from});
+      assert.ok(point,'Clear an approach to '+id);
+      assert.ok(createPath(from,point,{obstacles,bounds,cellSize:.18}));
+      from=point;
+    }
+  }
 });

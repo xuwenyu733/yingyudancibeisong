@@ -4,7 +4,8 @@
 export const ROOM = { width:8.8, depth:8.2, wallHeight:5.25, petHeight:1.22 };
 export const FURNITURE = {
   sofa: { asset:'optimized/sofa.glb', position:[1.12,0,-2.28], rotation:[0,-Math.PI/2,0], scale:3.7 },
-  table: { asset:'optimized/table.glb', position:[-0.55,0,0.87], rotation:[0,0,0], scale:1.9 },
+  // 给沙发两次向前微调留出间距，同时保留矮桌与软凳之间的通道。
+  table: { asset:'optimized/table.glb', position:[-0.55,0,0.46], rotation:[0,0,0], scale:1.9 },
   lamp: { asset:'optimized/lamp.glb', position:[-2.37,1.12,-2.45], rotation:[0,0,0], scale:0.83 },
 };
 // 座面数据在沙发原始模型局部坐标中定义。以后换沙发，只需重新标定这些点。

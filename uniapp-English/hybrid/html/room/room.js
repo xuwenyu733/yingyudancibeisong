@@ -16,17 +16,18 @@ import { createPetCharacter,petCoatOptions } from './characters/pet-models.js';
 import { createLayoutManager } from './layout-manager.js';
 import { createDecoration } from './decoration.js';
 import { createDecorationSession } from './decoration-session.mjs';
-import { createTransformGesture } from './gesture-helper.mjs';
+import { createTransformGesture, petCameraShift } from './gesture-helper.mjs';
 import { resolveQuality,resolveRoomStorage,resolveAssetURL,createDisposer,roomError } from './runtime.mjs';
 import { artById } from './studio-art.mjs';
 import { furnitureHintLabel } from './furniture-hints-ui.js';
-import { SEATS, fitSeat, resolveSeatApproach } from './seats.mjs';
+import { SEATS, resolveSeatApproach } from './seats.mjs';
 import { WATER_TARGETS, fitWater, resolveWaterApproach } from './seats.mjs';
 import { placementOrder } from './placement.mjs';
 import { applyStudyPlacement } from './placement-assist.mjs';
 import { createEconomy, furnitureProduct, inventoryCatalog, SHOP_CATALOG, ROOM_TIERS, BUILTIN_STORAGE, STORAGE_CATALOG } from './economy.mjs';
 import { applyRoomTier } from './scene-economy.js';
 import {createStudioScene} from './studio-scene.js';
+import {createRoomSurround} from './room-surround.mjs';
 import {createFurnitureActivities,furnitureActivityKind,planFurnitureActivity} from './furniture-activity.mjs';
 import {createShopFurniture} from './inventory-models.mjs';
 import {giftProduct,giftSku,giftCatalog,giftPreview} from './gift-catalog.mjs';
@@ -67,7 +68,7 @@ export function mountRoom(options={}) {
   if(options.initialPoints!==undefined&&(!Number.isSafeInteger(options.initialPoints)||options.initialPoints<0))throw roomError('INVALID_POINTS','初始积分必须为非负整数');
   if(options.loadTimeoutMs!==undefined&&(!Number.isFinite(options.loadTimeoutMs)||options.loadTimeoutMs<=0))throw roomError('INVALID_TIMEOUT','加载超时必须为正的有限毫秒数');
   const doc=canvas.ownerDocument,win=doc.defaultView;
-  const quality={...resolveQuality(options.quality||'auto',{coarsePointer:win.matchMedia?.('(pointer: coarse)')?.matches,deviceMemory:win.navigator.deviceMemory})};
+  const quality={...resolveQuality(options.quality||'auto',{coarsePointer:win.matchMedia?.('(pointer: coarse)')?.matches,deviceMemory:win.navigator.deviceMemory,devicePixelRatio:win.devicePixelRatio})};
   // 空闲省电（清单106）：静止无操作时自动降到低帧率，任意手指/键盘交互立刻恢复流畅。动态生效、可回退。
   let idleSince=win.performance.now(),idleFps=false;
   const adaptive=createAdaptiveQuality({enabled:(options.quality||'auto')==='auto',...quality,pixelRatio:quality.maxPixelRatio,devicePixelRatio:win.devicePixelRatio,onChange:next=>{if(!renderer||disposed)return;quality.maxPixelRatio=next.maxPixelRatio;quality.autoDowngraded=next.level>0;applySceneQuality({renderer,light:sun,scene,next});resize();notify('quality-adjusted',{level:next.level});}});
@@ -77,7 +78,7 @@ export function mountRoom(options={}) {
   const events=new win.AbortController(),eventOptions={signal:events.signal},loadAbort=new win.AbortController();
   const sfx=createSfx(); // 程序化音效：Node/无 AudioContext 时静默 no-op，不崩溃
   // 触觉反馈（清单44）：封装 navigator.vibrate，无支持或静音时安全 no-op。
-  function vibrate(pattern){try{if(win.navigator?.vibrate)win.navigator.vibrate(pattern);}catch{}}
+  function vibrate(pattern){try{if(win.navigator?.userActivation?.hasBeenActive!==false)win.navigator?.vibrate?.(pattern);}catch{}}
   const disposer=createDisposer(),scene=new THREE.Scene();scene.background=new THREE.Color(PALETTE.background);
   let renderer=null,disposed=false,lifecycle='loading',lastError=null,loadTimedOut=false,loadFailure=null;
   let interruptedGraphicsPhase=null,resumeInitialization=null;
@@ -106,7 +107,7 @@ export function mountRoom(options={}) {
   const bounds=petNavigationBounds(roomTier.width,roomTier.depth),placementBounds={...PLACEMENT_BOUNDS};
   const camera=new THREE.OrthographicCamera(-8,8,6,-6,.1,80);
   // Keep the viewing magnification separate from the saved layout and room tier.
-  let fittedView=null,viewZoom=1,viewFocus=null;
+  let fittedView=null,viewZoom=1,viewFocus=null,preTrialView=null,trialObserver=null;
   camera.position.set(9,11.8,17);camera.lookAt(0,1.35,0);camera.updateMatrixWorld(true);camera.layers.enable(1);
   const skyLight=new THREE.HemisphereLight(0xfff7df,0xe1b782,1.0);scene.add(skyLight);
   const sun=new THREE.DirectionalLight(0xffefd0,1.3);sun.position.set(-3,9,7);sun.castShadow=true;
@@ -118,6 +119,7 @@ export function mountRoom(options={}) {
   const materialCache=new Map();
   function solidMaterial(color){if(!materialCache.has(color))materialCache.set(color,new THREE.MeshToonMaterial({color,gradientMap:gradient}));return materialCache.get(color);}
   const {items:decor}=buildDecor(scene,solidMaterial);
+  const surround=createRoomSurround(scene,doc);
   const unscaledShellBounds=new THREE.Box3().setFromObject(decor.get('room-shell'));
   scene.traverse(object=>{if(object.isMesh)object.layers.enable(1);});
   const furniture=new Map(decor),interactive=[],loader=new GLTFLoader(),lampGlow={value:.22},keys=new Set();
@@ -128,12 +130,12 @@ export function mountRoom(options={}) {
   function pulseLamp(){if(!reducedMotion){glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;}}
   // 间歇强化（清单45）：不定时轻轻鼓励一句，保持陪伴感（概率低、间隔长，不打扰）。
   let lastCheer=0;
-  feel=createCompanionScene({THREE,scene,doc,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
+  feel=createCompanionScene({THREE,scene,doc,screenName:!!uiRoot,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
   creative=createCreativeScene({THREE,scene,doc,getSize:()=>({width:roomTier.width,depth:roomTier.depth})});
   play=createPlayScene({THREE,scene,doc,getActor:()=>actor,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),getFurniture:()=>furniture,canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion,onEvent:(type,detail)=>notify(type,detail)});
   ceremony=createMovingCeremony({scene,camera,root:uiRoot,getFurniture:()=>furniture,reducedMotion,onFinish:()=>{if(!disposed)resize({preserveFocus:true});}});
   if(uiRoot)fx=createCompanionFx({root:uiRoot,doc,getOwner:()=>profile.getState().name,onSound:name=>sfx.play(name),reducedMotion});
-  const studio=createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager:()=>layoutManager,getSize:()=>roomTier,getCatalog:()=>SHOP_CATALOG,getState:()=>companionStore.getState(),getShop,reducedMotion,onInteract:interactFurniture,prepare:async()=>{if(decoration?.active||decoration?.pending)return false;return lifecycle==='ready'&&!commerceBusy;},purchase:(sku,id,placement)=>FLOOR_CATALOG.some(item=>item.sku===sku)&&economy.getState().owned.includes(sku)?applyFlooring(sku):purchaseFurniture(sku,id,placement),notify,say:text=>fx?.say(text),schedule});
+  const studio=createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager:()=>layoutManager,getSize:()=>roomTier,getPetPosition:()=>actor?.root.position,getCatalog:()=>SHOP_CATALOG,getState:()=>companionStore.getState(),getShop,reducedMotion,onInteract:interactFurniture,prepare:async()=>{if(decoration?.active||decoration?.pending)return false;return lifecycle==='ready'&&!commerceBusy;},purchase:(sku,id,placement)=>FLOOR_CATALOG.some(item=>item.sku===sku)&&economy.getState().owned.includes(sku)?applyFlooring(sku):purchaseFurniture(sku,id,placement),notify,say:text=>{if(!activities?.active||!uiRoot.querySelector('.furniture-activity-status'))fx?.say(text);},schedule});
   activities=createFurnitureActivities({getActor:()=>actor,getFurniture:()=>furniture,getNavigation:()=>({bounds,obstacles}),isBlocked:()=>disposed||lifecycle!=='ready'||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||!!studio.getTrial(),say:text=>fx?.say(text),onStart:activity=>{studio.interact(activity.id,activity.choice);if(['read','tea'].includes(activity.kind))feel?.startFurniture(activity.kind,activity.choice);else feel?.react(activity.kind==='rocket'?'clap':'nuzzle');},onEnd:()=>{studio.clearInteraction();feel?.interrupt();feel?.setNight(nightActive);},onChange:state=>{notify('furniture-activity',{activity:state});schedule();}});
   let floorFinish=null;
   function syncAppearance(){
@@ -237,6 +239,7 @@ export function mountRoom(options={}) {
     if(landSoundAllowed)for(const name of plan.sounds)sfx.play(name);
     safeCall(options.onInteraction,plan);
     if(uiRoot&&typeof win.CustomEvent==='function')uiRoot.dispatchEvent(new win.CustomEvent('pet-room-interaction',{detail:{type,detail}}));
+    if(type==='furniture-trial'&&uiRoot)syncTrialView(!!detail.active);
     safeCall(options.onEvent,type,detail);updateStatus();
   }
   function waitForLoad(promise,lateCleanup){
@@ -340,10 +343,32 @@ const PetActor=createPetActorClass({
   scene,doc,furniture,bounds,notify,updateStatus,resolveSeat,
   get obstacles(){return obstacles;},get reducedMotion(){return reducedMotion;},get seatWorld(){return seatWorld;},
 });
+// The studio updates its DOM synchronously in the event above. Refit on entry,
+// exit and actual panel size changes, never on each drag or rotation.
+function syncTrialView(active){
+  if(disposed||active===!!preTrialView)return;
+  if(active){
+    preTrialView={zoom:viewZoom,focus:viewFocus};
+    viewZoom=1;viewFocus=null;
+    const panel=uiRoot.querySelector('.studio-trial');
+    if(panel&&win.ResizeObserver){
+      trialObserver=new win.ResizeObserver(()=>{if(preTrialView)resize({preserveFocus:true});});
+      trialObserver.observe(panel);
+    }
+  }else{
+    trialObserver?.disconnect();trialObserver=null;
+    viewZoom=preTrialView.zoom;viewFocus=preTrialView.focus;preTrialView=null;
+  }
+  resize({preserveFocus:true});
+}
 function resize({preserveFocus=false}={}) {
   if(!renderer||disposed||lifecycle==='context-lost')return;
   const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);
-  renderSurface.resize(w,h,Math.min(win.devicePixelRatio||1,quality.maxPixelRatio));
+  // Extra detail on high-density phones stays within a fixed fill budget.
+  const ceiling=quality.profile==='low'&&quality.maxPixelRatio>1.25
+    ?Math.max(1.25,Math.sqrt(800000/(w*h))):quality.maxPixelRatio;
+  surround.resize(w,h,roomTier);
+  renderSurface.resize(w,h,Math.min(win.devicePixelRatio||1,quality.maxPixelRatio,ceiling));
 
   const rect=canvas.getBoundingClientRect();
   const padding=Math.min(w,h)<720?10:16;
@@ -354,7 +379,15 @@ function resize({preserveFocus=false}={}) {
     const box=element.getBoundingClientRect();
     return {left:box.left-rect.left,right:box.right-rect.left,top:box.top-rect.top,bottom:box.bottom-rect.top,width:box.width,height:box.height};
   }
-  const toolbar=controlRect('.room-mobile-dock');
+  const trialPanel=preTrialView&&controlRect('.studio-trial');
+  const toolbar=trialPanel?null:controlRect('.room-mobile-dock');
+  if(trialPanel){
+    if(trialPanel.left>w*.4&&trialPanel.width<w*.55){
+      right=Math.min(right,trialPanel.left-padding);
+    }else{
+      bottom=Math.min(bottom,trialPanel.top-padding);
+    }
+  }
   if(toolbar){
     if(toolbar.height>toolbar.width&&toolbar.left>w/2){
       right=Math.min(right,toolbar.left-padding);
@@ -377,7 +410,7 @@ function resize({preserveFocus=false}={}) {
   if(h>w){
     const header=controlRect('.room-shop__topbar');
     if(header)top=Math.max(top,Math.min(h*.2,header.bottom+padding));
-    const badge=controlRect('.room-area');
+    const badge=!trialPanel&&controlRect('.room-area');
     if(badge&&badge.top>h*.6)bottom=Math.min(bottom,badge.top-padding);
   }
   if(right-left<32){left=0;right=w;}
@@ -396,26 +429,66 @@ function resize({preserveFocus=false}={}) {
   const projected=unscaledShellBounds.clone().applyMatrix4(view);
   const center=projected.getCenter(new THREE.Vector3());
   const scale=Math.max((projected.max.x-projected.min.x)/(right-left),(projected.max.y-projected.min.y)/(bottom-top));
-  if(!preserveFocus)viewFocus=null;
-  fittedView={center,scale,screenX:(left+right)/2,screenY:(top+bottom)/2,w,h};
+  if(!preserveFocus && (decoration?.active || !fittedView)) {
+    viewFocus=null;
+    if(decoration?.active)viewZoom=1;
+  }
+  // Orientations use different view matrices. Re-project the actor into
+  // this view rather than reusing an old camera-space point after a resize.
+  if(viewFocus && actor)petCenter(viewFocus);
+  fittedView={center,scale,screenX:(left+right)/2,screenY:(top+bottom)/2,w,h,spanX:right-left,spanY:bottom-top};
   applyViewZoom();
+  labelHalfWidth=0;
   if(presentationPaused)capturePoster();else renderScene();
 }
 function applyViewZoom(){
   if(!fittedView)return;
-  const {scale,screenX,screenY,w,h}=fittedView,center=viewFocus||fittedView.center;
+  const {scale,screenX,screenY,w,h,center:home}=fittedView;
+  // Ease back to the whole room during a pinch, even if the pet is in a corner.
+  const blend=viewFocus?Math.min(1,Math.max(0,(viewZoom-1)/.4)):0;
+  const center=viewFocus?zoomCenter.copy(home).lerp(viewFocus,blend):home;
   const unitsPerPixel=scale/viewZoom;
   camera.left=center.x-unitsPerPixel*screenX;camera.right=center.x+unitsPerPixel*(w-screenX);
   camera.top=center.y+unitsPerPixel*screenY;camera.bottom=center.y-unitsPerPixel*(h-screenY);
   camera.updateProjectionMatrix();
+  if(uiRoot && uiRoot.hasAttribute('data-pet-focus')!==!!viewFocus)uiRoot.toggleAttribute('data-pet-focus',!!viewFocus);
+  if(preTrialView)studio.syncTrialMarker(w,h);
 }
 function resetView(){if(disposed||lifecycle!=='ready'||!fittedView)return false;viewZoom=1;viewFocus=null;applyViewZoom();renderScene();return true;}
-function findPet(){if(disposed||lifecycle!=='ready'||!fittedView||!actor)return false;const p=actor.facing.getWorldPosition(new THREE.Vector3());p.y+=.55;viewFocus=p.applyMatrix4(camera.matrixWorldInverse);viewZoom=1.8;applyViewZoom();renderScene();return true;}
+const focusPoint=new THREE.Vector3(),zoomCenter=new THREE.Vector3();
+function petCenter(point){
+  actor.root.getWorldPosition(point);
+  point.y+=.55;
+  return point.applyMatrix4(camera.matrixWorldInverse);
+}
+function findPet(){
+  if(disposed||lifecycle!=='ready'||!fittedView||!actor||preTrialView||decoration?.active)return false;
+  ceremony?.cancel();
+  viewFocus=petCenter(new THREE.Vector3());
+  viewZoom=1.8;
+  applyViewZoom();
+  renderScene();
+  return true;
+}
+function followPet(){
+  // Never move the target under a finger, during a trial or during editing.
+  if(!viewFocus||!actor||down||viewPinch.active||viewPinch.blocked||preTrialView||
+      decoration?.active||decoration?.pending||ceremony?.active||presentationPaused)return;
+  const {spanX,spanY,scale}=fittedView,unit=scale/viewZoom;
+  const p=petCenter(focusPoint);
+  const x=petCameraShift(p.x-viewFocus.x,spanX,unit,Math.min(spanX*.36,44+.38/unit),reducedMotion);
+  const y=petCameraShift(p.y-viewFocus.y,spanY,unit,Math.min(spanY*.40,42+.75/unit),reducedMotion);
+  if(!x&&!y)return;
+  viewFocus.x+=x;
+  viewFocus.y+=y;
+  applyViewZoom();
+}
 function renderScene(){
   if(!renderer||disposed||lifecycle==='context-lost'||renderer.getContext().isContextLost())return false;
   const cache=(options.quality||'auto')==='auto'&&(quality.profile==='low'||quality.autoDowngraded)
     &&lifecycle==='ready'&&!decoration?.active&&!decoration?.pending&&!studio.getTrial()&&!ceremony?.active;
   drawScene(renderer,camera,cache);
+  updatePetLabel();
   renderCount++;
   return true;
 }
@@ -446,6 +519,7 @@ function captureRoomPhoto({pose='front'}={}){
     drawScene(renderer,lens,false);
     if(renderer.getContext().isContextLost())return {ok:false,message:'画面正在恢复，等一下再拍吧。'};
     const context=photo.getContext('2d');context.fillStyle='#f5efdf';context.fillRect(0,0,960,540);context.drawImage(canvas,0,0);
+    paintPhotoName(context,lens);
     return {ok:true,image:photo.toDataURL('image/jpeg',.76)};
   }catch{return {ok:false,message:'拍照没有完成，请换一个画面重试'};}
   finally{
@@ -470,6 +544,7 @@ function setTheme(mode){
 // 计算当前主题/白天黑夜的目标光照并写入 themeTargets；首次调用直接应用（无渐变）。
 function setLightTargets(){
   const calm=themeMode==='eye-care',art=artById(companionStore.getState().roomArt);
+  surround.setTheme(art,themeMode,nightActive);
   const targets={background:new THREE.Color(nightActive?0x939bae:themeMode==='candy'?0xf8e5ed:calm?0xcbd4bf:art.background),exposure:nightActive?.65:calm?.83:1,
     sun:new THREE.Color(calm?0xffe7c0:art.sun),sunI:calm?1.12:1.3,sky:new THREE.Color(calm?0xf3e8cf:art.sky),skyI:calm?.92:1,
     lamp:lampOn?(nightActive?.7:3):0,glow:lampOn?.22:0};
@@ -549,7 +624,12 @@ function syncGiftInventory(){
   if(changed)decoration?.refresh();
 }
 function syncCompanion(){
-  studio.sync();if(disposed)return;setLightTargets();syncGiftInventory();const state=companionStore.getState(),appearance=getCompanion().companion;feel?.sync(remoteOwnerPet?{...appearance,...remoteOwnerPet}:appearance,profile.getState());play?.sync(state);creative?.sync(state);if(namePlate)namePlate.textContent=`${state.roomName||'暖暖小屋'} · ${remoteOwnerPet?.petName||state.petName||'团团'}`;if(presentationPaused)capturePoster();}
+  studio.sync();if(disposed)return;setLightTargets();syncGiftInventory();const state=companionStore.getState(),appearance=getCompanion().companion;feel?.sync(remoteOwnerPet?{...appearance,...remoteOwnerPet}:appearance,profile.getState());play?.sync(state);creative?.sync(state);
+  const petName=remoteOwnerPet?.petName||state.petName||'团团';
+  if(petLabel&&petLabel.textContent!==petName){
+    petLabel.textContent=petName;labelHalfWidth=0;updatePetLabel();
+  }
+  if(namePlate)namePlate.textContent=`${state.roomName||'暖暖小屋'} · ${remoteOwnerPet?.petName||state.petName||'团团'}`;if(presentationPaused)capturePoster();}
 function updateCompanion(patch){
   if(disposed||lifecycle!=='ready')return {ok:false,message:'伙伴还在整理房间，请稍等一下～'};
   const result=companionStore.update(patch);if(!result.ok)return result;
@@ -619,6 +699,7 @@ const viewPinch=createTransformGesture({
     const zoom=THREE.MathUtils.clamp(viewZoom*ratio/lastPinchRatio,.72,2.4);
     lastPinchRatio=ratio;
     if(zoom===viewZoom)return;
+    if(zoom<=1)viewFocus=null;
     viewZoom=zoom;applyViewZoom();touchActivity();schedule();
   },
 });
@@ -764,6 +845,51 @@ hint.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-event
 const namePlate=doc.createElement('div');namePlate.className='pet-room-nameplate';namePlate.setAttribute('role','note');
 namePlate.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:998;pointer-events:none;padding:6px 16px;border-radius:14px;background:rgba(255,250,240,.9);color:#5b4636;font:700 15px/1.1 system-ui,sans-serif;box-shadow:0 3px 14px rgba(0,0,0,.16);white-space:nowrap;';
 (doc.body||doc.documentElement).appendChild(namePlate);
+// Only the 3D anchor moves. Draw the name at native text resolution in the viewport.
+const petLabel=uiRoot?doc.createElement('span'):null;
+const namePoint=new THREE.Vector3();
+let labelHalfWidth=0,labelX=null,labelY=null;
+if(petLabel){
+  petLabel.className='pet-screen-label';petLabel.hidden=true;
+  uiRoot.appendChild(petLabel);
+}
+function projectPetName(lens){
+  const anchor=feel?.nameAnchor;
+  if(!anchor?.parent||!actor?.root.visible||!actor.facing.visible)return false;
+  namePoint.set(0,1.08,0).applyMatrix4(anchor.matrixWorld).project(lens);
+  return Math.abs(namePoint.x)<=1&&Math.abs(namePoint.y)<=1&&Math.abs(namePoint.z)<=1;
+}
+function updatePetLabel(){
+  if(!petLabel)return;
+  if(!fittedView||!petLabel.textContent||preTrialView||decoration?.active||!projectPetName(camera)){
+    if(!petLabel.hidden)petLabel.hidden=true;
+    return;
+  }
+  if(petLabel.hidden)petLabel.hidden=false;
+  const {w,h}=fittedView;
+  if(!labelHalfWidth){
+    petLabel.style.maxWidth=Math.max(1,w-16)+'px';
+    labelHalfWidth=Math.ceil(petLabel.offsetWidth/2);
+  }
+  const edge=labelHalfWidth+6;
+  const x=Math.round(Math.max(edge,Math.min(w-edge,(namePoint.x+1)*w/2)));
+  const y=Math.round(Math.max(34,Math.min(h-6,(1-namePoint.y)*h/2-3)));
+  if(labelX===x&&labelY===y)return;
+  labelX=x;labelY=y;
+  petLabel.style.transform='translate('+x+'px,'+y+'px) translate(-50%,-100%)';
+}
+function paintPhotoName(ctx,lens){
+  if(!petLabel?.textContent||!projectPetName(lens))return;
+  ctx.save();ctx.font='700 17px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  const width=Math.min(320,Math.ceil(ctx.measureText(petLabel.textContent).width)+24);
+  const x=Math.max(width/2+8,Math.min(952-width/2,(1+namePoint.x)*480));
+  const y=Math.max(24,(1-namePoint.y)*270-19);
+  ctx.fillStyle='#fffdf4';ctx.beginPath();
+  if(ctx.roundRect)ctx.roundRect(x-width/2,y-15,width,30,15);
+  else ctx.rect(x-width/2,y-15,width,30);
+  ctx.fill();ctx.fillStyle='#253f33';ctx.fillText(petLabel.textContent,x,y,width-12);
+  ctx.restore();
+}
 let hintTarget=null,hintX=0,hintY=0,lastWateredAt=0;
 // 浇水水珠特效：挂到盆栽上方的小圆珠，浇水时循环落下；不参与碰撞与交互。
 const waterFx=new THREE.Group();waterFx.name='water-fx';waterFx.visible=false;
@@ -835,6 +961,14 @@ function stopVisitActivity(){
     if(actor.state==='walking'){actor.ctrl.stop();actor.path=[];actor.setState('idle');}
     if(actor.state==='watering'){actor.facing.rotation.x=0;actor.root.position.y=.09;actor.pose.setWatering?.(0);actor.setState('idle');}
   }
+}
+// This check runs only when the play list opens. Executing the action still
+// revalidates the route and, for a visit, seat ownership on the server.
+function seatAction(id){
+  if(!SEATS[id]||!actor||lifecycle!=='ready'||visitInteractions?.role==='guest')return null;
+  if(actor.desiredSeated&&actor.seatId===id)return actor.state==='seated'?'stand':'cancel';
+  const from=actor.seatId&&!['walking','approaching'].includes(actor.state)?actor.approachWorld:actor.ctrl;
+  return actor.planSeat(id,from)?.approach?'sit':'adjust';
 }
 function interactFurniture(id,options={}){
   if(!canInteractWithFurniture(id))return false;
@@ -1479,7 +1613,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     greetOwnerPet:()=>options.visitMode?.role==='guest'?visitInteractions.request({type:'greet'}):Promise.resolve(false),
     beginFurnitureTrial:(sku,options)=>studio.begin(sku,options),moveFurnitureTrial:patch=>studio.move(patch),confirmFurnitureTrial:()=>studio.confirm(),cancelFurnitureTrial:()=>studio.cancel(),getFurnitureTrial:()=>studio.getTrial(),
     getFurnitureHintTargets(){if(lifecycle!=='ready'||presentationPaused||decoration?.active||studio.getTrial())return [];const w=canvas.clientWidth,h=canvas.clientHeight;return [...furniture].filter(([id])=>furnitureActivityKind(id)||WATER_TARGETS[id]||SEATS[id]||id==='lamp').map(([id,root])=>{const box=new THREE.Box3().setFromObject(root),p=box.getCenter(new THREE.Vector3());p.y=box.max.y+.12;p.project(camera);return {id,x:(p.x+1)*w/2,y:(1-p.y)*h/2,z:p.z};}).filter(p=>p.z>=-1&&p.z<=1&&p.x>20&&p.x<w-20&&p.y>35&&p.y<h-90).map(({id,x,y})=>({id,x,y}));},
-    interactFurniture,getFurnitureActivity:()=>activities.getState(),cancelFurnitureActivity:()=>activities.cancel('user'),
+    interactFurniture,seatAction,getFurnitureActivity:()=>activities.getState(),cancelFurnitureActivity:()=>activities.cancel('user'),
     hasHouseholdPractice:kind=>!!householdPracticeTarget(kind),
     previewHouseholdPractice(kind){
       const target=householdPracticeTarget(kind);
@@ -1540,7 +1674,8 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   function dispose(preserveError=false){
     if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearInterval(giftTimer);voice.dispose();cancelFrame();
     resumeInitialization=null;
-    resizeObserver?.disconnect();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
+    uiRoot?.removeAttribute('data-pet-focus');
+    resizeObserver?.disconnect();trialObserver?.disconnect();petLabel?.remove();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
     activities?.dispose();studio.dispose();decoration?.dispose();if(decorationReady){decorationReady(false);decorationReady=null;}
     renderSurface?.dispose();renderSurface=null;presentationPaused=false;
     visitInteractions.dispose();visitorActors.dispose();liveVisitors=[];creative?.dispose();play?.dispose();ceremony?.dispose();feel?.dispose();fx?.dispose();releaseCharacter();if(achievementDisplay){achievementDisplay.dispose();achievementDisplay=null;}disposer.tree(scene);disposer.release(gradient);renderer?.dispose();
@@ -1613,7 +1748,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       if(options.visitMode?.role!=='guest'&&typeof lastCheer!=='undefined'&&!nightActive&&!activities.active&&actor.state==='idle'&&!commerceBusy&&!decoration?.active&&Date.now()-lastCheer>180000&&(Date.now()>>>8)%5===0){lastCheer=Date.now();fx?.say(cheerLine(Date.now()>>>9),3400);}
       if(decorationReady&&actor.state==='idle'){const resolve=decorationReady;decorationReady=null;resolve(true);}
       waterAnimation(actor,waterFx,wetDisc,furniture,now);
-      if(!presentationPaused){renderScene();metricsFrames++;}
+      if(!presentationPaused){followPet();renderScene();metricsFrames++;}
       else if(ceremony?.active||wasAnimating&&!feel?.active)capturePoster();
       adaptive.sample({now,interval,cost:win.performance.now()-frameStart,active:!presentationPaused&&!idleFps});
       if(now-lastMetrics>=500){

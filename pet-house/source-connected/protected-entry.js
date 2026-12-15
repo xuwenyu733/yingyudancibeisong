@@ -113,6 +113,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
       throw Object.assign(new Error(visit.message||'存档有更新，请重新打开以核对最新版本。'),{code:stale?'ENTRY_VISIT_STALE':visit.code,recovery:visit.recovery});
     }if(embedded&&applyPendingCredits){const summary=await applyPendingCredits(room.api);notifyHost?.('host-credits-applied',summary);}await transport?.flush();const code=params.get('design');if(/^(?:\d{4}|s[0-9a-f]{24})$/.test(code||'')){await room.api.openDesignPanel('copy');const input=document.querySelector('.design-overlay input[aria-label="4位装修码"]');if(input){input.value=code;[...document.querySelectorAll('.design-overlay button')].find(button=>button.textContent==='查看装修')?.click();}}else if(isRoomLesson(activity)&&!graphics.lessonOpen&&!lifePanel.opened){lifePanel.openLesson(activity);}},
     onGameEvent:async(type,api)=>{
+     if(type==='recovery-shown'){if(embedded)notifyHost?.('room-recovery-shown',{});return;}
      if(type==='context-lost'){graphics.show('lost');return;}
      if(type==='context-restored'){graphics.restored();return;}
      if(type==='profile-change'){const name=api?.getProfile?.().profile?.name?.slice(0,20);if(name&&name!==client.identity.name)try{await client.post('name',{name});}catch{}}

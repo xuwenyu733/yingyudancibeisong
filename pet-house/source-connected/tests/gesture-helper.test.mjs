@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
-import {createTransformGesture,gestureTransform} from '../gesture-helper.mjs';
+import {petCameraShift,createTransformGesture,gestureTransform} from '../gesture-helper.mjs';
 import {FURNITURE} from '../layout.js';
 const touch=(pointerId,x,y)=>({pointerId,pointerType:'touch',clientX:x,clientY:y});
 
@@ -78,4 +78,15 @@ test('actual decoration rejects occupied transforms and rolls back on cancel wit
   f.gestures.up(touch(2,0,150));f.gestures.up(touch(1,0,0));assert.deepEqual(f.context.manager.snapshot(),before);assert.equal(f.events.length,0);assert.equal(f.history.length,0);
   f.allow=true;f.gestures.down(touch(3,0,0));f.gestures.down(touch(4,100,0));f.gestures.move(touch(4,0,150));f.gestures.cancel();
   assert.deepEqual(f.context.manager.snapshot(),before);assert.equal(f.commits,1);assert.equal(f.context.gestureSession,null);
+});
+
+test('pet focus ignores idle sways and only moves enough to keep a walking companion visible',()=>{
+  assert.equal(petCameraShift(.08,320,.012,48,false),0);
+  const right=petCameraShift(2.4,320,.012,48,false);
+  assert.ok(right>0&&right<2.4);
+  assert.equal(petCameraShift(-2.4,320,.012,48,false),-right);
+  assert.equal(petCameraShift(2.4-right,320,.012,48,false),0);
+  assert.equal(petCameraShift(.9,320,.012,48,true),0);
+  assert.equal(petCameraShift(2.4,320,.012,48,true),2.4);
+  assert.ok(Math.abs(1-petCameraShift(1,165,.01,72,false))<=.106);
 });

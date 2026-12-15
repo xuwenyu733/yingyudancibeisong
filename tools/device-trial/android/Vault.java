@@ -14,7 +14,7 @@ public final class Vault {
   private static final Object lock=new Object();
   Vault(File folder){dir=folder;}
   private File slot(String name)throws IOException {
-    if(name==null||!name.matches("study|album-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))throw new IOException();
+    if(name==null||!name.matches("study|(?:album|profile)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))throw new IOException();
     return new File(dir,"wq-"+name+".bin");
   }
   @JavascriptInterface public String read(String name){

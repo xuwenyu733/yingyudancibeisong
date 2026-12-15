@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../vendor/three/three.module.js';
 import { Scene, Group, Vector3 } from '../vendor/three/three.module.js';
+import { STORABLE_DECOR } from '../decor.js';
 import { FURNITURE, COLLIDERS, SOFA, ROOM, PLACEMENT_BOUNDS } from '../layout.js';
 import { createLayoutManager, MAX_LAYOUT_JSON_BYTES } from '../layout-manager.js';
 
@@ -10,12 +11,7 @@ const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-7,`${actual
 const copy=(value)=>JSON.parse(JSON.stringify(value));
 const navigationBounds={minX:-3.80,maxX:3.27,minZ:-3.48,maxZ:3.55};
 // These roots reproduce decor.js placement; no mesh-derived collision or WebGL.
-const DECOR_POSITIONS={
-  'lamp-cabinet':[-2.37,0,-2.45], 'plant-shelf':[-3.67,0,-2.54],
-  'ottoman-a':[-3.10,0,2.53], 'ottoman-b':[-1.65,0,3],
-  'front-fence':[3.76,0,1.35], rug:[.32,.047,-.03], 'floor-pot':[1.85,0,1.60],
-  'wall-pictures':[0,0,0],
-};
+const DECOR_POSITIONS=Object.fromEntries(STORABLE_DECOR.map(item=>[item.id,item.position]));
 function fixture({relocatePet=false,storageAdapter,roomBounds=PLACEMENT_BOUNDS,navBounds=navigationBounds,getSeatApproaches,getApproach}={}) {
   const scene=new Scene(),furniture=new Map(),events=[],relocations=[];
   for(const id of Object.keys(COLLIDERS)) {
@@ -61,7 +57,8 @@ test('position-only bridge patches accept undefined optional fields and cabinet 
 
 test('lamp snaps onto table and follows table translation and rotation as a scene-root sibling',()=>{
   const {manager,furniture,scene}=fixture();let before=manager.snapshot();
-  assert.equal(manager.previewTransform('lamp',{position:[-.55,999,.87]}),true);
+  const [cx,,cz]=FURNITURE.table.position;
+  assert.equal(manager.previewTransform('lamp',{position:[cx,999,cz]}),true);
   assert.equal(manager.lampSupport,'table');near(furniture.get('lamp').position.y,.40*1.9);
   assert.equal(manager.commit(before),true);
   before=manager.snapshot();
@@ -76,6 +73,18 @@ test('a standalone lamp falls to floor height when not over a support',()=>{
   assert.equal(manager.previewTransform('lamp',{position:[2.4,5,2.7]}),true);
   assert.equal(manager.lampSupport,null);near(furniture.get('lamp').position.y,.04);
   assert.equal(manager.commit(before),true);
+});
+
+test('the starter sofa moves two steps forward but cannot pass through the table',()=>{
+  const {manager,furniture}=fixture();
+  const [x,y,z]=FURNITURE.sofa.position;
+  for(const step of [1,2,3]){
+    const before=manager.snapshot();
+    assert.equal(manager.previewTransform('sofa',{position:[x,y,z+step*.2]}),true);
+    assert.equal(manager.commit(before),step<3);
+    if(step===3)assert.deepEqual(manager.snapshot(),before);
+    near(furniture.get('sofa').position.z,z+Math.min(step,2)*.2);
+  }
 });
 
 test('overlap and pet-trapping transactions restore all furniture and support metadata',()=>{

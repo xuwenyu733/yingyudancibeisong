@@ -91,7 +91,8 @@ function fixture(platform = 'APP-PLUS') {
     request: request => requests.push(request),
     switchTab: entry => exits.push(entry),
   };
-  const globals = { uni, getCurrentPages:() => [], setTimeout:() => 1, clearTimeout:() => {} };
+  const document = { visibilityState:'visible' };
+  const globals = { document, uni, getCurrentPages:() => [], setTimeout:() => 1, clearTimeout:() => {} };
   const run = (script, modules = {}) => component(script,platform,modules,globals);
   const storageAdapter = run(loadApp('utils/platform-storage.ts'));
   const session = run(loadCore('learning-session'), {'@client/utils/platform-storage':storageAdapter});
@@ -119,7 +120,7 @@ function fixture(platform = 'APP-PLUS') {
     '@dcloudio/uni-app':lifecycle, '../../stores/player':playerModule,
     '../../utils/room-lesson':{
       roomActivity:value => value,
-      recordRoomEvidence:(value,child,activity) => { evidence.push({value,child,activity}); return true; },
+      recordRoomReport:(value,child) => { evidence.push({value,child,activity:undefined}); },
       syncRoomEvidence:async () => {},
     },
     '../../utils/room-bridge':bridge,
@@ -147,7 +148,19 @@ function fixture(platform = 'APP-PLUS') {
   callbacks.onLoad({activity:'garden'});
   signIn('family-a');
   choose('child-a');
-  return { bridge, page, requests, credits, evidence, exits, callbacks, choose, signIn, reply, show, send };
+  function courseFixture(request = async () => ({ ok:true })) {
+    const lessons = run(loadCore('room-lesson'), {
+      '@client/utils/platform-storage': storageAdapter,
+      '@client/api/http': { request, ApiResponseError:Error },
+      './practice-storage': practice, './learning-session': session,
+    });
+    const shelf = run(loadCore('course-shelf'), {
+      '@client/utils/reactivity': {}, '@client/utils/course-packs': {},
+      './course-samples':courses, './room-lesson':lessons, './course-preparation':{}, './practice-storage':practice,
+    });
+    return { lessons, shelf, courses, recap };
+  }
+  return { bridge, page, document, requests, credits, evidence, exits, callbacks, choose, signIn, reply, show, send, courseFixture };
 }
 
 test('a native room ticket arriving after same-family child A to B to A is stale', async () => {
@@ -210,6 +223,19 @@ test('native room ignores a delayed old frame exit and rewards even after return
   assert.deepEqual(client.credits,[]);
   assert.notEqual(first,second);
   client.send(second,'host-credits-applied',{eventIds:[eventId]});
+  assert.deepEqual(client.credits,[eventId]);
+});
+
+test('a recovery screen is a live WebView, not an exit or a reward acknowledgement', async () => {
+  const client = fixture();
+  const current = await client.show('child-a');
+  const before = client.page.roomSrc.value;
+  client.send(current,'room-recovery-shown',{eventIds:[eventId]});
+  assert.deepEqual(client.exits,[]);
+  assert.deepEqual(client.credits,[]);
+  assert.deepEqual(client.evidence,[]);
+  assert.equal(client.page.roomSrc.value,before);
+  client.send(current,'host-credits-applied',{eventIds:[eventId]});
   assert.deepEqual(client.credits,[eventId]);
 });
 
@@ -292,7 +318,7 @@ function desktopFixture() {
     '../utils/practice-storage':practice,
     '../utils/room-lesson':{
       activityLabel:activity => activity, roomActivity:activity => activity, roomTaskCompleted:() => false,
-      recordRoomEvidence:(value,child) => { lessons.push({value,child}); return true; },
+      recordRoomReport:(value,child) => { lessons.push({value,child}); },
       syncRoomEvidence:async () => {},
     },
   });
@@ -333,4 +359,345 @@ test('desktop room stops recording from its iframe after the same user signs in 
   client.session.setLearningToken(token('family-a'));
   client.page.receive({...event,data:{...event.data,detail:{attemptId:'stale'}}});
   assert.deepEqual(client.lessons,[{value:{attemptId:'first'},child:'child-a'}]);
+});
+
+test('H5 photo picker preserves its live frame through hide/show but not navigation', async () => {
+  const client=fixture('H5');
+  const host=await client.show('child-a');
+  const url=client.page.roomSrc.value;
+  assert(host && url);
+  for (let i=0;i<2;i++) {
+    client.document.visibilityState='hidden';
+    client.callbacks.onHide();
+    assert.equal(client.page.roomSrc.value,url);
+    client.document.visibilityState='visible';
+    client.callbacks.onShow();
+    assert.equal(client.page.roomSrc.value,url);
+    assert.equal(client.requests.length,0);
+  }
+  client.callbacks.onHide();
+  assert.equal(client.page.roomSrc.value,'');
+  assert.notEqual(await client.show('child-a'),host);
+});
+
+test('a picker cannot restore the previous child or family after a switch', async () => {
+  for(const kind of ['child','account','switch-back']){
+    const client=fixture('H5');
+    const host=await client.show('child-a');
+    client.document.visibilityState='hidden';
+    client.callbacks.onHide();
+    if(kind==='account')client.signIn('family-b');
+    else client.choose('child-b');
+    if(kind==='switch-back')client.choose('child-a');
+    client.document.visibilityState='visible';
+    client.callbacks.onShow();
+    assert.equal(client.page.roomSrc.value,'');
+    client.send(host,'host-credits-applied',{eventIds:[eventId]});
+    assert.deepEqual(client.credits,[]);
+  }
+});
+
+test('the browser only retries on online, and native clients retain the device network callback', () => {
+  for (const platform of ['H5','APP-PLUS','MP-WEIXIN']) {
+    const web = {}, native = [], received = [];
+    const entry = component(loadApp('main.ts'), platform, {
+      vue: { createSSRApp:() => ({ use() {} }) }, pinia: { createPinia() {} }, './App.vue':{},
+      './utils/learning-shell':{ startLearningShell() {} }, './utils/home-section':{},
+      './utils/practice-submission':{ syncPendingPractice:reason => received.push('practice:' + reason) },
+      './utils/room-lesson':{ syncRoomEvidence:reason => received.push('room:' + reason) },
+    }, {
+      location:{hash:''}, window:{ addEventListener(event, fn) { web[event] = fn; } },
+      uni:{ onNetworkStatusChange(listener) { native.push(listener); } },
+    });
+    entry.createApp();
+    assert.equal(native.length,platform === 'H5' ? 0 : 1, platform);
+    assert.deepEqual(Object.keys(web),platform === 'H5' ? ['online'] : [], platform);
+    native[0]?.({isConnected:false});
+    assert.deepEqual(received,[]);
+    native[0]?.({isConnected:true});
+    web.online?.();
+    assert.deepEqual(received,['practice:reconnect','room:reconnect'],platform);
+  }
+});
+
+function practiceReconnectFixture({ pending = true, failAgain = false } = {}) {
+  const session = { token:'family-a', generation:'original' };
+  const first = Promise.withResolvers(), calls = [], saved = [], conflicts = [];
+  const draft = { sessionId:'lesson-1', childId:'child-a', activeMilliseconds:7654,
+    answers:[{wordId:'word-1',answer:'seed',assisted:true}] };
+  const network = { onLine:true };
+  const api = component(loadCore('practice-submission'),'H5',{
+    './practice-time': component(loadCore('practice-time'),'H5',{},{}),
+    '@client/api/http':{ApiResponseError:Error},
+    '@client/api':{submitSession:async (...args) => {
+      calls.push(structuredClone(args));
+      if (calls.length === 1) return first.promise;
+      if (failAgain) throw Error('second loss');
+      return {correct:1};
+    }},
+    './learning-session': {
+      captureLearningSession:() => ({...session}),
+      learningSessionIsCurrent:s => session.token === s.token && session.generation === s.generation,
+    },
+    './practice-storage':{
+      listPendingPractice:() => pending ? [{key:'key',draft}] : [], clearSettledDraft:() => false,
+      practiceAccountScope:() => session.token, savePendingResult:(...args) => saved.push(args),
+      markPendingSettlementUnconfirmed:(...args) => conflicts.push(args),
+    },
+  },{navigator:network});
+  const submit = () => api.submitPracticeOnce(draft.sessionId,draft.answers,7);
+  return { api, submit, session, network, first, calls, saved, conflicts, draft };
+}
+
+test('the lesson page and pending queue share one reply after the connection returns early', async () => {
+  for (const pending of [true,false]) {
+    const c = practiceReconnectFixture({pending});
+    const result = c.submit();
+    const drain = c.api.syncPendingPractice('reconnect');
+    const duplicate = c.api.syncPendingPractice('reconnect');
+    assert.equal(c.calls.length,1);
+    c.draft.answers[0].answer = 'changed-after-send';
+    c.first.reject(Error('late network error'));
+    assert.deepEqual(await result,{correct:1});
+    assert.equal(await drain,pending);
+    assert.equal(await duplicate,pending);
+    assert.deepEqual(c.calls,[['lesson-1',[{wordId:'word-1',answer:'seed',assisted:true}],7],c.calls[0]]);
+    assert.deepEqual(c.saved,pending ? [['key','lesson-1',{correct:1}]] : []);
+  }
+});
+
+test('no extra lesson credit after success, logout, refusal, second loss or offline return', async () => {
+  for (const kind of ['success','other-family','same-family','conflict','unauthorized','second-loss','offline','no-reconnect']) {
+    const c = practiceReconnectFixture({failAgain:kind === 'second-loss'});
+    const result = c.submit();
+    const drain = c.api.syncPendingPractice(kind === 'no-reconnect' ? undefined : 'reconnect');
+    if (kind === 'other-family') c.session.token = 'family-b';
+    if (kind === 'same-family') c.session.generation = 'another-login';
+    if (kind === 'offline') c.network.onLine = false;
+    if (kind === 'success') {
+      c.first.resolve({correct:1});
+      assert.deepEqual(await result,{correct:1});
+    } else {
+      const e = Error('first loss');
+      if (kind === 'conflict') Object.assign(e,{status:409,serverMessage:'这组练习已用另一份答案提交'});
+      if (kind === 'unauthorized') e.status = 401;
+      c.first.reject(e);
+      await assert.rejects(result,kind === 'second-loss' ? /second loss/ : /first loss/);
+    }
+    assert.equal(await drain,kind === 'success',kind);
+    assert.equal(c.calls.length,kind === 'second-loss' ? 2 : 1,kind);
+    assert.equal(c.saved.length,kind === 'success' ? 1 : 0,kind);
+    assert.equal(c.conflicts.length,kind === 'conflict' ? 1 : 0,kind);
+  }
+});
+
+function roomReportPayload(n = 1) {
+  return {
+    version:1, childId:'child-a', activity:'room-water', startedAt:1500, completedAt:2100,
+    attemptId:'9677eac1-7243-410d-86e1-' + String(n).padStart(12,'0'),
+    steps:[{ stepId:'water',firstCorrect:true,assisted:false }],
+  };
+}
+const afterQueue = () => new Promise(resolve => setImmediate(resolve));
+
+test('reconnecting before a delayed transport failure retries the same report once', async () => {
+  for (const failure of ['network','empty-response','temporary-server-error']) {
+    const pending = Promise.withResolvers(), posts = [], messages = [];
+    const { lessons } = fixture().courseFixture(async (_url,{data,learningChildId}) => {
+      posts.push([data.attemptId,learningChildId]);
+      return posts.length === 1 ? pending.promise : {ok:true};
+    });
+    const item = roomReportPayload();
+    lessons.recordRoomReport(item,'child-a',message => messages.push(message));
+    await lessons.syncRoomEvidence('reconnect');
+    await lessons.syncRoomEvidence('reconnect');
+    assert.equal(posts.length,1);
+    if (failure === 'empty-response') pending.resolve({});
+    else if (failure === 'network') pending.reject(Error('lost response'));
+    else pending.reject(Object.assign(Error(),{status:503}));
+    await afterQueue();
+    assert.deepEqual(posts,[[item.attemptId,'child-a'],[item.attemptId,'child-a']],failure);
+    assert.deepEqual(messages,['本机已存，待同步','已同步到周报']);
+  }
+});
+
+test('a reconnect does not leak to the next POST, a new login or a refused request', async () => {
+  for (const mode of ['success','next-record','new-login','refused','offline-again','normal-call']) {
+    const first = Promise.withResolvers(), client = fixture(), posts = [], messages = [];
+    const { lessons } = client.courseFixture(async (_url,{data}) => {
+      posts.push(data.attemptId);
+      if (posts.length === 1) return first.promise;
+      if (posts.length < 4) throw Error('still offline');
+      return {ok:true};
+    });
+    const item = roomReportPayload(), later = roomReportPayload(2);
+    lessons.recordRoomReport(item,'child-a',message => messages.push(message));
+    await lessons.syncRoomEvidence(mode === 'normal-call' ? undefined : 'reconnect');
+    if (mode === 'new-login') { client.signIn(''); client.signIn('family-a'); client.choose('child-a'); }
+    if (mode === 'next-record') lessons.recordRoomEvidence(later,'child-a');
+    if (mode === 'success' || mode === 'next-record') first.resolve({ok:true});
+    else if (mode === 'refused') first.reject(Object.assign(Error(),{status:401}));
+    else first.reject(Error('lost response'));
+    await afterQueue();
+    const expected = [item.attemptId];
+    if (mode === 'next-record') expected.push(later.attemptId);
+    if (mode === 'offline-again') expected.push(item.attemptId);
+    assert.deepEqual(posts,expected,mode);
+    assert.equal(messages.includes('已同步到周报'),mode === 'success' || mode === 'next-record',mode);
+  }
+});
+
+test('room report waits for a real receipt and recovers in place without changing the attempt', async () => {
+  const posts = [], states = [];
+  const { lessons } = fixture().courseFixture(async (_url,{ data }) => {
+    posts.push(data.attemptId);
+    if (posts.length === 1) throw Error('offline');
+    return posts.length === 2 ? {} : { ok:true };
+  });
+  const payload = roomReportPayload();
+  const stop = lessons.recordRoomReport(payload,'child-a',message => states.push(message));
+  await afterQueue();
+  assert.deepEqual(states,['本机已存，待同步']);
+  await lessons.syncRoomEvidence();
+  assert.deepEqual(states,['本机已存，待同步']);
+  await lessons.syncRoomEvidence();
+  assert.deepEqual(states,['本机已存，待同步','已同步到周报']);
+  await lessons.syncRoomEvidence();
+  assert.deepEqual(posts,Array(3).fill(payload.attemptId));
+  stop();
+});
+
+test('a reused attempt ID with different evidence never inherits another task confirmation', async () => {
+  const pending = Promise.withResolvers(), original = [], changed = [];
+  const { lessons } = fixture().courseFixture(() => pending.promise);
+  const item = roomReportPayload();
+  lessons.recordRoomReport(item,'child-a',text => original.push(text));
+  lessons.recordRoomReport({...item,activity:'garden'},'child-a',text => changed.push(text));
+  pending.resolve({ok:true});
+  await afterQueue();
+  assert.deepEqual(original,['本机已存，待同步','已同步到周报']);
+  assert.deepEqual(changed,['任务记录未保存']);
+  assert.equal(lessons.roomTaskCompleted('garden','child-a'),false);
+});
+
+test('only the latest visible task can update a room report while another POST is pending', async () => {
+  const first = Promise.withResolvers(), last = Promise.withResolvers();
+  const posts = [], states = [];
+  const { lessons } = fixture().courseFixture(async (_url,{ data }) => {
+    posts.push(data.attemptId);
+    return posts.length === 1 ? first.promise : last.promise;
+  });
+  const a = roomReportPayload(), b = roomReportPayload(2);
+  const dispose = lessons.recordRoomReport(a,'child-a',value => states.push(['a',value]));
+  dispose();
+  lessons.recordRoomReport(b,'child-a',value => states.push(['b',value]));
+  first.resolve({ok:true});
+  await afterQueue();
+  assert.deepEqual(posts,[a.attemptId,b.attemptId]);
+  assert.deepEqual(states,[['a','本机已存，待同步'],['b','本机已存，待同步']]);
+  last.resolve({ok:true});
+  await afterQueue();
+  assert.deepEqual(states.at(-1),['b','已同步到周报']);
+  assert.equal(states.length,3);
+});
+
+test('a changed family, restored profile, or dismissed page never gets the old confirmation', async () => {
+  for (const change of ['same-family','same-child','new-family','dismiss']) {
+    const client = fixture();
+    const receipt = Promise.withResolvers(), states = [];
+    const { lessons } = client.courseFixture(() => receipt.promise);
+    const dispose = lessons.recordRoomReport(roomReportPayload(),'child-a',message => states.push(message));
+    if (change === 'same-family') { client.signIn(''); client.signIn('family-a'); client.choose('child-a'); }
+    if (change === 'new-family') { client.signIn('family-b'); client.choose('child-a'); }
+    if (change === 'same-child') { client.choose('child-b'); client.choose('child-a'); }
+    if (change === 'dismiss') dispose();
+    receipt.resolve({ok:true});
+    await afterQueue();
+    assert.deepEqual(states,['本机已存，待同步'],change);
+    dispose();
+  }
+});
+
+test('invalid payloads, other children and permanent refusals cannot appear as successful syncs', async () => {
+  const states = [];
+  let posts = 0;
+  const { lessons } = fixture().courseFixture(async () => {
+    posts++;
+    throw Object.assign(Error(),{status:409,serverMessage:'此小屋任务已经保存了另一份记录'});
+  });
+  const show = message => states.push(message);
+  lessons.recordRoomReport({},'child-a',show);
+  lessons.recordRoomReport({...roomReportPayload(),childId:'child-b'},'child-b',show);
+  lessons.recordRoomReport(roomReportPayload(),'child-a',show);
+  await afterQueue();
+  assert.equal(posts,1);
+  assert.deepEqual(states,['任务记录未保存','任务记录未保存','本机已存，待同步','周报未更新']);
+});
+
+test('only the child who opened a course may enter it once, including a switch back and a fresh login', () => {
+  const client = fixture('H5');
+  const { lessons } = client.courseFixture();
+  assert.equal(lessons.queueCourseActivity('room-water','child-b'), false);
+  assert.equal(lessons.queueCourseActivity('room-water','child-a'), true);
+  assert.equal(lessons.takeCourseActivity(), 'room-water');
+  assert.equal(lessons.takeCourseActivity(), undefined);
+  for (const change of [
+    () => { client.choose('child-b'); client.choose('child-a'); },
+    () => { client.signIn(''); client.signIn('family-a'); client.choose('child-a'); },
+    () => { client.signIn('family-b'); client.choose('child-a'); },
+  ]) {
+    assert.equal(lessons.queueCourseActivity('room-water','child-a'), true);
+    change();
+    assert.equal(lessons.takeCourseActivity(), undefined);
+  }
+});
+
+test('replaying a room activity changes the right completion tip only for this account, child and lesson', () => {
+  const client = fixture();
+  const { lessons, recap } = client.courseFixture();
+  const record = {version:1, activity:'room-water', childId:'child-a', attemptId:'0ad39100-b3b7-47a5-b908-81a43151816d',
+    startedAt:2000,completedAt:3000,steps:[{ stepId:'water',firstCorrect:true,assisted:true }]};
+  assert.equal(lessons.recordRoomEvidence(record,'child-a'),true);
+  assert.equal(lessons.roomTaskCompleted('room-water','child-a'),true);
+  assert.equal(lessons.roomTaskCompleted('garden','child-a'),false);
+  client.choose('child-b');
+  assert.equal(lessons.roomTaskCompleted('room-water','child-b'),false);
+  client.signIn('family-b'); client.choose('child-a');
+  assert.equal(lessons.roomTaskCompleted('room-water','child-a'),false);
+  client.signIn('family-a'); client.choose('child-a');
+  assert.equal(lessons.roomTaskCompleted('room-water','child-a'),true);
+  const summary = { result:{correct:3,total:3},roomActivity:'room-water',wrongs:[] };
+  assert.match(recap.practiceHighlight(summary,'room-share').tip, /去小屋/);
+  assert.match(recap.practiceHighlight(summary,'room-water').tip, /还记得「给小苗浇水」/);
+  summary.result.correct=2;
+  summary.wrongs.push({spelling:'seed',meaning:'种子',exercise:'read'});
+  assert.match(recap.practiceHighlight(summary,'room-water').tip, /seed/);
+});
+
+test('shared vocabulary counts once per exact lesson and never unlocks a different or missing word', () => {
+  const { courses, shelf } = fixture().courseFixture();
+  const manifest = JSON.parse(readFileSync(new URL('../public/course-packs/manifest.json', desktop), 'utf8'));
+  const packs = courses.expandCourseSamples(manifest.lessons);
+  for (const [id,activity] of Object.entries({
+    'balcony-v1':'room-water','garden-to-kitchen-v1':'room-share',
+    'plant-notes-v1':'garden-junior','plant-evidence-v1':'garden-junior',
+    'garden-v1':'garden','science-v1':'garden-junior',
+  })) {
+    const pack = packs.find(p => p.id === id);
+    const courseWords = pack.words.map(word => ({id:word.id,unitId:pack.unitId,review:false}));
+    const task={courseWords,newRemaining:8,reviewRemaining:8};
+    assert.equal(shelf.courseOffer(pack,task).action,'开始本课');
+    courseWords[0].review=true;
+    assert.equal(shelf.courseOffer(pack,task).action,'继续学词');
+    for(const word of courseWords) word.review=true;
+    const complete=shelf.courseOffer(pack,task);
+    assert.equal(complete.activity,activity,id);
+    assert.equal(complete.action,'复习本课');
+    assert.equal(shelf.courseOffer(pack,{...task,reviewRemaining:0}).blocked,true);
+    assert.equal(shelf.courseOffer(pack,{...task,reviewRemaining:0}).activity,activity);
+    courseWords[0]=courseWords[1];
+    assert.equal(shelf.courseOffer(pack,task).activity,undefined);
+    assert.equal(shelf.courseOffer(pack,task).known,pack.words.length-1);
+    assert.equal(shelf.courseOffer(pack,null),undefined);
+  }
 });

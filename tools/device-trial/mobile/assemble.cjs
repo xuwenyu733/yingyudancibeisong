@@ -50,6 +50,8 @@ edit('src/pages/home/index.vue',s=>s.replace(/  if \(navigator\.onLine === false
 edit('src/utils/room-bridge.ts',s=>"import { request } from '../api/http';\n"+s.replace(/export function resolveRoomBase\(\): string \{[^]*?\n\}/,"export function resolveRoomBase(): string { return location.origin + '/room/index.html'; }")
  .replace(/export async function buildAuthenticatedRoomUrl[^]*?(?=\/\*\* Only the room page owns this lock)/,fs.readFileSync(local('mobile/phone-room.ts'),'utf-8')+'\n'));
 edit('src/pages/room/index.vue',s=>s.replaceAll('正在连接你的小屋…','正在打开你的小屋…').replace('重新连接','重新打开'));
+edit('../packages/learning-core/room-lesson.ts',s=>s.replace('本机已存，待同步','任务已记在这台设备')
+  .replace('已同步到周报','已记入本机周报'));
 edit('../packages/learning-core/browser-audio.ts',s=>s.replaceAll('window.navigator?.onLine === false','false').replaceAll('window.navigator.onLine === false','false').replaceAll('window.navigator.onLine !== false','true')
  .replace('if (cacheFirst || (offline &&','if ((cacheFirst && new URL(word.audioUrl, window.location.href).origin!==location.origin) || (offline &&'));
 edit('src/utils/audio.ts',s=>"import {groupClips as installedClips} from './browser-audio';\n"+s.replace('return prepareBrowserAudio(words, BASE_URL, report, manual);',`const n=installedClips(words).length;

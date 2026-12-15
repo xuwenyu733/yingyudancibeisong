@@ -5,7 +5,7 @@
  */
 const ROOM_PATH = new URL(self.registration.scope).pathname;
 const ROOM_SCOPE = ROOM_PATH === '/' ? '' : '@' + ROOM_PATH;
-const CACHE = 'pet-room-v2420-quality-23' + ROOM_SCOPE;
+const CACHE = 'pet-room-v2420-quality-29' + ROOM_SCOPE;
 const ownRoomCache = name => name.startsWith('pet-room-v') &&
   (ROOM_SCOPE ? name.endsWith(ROOM_SCOPE) : !name.includes('@'));
 const ROOM_AUDIO = ['water','pick','put','share','dry','compare','record','explain','transfer-water','transfer-put']
@@ -27,8 +27,8 @@ const SHELL = [
   './inventory-key.mjs',
   './pet-preview.js',
   './room.css?v=2.30.8',
-  './room-hud.css',
-  './profile-upgrade.css',
+  './room-hud.css?v=2.42.0-ui7',
+  './profile-upgrade.css?v=2.42.0-ui7',
   './themes.css?v=2.30.5',
   './companion-ui.css',
   './companion-fx.css',
@@ -38,10 +38,10 @@ const SHELL = [
   './room-access.mjs',
   './room-interactivity.mjs',
   './room-graphics-recovery.js',
-  './room-navigation.css?v=2.30.8',
+  './room-navigation.css?v=2.42.0-ui7',
   './room-navigation.js',
   './responsive-layout.mjs',
-  './responsive-layout.css?v=2.42.0',
+  './responsive-layout.css?v=2.42.0-ui7',
   './pet-settings-ui.js',
   './database-recovery.mjs',
   './database-recovery-ui.js',
@@ -50,8 +50,8 @@ const SHELL = [
   './drag-scroll.mjs',
   './room.js',
   './room-landscape.mjs?v=2.42.0',
-  './room-landscape.css?v=2.42.0',
-  './life-ui.css?v=2.30.8',
+  './room-landscape.css?v=2.42.0-ui7',
+  './life-ui.css?v=2.42.0-ui7',
   './life-ui.js',
   './room-language-lesson.mjs',
   './room-language-ui.js',
@@ -73,9 +73,10 @@ const SHELL = [
   './assets/course-audio/room-birthday-gift.mp3',
   './room-language-scene.js',
   './garden-scenery.js',
-  './studio.css?v=2.42.0-ui4',
+  './studio.css?v=2.42.0-ui7',
   './studio-art.mjs',
   './studio-scene.js',
+  './room-surround.mjs',
   './furniture-activity.mjs',
   './furniture-play-ui.js',
   './furniture-hints-ui.js',
@@ -101,7 +102,7 @@ const SHELL = [
   './design-plan.mjs',
   './companion-tutorial.css',
   './moving-ceremony.css',
-  './bootstrap.js?v=2.42.0&bridge=2&gate=1&shell=23',
+  './bootstrap.js?v=2.42.0&bridge=2&gate=1&shell=29',
   './creative-ui.css',
   './social.css',
   './visitor.css',

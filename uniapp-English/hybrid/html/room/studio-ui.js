@@ -36,10 +36,11 @@ export function createStudioPanel({root,api}){
  const action=(text,fn,cls)=>{const b=el('button',text,trialControls,cls);b.addEventListener('click',fn,listen);return b;};
  for(const [text,key,delta]of [['←','x',-.2],['→','x',.2],['↑','z',-.2],['↓','z',.2]]){const b=action(text,()=>{const t=api.getFurnitureTrial();api.moveFurnitureTrial({[key]:t.placement[key]+delta});});b.setAttribute('aria-label',({'←':'试摆向左','→':'试摆向右','↑':'试摆向后','↓':'试摆向前'})[text]);b.dataset.trialMove='true';}
  const rotate=action('转90°',()=>{const t=api.getFurnitureTrial();api.moveFurnitureTrial(t.category==='wall'?{wallSide:t.placement.wallSide==='left'?'back':'left'}:{rotation:t.placement.rotation+Math.PI/2});});rotate.dataset.trialMove='true';
- const cancel=action('取消试摆',()=>api.cancelFurnitureTrial());
+ const cancel=action('取消试摆',()=>api.cancelFurnitureTrial(),'studio-cancel');
  const confirm=action('确认兑换并摆放',async()=>{await api.confirmFurnitureTrial();},'studio-primary');
- function renderTrial(){const t=api.getFurnitureTrial();trial.hidden=!t;if(!t){root.removeAttribute('data-studio-trial-open');return;}root.dataset.studioTrialOpen='true';panel.hidden=true;trialTitle.textContent='试摆 · '+t.name;trialStatus.textContent=t.message+(t.mode==='craft'?'':' · 取消不扣积分');cancel.textContent=t.mode==='craft'?'结束预览':'取消试摆';trial.dataset.valid=String(t.valid);for(const b of trialControls.children)b.disabled=t.busy;for(const b of trialControls.querySelectorAll('[data-trial-move]'))b.hidden=t.category==='flooring';confirm.disabled=t.busy||t.mode!=='craft'&&!t.valid;confirm.textContent=t.mode==='craft'?'返回工坊制作':t.busy?'正在保存…':t.owned?'确认免费摆放':`确认兑换 · ${t.price} 积分`;}
- const nudge=el('button','第一次布置？跟着做',root,'studio-guide-nudge');nudge.hidden=true;
+ function renderTrial(){const t=api.getFurnitureTrial();trial.hidden=!t;if(!t){root.removeAttribute('data-studio-trial-open');return;}root.dataset.studioTrialOpen='true';panel.hidden=true;trialTitle.textContent='试摆 · '+t.name;trialStatus.textContent=t.message+(t.mode==='craft'?'':' · 取消不扣积分');cancel.textContent=t.mode==='craft'?'结束预览':'取消试摆';trial.dataset.valid=String(t.valid);trial.dataset.floor=String(t.category==='flooring');for(const b of trialControls.children)b.disabled=t.busy;for(const b of trialControls.querySelectorAll('[data-trial-move]'))b.hidden=t.category==='flooring';confirm.disabled=t.busy||t.mode!=='craft'&&!t.valid;confirm.textContent=t.mode==='craft'?'返回工坊制作':t.busy?'正在保存…':t.owned?'确认免费摆放':`确认兑换 · ${t.price} 积分`;}
+ const nudge=el('button','跟我学布置',root,'studio-guide-nudge');nudge.hidden=true;
+ nudge.setAttribute('aria-label','跟我学布置，打开新手指南');
  const guide=el('section',null,root,'studio-guide');guide.hidden=true;guide.setAttribute('aria-label','我的布置指南');
  const gh=el('header',null,guide);el('strong','一步一步，布置自己的家',gh);const hideGuide=el('button','先自己玩',gh);
  const progress=el('small','',guide),steps=el('div',null,guide,'studio-guide-steps');

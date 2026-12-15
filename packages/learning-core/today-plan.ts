@@ -1,13 +1,15 @@
 import type { TodayTask } from '../contracts/api';
 import type { PracticeRecap } from './practice-recap';
 import { fetchToday } from './family-child-selection';
-import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, readPractice } from './practice-storage';
+import { practiceProgress } from './learning-drills';
+import { resumeLabel } from './practice-home';
 import { ref } from '@client/utils/reactivity';
 import { studyDay } from './study-day';
 
 export function studyAction(task: TodayTask | null | undefined, draft?: {waitingForSync?:boolean} | null) {
   if (task?.reviewDue && task.reviewDue > 0) return '先复习 ' + Math.min(3, task.reviewDue) + ' 个词';
-  if (draft?.waitingForSync) return '查看练习结果';
+  if (draft?.waitingForSync) return '查看提交状态';
   if (draft) return '继续上次练习';
   if (!task) return '加载中…';
   if (!task.words.length) return task.studiedToday ? '回顾学过的词' : '按单元选词';
@@ -62,18 +64,40 @@ export function reviewBadge(due: number, mistakes: number | undefined) {
 // confirming the current profile and plan. The result is usable offline.
 export function useResultAction() {
   type Destination = 'unitReview' | 'dailyReview' | 'dailyNew';
-  const action = ref<{ label: string; destination: Destination }>({ label: '回顾学过的词', destination: 'unitReview' });
+  type Action = { label: string; destination: Destination };
+  const action = ref<Action>({ label: '回顾学过的词', destination: 'unitReview' });
   let owner = capturePracticeProfile();
   let revision = 0;
   let lastDay = '';
   let currentReceipt = '';
+  let confirmed: Action | undefined;
+  let offeredSession: string | undefined;
+  function targetDraft(target: Destination) {
+    if (target === 'unitReview') return null;
+    const entry = readPractice(target === 'dailyReview' ? 'review||today|' : 'normal||today|');
+    return entry && entry.childId === owner.childId && entry.sessionId !== currentReceipt ? entry : null;
+  }
+  function present(plan: Action) {
+    const draft = targetDraft(plan.destination);
+    offeredSession = draft?.sessionId;
+    const typed = typeof draft?.typed === 'string' && draft.typed.trim();
+    action.value = draft && (draft.waitingForSync || draft.answers.length || draft.picked || typed)
+      ? { ...plan, label: resumeLabel({ ...practiceProgress(draft), waiting: !!draft.waitingForSync }) }
+      : plan;
+  }
   function refresh(recap: PracticeRecap | null, force = false) {
     const id = recap?.sessionId || '';
     const day = studyDay();
-    if (!force && currentReceipt === id && lastDay === day && practiceProfileIsCurrent(owner)) return;
+    if (!force && currentReceipt === id && lastDay === day && practiceProfileIsCurrent(owner)) {
+      // Another tab or the device back button may have changed just the draft.
+      if (confirmed) present(confirmed);
+      return;
+    }
     owner = capturePracticeProfile();
     lastDay = day;
     currentReceipt = id;
+    confirmed = undefined;
+    offeredSession = undefined;
     const request = ++revision;
     const reviewing = recap?.result.mode === 'review';
     action.value = { label: reviewing ? '选择下一组单词' : '回顾学过的词', destination: 'unitReview' };
@@ -81,13 +105,15 @@ export function useResultAction() {
     void fetchToday().then(task => {
       if (request !== revision || !practiceProfileIsCurrent(owner) || task.child?.id !== recap.childId || !task.words.length) return;
       const due = task.reviewDue || 0;
-      action.value = due
+      confirmed = due
         ? { label: '先复习 ' + Math.min(due, 3) + ' 个词', destination: 'dailyReview' }
         : { label: '再学 ' + (task.newBatchSize ?? task.words.length) + ' 个词', destination: 'dailyNew' };
+      present(confirmed);
     }).catch(() => { /* A voluntary review remains available when the plan cannot be confirmed. */ });
   }
   function destination() {
     if (!practiceProfileIsCurrent(owner) || lastDay !== studyDay()) return 'home';
+    if (targetDraft(action.value.destination)?.sessionId !== offeredSession) return 'home';
     return action.value.destination;
   }
   return { action, refresh, destination };

@@ -7,25 +7,50 @@ import {artById} from './studio-art.mjs';
 import {furnitureActivityKind} from './furniture-activity.mjs';
 
 /** Preview meshes never enter the layout registry or the wallet. Only confirm uses the existing transaction. */
-export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager,getSize,getCatalog,getState,getShop,prepare,purchase,notify,say,schedule,reducedMotion=false,onInteract=null}){
+export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager,getSize,getPetPosition=()=>null,getCatalog,getState,getShop,prepare,purchase,notify,say,schedule,reducedMotion=false,onInteract=null}){
  const win=canvas.ownerDocument.defaultView,abort=new win.AbortController(),listen={signal:abort.signal,capture:true};
  let trial=null,disposed=false,busy=false,drag=null,themeId='',ornaments=null,interaction=null,elapsed=0,beginSerial=0;
  const ray=new THREE.Raycaster(),pointer=new THREE.Vector2(),point=new THREE.Vector3();
  function release(root){if(!root)return;root.removeFromParent();const geometries=new Set(),materials=new Set();root.traverse(n=>{if(n.geometry)geometries.add(n.geometry);if(n.userData.studioMaterial)for(const m of [].concat(n.material||[]))materials.add(m);});for(const g of geometries)g.dispose();for(const m of materials)m.dispose();}
  function localMaterial(color){return new THREE.MeshToonMaterial({color,transparent:true,opacity:.8,depthWrite:false});}
  function markOwned(root){root.traverse(n=>{if(n.isMesh){n.userData.studioMaterial=true;n.layers.enable(1);n.renderOrder=6;}});}
- function publish(){if(disposed)return;notify('furniture-trial',getTrial()||{active:false});schedule();}
+ // Project the existing collision corners only on a placement or camera change.
+ // The marker never enters the 3D scene, saved layout, hit targets or room photos.
+ let marker=null,viewWidth=0,viewHeight=0;
+ function syncTrialMarker(w=viewWidth,h=viewHeight){
+  viewWidth=w;viewHeight=h;
+  const boxes=trial?.boxes;
+  if(!uiRoot?.ownerDocument||!boxes?.length||!w||!h){
+   marker?.remove();marker=null;return;
+  }
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const box of boxes)for(const corner of box.corners){
+   point.copy(corner).project(camera);
+   const x=(1+point.x)*w/2,y=(1-point.y)*h/2;
+   left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);
+  }
+  if(!marker){
+   marker=uiRoot.ownerDocument.createElement('span');marker.className='studio-trial-marker';
+   marker.setAttribute('aria-hidden','true');uiRoot.appendChild(marker);
+  }
+  marker.dataset.valid=String(trial.valid);
+  const width=Math.max(28,Math.ceil(right-left)+8),height=Math.max(28,Math.ceil(bottom-top)+8);
+  marker.style.width=width+'px';marker.style.height=height+'px';
+  marker.style.transform='translate('+Math.round((left+right-width)/2)+'px,'+Math.round((top+bottom-height)/2)+'px)';
+ }
+ function publish(){if(disposed)return;notify('furniture-trial',getTrial()||{active:false});syncTrialMarker();schedule();}
  function getTrial(){return trial?{active:true,mode:trial.mode,sku:trial.product.sku,name:trial.product.name,price:trial.product.price,owned:!!getShop().owned?.includes(trial.product.sku),category:trial.product.category||'furniture',valid:trial.valid,message:trial.message,busy,placement:{...trial.placement}}:null;}
- function validate(){
+ function validate(emit=true){
   if(!trial)return false;
   const {width,depth}=getSize(),m=getManager();
   trial.valid=true;trial.message=trial.mode==='craft'?'仅预览，不扣积分和材料':'位置合适，确认后才会兑换';
   if(trial.product.category!=='flooring'){
-   trial.root.updateMatrixWorld(true);const c=createFurnitureCollider({id:'trial',boxes:trial.definition.boxes,matrixWorld:trial.root.matrixWorld});m.refresh();
+   trial.root.updateMatrixWorld(true);const c=createFurnitureCollider({id:'trial',boxes:trial.definition.boxes,matrixWorld:trial.root.matrixWorld});if(emit)trial.boxes=c.boxes;m.refresh();
    if(!isColliderWithinBounds(c,{minX:-width/2+.12,maxX:width/2-.12,minZ:-depth/2+.12,maxZ:depth/2-.12})){trial.valid=false;trial.message='超出房间边界，往里挪一挪';}
    if(trial.valid)for(const [id,other]of m.colliders){if(m.definitions[id]?.blocksPlacement!==false&&collidersOverlap(c,other)){trial.valid=false;trial.message='这里放不下，换个位置试试';break;}}
   }
-  trial.root.traverse(n=>{if(n.material){for(const material of [].concat(n.material))material.opacity=trial.valid?.82:.38;}});
+  if(!emit)return trial.valid;
+  trial.root.traverse(n=>{if(n.material){for(const material of [].concat(n.material))material.opacity=trial.valid?.92:.38;}});
   publish();return trial.valid;
  }
  async function begin(sku,options={}){
@@ -39,8 +64,23 @@ export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMateria
   markOwned(item.root);item.root.userData.studioPreview=true;scene.add(item.root);
   trial={product,mode:options?.mode==='craft'?'craft':'shop',...item,placement:{x:0,z:1.5,y:3.5,rotation:0,wallSide:'back'},valid:true,message:''};
   if(product.category==='flooring')item.root.position.y+=.025;
-  else if(product.category==='wall'){trial.placement.z=-size.depth/2+.22;move({});}
-  else{move({});if(!trial.valid){outer:for(let z=-size.depth/2+1;z<size.depth/2-.5;z+=.7)for(let x=-size.width/2+1;x<size.width/2-.5;x+=.7){trial.placement.x=x;trial.placement.z=z;move({},false);if(trial.valid)break outer;}}}
+  else if(product.category==='wall'){trial.placement.z=-size.depth/2+.22;move({},false);}
+  else {
+    // Start in the open, toward the front of the room. The previous wall-first
+    // scan often left a small preview behind the sofa and announced each probe.
+    const pet=getPetPosition();
+    const score=(x,z)=>Math.hypot(x-.6,z-1.8)+(pet&&Math.hypot(pet.x-x,pet.z-z)<1.05?5:0);
+    const candidates=[{x:0,z:1.5}];
+    for(let z=-size.depth/2+1;z<size.depth/2-.5;z+=.7){
+      for(let x=-size.width/2+1;x<size.width/2-.5;x+=.7)candidates.push({x,z});
+    }
+    candidates.sort((a,b)=>score(a.x,a.z)-score(b.x,b.z));
+    for(const spot of candidates){
+      move(spot,false);
+      if(trial.valid)break;
+    }
+    if(!trial.valid)move({x:0,z:1.5},false);
+  }
   uiRoot?.setAttribute('data-room-trial','true');validate();notify('studio-step',{step:'trial'});return {ok:true};
  }
  function move(patch={},emit=true){
@@ -50,7 +90,7 @@ export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMateria
   Object.assign(trial.placement,patch);const p=trial.placement,{width,depth}=getSize();
   if(trial.product.category==='wall'){trial.root.position.set(p.wallSide==='left'?-width/2+.22:p.x,p.y,p.wallSide==='left'?p.z:-depth/2+.22);trial.root.rotation.y=p.wallSide==='left'?Math.PI/2:0;}
   else if(trial.product.category!=='flooring'){trial.root.position.set(p.x,0,p.z);trial.root.rotation.y=p.rotation;}
-  validate();return true;
+  validate(emit);return true;
  }
  async function confirm(){
   if(disposed||!trial||busy)return {ok:false,message:'请先选一件试摆家具'};
@@ -109,5 +149,5 @@ export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMateria
   if(interaction.kind==='light')interaction.root.children[0].scale.setScalar(1);
   if(interaction.kind==='rocket')interaction.root.children.forEach((p,i)=>{p.position.y=-i*.04;p.scale.setScalar(1);});
  }
- return {begin,move,confirm,cancel,getTrial,sync,interact,pick,frame,clearInteraction,setReducedMotion,get active(){return !!interaction;},dispose(){disposed=true;++beginSerial;abort.abort();release(trial?.root);release(ornaments);clearInteraction();trial=ornaments=null;uiRoot?.removeAttribute('data-room-trial');}};
+ return {begin,move,confirm,cancel,getTrial,syncTrialMarker,sync,interact,pick,frame,clearInteraction,setReducedMotion,get active(){return !!interaction;},dispose(){disposed=true;marker?.remove();marker=null;++beginSerial;abort.abort();release(trial?.root);release(ornaments);clearInteraction();trial=ornaments=null;uiRoot?.removeAttribute('data-room-trial');}};
 }

@@ -1,3 +1,4 @@
+import {openAndroidProfile} from './profile-storage.mjs';
 import {createRoomLandscape} from './room-landscape.mjs';
 import {applyPendingCredits,notifyHost} from './host-credits.mjs';
 import {createRoomGraphicsRecovery} from './room-graphics-recovery.js';
@@ -116,6 +117,8 @@ async function start(){
  life=createLifePanel({client:service,lessonAccountKey:key,lessonChildId:childId,allowHouseholdPractice:true,onLessonEvidence:evidence,
  getApi:api,onWarehouse:()=>document.querySelector('.pet-room-view .room-shop__storage-trigger')?.click(),onInvite:()=>{},onDesign:()=>{}});
  controller=startDemo({
+   openStorage:location.hostname==='appassets.androidplatform.net'
+     ? options=>openAndroidProfile(options,window.QuestVault) : undefined,
    directHomeKey:key,demo:false,initialPoints:0,pointsLabel:'小屋积分',
    extraApi:{getAvailableAgeModes:()=>['kindergarten','primary','junior'],openLife:tab=>life.open(tab),getLifeState:()=>service.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
    onReady:async current=>{
