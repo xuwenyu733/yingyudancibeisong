@@ -217,6 +217,51 @@ test('embedded UI lifecycle and container behavior in Chromium', { skip: !playwr
       }); assert.match(result.text, /签到失败/); assert.equal(result.disabled, false);
     }));
 
+    await t.test('quick check-in failures stay visible outside the panel and a retry is announced once', () => pageFor(async page => {
+      const result = await page.evaluate(async () => {
+        const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+        makeRoom(); await tick();
+        const room = rooms[0], root = room.view.root, original = room.api.checkIn;
+        const quick = root.querySelector('.room-profile-hud-quick');
+        const status = root.querySelector('.room-profile-quick-status[role="status"]');
+        room.api.checkIn = () => ({ ok: false, code: 'ECONOMY_NETWORK', message: 'Failed to fetch' });
+        quick.click(); await tick();
+        const failure = [status.innerText, status.getBoundingClientRect().height > 0, quick.disabled,
+          quick.hasAttribute('aria-busy'), root.querySelector('.room-profile').hidden];
+        room.api.checkIn = original;
+        quick.click(); quick.click(); await tick();
+        return { failure, retry: [status.innerText, quick.hidden, room.calls.checkin] };
+      });
+      assert.deepEqual(result.failure, ['签到未确认，请重试', true, false, false, true]);
+      assert.deepEqual(result.retry, ['签到成功', true, 1]);
+    }));
+
+    await t.test('Chinese candidate selection never submits a nickname and a late save keeps newer edits', () => pageFor(async page => {
+      const result = await page.evaluate(async () => {
+        const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+        makeRoom(); await tick();
+        const room = rooms[0], root = room.view.root;
+        room.profile.open(); await tick();
+        const input = root.querySelector('.room-profile-name'), save = room.api.setProfileName;
+        const edit = value => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
+        const key = (key, options) => input.dispatchEvent(new KeyboardEvent('keydown', {key, ...options, bubbles:true, cancelable:true}));
+        input.focus(); edit('xiaoli');
+        const composition = [key('Enter', {isComposing:true}), key('Enter', {keyCode:229}), key('Escape', {isComposing:true})];
+        await tick();
+        composition.push(room.calls.name, root.querySelector('.room-profile').hidden);
+        let release;
+        room.api.setProfileName = value => new Promise(resolve => { release = () => resolve(save(value)); });
+        edit('小栗'); key('Enter'); edit('小栗子'); release(); await tick();
+        const pending = [room.p.name, input.value, root.querySelector('.room-profile-identity-status').innerText];
+        room.api.setProfileName = save;
+        key('Enter'); await tick();
+        return { composition, pending, saved: [room.p.name, room.calls.name] };
+      });
+      assert.deepEqual(result.composition, [true, true, true, 0, false]);
+      assert.deepEqual(result.pending, ['小栗', '小栗子', '上次的昵称已保存，新输入的昵称还没保存。']);
+      assert.deepEqual(result.saved, ['小栗子', 2]);
+    }));
+
     await t.test('pending check-in rejects duplicate clicks and late resolution cannot mutate disposed UI', () => pageFor(async page => {
       assert.deepEqual(await page.evaluate(async () => {
         makeRoom(); await new Promise(resolve => setTimeout(resolve, 0)); const room = rooms[0]; room.profile.open(); await new Promise(resolve => setTimeout(resolve, 0));

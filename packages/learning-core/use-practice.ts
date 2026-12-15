@@ -6,7 +6,7 @@ import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
 import type { PracticeExercise, SessionResult } from '../contracts/api';
-import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
+import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, practiceVersion, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
 import { learningSessionIsCurrent } from './learning-session';
 import { coursePracticeRequest, courseTrackSuffix, decorateCoursePacket, loadCourseCatalog, type CourseId } from '@client/utils/course-packs';
 import { testReceipt, matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
@@ -52,6 +52,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const saving = ref(false);
   const saveFailed = ref(false);
   const storageFailed = ref(false);
+  const progressChanged = ref(false);
+  let savedVersion = '';
   let active = true;
   let sequence = 0;
   let audioAttempt = 0;
@@ -68,7 +70,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const voiceRetry = computed(() => canRetryVoicePack(voiceStatus.value));
   function prepareAudio(manual = false) {
     const group = draft.value;
-    if (!group || group.unitTest || group.assessmentDays || group.waitingForSync || group.syncedResult || !checkProfile()) return;
+    if (progressChanged.value || !group || group.unitTest || group.assessmentDays || group.waitingForSync || group.syncedResult || !checkProfile()) return;
     stopPreparing?.();
     const run = sequence;
     stopPreparing = prepareWordAudio(group.words, status => {
@@ -124,17 +126,24 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     : exercise.value === 'listen' && showPictures.value ? '听发音，选图或词义' : captions[exercise.value]);
   const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
   const tiles = computed(() => isTiles.value && word.value && draft.value
-    ? letterBank(word.value.spelling, draft.value.sessionId + ':' + draft.value.cursor, typed.value) : []);
+    ? letterBank(word.value.spelling, draft.value.sessionId + ':' + draft.value.cursor, typed.value, draft.value.tileIds) : []);
   const tileAnswer = computed(() => formatTileAnswer(word.value?.spelling ?? '', typed.value));
   function addLetter(id: number) {
     const tile = tiles.value[id];
-    if (!tile || tile.used || !listeningReady.value || !checkProfile() || draft.value?.picked) return;
+    const state = draft.value;
+    if (!state || !tile || tile.used || !listeningReady.value || !checkProfile() || state.picked) return;
+    if (!Array.isArray(state.tileIds) || state.tileIds.length !== typed.value.length) {
+      state.tileIds = Array(typed.value.length).fill(-1);
+    }
+    state.tileIds.push(id);
     typed.value += tile.letter;
     persist();
   }
   function removeLetter(all = false) {
-    if (!isTiles.value || !checkProfile() || draft.value?.picked) return;
+    const state = draft.value;
+    if (!state || !isTiles.value || !checkProfile() || state.picked) return;
     typed.value = all ? '' : [...typed.value].slice(0, -1).join('');
+    if (state.tileIds) state.tileIds = state.tileIds.slice(0, typed.value.length);
     persist();
   }
   const options = computed(() => {
@@ -225,20 +234,36 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   let pageShown = true;
   function markPractice() {
     const shown = pageShown && (typeof document === 'undefined' || !document.hidden);
-    timer.mark(draft.value, active && shown && !paused.value && !resolvedSession);
+    timer.mark(draft.value, active && shown && !paused.value && !progressChanged.value && !resolvedSession);
   }
   function showPractice(shown: boolean) {
     pageShown = shown;
     markPractice();
   }
 
+  function pauseForProgress() {
+    progressChanged.value = true;
+    timer.mark(null);
+    stopPreparing?.();
+    resetPracticeAudio();
+  }
+
+  // Do not swap in a different question under the child's finger. A receipt
+  // always wins, even if this page previously paused for an unfinished draft.
+  function checkProgress() {
+    if (!checkProfile() || !draft.value || checkSettled() || progressChanged.value || saving.value) return;
+    const latest = readPractice(track, true);
+    if (latest && practiceVersion(latest) !== savedVersion) pauseForProgress();
+  }
+
   function persist() {
-    if (!draft.value) return;
-    if (!checkProfile()) return;
-    if (checkSettled()) return;
+    if (!draft.value || !checkProfile() || checkSettled() || progressChanged.value) return;
     markPractice();
     draft.value.typed = typed.value;
-    storageFailed.value = !writePractice(track, draft.value);
+    const outcome = writePractice(track, draft.value, savedVersion);
+    if (outcome === 'changed') { pauseForProgress(); return; }
+    storageFailed.value = outcome === 'failed';
+    if (outcome === 'saved') savedVersion = practiceVersion(draft.value);
     checkSettled();
   }
 
@@ -257,8 +282,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     return true;
   }
 
-  async function load(next: PracticeRequest, prepareId?: CourseId) {
-    if (paused.value || !active) return;
+  async function load(next: PracticeRequest & { sourceReceipt?: string }, prepareId?: CourseId) {
+    if (paused.value || !active || !checkProfile() || checkSettled()) return;
     const serial = ++sequence;
     stopPreparing?.();
     voiceStatus.value = undefined;
@@ -268,12 +293,16 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const profile = capturePracticeProfile();
     loadedProfile = profile;
     originalRequest = next;
-    request = coursePracticeRequest(next, prepareId);
+    const { sourceReceipt, ...parameters } = next;
+    request = coursePracticeRequest(parameters, prepareId);
     track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + (next.group ? ':group:' + next.group : '') + courseTrackSuffix(prepareId);
     resolvedSession = '';
     loading.value = true; error.value = ''; draft.value = null;
+    progressChanged.value = storageFailed.value = saveFailed.value = false;
+    typed.value = '';
     try {
       const saved = readPractice(track, true);
+      savedVersion = practiceVersion(saved);
       if (saved && (!saved.unitTest || saved.waitingForSync)) {
         if (prepareId && !saved.courseId) saved.courseId = prepareId;
         draft.value = saved;
@@ -315,7 +344,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         markPractice();
         title.value = saved.title;
         typed.value = saved.typed || '';
-        checkSettled();
+        checkProgress();
         return;
       }
       const pack = catalog.find(item => item.id === lesson) ||
@@ -327,7 +356,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       }
       title.value = packet.title;
       if (!packet.words.length) return;
-      draft.value = { ...packet, courseId: prepareId, dailyPractice: next.focus === 'today', cursor: 0, steps: packet.words.map((_, word) => ({ word, retry: false })), answers: [], picked: '', correct: false, typed: '', writtenAt: Date.now() };
+      draft.value = { ...packet, sourceReceipt, courseId: prepareId, dailyPractice: next.focus === 'today', cursor: 0, steps: packet.words.map((_, word) => ({ word, retry: false })), answers: [], picked: '', correct: false, typed: '', writtenAt: Date.now() };
       persist();
       prepareAudio();
     } catch (e) { if (active && serial === sequence) error.value = errorMessage(e); }
@@ -338,7 +367,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!checkProfile()) return;
     const state = draft.value, step = currentStep.value, item = word.value;
     const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
-    if (!state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
+    if (progressChanged.value || !state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
     const correct = assessment.value ? false : exercise.value === 'spell' || typedExercise.value
       ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning, exercise.value === 'write')
       : answer === expected.value!.trim();
@@ -355,7 +384,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   async function finish() {
     const state = draft.value;
-    if (!state || saving.value || state.answers.length !== state.words.length) return;
+    if (progressChanged.value || !state || saving.value || state.answers.length !== state.words.length) return;
     const started = loadedProfile;
     const serial = sequence;
     if (!checkProfile()) return;
@@ -367,8 +396,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     state.waitingForSync = true;
     state.finishedAt ??= Date.now();
     persist();
+    const submittedVersion = savedVersion;
     try {
-      if (resolvedSession === state.sessionId) return;
+      if (progressChanged.value || resolvedSession === state.sessionId) return;
       const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state));
       if (!learningSessionIsCurrent(started.session)) return;
       if (serial === sequence && checkSettled()) return;
@@ -379,7 +409,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         forgetPreparedLesson(state.preparedLesson || state.courseId, state);
       } else {
         state.syncedResult = result;
-        writePractice(savedTrack, state);
+        writePractice(savedTrack, state, submittedVersion);
       }
       if (active && serial === sequence && practiceProfileIsCurrent(started)) {
         resolvedSession = state.sessionId;
@@ -405,7 +435,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function next() {
     const state = draft.value;
-    if (!state?.picked || saving.value || !checkProfile()) return;
+    if (progressChanged.value || !state?.picked || saving.value || !checkProfile()) return;
     if (checkSettled()) return;
     resetPracticeAudio();
     if (state.cursor + 1 === state.steps.length) { void finish(); return; }
@@ -413,7 +443,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     state.picked = ''; state.correct = false;
     state.assisted = false; state.previewOpen = false; state.initialHint = false;
     state.audioStarted = false; state.readingFallbackNow = false; state.listeningRestored = false;
-    typed.value = ''; listeningFallback.value = false;
+    typed.value = ''; state.tileIds = undefined; listeningFallback.value = false;
     persist();
   }
 
@@ -433,7 +463,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   function visibilityChanged() {
     markPractice();
     if (typeof document !== 'undefined' && document.hidden) silencePractice();
-    checkProfile();
+    checkProgress();
   }
 
   // Keep unsaved answers in this page only. Switching back does not silently
@@ -461,7 +491,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     paused.value = canResume.value = false;
     if (checkSettled()) return;
     // Prefer the latest persisted cursor if another tab has continued this draft.
-    if (draft.value && (storageFailed.value || draft.value.syncedResult)) {
+    if (!progressChanged.value && draft.value && (storageFailed.value || draft.value.syncedResult)) {
       loading.value = false;
       persist();
       resumePending();
@@ -563,7 +593,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   }
 
   function resumePending() {
-    if (checkProfile() && !checkSettled() && draft.value?.waitingForSync && (!draft.value.settlementUnconfirmed || draft.value.syncedResult)) void finish();
+    if (checkProfile() && !checkSettled() && !progressChanged.value && draft.value?.waitingForSync && (!draft.value.settlementUnconfirmed || draft.value.syncedResult)) void finish();
   }
 
   function picture(choice: string) {
@@ -572,5 +602,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { progressChanged, checkProgress, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

@@ -2,7 +2,7 @@
 import { buildMonthCalendar, previousDay, badgeTierForLevel, BADGE_TIERS, MAX_AVATAR_BYTES, validAvatar, xpForLevel } from './profile.mjs';
 import {createBadgeEmblem,badgeProgressionTitle} from './badge-art.mjs';
 import {createAchievementEmblem,achievementTitle} from './achievement-art.mjs';
-import {activeElementFor} from './dom.mjs';
+import {activeElementFor,typingCandidate} from './dom.mjs';
 import {bindRoomThemeButton} from './theme.mjs';
 import {acquisitionCaption} from './acquisition-time.mjs';
 let profileSequence=0;
@@ -137,6 +137,18 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   const hudQuick = el('button', 'room-profile-hud-quick', '签到', hud);
   hudQuick.hidden = true;
   hudQuick.setAttribute('aria-label', '快捷签到');
+  const quickStatus = el('span', 'room-profile-quick-status', '', hud);
+  quickStatus.setAttribute('role','status');
+  quickStatus.setAttribute('aria-live','polite');
+  let quickTimer = 0;
+  function quickMessage(message = '', failed = false) {
+    win.clearTimeout(quickTimer);
+    quickStatus.classList.toggle('failed', failed);
+    quickStatus.textContent = message;
+    if (message) quickTimer = win.setTimeout(() => {
+      if (!disposed) quickStatus.textContent = '';
+    }, failed ? 7000 : 3500);
+  }
   const levelBadge = el('button', 'room-profile-level', null, hud);
   levelBadge.setAttribute('aria-label', '查看我的等级');
   levelBadge.setAttribute('aria-haspopup','dialog');
@@ -589,6 +601,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     hudStreak.textContent = next.todayChecked ? `连签${streakDays}天` : (remind ? '今日未签' : '');
     hudStreak.classList.toggle('warn', remind);
     hudStreak.hidden = streakDays === 0 && !remind;
+    if (next.todayChecked && quickStatus.classList.contains('failed')) quickMessage();
     hudQuick.hidden = next.todayChecked;
     hudQuick.disabled = pending;
     hudQuick.textContent = next.todayChecked ? '已签到' : '签到';
@@ -822,7 +835,11 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   function setName() {
     if (pending) return;
     const value = nameInput.value.trim();
-    saveIdentity(() => api.setProfileName(value), () => { nameDirty = false; nameInput.value = value; });
+    saveIdentity(() => api.setProfileName(value), () => {
+      if (nameInput.value.trim() !== value) return '上次的昵称已保存，新输入的昵称还没保存。';
+      nameDirty = false;
+      nameInput.value = value;
+    });
   }
   function updateIdentityButtons() {
     saveName.disabled = uploadAvatar.disabled = clearAvatar.disabled = pending;
@@ -843,7 +860,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
       const result = await operation();
       if (disposed) return;
       if (!result || result.ok !== true) identityStatus.textContent = result?.message || '保存失败，请重试';
-      else { identitySaved(result); success?.(); identityStatus.textContent = result?.message || '已保存'; }
+      else { identitySaved(result); identityStatus.textContent = success?.() || result?.message || '已保存'; }
     } catch { if (!disposed) identityStatus.textContent = '保存失败，请重试'; }
     finally { pending = false; if (!disposed) { updateIdentityButtons(); refresh(true); } }
   }
@@ -861,7 +878,9 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     } catch (error) { if (!disposed) identityStatus.textContent = error?.message || '图片处理失败，请换一张图片'; }
     finally { pending = false; if (!disposed) { updateIdentityButtons(); refresh(true); } }
   }
-  nameInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); setName(); } }, listen);
+  nameInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !typingCandidate(event) && !event.repeat) { event.preventDefault(); setName(); }
+  }, listen);
   let celebrateTimer = 0;
   function celebrate() {
     if (disposed) return;
@@ -871,10 +890,24 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     win.clearTimeout(celebrateTimer);
     celebrateTimer = win.setTimeout(() => { if (!disposed) checkin.classList.remove('celebrate'); }, 380);
   }
-  async function doCheckIn(silent) {
+  async function doCheckIn(quick) {
     if (disposed || pending || profile?.todayChecked) return;
     pending = true; updateIdentityButtons();
-    if (!silent) checkinResult.textContent = '签到中…';
+    quickMessage();
+    hudQuick.setAttribute('aria-busy', 'true');
+    checkinResult.textContent = '签到中…';
+    const fail = result => {
+      const reason = {
+        UNSAVED_DRAWING: '请先保存手绘，再签到',
+        ECONOMY_UNCONFIRMED: '请先确认上次操作，再签到',
+        SYNC_CONFLICT: '请重新进屋核对存档，再签到',
+        SYNC_LOCAL_WRITE_FAILED: '本机空间不足，请腾出空间再签到',
+      }[result?.code];
+      const detail = typeof result?.message === 'string' && /[\u4e00-\u9fff]/.test(result.message) ? result.message : '';
+      const message = reason || '签到未确认，请重试';
+      checkinResult.textContent = reason || detail || '签到失败或结果未确认，请稍后再试。';
+      if (quick || !opened) quickMessage(message, true);
+    };
     try {
       const result = await api.checkIn();
       if (disposed) return;
@@ -883,15 +916,18 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
         const badges = result.newBadges ? `，解锁 ${result.newBadges} 枚勋章！` : '';
         const levelUp = result.levelUps?.length ? `，升级到 Lv.${result.levelUps.at(-1)}！` : '';
         const capped = result.capped ? '（已满级，积分照发）' : '';
-        if (!silent) checkinResult.textContent = `签到成功：经验 +${result.exp} · ${label} +${result.points}${points}${levelUp}${badges}${capped}`;
+        checkinResult.textContent = `签到成功，经验 +${result.exp} · ${label} +${result.points}${points}${levelUp}${badges}${capped}`;
+        if (quick) quickMessage(result.pointsSettled === false ? '已签到，积分稍后到账' : '签到成功');
         celebrate();
       } else if (result?.unchanged) {
-        if (!silent) checkinResult.textContent = '今天已经签到过了';
-      } else {
-        if (!silent) checkinResult.textContent = result?.message || '签到失败，请稍后再试';
-      }
-    } catch { if (!disposed && !silent) checkinResult.textContent = '签到失败，请稍后再试'; }
-    finally { pending = false; if (!disposed) { updateIdentityButtons(); refresh(true); } }
+        checkinResult.textContent = '今天已经签到过了';
+        if (quick) quickMessage('今天已经签到过了');
+      } else fail(result);
+    } catch { if (!disposed) fail(); }
+    finally {
+      pending = false;
+      if (!disposed) { hudQuick.removeAttribute('aria-busy'); updateIdentityButtons(); refresh(true); }
+    }
   }
   // 补签昨天（v2.7/batch1）：走 api.makeUpCheckIn，出错/成功都回显在签到结果行。
   async function doMakeUp() {
@@ -924,7 +960,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   panel.addEventListener('click', event => { if (event.target === panel) close(false); }, listen);
   doc.addEventListener('keydown', event => {
     if (!opened || disposed || !(panel.contains(activeElementFor(root)) || hud.contains(activeElementFor(root)) || activeElementFor(root) === avatarButton)) return;
-    if (event.key === 'Escape') { event.preventDefault(); close(true); return; }
+    if (event.key === 'Escape' && !typingCandidate(event)) { event.preventDefault(); close(true); return; }
   }, listen);
 
   return {
@@ -946,7 +982,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     dispose() {
       if (disposed) return; disposed = true; events.abort();themeBinding.dispose();
       win.cancelAnimationFrame(openFrame); openFrame = 0;
-      win.clearTimeout(celebrateTimer); badgeDetails.clear();
+      win.clearTimeout(celebrateTimer); win.clearTimeout(quickTimer); badgeDetails.clear();
       delete root.dataset.roomProfileOpen;
       panel.remove(); hud.remove(); avatarButton.remove();
     },

@@ -1,4 +1,5 @@
 import {createPetPreview} from './pet-preview.js';
+import {typingCandidate} from './dom.mjs';
 /** Rename and replace the single current pet through the existing atomic account APIs. */
 export function createPetSettings({container,api,perform,requestId}){
  const doc=container.ownerDocument,win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal};
@@ -39,7 +40,7 @@ export function createPetSettings({container,api,perform,requestId}){
  function save(){if(blocked)return;const name=input.value.trim();if(!name||[...name].length>12||/[<>\u0000-\u001f]/.test(name)){say('请输入1到12个字的名字，不使用尖括号或控制字符。');input.focus();return;}
   void perform(()=>api.updateCompanion({petName:name}),result=>{if(!disposed&&result.ok){renameBox.hidden=true;heading.textContent='我的宠物 · '+nickname();say('名字已保存。');rename.focus({preventScroll:true});}});
  }
- saveName.addEventListener('click',save,listen);input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();save();}if(event.key==='Escape'){event.preventDefault();cancelName.click();}},listen);
+ saveName.addEventListener('click',save,listen);input.addEventListener('keydown',event=>{if(typingCandidate(event)||event.repeat)return;if(event.key==='Enter'){event.preventDefault();save();}if(event.key==='Escape'){event.preventDefault();cancelName.click();}},listen);
  replace.setAttribute('aria-expanded','false');replace.addEventListener('click',()=>{if(blocked)return;renameBox.hidden=true;picker.hidden=!picker.hidden;replace.setAttribute('aria-expanded',String(!picker.hidden));say('');if(!picker.hidden)renderChoices();else livePreview.hide();},listen);
  cancel.addEventListener('click',()=>{if(!blocked){closePicker();say('保留原来的宠物，没有扣积分。');}},listen);
  confirm.addEventListener('click',()=>{if(blocked||!selected||confirm.disabled)return;const sku=selected,id=transactionId;void perform(()=>api.purchasePet(sku,id),result=>{if(!disposed&&result.ok){closePicker();say('已更换，房间仍然只有这一只自己的宠物。');}});},listen);

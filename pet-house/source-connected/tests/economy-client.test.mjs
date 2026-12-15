@@ -1,3 +1,4 @@
+import {createBackupScheduler} from '../room-backups.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEconomyClient} from '../economy-client.mjs';
@@ -10,6 +11,38 @@ test('lost responses retain the same transaction identity and prohibit a differe
 test('a failed save prevents spending and a rejected command restores interaction',async()=>{let sends=0;const f=fixture(async()=>{sends++;return Response.json({ok:false,code:'INSUFFICIENT_POINTS',message:'积分不足'},{status:400});});f.transport.flush=async()=>({ok:false,code:'SYNC_OFFLINE'});assert.equal((await f.client.execute({type:'expand'})).code,'SYNC_OFFLINE');assert.equal(sends,0);f.transport.flush=async()=>({ok:true});assert.equal((await f.client.execute({type:'expand'})).code,'INSUFFICIENT_POINTS');assert.equal(f.app.inert,false);assert.equal(f.client.busy,false);assert(!f.calls.includes('accept'));});
 test('concurrent commands cannot race the same local revision',async()=>{let finish;const f=fixture(()=>new Promise(resolve=>{finish=resolve;}));const first=f.client.execute({type:'visit'});await Promise.resolve();assert.equal((await f.client.execute({type:'visit'})).code,'ECONOMY_BUSY');finish(Response.json({ok:true,home:{revision:3,entries:{}}}));assert((await first).ok);});
 
+test('a lost check-in reply cannot trigger a stale auto-backup before the idempotent retry',async()=>{
+ const requests=[];
+ const f=fixture(async (_url,options)=>{
+  requests.push(JSON.parse(options.body));
+  if(requests.length===1)throw new Error('reply lost');
+  return Response.json({ok:true,replayed:true,home:{revision:3,entries:{}}});
+ });
+ let delayed,backupCount=0;
+ const win={setTimeout(fn){delayed=fn;return 1;},clearTimeout(){delayed=undefined;}};
+ const automatic=createBackupScheduler(win,f.client,()=>{backupCount++;assert.equal(f.transport.revision,3);});
+ automatic.schedule();
+ assert.equal((await f.client.execute({type:'check-in'})).ok,false);
+ delayed();
+ assert.equal(backupCount,0);
+ assert.equal((await f.client.execute({type:'purchase',sku:'table'})).code,'ECONOMY_UNCONFIRMED');
+ assert.equal(backupCount,0);
+ assert((await f.client.execute({type:'check-in'})).ok);
+ assert.equal(requests.length,2);assert.deepEqual(requests[1],requests[0]);
+ delayed();
+ assert.equal(backupCount,1);
+});
+
+test('canceling while the reply is pending cannot revive an unmounted backup timer',async()=>{
+ let timer,send;
+ const f=fixture(()=>new Promise(resolve=>{send=resolve;}));
+ const win={setTimeout(fn){timer=fn;return 1;},clearTimeout(){timer=undefined;}};
+ const automatic=createBackupScheduler(win,f.client,()=>assert.fail('stale backup'));
+ const command=f.client.execute({type:'check-in'});await Promise.resolve();
+ automatic.schedule();timer();automatic.cancel();
+ send(Response.json({ok:true,home:{revision:3,entries:{}}}));
+ assert((await command).ok);assert.equal(timer,undefined);
+});
 test('a genuine conflict keeps both backup recovery actions available to the entry UI',async()=>{
  const recovery={exportBackup:()=>({local:'unsaved',remote:'confirmed'}),backupAndLoadRemote:async()=>({ok:true})};
  const f=fixture(async()=>Response.json({ok:true,home:{revision:3,entries:{}}}));

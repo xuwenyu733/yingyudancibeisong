@@ -112,7 +112,7 @@ export function formatTileAnswer(spelling: string, typed: string) {
 
 // A deterministic scramble is stable when the device restores the current question.
 // Track each copy of a repeated letter separately (e.g. both e's in "seed").
-export function letterBank(spelling: string, seed: string, typed: string) {
+export function letterBank(spelling: string, seed: string, typed: string, tileIds?: readonly number[]) {
   const target = spellingTemplate(spelling).replace(/[^a-z0-9]/g, '');
   const pool = [...target];
   let v = 2166136261;
@@ -123,13 +123,16 @@ export function letterBank(spelling: string, seed: string, typed: string) {
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   if (pool.join('') === target && new Set(pool).size > 1) pool.push(pool.shift()!);
-  const used = new Map<string, number>();
-  for (const c of typed) used.set(c, (used.get(c) ?? 0) + 1);
-  return pool.map((letter, id) => {
-    const n = used.get(letter) ?? 0;
-    if (n) used.set(letter, n - 1);
-    return { letter, id, used: n > 0 };
-  });
+  // Retain the physical key the child tapped (e.g. the second e in seed).
+  // For drafts created before keys were saved, reconstruct from the text.
+  const used = new Set<number>();
+  for (let i = 0; i < typed.length; i++) {
+    const picked = tileIds?.[i] ?? -1;
+    const id = pool[picked] === typed[i] && !used.has(picked)
+      ? picked : pool.findIndex((letter, index) => letter === typed[i] && !used.has(index));
+    if (id >= 0) used.add(id);
+  }
+  return pool.map((letter, id) => ({ letter, id, used: used.has(id) }));
 }
 
 // A recheck is another chance at the same word. Counting it as another

@@ -85,7 +85,15 @@ test('shop uses a static room presentation instead of continuously compositing W
 
   await t.test('pet settings rename for free, cancel safely and replace exactly one pet once',()=>pageFor(async page=>{
    await openShop(page);await page.locator('[data-shop-tab="pets"]').click();const before=await page.evaluate(()=>({balance:room.api.getShop().balance,layout:room.api.getLayout(),pet:room.api.getShop().pets.active}));
-   await page.getByRole('button',{name:'修改名字',exact:true}).click();await page.getByLabel('宠物新名字',{exact:true}).fill('奶糖');await page.getByRole('button',{name:'保存名字',exact:true}).click();await page.locator('.pet-rename').waitFor({state:'hidden'});
+   const edit=page.getByRole('button',{name:'修改名字',exact:true}),name=page.getByLabel('宠物新名字',{exact:true});
+   await edit.click();await name.fill('naitang');
+   await name.dispatchEvent('keydown',{key:'Enter',isComposing:true,bubbles:true});
+   await name.dispatchEvent('keydown',{key:'Escape',isComposing:true,bubbles:true});
+   assert(await name.isVisible(),'candidate keys must keep the rename editor open');
+   await name.press('Escape');
+   assert(await edit.isVisible(),'cancel the name without closing the shop');
+   assert.notEqual(await page.evaluate(()=>room.api.getCompanion().companion.petName),'naitang');
+   await edit.click();await name.fill('奶糖');await page.getByRole('button',{name:'保存名字',exact:true}).click();await page.locator('.pet-rename').waitFor({state:'hidden'});
    assert.equal(await page.evaluate(()=>room.api.getCompanion().companion.petName),'奶糖');assert.equal(await page.evaluate(()=>room.api.getShop().balance),before.balance);
    await page.getByRole('button',{name:'更换宠物',exact:true}).click();await page.locator('[data-pet-choice="cloud-bunny"]').click();await page.getByRole('button',{name:'暂不更换',exact:true}).click();assert.equal(await page.evaluate(()=>room.api.getShop().pets.active),before.pet);assert.equal(await page.evaluate(()=>room.api.getShop().balance),before.balance);
    await page.getByRole('button',{name:'更换宠物',exact:true}).click();await page.locator('[data-pet-choice="cloud-bunny"]').click();await page.locator('.pet-switch-confirmation button').evaluate(b=>{b.click();b.click();});await page.locator('.pet-switcher').waitFor({state:'hidden'});

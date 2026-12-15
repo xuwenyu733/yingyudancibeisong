@@ -194,6 +194,7 @@ html[data-room-mobile="false"] .pet-room-view [data-room-orientation]{display:no
 /* Very short desktop windows still have a bottom dock. Keep sync feedback
    under the level badge and clear of both the camera and the beginner guide. */
 @media (max-height:294px) and (min-width:356px) {
+ body:has(.room-profile-quick-status:not(:empty)) .social-sync-status[data-state="synced"]{visibility:hidden}
  html:not([data-room-landscape-layout]) .social-sync-status{
    left:auto!important;right:max(10px,env(safe-area-inset-right,0px));top:calc(max(10px,env(safe-area-inset-top,0px)) + 51px);
    max-width:min(260px,calc(100% - 192px))!important;box-sizing:border-box;

@@ -1,5 +1,25 @@
 import { addBackup, readBackups, removeBackup, findBackup, BACKUP_KEY_SUFFIX, backupStorageApply } from './backup.mjs';
 import {exportArchive as buildArchive} from './archive.mjs';
+// A scheduled backup is itself a save. Writing it against a stale revision
+// would prevent the player from retrying an unconfirmed command. Reschedule
+// one snapshot after settlement, without a polling timer while offline.
+export function createBackupScheduler(win,economyService,backup){
+  let timer=0,unsubscribe;
+  function cancel(){
+    win.clearTimeout(timer);timer=0;
+    unsubscribe?.();unsubscribe=undefined;
+  }
+  function schedule(){
+    cancel();
+    timer=win.setTimeout(()=>{
+      timer=0;
+      unsubscribe=economyService?.deferUntilSettled?.(schedule);
+      if(!unsubscribe&&!economyService?.busy)backup();
+    },2500);
+  }
+  return {schedule,cancel};
+}
+
 export function createRoomBackups(state){
   const {storageKey,win,options,roomStorage,tradeFailure,importArchive}=state;
   const backupsKey=storageKey+BACKUP_KEY_SUFFIX;
@@ -8,11 +28,12 @@ export function createRoomBackups(state){
     const strip=(state,keys)=>{const out={...state};for(const key of keys)delete out[key];return JSON.parse(JSON.stringify(out));};
     return buildArchive({profile:strip(state.profile.getState(),['valid','writable','error']),economy:strip(state.economy.getState(),['valid','writable','error','catalog','tiers','nextTier','pets']),meta:{companion:state.companionStore.getState()}});
   };
-  let autoBackupTimer=0;
+  const automatic=createBackupScheduler(win,options.economyService,()=>{
+    if(!state.disposed&&state.lifecycle==='ready'&&!state.presentationPaused)takeBackup('自动备份');
+  });
   function scheduleAutoBackup(){
     if(state.disposed||state.lifecycle!=='ready'||options.autoBackup===false)return;
-    win.clearTimeout(autoBackupTimer);
-    autoBackupTimer=win.setTimeout(()=>{if(!state.disposed&&state.lifecycle==='ready'&&!state.presentationPaused&&!options.economyService?.busy)takeBackup('自动备份');},2500);
+    automatic.schedule();
   }
   function takeBackup(note=''){
     if(state.disposed||state.lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
@@ -49,5 +70,5 @@ export function createRoomBackups(state){
     return {ok:true,json:JSON.stringify(archive)};
   }
   return {scheduleAutoBackup,takeBackup,listBackups,removeBackupEntry,restoreBackup,exportSave,
-    cancelBackup:()=>win.clearTimeout(autoBackupTimer)};
+    cancelBackup:automatic.cancel};
 }

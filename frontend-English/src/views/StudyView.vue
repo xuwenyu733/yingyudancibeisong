@@ -3,7 +3,7 @@ import { practiceFocus, practiceGroup } from '../utils/learning-drills';
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isCourseId } from '../utils/course-packs';
-import { readPracticeRecap } from '../utils/practice-storage';
+import { resolveRetest } from '../utils/practice-storage';
 import { usePractice } from '../utils/use-practice'
 
 const route = useRoute()
@@ -24,7 +24,7 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
     query: { receipt: recap.sessionId, from: origin, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -82,34 +82,38 @@ async function showQuestionHelp(event: MouseEvent, action: () => void, opensSpel
 }
 
 function onKey(event: KeyboardEvent) {
-  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || typedExercise.value || draft.value?.picked || (event.target as HTMLElement)?.matches('input, button, textarea')) return
+  if (progressChanged.value || paused.value || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || typedExercise.value || draft.value?.picked || (event.target as HTMLElement)?.matches('input, button, textarea')) return
   const option = options.value[Number(event.key) - 1]
   if (option) void answer(option, true)
 }
 function onStudyStorage(event: StorageEvent) {
-  practice.checkProfile()
-  if (event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled()
+  if (event.key?.startsWith('wq-practice-')) practice.checkProgress()
+  else practice.checkProfile()
 }
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('online', practice.reconnect)
   window.addEventListener('storage', onStudyStorage)
-  window.addEventListener('focus', practice.checkProfile)
-  window.addEventListener('pageshow', practice.checkProfile)
+  window.addEventListener('focus', practice.checkProgress)
+  window.addEventListener('pageshow', practice.checkProgress)
   document.addEventListener('visibilitychange', practice.visibilityChanged)
   window.addEventListener('beforeunload', beforeUnload)
   const focus = route.query.focus
   const course = route.query.course
-  const retest = route.query.retestReceipt
-  const wordIds = retest === undefined ? undefined : readPracticeRecap(typeof retest === 'string' ? retest : '')?.wrongs.map(item => item.wordId)
-  if ((retest !== undefined || route.query.retest === '1') && !wordIds?.length) { retestUnavailable.value = true; return }
-  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: practiceFocus(focus), group: practiceGroup(route.query.group), wordIds }, isCourseId(course) ? course : undefined)
+  const { retestReceipt, retestDraft } = route.query
+  if (retestReceipt !== undefined || retestDraft !== undefined || route.query.retest === '1') {
+    const request = review && resolveRetest(retestReceipt, retestDraft, focus)
+    if (request) void practice.load(request)
+    else retestUnavailable.value = true
+    return
+  }
+  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: practiceFocus(focus), group: practiceGroup(route.query.group) }, isCourseId(course) ? course : undefined)
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
-  window.removeEventListener('pageshow', practice.checkProfile)
+  window.removeEventListener('pageshow', practice.checkProgress)
   document.removeEventListener('visibilitychange', practice.visibilityChanged)
-  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProfile); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
+  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProgress); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
 function back() {
   if (origin) {
     const to = origin === 'tasks' ? '/partner/tasks' : '/partner'
@@ -123,17 +127,24 @@ function back() {
   <div class="study">
     <header class="bar">
       <button class="exit" :disabled="saving" type="button" @click="back">← 返回</button>
-      <div v-if="!paused && draft" class="track">
+      <div v-if="!paused && !progressChanged && draft" class="track">
         <div class="progress"><span :style="{ width: progress.percent + '%' }" /></div>
         <span>{{ progress.label }}</span>
       </div>
-      <span v-if="!paused" class="tag">{{ title }}</span>
+      <span v-if="!paused && !progressChanged" class="tag">{{ title }}</span>
     </header>
     <section v-if="paused" class="content">
       <div class="card" role="status">
         <h1>学习档案已切换</h1>
         <p v-if="!canResume">练习已暂停。请切回原来的档案再继续。</p>
         <button v-else class="btn" type="button" :disabled="saving" @click="practice.resumeProfile">继续这组练习</button>
+      </div>
+    </section>
+    <section v-else-if="progressChanged" class="content">
+      <div class="card" role="status">
+        <h1>另一页更新了这组练习</h1>
+        <p>{{ storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</p>
+        <button class="btn" type="button" :disabled="saving" @click="practice.reload">继续最新进度</button>
       </div>
     </section>
     <section v-else class="content">

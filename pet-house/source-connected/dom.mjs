@@ -4,6 +4,11 @@ export function activeElementFor(root){
   while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
   return active;
 }
+// Confirming an IME candidate must not also submit, escape or switch panels.
+// Some mobile keyboards mark composition with the legacy key code only.
+export function typingCandidate(event){
+  return event.isComposing || event.keyCode === 229;
+}
 /** Hit-testing must use the same shadow tree as the canvas. */
 export function elementAtPointFor(root,x,y){
   const tree=root?.getRootNode?.(),scope=typeof tree?.elementFromPoint==='function'?tree:root?.ownerDocument;

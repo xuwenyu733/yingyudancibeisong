@@ -118,6 +118,248 @@ for (const mobile of [false,true]) {
     });
   }
 
+  test(label + ' a stale practice tab resumes the other page without replacing the first answer', async t => {
+    const sessionId = randomUUID();
+    const submissions = [];
+    let starts = 0;
+    const ctx = await launch(t, mobile, (req, path) => {
+      if (path === '/study/practice') {
+        starts++;
+        return { sessionId, childId:'first', grade:3, title:'两页续答', words:[
+          {id:'red', spelling:'red', meaning:'红色', exercise:'write'},
+          {id:'blue', spelling:'blue', meaning:'蓝色', exercise:'write'},
+        ] };
+      }
+      if (path === '/study/sessions') {
+        submissions.push(req.postDataJSON());
+        return {correct:2,total:2,mode:'normal',retryWords:0,earnedPoints:20,balance:20,learned:2,reviewed:0};
+      }
+    });
+    const first = await ctx.newPage();
+    const other = await ctx.newPage();
+    const input = p => p.locator('.write-box input');
+    const click = (p, name) => p.getByText(name,{exact:true}).first().click();
+    await first.goto(study);
+    await input(first).waitFor();
+    await other.goto(study);
+    await input(other).waitFor();
+    await input(first).fill('red');
+    await click(first, '提交');
+    await click(first, '下一题');
+    await input(first).fill('bl');
+    await other.bringToFront();
+    await click(other, '继续最新进度');
+    assert.equal(await input(other).inputValue(), 'bl');
+    await other.reload();
+    await input(other).waitFor();
+    assert.equal(await input(other).inputValue(), 'bl');
+    await input(other).fill('blue');
+    await click(other, '提交');
+    await click(other, '完成练习');
+    await other.getByText('答对 2 / 2',{exact:true}).waitFor();
+    await first.getByText('答对 2 / 2',{exact:true}).waitFor();
+    assert.equal(starts, 1);
+    assert.equal(submissions.length, 1);
+    assert.deepEqual(submissions[0].answers, [{wordId:'red',answer:'red'},{wordId:'blue',answer:'blue'}]);
+  });
+
+  test(label + ' another copy cannot overwrite a pending submission even if storage notifications are delayed', async t => {
+    const sessionId = randomUUID();
+    const sent = [];
+    const held = Promise.withResolvers();
+    t.after(held.resolve);
+    const ctx = await launch(t,mobile,async (req,path) => {
+      if (path === '/study/practice') return {sessionId,childId:'first',grade:3,title:'同步中',
+        words:[{id:'seed',spelling:'seed',meaning:'种子',exercise:'write'}]};
+      if (path === '/study/sessions') {
+        sent.push(req.postDataJSON());
+        await held.promise;
+        return {correct:1,total:1,mode:'normal',earnedPoints:10,balance:10,learned:1,reviewed:0};
+      }
+    });
+    const first = await ctx.newPage(), stale = await ctx.newPage();
+    await stale.addInitScript(() => {
+      for (const type of ['storage', 'focus', 'pageshow', 'visibilitychange']) {
+        window.addEventListener(type, e=>e.stopImmediatePropagation(),true);
+      }
+    });
+    const input = p => p.locator('.write-box input');
+    await first.goto(study);
+    await input(first).waitFor();
+    await stale.goto(study);
+    await input(stale).waitFor();
+    await first.bringToFront();
+    await input(first).fill('seed');
+    await first.getByText('提交',{exact:true}).first().click();
+    const post = first.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/study/sessions'));
+    await first.getByText('完成练习',{exact:true}).click();
+    await post;
+    try {
+      await stale.bringToFront();
+      await input(stale).fill('different');
+      const saved = await stale.evaluate(() => JSON.parse(localStorage.getItem('wq-practice-v1:alpha:first:normal|||')));
+      assert.equal(saved.waitingForSync, true);
+      assert.equal(saved.answers[0].answer,'seed');
+      await stale.getByText('继续最新进度',{exact:true}).waitFor();
+    } finally { held.resolve(); }
+    await first.getByText('答对 1 / 1',{exact:true}).waitFor();
+    assert.equal(sent.length, 1);
+  });
+
+  test(label + ' repeated tiles stay attached to the button the child chose across undo and reload', async t => {
+    const sessionId = randomUUID();
+    const ctx = await launch(t,mobile,(_req,path) => {
+      if (path === '/study/practice') return {sessionId,childId:'first',grade:3,title:'拼词',
+        words:[{id:'seed',spelling:'seed',meaning:'种子',exercise:'tiles'}]};
+    });
+    const page = await ctx.newPage();
+    await page.goto(study);
+    await page.getByText('听不清？看中文继续',{exact:true}).click();
+    const es = page.locator('.tile-key').filter({hasText:/^e$/i});
+    await es.nth(1).click();
+    const disabled = () => es.evaluateAll(keys=>keys.map(k=>k.matches(':disabled,[disabled],[aria-disabled="true"]')));
+    assert.deepEqual(await disabled(),[false,true]);
+    await page.reload();
+    await es.nth(1).waitFor();
+    assert.deepEqual(await disabled(),[false,true]);
+    await es.nth(0).click();
+    assert.deepEqual(await disabled(),[true,true]);
+    await page.getByText('撤回一个',{exact:true}).click();
+    assert.deepEqual(await disabled(),[false,true]);
+    await page.getByText('清空',{exact:true}).click();
+    assert.deepEqual(await disabled(),[false,false]);
+  });
+
+  test(label + ' an unfinished retest outlives its original score on the offline home page', async t => {
+    const sessionId = randomUUID(), source = randomUUID();
+    const history = 'wq-practice-recap-v1:alpha:first';
+    const started = [];
+    const ctx = await launch(t,mobile,(req,path) => {
+      if (path === '/study/practice') {
+        started.push(req.postDataJSON());
+        return {sessionId, childId:'first', grade:3, title:'错词重测', words:[
+          {id:'w-red',spelling:'red',meaning:'红色',exercise:'write'},
+          {id:'w-blue',spelling:'blue',meaning:'蓝色',exercise:'write'},
+        ]};
+      }
+    });
+    const page = await ctx.newPage();
+    await page.goto(origin+'/blank');
+    await page.evaluate(({history,source})=>{
+      localStorage.setItem(history,JSON.stringify([{sessionId:source,childId:'first',completedAt:Date.now(),
+        first:{independent:0,hinted:0,reading:0},result:{total:2,correct:0},corrected:[],
+        wrongs:[{wordId:'w-red'},{wordId:'w-blue'}]}]));
+    },{history,source});
+    const original = study+'?mode=review&retestReceipt='+source;
+    const input = page.locator('.write-box input');
+    await page.goto(original);
+    await input.fill('red');
+    await page.getByText('提交',{exact:true}).first().click();
+    await page.getByText('下一题',{exact:true}).first().click();
+    await input.fill('bl');
+    const newer = Array.from({length:8},(_,i)=>({
+      sessionId:randomUUID(),childId:'first',completedAt:Date.now()+8000-i*1000,
+      first:{independent:1,hinted:0,reading:0},result:{total:1,correct:1},corrected:[],wrongs:[],
+    }));
+    await page.evaluate(({history,newer})=>localStorage.setItem(history,JSON.stringify(newer)),{history,newer});
+    await ctx.addInitScript(() => Object.defineProperty(navigator,'onLine',{get:()=>false}));
+    await page.goto(origin+'/blank');
+    await page.goto(origin+(mobile?'/#/pages/home/index':'/home'));
+    await page.getByText('继续上次练习',{exact:true}).first().click();
+    await input.waitFor();
+    assert.equal(await input.inputValue(),'bl');
+    assert.doesNotMatch(page.url(),/w-red|w-blue/);
+    const resumed = page.url();
+    await page.reload();
+    await input.waitFor();
+    assert.equal(await input.inputValue(),'bl');
+    await page.goto(origin+'/blank');
+    await page.goto(original);
+    await input.waitFor();
+    assert.equal(await input.inputValue(),'bl');
+    assert.equal(started[0].sourceReceipt,undefined);
+    await page.goto(origin+'/blank');
+    await page.evaluate(key=>localStorage.setItem(key,'second'),childKey);
+    await page.goto(resumed);
+    await page.getByText(/当前档案没有这组错词记录/).first().waitFor();
+    assert.equal(await input.count(),0);
+    assert.equal(started.length,1);
+  });
+
+  test(label + ' reconnect finds a submitted exercise behind a large collection of unfinished unit drafts', async t => {
+    const sessionId = randomUUID(), current = randomUUID();
+    const submitted = [];
+    const ctx = await launch(t,mobile,(req,path) => {
+      if (path === '/study/practice') return {sessionId:current,childId:'first',grade:3,title:'拼词',
+        words:[{id:'seed',spelling:'seed',meaning:'种子',exercise:'tiles'}]};
+      if (path === '/study/sessions') {
+        submitted.push(req.postDataJSON().sessionId);
+        return {correct:1,total:1,mode:'normal',earnedPoints:10,balance:90,learned:1,reviewed:0};
+      }
+    });
+    const page = await ctx.newPage();
+    await page.goto(study);
+    await page.getByText('听不清？看中文继续',{exact:true}).waitFor();
+    const key = await page.evaluate(sessionId => {
+      const prefix = 'wq-practice-v1:alpha:first:normal|unit-';
+      const base = {
+        childId:'first',grade:3,title:'单元练习',writtenAt:Date.now(),
+        words:[{id:'water',spelling:'water',meaning:'水',exercise:'write'}],
+        steps:[{word:0,retry:false}],cursor:0,answers:[],picked:'',correct:false,typed:'w',
+      };
+      for (let i=0;i<120;i++) localStorage.setItem(prefix+i+'||',JSON.stringify({...base,sessionId:'partial-'+i}));
+      // Storage does not guarantee insertion order.
+      const key = Object.keys(localStorage).filter(k=>k.startsWith(prefix)).at(-1);
+      const finished = {...base,sessionId,finishedAt:Date.now(),picked:'water',typed:'water',
+        correct:true,waitingForSync:true,answers:[{wordId:'water',answer:'water'}]};
+      localStorage.setItem(key, JSON.stringify(finished));
+      localStorage.setItem('wq-practice-v1:bravo:first:normal|||',JSON.stringify({...finished,sessionId:'other-family'}));
+      window.dispatchEvent(new Event('online'));
+      return key;
+    },sessionId);
+    await page.waitForFunction(key=>!localStorage.getItem(key),key,{timeout:4000});
+    assert.deepEqual(submitted,[sessionId]);
+    assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wq-practice-v1:alpha:first:normal|unit-')).length),119);
+    assert.ok(await page.evaluate(()=>localStorage.getItem('wq-practice-v1:bravo:first:normal|||')));
+  });
+
+  test(label + ' a late offline result remains readable after eight newer receipts', async t => {
+    const sessionId = randomUUID();
+    const history = 'wq-practice-recap-v1:alpha:first';
+    const recent = Array.from({length:8},(_,index)=>({
+      sessionId:randomUUID(), childId:'first', completedAt:Date.now() - index*1000,
+      result:{correct:2,total:2}, first:{independent:2,hinted:0,reading:0}, corrected:[], wrongs:[],
+    }));
+    let submissions = 0;
+    const ctx = await launch(t,mobile,(_req,path) => {
+      if (path === '/study/sessions') {
+        submissions++;
+        return {correct:1,total:1,mode:'normal',earnedPoints:10,balance:90,learned:1,reviewed:0};
+      }
+    });
+    const page = await ctx.newPage();
+    await page.goto(origin+'/blank');
+    await page.evaluate(({history,recent,sessionId})=>{
+      localStorage.setItem(history, JSON.stringify(recent));
+      const finishedAt = Date.now()-86400000;
+      localStorage.setItem('wq-practice-v1:alpha:first:normal|||', JSON.stringify({
+        sessionId, childId:'first',grade:3,title:'昨日练习',finishedAt,writtenAt:finishedAt,
+        words:[{id:'water',spelling:'water',meaning:'水',exercise:'write'}],
+        steps:[{word:0,retry:false}],cursor:0,answers:[{wordId:'water',answer:'water'}],
+        picked:'water',correct:true,typed:'water',waitingForSync:true,
+      }));
+    },{history,recent,sessionId});
+    await page.goto(study);
+    await page.getByText('答对 1 / 1',{exact:true}).waitFor();
+    await page.reload();
+    await page.getByText('答对 1 / 1',{exact:true}).waitFor();
+    assert.equal(submissions,1);
+    const after = await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).map(row=>row.sessionId),history);
+    assert.equal(after[0],recent[0].sessionId);
+    assert.equal(after.length,8);
+    assert.ok(after.includes(sessionId));
+  });
+
   test(label + ' pauses private answers, resumes only the original child and shows the confirmed result on a full device',async t => {
     const sessionId = randomUUID();
     const submissions = [];

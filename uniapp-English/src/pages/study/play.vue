@@ -2,16 +2,21 @@
   <view ref="studyForm" class="study">
     <view class="bar">
       <button class="exit" :disabled="saving" @click="back">← 返回</button>
-      <text v-if="!paused && draft" class="muted">{{ progress.label }}</text>
-      <text v-if="!paused" class="tag">{{ title }}</text>
+      <text v-if="!paused && !progressChanged && draft" class="muted">{{ progress.label }}</text>
+      <text v-if="!paused && !progressChanged" class="tag">{{ title }}</text>
     </view>
-    <view v-if="!paused && draft && draft.steps.length" class="progress lesson-meter" aria-hidden="true">
+    <view v-if="!paused && !progressChanged && draft && draft.steps.length" class="progress lesson-meter" aria-hidden="true">
       <view class="progress-fill" :style="{ width: progress.percent + '%' }" />
     </view>
     <view v-if="paused" class="card" role="status">
       <view class="prompt">学习档案已切换</view>
       <text v-if="!canResume">练习已暂停。请切回原来的档案再继续。</text>
       <button v-else class="btn" :disabled="saving" @click="practice.resumeProfile">继续这组练习</button>
+    </view>
+    <view v-else-if="progressChanged" class="card" role="status">
+      <view class="prompt">另一页更新了这组练习</view>
+      <view>{{ storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</view>
+      <button class="btn" :disabled="saving" @click="practice.reload">继续最新进度</button>
     </view>
     <template v-else>
     <view v-if="draft && storageFailed" class="card unsaved-note" role="alert">
@@ -99,7 +104,7 @@ import { onBackPress } from '@dcloudio/uni-app';
 import { ref, onUnmounted } from 'vue';
 import { usePlayerStore } from '../../stores/player';
 import { isCourseId, type CourseId } from '../../utils/course-packs';
-import { readPracticeRecap } from '../../utils/practice-storage';
+import { resolveRetest } from '../../utils/practice-storage';
 import { usePractice } from '../../utils/use-practice';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
@@ -155,7 +160,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   openResult(query);
 });
-const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -267,20 +272,23 @@ onLoad((query) => {
   // #ifdef H5
   watchBrowserExit();
   window.addEventListener('storage',onStudyStorage);
-  window.addEventListener('focus',practice.checkProfile);
-  window.addEventListener('pageshow',practice.checkProfile);
+  window.addEventListener('focus',practice.checkProgress);
+  window.addEventListener('pageshow',practice.checkProgress);
   document.addEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
   discardUnscopedWrongDetails();
   mode = query?.mode === 'review' ? 'review' : 'normal';
   unitId = String(query?.unitId || '');
-  const thatReceipt = query?.retestReceipt;
-  const wordIds = typeof thatReceipt === 'string' ? readPracticeRecap(thatReceipt)?.wrongs.map(item => item.wordId) : undefined;
-  if ((thatReceipt !== undefined || query?.retest === '1') && !wordIds?.length) { retestUnavailable.value = true; return; }
   const focus = query?.focus;
+  if (query?.retestReceipt !== undefined || query?.retestDraft !== undefined || query?.retest === '1') {
+    const request = mode === 'review' && resolveRetest(query?.retestReceipt, query?.retestDraft, focus);
+    if (request) void practice.load(request);
+    else retestUnavailable.value = true;
+    return;
+  }
   const course = query?.course;
   courseId = isCourseId(course) ? course : undefined;
-  void practice.load({ mode, unitId: unitId || undefined, focus: practiceFocus(focus), group: practiceGroup(query?.group), wordIds }, courseId);
+  void practice.load({ mode, unitId: unitId || undefined, focus: practiceFocus(focus), group: practiceGroup(query?.group) }, courseId);
 });
 function onReconnect() {
   if (disposed || completed || !visible) return;
@@ -311,6 +319,7 @@ onShow(() => {
   uni.onNetworkStatusChange?.(networkChanged);
   // #endif
   if (practice.checkProfile() && pendingReceipt) openResult(pendingReceipt);
+  else practice.checkProgress();
 });
 onHide(() => {
   visible = false;
@@ -320,8 +329,8 @@ onHide(() => {
 });
 // #ifdef H5
 function onStudyStorage(event: StorageEvent) {
-  practice.checkProfile();
-  if (visible && event.key?.startsWith('wq-practice-recap-v1:')) practice.checkSettled();
+  if (visible && event.key?.startsWith('wq-practice-')) practice.checkProgress();
+  else practice.checkProfile();
 }
 // #endif
 function cleanup() {
@@ -333,8 +342,8 @@ function cleanup() {
   removePracticeFocus?.();
   window.removeEventListener('beforeunload',beforeUnload);
   window.removeEventListener('storage',onStudyStorage);
-  window.removeEventListener('focus',practice.checkProfile);
-  window.removeEventListener('pageshow',practice.checkProfile);
+  window.removeEventListener('focus',practice.checkProgress);
+  window.removeEventListener('pageshow',practice.checkProgress);
   document.removeEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
   practice.dispose();

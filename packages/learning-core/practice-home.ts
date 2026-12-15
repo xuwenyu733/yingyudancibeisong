@@ -18,7 +18,7 @@ export function practiceHome(
     if (!hasDue) return entry.isDaily && entry.sessionId === dailySession;
     const query = entry.query;
     return query.mode === 'review' && query.focus === 'today' &&
-      !query.unitId && !query.group && !query.course && !query.retestReceipt;
+      !query.unitId && !query.group && !query.course && !query.retestDraft;
   });
   const latest = available.find(entry => !entry.fresh);
   // Keep pending submissions accessible even if another practice was opened later.

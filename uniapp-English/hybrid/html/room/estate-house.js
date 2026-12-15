@@ -1,4 +1,5 @@
 import {createDesignPanel} from './design-ui.js';
+import {createBackupScheduler} from './room-backups.mjs';
 import {mountPetHouse} from './pet-house.js';
 import {createEstateStore} from './estate-state.mjs';
 import {createEstatePanel} from './estate-ui.js';
@@ -33,7 +34,7 @@ export function mountPetEstate(options={}){
   try{const saved=JSON.parse(estate.storageForRoom(initial.activeRoomId).getItem(storageKey+COMPANION_SUFFIX));if(saved?.sound)initialSound=saved.sound;}catch{/* Remain silent until the room can validate preferences. */}
   const music=createRoomMusic({eventTarget:doc,configuration:musicConfiguration,sound:initialSound});
   const accessPause=event=>music.setAccessPaused(!!event.detail?.paused);win.addEventListener('room-access-pause',accessPause);
-  let current=null,panel=null,disposed=false,busy=false,generation=0,autoBackupTimer=0,controller=null,activeCurtain=null,initialCanvas=roomCanvas;
+  let current=null,panel=null,disposed=false,busy=false,generation=0,controller=null,activeCurtain=null,initialCanvas=roomCanvas;
   const backupsKey=storageKey+'-estate-backups-v1';
   const safe=(fn,...args)=>{try{fn?.(...args);}catch{/* Host observers cannot reverse an accepted operation. */}};
   const hasDrawingDraft=()=>current?.view.root.dataset.roomDrawingDirty==='true'||current?.view.root.dataset.roomWallDrawingDirty==='true';
@@ -42,7 +43,10 @@ export function mountPetEstate(options={}){
   function getEstate(){const state=estate.getState();return {ok:state.valid!==false,estate:{...state,balance:current?.api.getShop().balance??roomOptions.initialPoints??0,music:music.getState(),busy},message:state.error?.message};}
   function refresh(){if(disposed)return;const state=current?.api.getState()||{ready:false,lifecycle:'loading'};panel?.update(state);safe(onState,state);}
   function emit(type,detail={}){safe(onEstateEvent,type,detail);safe(onEvent,type,detail);const room=estate.getState().rooms?.find(item=>item.id===estate.getState().activeRoomId);safe(onInteraction,planInteraction(type,detail,{ownerName:current?.api.getCompanion?.().companion?.ownerName,roomName:room?.name,reducedMotion:!!win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches}));}
-  function scheduleBackup(){if(disposed||roomOptions.autoBackup===false)return;win.clearTimeout(autoBackupTimer);autoBackupTimer=win.setTimeout(()=>{if(!disposed&&canTravel())createBackup('自动备份');},2500);}
+  const automatic=createBackupScheduler(win,roomOptions.economyService,()=>{
+    if(!disposed&&canTravel())createBackup('自动备份');
+  });
+  function scheduleBackup(){if(!disposed&&roomOptions.autoBackup!==false)automatic.schedule();}
   function exportArchive(){if(disposed||busy)return unavailable();return estate.exportArchive();}
   function exportSave(){const result=exportArchive();return result.ok?{ok:true,json:JSON.stringify(result.archive),message:'整座城堡都装进记忆盒子啦～'}:result;}
   function listBackups(){if(disposed)return unavailable();return readBackups(storage,backupsKey);}
@@ -167,7 +171,7 @@ export function mountPetEstate(options={}){
     }finally{curtain?.dispose();if(activeCurtain===curtain)activeCurtain=null;}
   }
   const onAbort=()=>dispose();
-  function dispose(){if(disposed)return;disposed=true;++generation;win.clearTimeout(autoBackupTimer);activeCurtain?.dispose();activeCurtain=null;options.signal?.removeEventListener('abort',onAbort);panel?.dispose();designPanel.dispose();current?.dispose();win.removeEventListener?.('room-access-pause',accessPause);music.dispose();stage.remove();if(mounted.get(container)===controller)mounted.delete(container);}
+  function dispose(){if(disposed)return;disposed=true;++generation;automatic.cancel();activeCurtain?.dispose();activeCurtain=null;options.signal?.removeEventListener('abort',onAbort);panel?.dispose();designPanel.dispose();current?.dispose();win.removeEventListener?.('room-access-pause',accessPause);music.dispose();stage.remove();if(mounted.get(container)===controller)mounted.delete(container);}
   controller={api,ready:null,dispose,get version(){return current?.version||'unmounted';},protocolVersion:1};mounted.set(container,controller);
   if(options.signal?.aborted){dispose();controller.ready=Promise.reject(roomError('ABORTED','庄园加载已取消'));}
   else {options.signal?.addEventListener('abort',onAbort,{once:true});controller.ready=loadRoom(initial.activeRoomId);}

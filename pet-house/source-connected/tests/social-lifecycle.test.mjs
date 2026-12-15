@@ -16,6 +16,15 @@ test('friend chat drafts and asynchronous view lifecycle',{skip:!playwright&&'Re
   const {createFriendsPanel}=await import('/social-ui.js');window.histories=[];window.sent=[];const friends=[{publicId:'PET-AAAAAAAAAA',name:'甲',unread:0},{publicId:'PET-BBBBBBBBBB',name:'乙',unread:0}];window.client={identity:{publicId:'PET-CCCCCCCCCC'},overview:async()=>({friends,incoming:[],outgoing:[],invitations:[],blocks:[]}),messages:async id=>hold?new Promise(resolve=>histories.push({id,resolve})):({messages:[]}),send:async(id,text,clientId)=>{sent.push({id,text,clientId});const result={message:{id:'10',text,mine:true,sentAt:new Date().toISOString()}};return delaySend?new Promise(resolve=>window.finishSend=()=>resolve(result)):result;}};window.panel=createFriendsPanel({client});panel.open();
  },{hold,delaySend});await page.getByLabel('我的好友列表').getByRole('button',{name:'聊天',exact:true}).first().waitFor();await run(page);}finally{await page.close();}}
  async function chat(page,index=0){await page.locator('.social-panel nav').getByRole('button',{name:'好友',exact:true}).click();await page.getByLabel('我的好友列表').getByRole('button',{name:'聊天',exact:true}).nth(index).click();}
+ await t.test('canceling a keyboard candidate keeps the current chat open',()=>pageFor(async page=>{
+  await chat(page);
+  const input=page.getByLabel('聊天消息');
+  await input.fill('还在打字');
+  await input.dispatchEvent('keydown',{key:'Escape',isComposing:true,bubbles:true});
+  assert(await input.isVisible());assert.equal(await input.inputValue(),'还在打字');
+  await input.press('Escape');assert(!(await input.isVisible()));
+  assert.deepEqual(await page.evaluate(()=>sent),[]);
+ }));
  await t.test('drafts belong to their selected friend',()=>pageFor(async page=>{await chat(page);await page.getByLabel('聊天消息').fill('给甲的草稿');await chat(page,1);assert.equal(await page.getByLabel('聊天消息').inputValue(),'');await page.getByLabel('聊天消息').fill('给乙的草稿');await chat(page);assert.equal(await page.getByLabel('聊天消息').inputValue(),'给甲的草稿');}));
  await t.test('a successful send preserves text typed while awaiting the response',()=>pageFor(async page=>{await chat(page);await page.getByLabel('聊天消息').fill('先发送');await page.getByRole('button',{name:'发送',exact:true}).click();await page.getByLabel('聊天消息').fill('下一条还在写');await page.evaluate(()=>finishSend());await page.getByRole('log').getByText('先发送',{exact:true}).waitFor();assert.equal(await page.getByLabel('聊天消息').inputValue(),'下一条还在写');},{delaySend:true}));
  await t.test('permission withdrawal locks the current chat until a successful manual check',()=>pageFor(async page=>{

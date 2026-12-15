@@ -1,5 +1,6 @@
 import {createVisibleTicker} from './visible-ticker.mjs';
 import {createRequestId} from './request-id.mjs';
+import {typingCandidate} from './dom.mjs';
 import {openFriendVisit} from './social-visit.js';
 
 export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{},beforeOpen=()=>true,onVisiting=()=>{}}){
@@ -134,7 +135,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  function open(next){if(disposed||beforeOpen()===false)return;lastBackgroundPoll=-Infinity;if(!opened)returnFocus=doc.activeElement;opened=true;panel.hidden=false;inviteToast.hidden=true;closeButton.focus({preventScroll:true});if(next)tab(['friends','chat','invites'].includes(next)?next:'friends');if(view==='chat')retryChat();void refresh();}
  function close(){opened=false;panel.hidden=true;const back=returnFocus?.isConnected&&returnFocus.getClientRects().length?returnFocus:(doc.querySelector('[data-room-action="friends"]')||trigger);returnFocus=null;back.focus?.({preventScroll:true});}
  trigger.onclick=()=>opened?close():open();closeButton.onclick=close;friendTab.onclick=()=>tab('friends');chatTab.onclick=()=>{tab('chat');retryChat();};inviteTab.onclick=()=>tab('invites');
- const escape=event=>{if(event.key==='Escape'&&opened)close();};doc.addEventListener('keydown',escape);tab('friends');
+ const escape=event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!typingCandidate(event)&&opened)close();};doc.addEventListener('keydown',escape);tab('friends');
  const ticker=createVisibleTicker({doc,interval:2500,onTick:()=>void refresh(),onVisible:()=>{lastBackgroundPoll=-Infinity;void refresh();}});void refresh();
  return {open,close,dispose(){disposed=true;visitAbort?.abort();++visitGeneration;++chatGeneration;ticker.dispose();doc.removeEventListener('keydown',escape);void visit?.close();panel.remove();trigger.remove();inviteToast.remove();}};
 }

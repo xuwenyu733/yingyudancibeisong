@@ -99,6 +99,10 @@ test('phone-size real household actions reuse the one pet, actual pot, and priva
     await page.evaluate(()=>{panel.openLesson('room-share');});
     await page.getByRole('button',{name:'做一张双语明信片'}).click();
     await page.getByRole('combobox',{name:'双语短句'}).waitFor();
+    const title=page.getByLabel('作品标题',{exact:true});
+    await title.focus();
+    await title.dispatchEvent('keydown',{key:'Escape',isComposing:true,bubbles:true});
+    assert(await title.isVisible(),'canceling a candidate must keep the postcard editor open');
     const sentence=page.locator('.life-photo-language');
     await sentence.getByText('Share the strawberries with your pet.',{exact:true}).waitFor();
     await sentence.getByText('和你的伙伴分享草莓。',{exact:true}).waitFor();

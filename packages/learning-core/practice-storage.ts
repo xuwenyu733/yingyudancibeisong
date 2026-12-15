@@ -17,7 +17,10 @@ export interface PracticeDraft extends PracticePacket {
   picked: string;
   correct: boolean;
   typed: string;
+  tileIds?: number[];
+  sourceReceipt?: string;
   writtenAt: number;
+  writeId?: string;
   activeMilliseconds?: number;
   assisted?: boolean;
   previewOpen?: boolean;
@@ -110,13 +113,23 @@ export function listPendingPractice() {
     const account = accountId();
     const prefix = account && ['wq-practice-v1', account, ''].join(':');
     if (!account) return [];
-    return keys().filter(key => key.startsWith(prefix)).slice(0, 100).flatMap(key => {
+    // Storage order is arbitrary. Partial lessons, cached packs and stale
+    // conflicts must not use up the reconnect batch before we find answers.
+    const pending: { key: string; draft: PracticeDraft }[] = [];
+    for (const key of keys()) {
+      if (!key.startsWith(prefix)) continue;
       try {
         const draft = JSON.parse(read(key)) as PracticeDraft;
-        return typeof draft.childId === 'string' && key.startsWith(prefix + draft.childId + ':') && draft.waitingForSync && !draft.syncedResult && draft.sessionId && Array.isArray(draft.answers) && draft.words?.length === draft.answers.length
-          ? [{ key, draft }] : [];
-      } catch { return []; }
-    });
+        if (!draft?.waitingForSync || draft.syncedResult || !draft.sessionId ||
+          typeof draft.childId !== 'string' || !draft.childId || !key.startsWith(prefix + draft.childId + ':') ||
+          !Array.isArray(draft.words) || !draft.words.length || !Array.isArray(draft.answers) ||
+          draft.words.length !== draft.answers.length) continue;
+        if (draft.settlementUnconfirmed && !readChildPracticeRecap(draft.childId, draft.sessionId)) continue;
+        pending.push({ key, draft });
+        if (pending.length === 100) break;
+      } catch { /* One damaged entry must not block other lessons. */ }
+    }
+    return pending;
   } catch { return []; }
 }
 
@@ -142,8 +155,11 @@ function recapKey(childId: string) {
 }
 
 function recapHistory(key: string): PracticeRecap[] {
-  const saved: unknown = JSON.parse(read(key) || '[]');
-  return Array.isArray(saved) ? saved : [];
+  const raw = read(key);
+  try {
+    const saved: unknown = JSON.parse(raw || '[]');
+    return Array.isArray(saved) ? saved : [];
+  } catch { return []; }
 }
 
 function readChildPracticeRecap(child: string, sessionId?: string) {
@@ -237,11 +253,14 @@ export function rememberPracticeRecap(recap: PracticeRecap) {
     const key = recapKey(recap.childId);
     if (!key || !validPracticeReceipt(recap.sessionId)) return false;
     if (readChildPracticeRecap(recap.childId, recap.sessionId)) return true;
-    const existing = recapHistory(key);
-    const entries = [recap, ...existing.filter(item => item?.sessionId !== recap.sessionId)];
+    // A delayed offline receipt may be older than all eight recent scores.
+    // Reserve its slot before sorting so the result we are about to open exists.
+    const recent = recapHistory(key).filter(item => item?.childId === recap.childId &&
+      validPracticeReceipt(item.sessionId) && item.sessionId !== recap.sessionId);
+    const entries = [recap, ...recent.slice(0, 7)];
     entries.sort((a,b) => b.completedAt - a.completedAt);
-    write(key, JSON.stringify(entries.slice(0, 8)));
-    return true;
+    write(key, JSON.stringify(entries));
+    return !!readChildPracticeRecap(recap.childId, recap.sessionId);
   } catch { return false; }
 }
 
@@ -309,12 +328,50 @@ export function readPractice(track: string, includeSettled = false): PracticeDra
   } catch { return null; }
 }
 
+// Keep retests resumable when the score they started from leaves the
+// eight-item history. Only opaque identifiers travel through the URL.
+// A draft identifier is never a score or a reason to start a new drill.
+function retestWordIds(value: unknown[]): value is string[] {
+  return value.length > 0 && value.length <= 40 &&
+    value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128 && !/[|,:]/.test(id));
+}
+
+export function resolveRetest(receipt: unknown, draftId: unknown, focus: unknown): {
+  mode: 'review'; focus?: 'rewrite'; wordIds: string[]; sourceReceipt?: string;
+} | null {
+  if (focus !== undefined && focus !== 'rewrite') return null;
+  const fromDraft = draftId !== undefined;
+  if (fromDraft && receipt !== undefined) return null;
+  const id = fromDraft ? draftId : receipt;
+  if (!validPracticeReceipt(id)) return null;
+  const mode = 'review' as const;
+  if (!fromDraft) {
+    const wordIds = readPracticeRecap(id)?.wrongs.map(word => word?.wordId);
+    if (wordIds && retestWordIds(wordIds)) return { mode, focus, wordIds, sourceReceipt:id };
+  }
+  try {
+    const scope = draftKey('');
+    if (!scope) return null;
+    const prefix = scope + 'review||' + (focus || '') + '|';
+    for (const key of keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const wordIds = key.slice(prefix.length).split(',');
+      if (!retestWordIds(wordIds)) continue;
+      const draft = readPractice(key.slice(scope.length));
+      if (draft && (fromDraft ? draft.sessionId : draft.sourceReceipt) === id && draft.steps[draft.cursor]) {
+        return { mode, focus, wordIds, sourceReceipt:draft.sourceReceipt };
+      }
+    }
+  } catch { /* No accessible draft in this profile. */ }
+  return null;
+}
+
 export type PracticeReturn = {
   title: string;
   position: number;
   total: number;
   retry: boolean;
-  query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestReceipt?: string };
+  query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestDraft?: string };
   isDaily: boolean;
   waiting: boolean;
   sessionId: string;
@@ -346,10 +403,8 @@ export function localPracticeChoices(): PracticeReturn[] {
       const fresh = !draft.waitingForSync && !draft.picked && !draft.answers.length && !typed;
       // A prepared theme already has its own offline entry on the course shelf.
       if (fresh && draft.courseId && readPreparedLesson(draft.courseId)) continue;
-      const retestReceipt = words && recapHistory(recapKey(draft.childId)).find(recap =>
-        recap?.childId === draft.childId && validPracticeReceipt(recap.sessionId) &&
-        recap.wrongs?.map(entry => entry.wordId).join(',') === words)?.sessionId;
-      if (words && !retestReceipt) continue;
+      if (words && (mode !== 'review' || unitId || group || course || (focus && focus !== 'rewrite') ||
+        !validPracticeReceipt(draft.sessionId) || !retestWordIds(words.split(',')))) continue;
       const at = draft.writtenAt || 0;
       const savedCourse = isSampleCourseId(course) ? course :
         draft.courseId === 'garden-v1' || draft.courseId === 'science-v1' ? draft.courseId : undefined;
@@ -357,7 +412,7 @@ export function localPracticeChoices(): PracticeReturn[] {
       entries.push({ at, practice: {
         sessionId: draft.sessionId, fresh,
         title: draft.title || '上次练习', position, total, retry,
-        query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestReceipt: retestReceipt || undefined },
+        query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestDraft: words ? draft.sessionId : undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
       } });
     }
@@ -365,9 +420,28 @@ export function localPracticeChoices(): PracticeReturn[] {
   } catch { return []; }
 }
 
-export function writePractice(track: string, draft: PracticeDraft) {
-  const key = draftKey(track, draft.childId);
-  try { if (key && !clearSettledDraft(key, draft)) write(key, JSON.stringify({ ...draft, writtenAt: Date.now() })); return !!key; } catch { return false; }
+// A second tab can advance this exact session, or start another one on
+// the same route. Old drafts have no writeId, so also compare the timestamp
+// and settlement state (updated by the offline queue without a page).
+export function practiceVersion(draft: PracticeDraft | null) {
+  return draft ? [draft.sessionId, draft.writeId, draft.writtenAt, !!draft.waitingForSync,
+    !!draft.syncedResult, !!draft.settlementUnconfirmed].join(':') : '';
+}
+
+export function writePractice(track: string, draft: PracticeDraft, expected: string) {
+  try {
+    const key = draftKey(track, draft.childId);
+    if (!key || draft.childId !== selectedPracticeChild()) return 'failed';
+    if (clearSettledDraft(key, draft)) return 'settled';
+    const current = readPractice(track, true);
+    if (current && practiceVersion(current) !== expected) return 'changed';
+    const writtenAt = Date.now();
+    const writeId = writtenAt.toString(36) + '-' + Math.random().toString(36).slice(2);
+    write(key, JSON.stringify({ ...draft, writtenAt, writeId }));
+    draft.writtenAt = writtenAt;
+    draft.writeId = writeId;
+    return 'saved';
+  } catch { return 'failed'; }
 }
 
 

@@ -3,7 +3,7 @@ import {checkInReward} from './profile.mjs';
 import {SURFACE_CATALOG} from './surface-catalog.mjs';
 import {drawSurfaceIllustration,decorateShopIllustration,drawBuiltinIllustration} from './shop-art.mjs';
 import {PRODUCT_PREVIEW_INFO} from './product-previews.mjs';
-import {activeElementFor} from './dom.mjs';
+import {activeElementFor,typingCandidate} from './dom.mjs';
 import {WISH_KEY_SUFFIX,readWishTargets,writeWishTargets,categoryOf,applyCatalogView,wishTargetOf,SORT_OPTIONS,WISH_CATEGORIES} from './shop-tools.mjs';
 import {dailyFeature} from './companion-extra.mjs';
 import {itemBaseSku,MAX_ITEM_COPIES} from './inventory-key.mjs';
@@ -616,6 +616,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   root.querySelector('[data-room-control="decoration-shop"]')?.addEventListener('click',()=>open('expansion'),listen);
   expandButton.addEventListener('click',()=>{void act(()=>api.expandRoom(requestId('expand')));},listen);
   doc.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||typingCandidate(event))return;
     // 多个独立房间共用 document 时，仅当前持有焦点的面板响应快捷键。
     const focused=activeElementFor(root);
     if(!styleNotice.hidden&&root.contains(focused)&&event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}

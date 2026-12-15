@@ -22,6 +22,14 @@ export function onlyVisitDatesChanged(changes){
 export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis.document,clock=Date.now}={}){
  let busy=false,pending=null;
  const completed=new Map();
+ // A lost reply is neither a rejection nor a clean base for an automatic
+ // snapshot. Let the same request confirm its server revision first.
+ const deferred=new Set();
+ function deferUntilSettled(callback){
+  if(!busy&&!pending)return;
+  deferred.add(callback);
+  return ()=>deferred.delete(callback);
+ }
  const fail=(code,message)=>({ok:false,code,message});
  async function execute(action,{placement=null,requestId=null,requestScope=null}={}){
   const callerKey=typeof requestId==='string'&&requestId.length<=128?requestId:null;
@@ -70,6 +78,10 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
   }catch(error){return {...fail(error.code||'ECONOMY_NETWORK',error.message||'尚未确认服务器结果，请重试同一项；不会重复扣分'),...(error.code==='SYNC_CONFLICT'&&error.recovery?{recovery:error.recovery}:{})};}
   finally{
    busy=false;
+   if(!pending&&deferred.size){
+    const ready=[...deferred];deferred.clear();
+    for(const resume of ready)try{resume();}catch{/* A timer must not reverse a confirmed purchase. */}
+   }
    const current=getRoom()?.api;
    setRoomInteractivity(doc,current||room.api,'economy',false);
    if(restorePanels&&current===room.api){
@@ -81,5 +93,5 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
    }
   }
  }
- return {execute,get busy(){return busy;}};
+ return {execute,deferUntilSettled,get busy(){return busy;}};
 }

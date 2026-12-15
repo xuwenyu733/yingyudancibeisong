@@ -1,5 +1,5 @@
 /** 儿童伙伴手册。只通过 room API 读写，不直接触碰账户存档。 */
-import {activeElementFor} from './dom.mjs';
+import {activeElementFor,typingCandidate} from './dom.mjs';
 import {furnitureMemoryAge} from './furniture-memory.mjs';
 import {acquisitionCaption} from './acquisition-time.mjs';
 import {createFurnitureDrawingEditor} from './drawing-editor.js';
@@ -212,7 +212,7 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
   const friendInput=labelField(friendRow,'好朋友名字','text',8);friendInput.placeholder='写个名字，比如：小桃子';
   const friendAdd=create('button','companion-primary','加入名单',friendRow);
   friendAdd.addEventListener('click',()=>{const name=friendInput.value.trim();if(!name){say('先写一个好朋友的名字再添加哦～',true);return;}const next=addFriend(companion?.friendNames||[],name);if(next.ok===false){say(next.message,true);return;}void perform('updateCompanion',[{friendNames:next.friendNames}],next.message);friendInput.value='';dirty.delete(friendInput);},listen);
-  friendInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();friendAdd.click();}},listen);
+  friendInput.addEventListener('keydown',event=>{if(event.key==='Enter'&&!typingCandidate(event)&&!event.repeat){event.preventDefault();friendAdd.click();}},listen);
   const friendChips=create('div','companion-friend-chips',null,soundCard);
   create('p','companion-help','名单最多 8 位；全部移出后就先不接待客人啦。',soundCard);
   const ageCard=card(settings);title(ageCard,'适龄显示','幼儿园模式使用更大的按钮，减少花园信息卡；小学模式显示完整内容。');
@@ -231,7 +231,7 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
   function open(){if(disposed||opened)return;returnFocus=activeElementFor(root);opened=true;panel.hidden=false;renderDiaryCurve();trigger.setAttribute('aria-expanded','true');tutorial.pause();refresh(true);closeButton.focus({preventScroll:true});}
   function close(){if(disposed)return;opened=false;panel.hidden=true;trigger.setAttribute('aria-expanded','false');tutorial.resume();if(returnFocus?.isConnected)returnFocus.focus?.({preventScroll:true});else trigger.focus({preventScroll:true});returnFocus=null;}
   trigger.addEventListener('click',()=>opened?close():open(),listen);closeButton.addEventListener('click',close,listen);
-  doc.addEventListener('keydown',event=>{if(event.key==='Escape'&&opened&&panel.contains(activeElementFor(root))){event.preventDefault();close();}},listen);
+  doc.addEventListener('keydown',event=>{if(event.key==='Escape'&&!typingCandidate(event)&&opened&&panel.contains(activeElementFor(root))){event.preventDefault();close();}},listen);
   root.addEventListener('room-ui-theme-change',()=>refresh(true),listen);
   function refresh(force=false){
     if(disposed||typeof api.getCompanion!=='function')return;
