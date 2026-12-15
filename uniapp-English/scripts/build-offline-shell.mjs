@@ -31,7 +31,9 @@ const html = resolve(root, 'index.html');
 const previous = await readFile(html, 'utf8');
 const clean = previous.replace(/<meta name="wq-local-voice" content="\d+">/g, '');
 const next = port ? clean.replace('</head>', '<meta name="wq-local-voice" content="' + port + '"></head>') : clean;
-if (previous !== next) await writeFile(html, next);
+const paired = process.env.VITE_PAIRED_LAN === '1' && !next.includes('name="wq-family-paired"')
+  ? next.replace('</head>', '<meta name="wq-family-paired" content="1"></head>') : next;
+if (previous !== paired) await writeFile(html, paired);
 const digest = createHash('sha256');
 for (const file of files) {
   digest.update(file).update('\0');

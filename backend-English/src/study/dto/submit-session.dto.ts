@@ -47,6 +47,9 @@ export class AnswerDto {
 }
 
 export class SubmitSessionDto {
+  @IsOptional() @IsInt() @Min(0) @Max(2147483646)
+  syncVersion?: number;
+
   // Optional on old drafts. Elapsed time is never an input to the score.
   @IsOptional()
   @IsInt()

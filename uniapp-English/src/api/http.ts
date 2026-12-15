@@ -3,6 +3,9 @@ import { capturePracticeProfile } from '../utils/practice-storage';
 import { LearningSessionChangedError, learningSessionIsCurrent, setLearningToken } from '../utils/learning-session';
 
 function resolveApiBase() {
+  // #ifdef H5
+  if (import.meta.env.VITE_PAIRED_LAN === '1') return window.location.origin + '/api';
+  // #endif
   const fromEnv = import.meta.env.VITE_API_BASE as string | undefined;
   if (fromEnv) return fromEnv;
   // #ifdef H5
@@ -77,6 +80,12 @@ export function request<T>(path: string, options: RequestOptions = {}) {
           resolve(res.data as T);
           return;
         }
+        // #ifdef H5
+        if (import.meta.env.VITE_PAIRED_LAN === '1' && res.statusCode === 428 &&
+            !window.location.hash.includes('/study/play')) {
+          window.location.replace('/connect');
+        }
+        // #endif
         if (auth && res.statusCode === 401) {
           setLearningToken("");
           uni.reLaunch({ url: "/pages/auth/login" });

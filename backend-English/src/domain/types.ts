@@ -4,6 +4,8 @@ export interface ParentUser {
   nickname: string;
   currentChildId: string | null;
   authRevision: number;
+  /** A server-issued login reference, never a credential by itself. */
+  deviceId?: string;
 }
 
 export interface ChildProfile {

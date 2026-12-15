@@ -60,7 +60,8 @@ async function verifiedAudio(response: Response | undefined, id: string) {
 async function downloadClip(url: string, id: string, signal: AbortSignal) {
   try {
     const response = await window.fetch(url, {
-      signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal, credentials: typeof document !== 'undefined' && document.querySelector?.('meta[name="wq-family-paired"]')
+        ? 'same-origin' : 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
     });
     return await verifiedAudio(response, id);
   } catch { return; }

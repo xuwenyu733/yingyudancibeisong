@@ -1,3 +1,4 @@
+import { makeOfflineArchive } from 'svc/children/offline-archive';
 import queryBinary from '../assets/query.wasm';
 import sqliteBinary from '../assets/engine.wasm';
 import library from '../assets/library.db';
@@ -123,6 +124,18 @@ async function run({path,method='GET',data={},header={}}){
  if(!parent||header.Authorization!=='Bearer '+token(parent))denied();
  const a=path.split('/').map(x=>decodeURIComponent(x));
  if(header['X-Learning-Child'] && header['X-Learning-Child']!==parent.currentChildId && a[1]!=='children') throw Object.assign(Error('孩子档案已切换，请返回首页重新进入。'),{status:409});
+ if(path==='/children/offline-export'&&method==='GET') {
+   const childId=header['X-Learning-Child'];
+   if(!childId||childId!==parent.currentChildId)denied();
+   const child=await prisma.child.findFirst({where:{id:childId,parentId:parent.id}});
+   if(!child)denied();
+   const progress=await prisma.reviewState.findMany({
+     where:{childId,word:{retired:false}},orderBy:{wordId:'asc'},
+     select:{box:true,createdAt:true,nextReviewAt:true,word:{select:{id:true,spelling:true,meaning:true}}},
+   });
+   const mistakes=await prisma.wrongWord.findMany({where:{childId},select:{wordId:true,wrongCount:true}});
+   return makeOfflineArchive(child,progress,mistakes);
+ }
  if(path==='/children')return post?children.create(parent,data):children.list(parent);
  if(a[1]==='children'&&post){
   if(a[3]==='current')return children.select(parent,a[2]);

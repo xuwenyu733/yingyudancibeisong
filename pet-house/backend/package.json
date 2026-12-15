@@ -18,6 +18,7 @@
     "migrate:life": "node server/migrate-room-life.mjs",
     "migrate:junior": "node server/migrate-junior-style.mjs",
     "migrate:room-safety": "node server/migrate-room-safety.mjs",
+    "migrate:room-device": "node server/migrate-room-device.mjs",
     "migrate:learning-sync": "node server/migrate-learning-sync.mjs",
     "moderate:chat": "node server/moderate-chat.mjs"
   },

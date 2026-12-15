@@ -21,6 +21,8 @@ export interface PracticeDraft extends PracticePacket {
   sourceReceipt?: string;
   writtenAt: number;
   writeId?: string;
+  // Acknowledgements are metadata. They must never change the tab's edit id.
+  sync?: { version: number; editId: string; sending?: string };
   activeMilliseconds?: number;
   assisted?: boolean;
   previewOpen?: boolean;
@@ -63,7 +65,7 @@ export function rememberRoomEvidenceRejection(key: string, rejection: RoomEviden
   } catch { /* Diagnostics must not block subsequent pending work. */ }
 }
 
-function accountId(token = captureLearningSession().token) {
+function tokenField(token: string, field: 'sub' | 'sid') {
   const encoded = token.split('.')[0] ?? '';
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   let buffer = 0, bits = 0, decoded = '';
@@ -73,9 +75,18 @@ function accountId(token = captureLearningSession().token) {
     bits += 6;
     if (bits >= 8) { bits -= 8; decoded += String.fromCharCode((buffer >> bits) & 255); }
   }
-  try { const id = JSON.parse(decoded).sub; return typeof id === 'string' && /^[a-z0-9_-]+$/i.test(id) ? id : ''; } catch { return ''; }
+  try { const id = JSON.parse(decoded)[field]; return typeof id === 'string' && /^[a-z0-9_-]+$/i.test(id) ? id : ''; } catch { return ''; }
 }
 
+
+function accountId(token = captureLearningSession().token) {
+  return tokenField(token,'sub');
+}
+
+// A capability hint only. The API checks the family, live device and child again.
+export function familyDeviceSession(token = captureLearningSession().token) {
+  return /^[a-f\d-]{36}$/i.test(tokenField(token,'sid'));
+}
 
 export const practiceAccountScope = accountId;
 let childSelectionGeneration = 0;
@@ -311,7 +322,7 @@ export function selectedPracticeChild() {
   return account ? read('wq-practice-child:' + account) || '' : '';
 }
 
-function draftKey(track: string, childId?: string) {
+export function draftKey(track: string, childId?: string) {
   const account = accountId();
   const child = childId || read('wq-practice-child:' + account);
   return account && child ? ['wq-practice-v1', account, child, track].join(':') : '';
@@ -435,6 +446,7 @@ export function writePractice(track: string, draft: PracticeDraft, expected: str
     if (clearSettledDraft(key, draft)) return 'settled';
     const current = readPractice(track, true);
     if (current && practiceVersion(current) !== expected) return 'changed';
+    if (current?.sessionId === draft.sessionId && current.sync) draft.sync = current.sync;
     const writtenAt = Date.now();
     const writeId = writtenAt.toString(36) + '-' + Math.random().toString(36).slice(2);
     write(key, JSON.stringify({ ...draft, writtenAt, writeId }));

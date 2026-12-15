@@ -20,6 +20,7 @@ import {
 } from '../domain/types';
 import { WalletService } from '../economy/wallet.service';
 import { StudyQueries } from './study-queries';
+import { closeCheckpoint } from './checkpoint-state';
 import { chooseExercises } from './exercise-plan';
 import { DataStore } from '../store/data.store';
 import { SubmitSessionDto } from './dto/submit-session.dto';
@@ -378,6 +379,7 @@ export class StudyService {
         include: { child: true },
       });
       if (!session) throw new NotFoundException('找不到这组练习');
+      if (reservation.count) await closeCheckpoint(db, session, dto, parent);
       const { child } = session;
       if (isUnitTest(session.mode)) {
         if (!reservation.count) {

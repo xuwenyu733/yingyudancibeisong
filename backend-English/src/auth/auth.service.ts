@@ -20,6 +20,7 @@ interface TokenPayload {
   sub: string;
   exp: number;
   revision?: number;
+  sid?: string;
 }
 
 interface WechatSessionResponse {
@@ -38,22 +39,41 @@ export class AuthService {
 
   constructor(private readonly store: DataStore, private readonly prisma: PrismaService) {}
 
+  // A room can ask whether this login is still active. This value is never
+  // accepted as a learning token and cannot be used to read a child's data.
+  roomCheckProof(id: string) {
+    return id + '.' + createHmac('sha256', this.secret).update('room-status/v1/' + id).digest('hex');
+  }
+
+  async checkRoomLogin(header = '') {
+    const denied = () => new UnauthorizedException('这次家庭登录已失效，请重新登录。');
+    const match = /^RoomCheck ([0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(header);
+    if (!match || !timingSafeEqual(Buffer.from(header.slice(10)), Buffer.from(this.roomCheckProof(match[1])))) throw denied();
+    const device = await this.prisma.familyDevice.findUnique({
+      where: { id: match[1] },
+      select: { revokedAt: true, expiresAt: true, revision: true, parent: { select: { authRevision: true } } },
+    });
+    if (!device || device.revokedAt || device.expiresAt.getTime() <= Date.now() ||
+        device.parent.authRevision !== device.revision) throw denied();
+    return { active: true };
+  }
+
   get browserEnabled() {
     return process.env.NODE_ENV !== 'production' &&
       (!process.env.WECHAT_APPID || !process.env.WECHAT_SECRET || process.env.WECHAT_DEV_LOGIN === '1');
   }
 
-  async familyLogin(dto: FamilyLoginDto, address: string) {
+  async familyLogin(dto: FamilyLoginDto, address: string, agent = '') {
     const username = dto.username.toLowerCase();
     this.familyLimit.take('ip:' + address, 45);
     this.familyLimit.take('name:' + username, 12);
     const credential = await this.prisma.familyCredential.findUnique({ where: { username }, include: { parent: true } });
     const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
     if (!credential || !valid) throw new UnauthorizedException('家庭账号或密码不正确');
-    return this.familySession(credential.parent);
+    return this.familySession(credential.parent, agent);
   }
 
-  async createFamily(dto: FamilyLoginDto, address: string, parent?: ParentUser) {
+  async createFamily(dto: FamilyLoginDto, address: string, parent?: ParentUser, agent = '') {
     this.familyLimit.take('create:' + address, 12);
     const username = dto.username.toLowerCase();
     const secret = hashPassword(dto.password);
@@ -67,7 +87,7 @@ export class AuthService {
             data: { authRevision: { increment: 1 } },
           });
         });
-        return this.familySession(bound);
+        return this.familySession(bound, agent);
       }
       const credential = await this.prisma.familyCredential.create({
         data: parent
@@ -75,7 +95,7 @@ export class AuthService {
           : { username, secret, parent: { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
         include: { parent: true },
       });
-      return this.familySession(credential.parent);
+      return this.familySession(credential.parent, agent);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('此家庭已绑定账号，或所选账号已被使用');
@@ -84,12 +104,16 @@ export class AuthService {
     }
   }
 
-  async confirmFamilyPassword(parent: ParentUser, dto: FamilyLoginDto, address: string) {
+  async verifyFamilyCredentials(parent: ParentUser, dto: FamilyLoginDto, address: string) {
     const username = dto.username.toLowerCase();
     this.familyLimit.take('guardian:' + address, 18);
     const credential = await this.prisma.familyCredential.findUnique({ where: { username } });
     const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
     if (!valid || !credential || credential.parentId !== parent.id) throw new ForbiddenException('请核对当前家庭账号和密码');
+  }
+
+  async confirmFamilyPassword(parent: ParentUser, dto: FamilyLoginDto, address: string) {
+    await this.verifyFamilyCredentials(parent,dto,address);
     if (!parent.currentChildId) throw new NotFoundException('请先选择孩子档案');
     return { childId: parent.currentChildId };
   }
@@ -109,7 +133,7 @@ export class AuthService {
     return { recoveryCode };
   }
 
-  async resetFamily(dto: FamilyResetDto, address: string) {
+  async resetFamily(dto: FamilyResetDto, address: string, agent = '') {
     const username = dto.username.toLowerCase();
     this.familyLimit.take('reset-ip:' + address, 24);
     this.familyLimit.take('reset-name:' + username, 10);
@@ -126,12 +150,54 @@ export class AuthService {
         where: { id: family.parentId },
         data: { authRevision: { increment: 1 } },
       });
-      return this.familySession(parent);
+      return this.familySession(parent, agent, db);
     });
   }
 
-  private familySession(parent: { id: string; nickname: string; currentChildId: string | null; authRevision: number }) {
-    return { token: this.sign(parent.id, parent.authRevision), mode: 'family', user: this.toPublicUser(parent) };
+  private async familySession(
+    parent: { id: string; nickname: string; currentChildId: string | null; authRevision: number },
+    agent: string, db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 30 * 86400000);
+    const sid = randomUUID();
+    // Keep a coarse, readable category. No raw user agent, hardware ID or IP is retained.
+    const name = /Android/i.test(agent) ? '安卓手机或平板' : /iPad/i.test(agent) ? 'iPad' :
+      /iPhone|iPod/i.test(agent) ? 'iPhone' : /Windows NT/i.test(agent) ? 'Windows 电脑' :
+      /Macintosh/i.test(agent) ? 'Mac 电脑或 iPad' : '其他设备';
+    await db.familyDevice.deleteMany({ where: { parentId:parent.id, OR:[
+      { expiresAt:{ lte:now } }, { revision:{ lt:parent.authRevision } }, { revokedAt:{ not:null } },
+    ] } });
+    await db.familyDevice.create({data:{id:sid, parentId:parent.id, revision:parent.authRevision, name, expiresAt}});
+    return { token: this.sign(parent.id, parent.authRevision, sid), mode: 'family', user: this.toPublicUser(parent) };
+  }
+
+  async devices(parent: ParentUser) {
+    if (!parent.deviceId) return { items:[] };
+    const devices = await this.prisma.familyDevice.findMany({
+      where: { parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:new Date()} },
+      orderBy:{lastSeenAt:'desc'}, take:50,
+      select:{id:true,name:true,createdAt:true,lastSeenAt:true},
+    });
+    return { items:devices.map(d=>({...d,current:d.id === parent.deviceId})) };
+  }
+
+  async revokeDevice(parent: ParentUser, id: string, dto: FamilyLoginDto, address: string) {
+    if (!parent.deviceId || parent.deviceId === id) throw new ForbiddenException('请从当前设备直接退出登录。');
+    await this.confirmFamilyPassword(parent, dto, address);
+    const result = await this.prisma.familyDevice.updateMany({
+      where:{ id, parentId:parent.id, revision:parent.authRevision, revokedAt:null },
+      data:{revokedAt:new Date()},
+    });
+    if (!result.count) throw new NotFoundException('这台设备已退出或不存在。');
+    return { revoked:true };
+  }
+
+  async signOut(parent: ParentUser) {
+    if (parent.deviceId) await this.prisma.familyDevice.updateMany({
+      where:{ id:parent.deviceId, parentId:parent.id, revokedAt:null },data:{revokedAt:new Date()},
+    });
+    return { ok:true };
   }
 
   async loginByWechatCode(code: string) {
@@ -169,13 +235,25 @@ export class AuthService {
     if (!parent || parent.authRevision !== (payload.revision ?? 0)) {
       throw new UnauthorizedException('登录已失效，请重新登录');
     }
+    if (payload.sid) {
+      const now = new Date();
+      const device = await this.prisma.familyDevice.findFirst({
+        where:{id:payload.sid, parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:now}},
+        select:{lastSeenAt:true},
+      });
+      if (!device) throw new UnauthorizedException('该设备已退出，请重新登录。');
+      if (now.getTime()-device.lastSeenAt.getTime()>300000) {
+        await this.prisma.familyDevice.updateMany({where:{id:payload.sid,revokedAt:null},data:{lastSeenAt:now}});
+      }
+    }
+    const loggedIn = payload.sid ? { ...parent, deviceId:payload.sid } : parent;
     if (selectedChild !== undefined) {
       if (!/^[a-zA-Z0-9_-]{1,160}$/.test(selectedChild)) throw new NotFoundException('找不到这个孩子档案');
       const child = await this.store.findChild(selectedChild);
       if (!child || child.parentId !== parent.id) throw new NotFoundException('找不到这个孩子档案');
-      return { ...parent, currentChildId: child.id };
+      return { ...loggedIn, currentChildId: child.id };
     }
-    return parent;
+    return loggedIn;
   }
 
   private async resolveOpenid(
@@ -217,9 +295,9 @@ export class AuthService {
     return { openid: data.openid, mode: 'wechat' };
   }
 
-  private sign(userId: string, revision: number): string {
+  private sign(userId: string, revision: number, sid?: string): string {
     const payload: TokenPayload = {
-      sub: userId,
+      sub: userId, sid,
       revision,
       exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     };

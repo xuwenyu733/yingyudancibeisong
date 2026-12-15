@@ -12,6 +12,7 @@ export function resolveRoomBase(): string {
   return publicMiniRoomAddress(String(import.meta.env.VITE_ROOM_URL || ''));
   // #endif
   // #ifdef H5
+  if (import.meta.env.VITE_PAIRED_LAN === '1') return window.location.origin + '/room/';
   const configured = String(import.meta.env.VITE_ROOM_URL || "");
   if (configured) return configured;
   try {
@@ -62,6 +63,9 @@ export function roomRuntimeTip() {
 }
 
 function roomApiBase() {
+  // #ifdef H5
+  if (import.meta.env.VITE_PAIRED_LAN === '1') return window.location.origin;
+  // #endif
   const configured = (import.meta.env.VITE_ROOM_API_BASE as string | undefined) || "";
   const detected = roomApiOrigin(resolveRoomBase());
   // #ifdef MP-WEIXIN

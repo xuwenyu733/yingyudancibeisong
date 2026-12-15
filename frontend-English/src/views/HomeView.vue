@@ -3,6 +3,7 @@ import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils
 import { batchHint, dailyHeading, pacedGoal, studyAction } from '../utils/today-plan'
 import { practiceHome } from '../utils/practice-home'
 import { gradeTheme } from '../../../packages/design-system/grade'
+import { createContinuityMonitor } from '../utils/continuity';
 import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../utils/use-learning-hub';
@@ -106,12 +107,16 @@ let loadVersion = 0
 let checkedDay = ''
 let dayTimer: number | undefined
 
+const syncLabel = ref('');
+const continuity = createContinuityMonitor(() => !document.hidden, value => { syncLabel.value = value; });
+
 function scheduleDayCheck() {
   window.clearTimeout(dayTimer)
   if (!document.hidden) dayTimer = window.setTimeout(checkStudyDay, untilNextStudyDay() + 50)
 }
 
 function checkStudyDay() {
+  continuity.refresh();
   if (document.hidden) { window.clearTimeout(dayTimer); return }
   if (checkedDay !== studyDay() || !practiceProfileIsCurrent(shownPractice)) void load()
   else scheduleDayCheck()
@@ -148,6 +153,7 @@ function reconnectHome() {
 }
 
 async function readHome(keepCurrent: boolean) {
+  continuity.stop();
   const version = ++loadVersion
   checkedDay = studyDay()
   scheduleDayCheck()
@@ -187,6 +193,11 @@ async function readHome(keepCurrent: boolean) {
         }
       } catch (error) { if (latest()) errorText.value = errorMessage(error) }
     }
+    continuity.start(profile, settled => {
+      if (!current()) return;
+      refreshPractice();
+      if (settled) { void loadRoute(); void readPlan(); }
+    });
     void syncPendingPractice().then(submitted => {
       if (!current()) return
       refreshPractice()
@@ -214,6 +225,7 @@ onMounted(() => {
   void load()
 })
 onUnmounted(() => {
+  continuity.stop();
   loadVersion++
   window.clearTimeout(dayTimer)
   window.removeEventListener('storage', onStorage)
@@ -268,6 +280,7 @@ function openRecap() {
       <div class="top-meta">
         <span class="chip">📅 {{ errorText ? '本机练习' : streakMessage(task?.streak) }}</span>
         <span v-if="weekly" class="chip">📖 近 7 天练习 {{ weeklyCount }} 词次</span>
+        <button v-if="syncLabel" type="button" class="parent" @click="continuity.refresh(true)">{{ syncLabel }}</button>
         <router-link class="parent" to="/parent">家长入口</router-link>
       </div>
     </header>

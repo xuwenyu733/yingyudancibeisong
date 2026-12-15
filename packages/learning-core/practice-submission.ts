@@ -13,7 +13,7 @@ export function isSettlementConflict(error: unknown) {
   return error instanceof ApiResponseError && error.status === 409 && error.serverMessage === '这组练习已用另一份答案提交';
 }
 
-export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number) {
+export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number, syncVersion?: number) {
   const session = captureLearningSession();
   const key = JSON.stringify([session.token, session.generation, sessionId]);
   const active = inFlight.get(key);
@@ -22,7 +22,8 @@ export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[],
   // returns while the old request is pending, both must await the same replay.
   const sentOn = connectionRevision;
   const payload = answers.map(answer => ({ ...answer }));
-  const send = () => submitSession(sessionId, payload, activeSeconds);
+  const send = () => syncVersion === undefined ? submitSession(sessionId, payload, activeSeconds)
+    : submitSession(sessionId, payload, activeSeconds, syncVersion);
   const job = send().catch(error => {
     if (sentOn === connectionRevision || !session.token || !learningSessionIsCurrent(session) ||
         (typeof navigator !== 'undefined' && navigator.onLine === false) ||
@@ -50,7 +51,7 @@ export function syncPendingPractice(reason?: 'reconnect'): Promise<boolean> {
       if (clearSettledDraft(key, draft)) { submitted = true; continue; }
       if (draft.settlementUnconfirmed) continue;
       try {
-        const result = await submitPracticeOnce(draft.sessionId, draft.answers, practiceSeconds(draft));
+        const result = await submitPracticeOnce(draft.sessionId, draft.answers, practiceSeconds(draft), draft.sync?.version);
         if (current()) {
           savePendingResult(key, draft.sessionId, result);
           submitted = true;

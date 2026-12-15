@@ -54,6 +54,7 @@
       <!-- #endif -->
       <!-- #ifndef MP-WEIXIN -->
       <view ref="familyForm" class="family-form">
+        <text v-if="pairedPreview" class="muted full">已连接家庭电脑。使用和电脑相同的家庭账号，选同一个孩子继续学习。</text>
         <label for="family-username" data-native-input-label="family-username">家庭账号</label>
         <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" aria-description="字母、数字或 . _ -" maxlength="32" placeholder="字母、数字或 . _ -" />
         <label v-if="recovering" for="family-recovery" data-native-input-label="family-recovery">一次性恢复码</label>
@@ -103,6 +104,7 @@ const password = ref("");
 const creating = ref(false);
 const recovering = ref(false);
 const recoveryCode = ref("");
+const pairedPreview = import.meta.env.VITE_PAIRED_LAN === '1';
 const browserEnabled = ref(false);
 // #ifndef MP-WEIXIN
 onMounted(async () => {

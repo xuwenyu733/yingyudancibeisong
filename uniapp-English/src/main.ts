@@ -12,6 +12,25 @@ if (retired) {
   history.replaceState(history.state, '', location.pathname + location.search + '#/pages/home/index');
 }
 startLearningShell();
+if (import.meta.env.VITE_PAIRED_LAN === '1') {
+  Object.assign(window,{wordQuestGoBack:() => {
+    const pages = getCurrentPages();
+    const route = pages[pages.length - 1]?.route || '';
+    const click = (selector:string) => {
+      const button = Array.from(document.querySelectorAll<HTMLElement>(selector)).find(n => n.getClientRects().length);
+      button?.click();
+      return !!button;
+    };
+    if (click('uni-modal .uni-modal__btn_default')) return true;
+    if (route==='pages/room/index' && click('.room-page .page-back')) return true;
+    if (route==='pages/study/play' && click('[aria-label="返回学习页"],[aria-label="返回"],.study-back,.page-back')) return true;
+    if (!route || ['pages/home/index','pages/auth/login'].includes(route)) return false;
+    if (pages.length>1) { uni.navigateBack(); return true; }
+    if (route==='pages/child/create') return false;
+    uni.switchTab({url:'/pages/home/index'});
+    return true;
+  }});
+}
 // #endif
 
 function syncOnReconnect() {

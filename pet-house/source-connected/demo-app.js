@@ -81,15 +81,19 @@ export function startDemo({openStorage,legacyStorageKey,legacyLinks=[],onlineAcc
     }
   }
   const stopPanelDrag=installDragScroll(document,{panelsOnly:true});
-  window.addEventListener('pagehide',event=>{
-    if(event.persisted)return;
+  let stopped=false;
+  function stopDemo(event){
+    if(event?.persisted||stopped)return;
+    stopped=true;
+    window.removeEventListener('pagehide',stopDemo);
     stopPanelDrag();
     ++generation;disposeRoom();const previous=transport;transport=null;
     if(previous)void previous.flush({keepalive:true}).finally(()=>previous.dispose());
-  });
+  }
+  window.addEventListener('pagehide',stopDemo);
   if(onlineAccount){loginAccount(storage,onlineAccount);void mount(onlineAccount);}
   else if(directHomeKey)void mount(directHomeKey);
   else if(legacyStorageKey)void mount(legacyStorageKey);
   else void mount(resolveDirectHome(storage));
-  return {retry:()=>lastKey?mount(lastKey):undefined};
+  return {retry:()=>!stopped&&lastKey?mount(lastKey):undefined,dispose:stopDemo};
 }

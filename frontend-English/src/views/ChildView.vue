@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { bookLabel, isStudyBook } from '../utils/learning-copy'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useFirstTransfer } from '../utils/family-devices'
 import { useRoute, useRouter } from 'vue-router'
 import { createChild, fetchTextbooks } from '../api'
 import type { Textbook } from '../types/api'
@@ -23,6 +24,17 @@ const loading = ref(false)
 const errorText = ref('')
 const router = useRouter()
 const route = useRoute()
+const { canRestore, chooseArchive, restoreArchive, clearTransfer, disposeTransfer,
+  transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
+    void router.replace(afterCreate())
+  })
+onUnmounted(disposeTransfer)
+
+function afterCreate() {
+  const design = route.query.design
+  return typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)
+    ? { path: '/partner', query: { design } } : '/home'
+}
 
 const primaryGrades = [1, 2, 3, 4, 5, 6]
 const juniorGrades = [7, 8, 9]
@@ -46,7 +58,7 @@ watch(grade, () => {
 })
 
 async function submit() {
-  if (loading.value) return
+  if (loading.value || importing.value || transfer.value) return
   const name = nickname.value.trim()
   if (!name) {
     errorText.value = '请填写孩子昵称'
@@ -69,9 +81,7 @@ async function submit() {
       localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
       localStorage.setItem('wq_stage', stage.value)
     } catch { /* Optional preferences must not trigger a second creation. */ }
-    const design = route.query.design
-    await router.push(typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)
-      ? { path: '/partner', query: { design } } : '/home')
+    await router.push(afterCreate())
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
@@ -111,6 +121,19 @@ onMounted(() => {
           <h2>创建学习档案</h2>
         </div>
 
+        <div v-if="canRestore" class="first-transfer">
+          <button class="btn line" type="button" :disabled="loading || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
+          <form v-if="transfer" @submit.prevent="restoreArchive">
+            <strong>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</strong>
+            <p class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</p>
+            <label>家庭账号<input class="field" v-model.trim="importAccount" autocomplete="username" maxlength="32" required /></label>
+            <label>家庭密码<input class="field" v-model="importPassword" type="password" autocomplete="current-password" minlength="10" maxlength="128" required /></label>
+            <button class="btn block" :disabled="importing || !importAccount || importPassword.length < 10">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
+            <button class="btn line" type="button" :disabled="importing" @click="clearTransfer">取消导入</button>
+          </form>
+          <p v-if="transferMessage" class="error" role="status">{{ transferMessage }}</p>
+        </div>
+        <template v-if="!transfer">
         <label class="label">选一个头像颜色</label>
         <div class="avatars">
           <button
@@ -188,6 +211,7 @@ onMounted(() => {
           {{ loading ? '保存中...' : '创建档案，开始冒险' }}
         </button>
         <p v-if="errorText" class="error">{{ errorText }}</p>
+        </template>
       </div>
 
       <aside class="card pass">
@@ -213,6 +237,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.first-transfer, .first-transfer form {display:grid; gap:12px; min-width:0}
+.first-transfer {padding:4px 0 18px}
+.first-transfer label {display:grid; gap:6px; font-weight:700}
+.first-transfer strong {overflow-wrap:anywhere}
+.first-transfer button {white-space:normal}
 .create {
   max-width: 1400px;
 }

@@ -48,7 +48,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   if(config.lifeEnabled&&usage&&!['room_life_accounts','room_life_requests','room_life_photos','room_life_posts','room_life_reactions','room_life_favorites'].every(name=>tables.has(name))){await pool.end();throw new Error('请先备份并运行升级小屋生活数据库.cmd；启动不会自动建表');}
   const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,clock:roomClock}):null;
   const economy=life?await createEconomicAuthority(pool,{repository,validate,sourceRoot,clock:roomClock,learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,learningFetcher,persistentCursor:tables.has('room_learning_sync')}):null;
-  const entry=usage?createRoomEntryService(pool,{learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
+  const entry=usage?createRoomEntryService(pool,{learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,deviceBindings:tables.has('room_device_bindings'),fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
   const socialConfig={...config,sourceRoot,sourceModuleUrl:pathToFileURL(resolve(sourceRoot,'estate-state.mjs')).href};
   const socialRepository={...repository,pool};
   if(!tables.has('room_world_saves')){await pool.end();throw Object.assign(new Error('数据库尚未安装世界存档表。请先备份，再由管理员显式运行 npm run migrate:worlds；启动不会自动修改数据库'),{code:'SCHEMA_MIGRATION_REQUIRED'});}
@@ -72,7 +72,14 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
       const url=new URL(req.url,'http://'+host),path=url.pathname;
       const address=requestAddress(req,config),guard=(key,policy)=>releases.push(admission.enter(key,policy));
       if(path.startsWith('/api/')){guard('api:global',{max:12000,concurrency:64});guard('api:ip:'+address,{max:600,concurrency:16});}
-      let identityPromise;const getIdentity=()=>identityPromise??=(social?social.authenticate(sessionToken(req)):Promise.reject(Object.assign(Error('账号服务未启用'),{status:503})));
+      let identityPromise;
+      const getIdentity=()=>identityPromise??=(async()=>{
+        if(!social)throw Object.assign(Error('账号服务未启用'),{status:503});
+        const token=sessionToken(req);
+        const me=await social.authenticate(token);
+        if(entry&&me.accountKey.startsWith('learner-'))await entry.verifySession(token);
+        return me;
+      })();
       if(path==='/api/v1/room-access/ticket'||path==='/api/v1/room-access/redeem'){
         const kind=path.endsWith('/ticket')?'ticket':'redeem';guard(kind+':global',{max:kind==='ticket'?240:480,concurrency:16});guard(kind+':ip:'+address,{max:kind==='ticket'?20:40,concurrency:4});
       }

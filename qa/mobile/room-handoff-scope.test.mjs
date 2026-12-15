@@ -63,6 +63,7 @@ function component(script, platform, modules, globals) {
   const { code } = transformSync(selectNative(script, platform), {
     format:'cjs', loader:'ts', target:'es2022',
     define: {
+      'import.meta.env.VITE_PAIRED_LAN':JSON.stringify(''),
       'import.meta.env.VITE_ROOM_URL':JSON.stringify('https://room.qa-wordquest.net/'),
       'import.meta.env.VITE_ROOM_API_BASE':JSON.stringify('https://room.qa-wordquest.net'),
     },

@@ -9,6 +9,23 @@
     <view class="card form">
       <view class="form-title">📋 创建学习档案</view>
 
+      <!-- #ifdef H5 -->
+      <view v-if="canRestore" class="first-transfer">
+        <button class="btn btn-line" :disabled="loading || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
+        <template v-if="transfer">
+          <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
+          <text class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</text>
+          <text data-native-input-label="restore-name">家庭账号</text>
+          <input id="restore-name" class="field" v-model.trim="importAccount" aria-label="家庭账号" maxlength="32" placeholder="接收档案的家庭账号" />
+          <text data-native-input-label="restore-password">家庭密码</text>
+          <input id="restore-password" class="field" v-model="importPassword" :password="true" aria-label="家庭密码" maxlength="128" placeholder="输入家庭密码确认" />
+          <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
+          <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消导入</button>
+        </template>
+        <text v-if="transferMessage" role="status" class="form-error">{{ transferMessage }}</text>
+      </view>
+      <!-- #endif -->
+      <template v-if="!transfer">
       <text class="label">选一个头像颜色</text>
       <view class="avatars">
         <button
@@ -77,9 +94,10 @@
       <button class="btn submit" :disabled="loading" @click="submit">
         {{ loading ? "保存中..." : "创建档案，开始冒险" }}
       </button>
+      </template>
     </view>
 
-    <view class="card pass">
+    <view v-if="!transfer" class="card pass">
       <image
         class="mascot"
         src="/static/illustrations/child-create.png?v=20261110w"
@@ -109,7 +127,13 @@
 <script setup lang="ts">
 import OptionPicker from "../../components/OptionPicker.vue";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onUnmounted } from "vue";
+import { useFirstTransfer } from "../../utils/family-devices";
+const { canRestore, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
+  transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
+    uni.switchTab({ url: "/pages/home/index" });
+  });
+onUnmounted(disposeTransfer);
 import { onShow, onLoad } from "@dcloudio/uni-app";
 import { createChild, fetchTextbooks } from "../../api";
 import type { Textbook } from "../../types/api";
@@ -118,7 +142,7 @@ import { errorMessage, gradeLabel } from "../../utils/format";
 // #ifdef H5
 import { useH5InputLabels } from "../../utils/h5-input-labels";
 const profileForm = ref<unknown>(null);
-useH5InputLabels(profileForm,['child-nickname']);
+useH5InputLabels(profileForm,['child-nickname','restore-name','restore-password']);
 // #endif
 
 const goals = [10, 15, 20];
@@ -174,7 +198,7 @@ function onVolume(event: { detail: { value: string | number } }) {
 }
 
 async function submit() {
-  if (loading.value) return;
+  if (loading.value || importing.value || transfer.value) return;
   submitError.value = "";
   const name = nickname.value.trim();
   if (!name) {
@@ -210,6 +234,7 @@ async function submit() {
 }
 
 onShow(() => {
+  if (choosingArchive() || transfer.value) return;
   fetchTextbooks()
     .then((result) => {
       books.value = result.items;
@@ -222,6 +247,8 @@ onShow(() => {
 </script>
 
 <style scoped>
+.first-transfer {display:grid; gap:16rpx; min-width:0; padding:8rpx 0 24rpx; overflow-wrap:anywhere}
+.first-transfer .btn {width:100%; min-height:44px; height:auto; white-space:normal}
 .return-parent {margin:0 0 12px; width:fit-content; padding:9px 16px; min-height:44px; background:#eff6ec;color:#255c49;border-radius:15px;font-size:15px;}
 .form-error { display:block; margin-top:14px; color:#9c3030; font-size:14px; }
 .avatars .avatar, .pills .pill { margin:0; }

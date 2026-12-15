@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cn.wordquest.trial.connected" android:versionName="1.1.0-lan.3" android:versionCode="11003">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <application android:label="单词闯关联机版" android:icon="@drawable/quest" android:roundIcon="@drawable/quest"
+    android:theme="@style/QuestTheme" android:allowBackup="false" android:fullBackupContent="false"
+    android:networkSecurityConfig="@xml/family_network" android:usesCleartextTraffic="false" android:debuggable="false"
+    android:hardwareAccelerated="true" android:enableOnBackInvokedCallback="true" android:supportsRtl="true">
+    <activity android:name=".Entry" android:screenOrientation="portrait" android:launchMode="singleTask"
+      android:exported="true" android:windowSoftInputMode="adjustResize" android:resizeableActivity="true"
+      android:configChanges="keyboardHidden|keyboard|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

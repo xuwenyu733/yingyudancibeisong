@@ -37,6 +37,9 @@
     cfg.mediaTypesRequiringUserActionForPlayback=0;
     [cfg.userContentController addScriptMessageHandler:self name:@"questRoom"];
     [cfg.userContentController addScriptMessageHandler:self name:@"questPhoto"];
+    [cfg.userContentController addScriptMessageHandler:self name:@"questStudy"];
+    NSString *study=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/index.html'){window.DevicePhotos={saveStudy:data=>{if(typeof data!=='string'||data.length>100000)return false; window.webkit.messageHandlers.questStudy.postMessage(data);return true}}}";
+    [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:study injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     NSString *watch=@"(()=>{function refresh(){window.webkit.messageHandlers.questRoom.postMessage(/^#\\/pages\\/room\\/index(?:\\?|$)/.test(location.hash)?'room':'learn')};"
         "window.addEventListener('hashchange',refresh);window.addEventListener('popstate',refresh);"
         "for(const name of ['pushState','replaceState']){const original=history[name];history[name]=function(...a){const r=original.apply(this,a);refresh();return r}}refresh()})()";
@@ -70,6 +73,28 @@
     if([message.name isEqualToString:@"questRoom"] && message.frameInfo.isMainFrame){
         BOOL room=[s isEqualToString:@"room"];
         if(self.room!=room){self.room=room;[self setNeedsUpdateOfSupportedInterfaceOrientations];}
+    }
+    if([message.name isEqualToString:@"questStudy"] && message.frameInfo.isMainFrame &&
+        [message.frameInfo.request.URL.path isEqualToString:@"/index.html"] &&
+        [self.web.URL.fragment hasPrefix:@"/pages/parent/index"] && !self.presentedViewController &&
+        s.length<=100000 && [s hasPrefix:@"{\"format\":\"wordquest.review.v1\","]) {
+        NSData *data=[s dataUsingEncoding:NSUTF8StringEncoding];
+        if(!data || data.length>100000)return;
+        NSString *name=[NSString stringWithFormat:@"WordQuest-study-%@.json",NSUUID.UUID.UUIDString];
+        NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+        if(![data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]) {
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"导出没有完成"
+                message:@"请检查设备空间，原档案还在。" preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];return;
+        }
+        UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+        sheet.popoverPresentationController.sourceView=self.view;
+        sheet.popoverPresentationController.sourceRect=self.view.bounds;
+        sheet.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){
+            [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+        };
+        [self presentViewController:sheet animated:YES completion:nil];
     }
     if([message.name isEqualToString:@"questPhoto"]&&[message.frameInfo.request.URL.path isEqualToString:@"/room/index.html"]&&
         [s hasPrefix:@"data:image/jpeg;base64,"]&&s.length<2200000&&!self.presentedViewController) {

@@ -7,6 +7,7 @@ import { basename, join } from 'path';
 import request from 'supertest';
 import { App } from 'supertest/types';
 
+import { makeOfflineArchive } from '../src/children/offline-archive';
 import { AppModule } from './../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { resolveCorsOptions } from '../src/common/cors';
@@ -130,6 +131,152 @@ describe('AppController (e2e)', () => {
     expect(other.items).toEqual([]);
   });
 
+
+  it('shares a draft and one immutable receipt across family devices without handing over sibling data', async () => {
+    const api=request(app.getHttpServer());
+    const credentials={username:'sync-'+randomBytes(4).toString('hex'),password:randomBytes(12).toString('hex')};
+    const a=(await api.post('/api/auth/family/register').set('User-Agent','Windows NT 10.0').send(credentials).expect(201)).body.token;
+    const b=(await api.post('/api/auth/family/login').set('User-Agent','iPhone').send(credentials).expect(201)).body.token;
+    const other=(await api.post('/api/auth/family/register').send({...credentials,username:credentials.username+'z'}).expect(201)).body.token;
+    const as=(token:string)=>({
+      post:(path:string)=>api.post('/api'+path).auth(token,{type:'bearer'}),
+      get:(path:string)=>api.get('/api'+path).auth(token,{type:'bearer'}),
+    });
+    const add=async (token:string,nickname:string)=>(await as(token).post('/children').send({nickname,grade:1,textbookId:'pep-g1a-v1'}).expect(201)).body;
+    const first=await add(a,'桃子');
+    const {sessionId,words}=(await as(a).post('/study/practice').send({focus:'today',mode:'normal'}).expect(201)).body;
+    expect(words.length).toBeGreaterThan(1);
+    const answers=words.map((w:{id:string;exercise:string;meaning:string;spelling:string})=>({wordId:w.id,answer:['listen','read'].includes(w.exercise)?w.meaning:w.spelling}));
+    const state={title:'今日练习',answers:answers.slice(0,1),cursor:1,typed:'a',
+      steps:words.map((_:unknown,word:number)=>({word,retry:false})),result:{earnedPoints:999999},words:[{spelling:'fake'}]};
+    const draft={sessionId,route:'normal||today|',version:0,editId:'first-edit',state};
+    const write=(token:string,data:unknown)=>as(token).post('/study/continuity').set('X-Learning-Child',first.id).send(data);
+    const detail='/study/continuity/'+sessionId;
+    await write(a,{...draft,state:{...state,cursor:444}}).expect(400);
+    await write(a,{...draft,state:{...state,answers:[{wordId:'unrelated',answer:'1'}]}}).expect(400);
+    const saved=(await write(a,draft).expect(201)).body;
+    expect(saved.version).toBe(1);
+    expect((await write(a,draft).expect(201)).body).toEqual(saved);
+    const list=(await as(b).get('/study/continuity').expect(200)).body;
+    expect(list.open[0].sessionId).toBe(sessionId);
+    const pull=(await as(b).get(detail).expect(200)).body;
+    expect(pull.packet.words[0].spelling).toBe(words[0].spelling);
+    expect(pull.state.result).toBeUndefined();
+    expect(pull.state.words).toBeUndefined();
+    expect(pull.state.typed).toBe('a');
+    const sibling=await add(b,'樱桃');
+    await add(other,'小柚');
+    await as(b).get(detail).set('X-Learning-Child',sibling.id).expect(404);
+    await as(b).post('/study/continuity').set('X-Learning-Child',sibling.id).send(draft).expect(404);
+    await as(other).get(detail).expect(404);
+    await write(other,draft).expect(404);
+    const newEdit={...draft,version:1,editId:'phone-edit',state:{...state,typed:'apple'}};
+    await write(b,newEdit).expect(201);
+    await write(a,{...draft,editId:'pc-edit',version:1}).expect(409);
+    await write(b,{...draft,editId:'third-edit',version:2,state:{...state,answers:[{...answers[0],answer:'changed'}]}}).expect(409);
+    await as(a).post('/study/sessions').send({sessionId,answers,syncVersion:1}).expect(409);
+    await as(b).post('/study/sessions').send({sessionId,answers:answers.slice(0,-1),syncVersion:2}).expect(400);
+    expect((await as(a).get(detail).set('X-Learning-Child',first.id).expect(200)).body.version).toBe(2);
+    const result=(await as(b).post('/study/sessions').send({sessionId,answers,syncVersion:2}).expect(201)).body;
+    expect(result.correct).toBe(words.length);
+    await write(b,{...draft,version:2}).expect(409);
+    const replay=(await as(a).post('/study/sessions').send({sessionId,answers,syncVersion:1}).expect(201)).body;
+    expect(replay).toEqual(result);
+    const after=(await as(a).get('/study/continuity').set('X-Learning-Child',first.id).expect(200)).body;
+    expect(after.open).toHaveLength(0);
+    expect(after.recent[0].sessionId).toBe(sessionId);
+    const receipt=(await as(a).get(detail).set('X-Learning-Child',first.id).expect(200)).body;
+    expect(receipt.result).toEqual(result);
+    expect(receipt.state.answers).toEqual(answers);
+    expect((await as(b).get('/study/continuity').set('X-Learning-Child',sibling.id).expect(200)).body.recent).toHaveLength(0);
+    const unitId = words[0].unitId;
+    const paper=(await as(a).post('/study/practice').set('X-Learning-Child',first.id)
+      .send({mode:'normal',focus:'unitTest',unitId}).expect(201)).body;
+    await write(a,{...draft,sessionId:paper.sessionId,route:'normal|'+unitId+'|unitTest|',
+      state:{title:paper.title,steps:paper.words.map((_:unknown,word:number)=>({word,retry:false})),answers:[],typed:'h',cursor:0}}).expect(201);
+    const copy=(await as(b).get('/study/continuity/'+paper.sessionId).set('X-Learning-Child',first.id).expect(200)).body;
+    expect(copy.packet.choicePool).toBeUndefined();
+    expect(copy.packet.words).toEqual(paper.words);
+    expect(copy.packet.words.every((w:{spelling:string})=>w.spelling==='')).toBe(true);
+    expect(copy.state.typed).toBe('h');
+    const devices=(await as(a).get('/auth/devices').expect(200)).body.items;
+    expect(devices.map((d:{name:string})=>d.name).sort()).toEqual(['Windows 电脑','iPhone']);
+    const old=devices.find((d:{current:boolean})=>!d.current);
+    const mint = async (token:string) => (await as(token).get('/children').set('X-Room-Binding','1').expect(200)).headers['x-room-binding'];
+    const proof = await mint(b), remaining = await mint(a);
+    expect(proof).toMatch(/^[0-9a-f-]{36}\.[0-9a-f]{64}$/);
+    expect((await as(a).get('/children').expect(200)).headers['x-room-binding']).toBeUndefined();
+    const probe = (key:string) => api.post('/api/auth/room-status').set('Authorization','RoomCheck '+key).send({});
+    await as(proof).get('/children').expect(401);
+    await probe(proof).expect(201,{active:true});
+    await probe(proof.slice(0,-1)+(proof.endsWith('a')?'b':'a')).expect(401);
+    await probe(b).expect(401);
+    await as(a).post('/auth/devices/'+old.id+'/revoke').send({...credentials,password:'wrong12345678'}).expect(403);
+    await as(a).post('/auth/devices/'+old.id+'/revoke').send(credentials).expect(201);
+    await probe(proof).expect(401);
+    await probe(remaining).expect(201);
+    await as(b).get('/children').expect(401);
+    await as(a).get('/children').expect(200);
+    await as(a).post('/auth/logout').send({}).expect(201);
+    await probe(remaining).expect(401);
+    await as(a).get('/children').expect(401);
+  });
+
+  it('imports validated offline review data once into a separate child, without credits or false study evidence', async()=>{
+    const api=request(app.getHttpServer()),db=app.get(PrismaService);
+    const credentials={username:'old-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
+    const auth=(await api.post('/api/auth/family/register').send(credentials).expect(201)).body;
+    const post=(path:string)=>api.post('/api'+path).auth(auth.token,{type:'bearer'});
+    const sibling=(await post('/children').send({nickname:'原有档案',grade:1,textbookId:'pep-g1a-v1'}).expect(201)).body;
+    const word=await db.word.findFirstOrThrow({where:{retired:false}});
+    const child={id:randomUUID(),grade:1,nickname:'原手机',textbookId:'pep-g1a-v1',newWordsPerDay:9,paceWithReviews:true};
+    const row={word,createdAt:new Date(Date.now()-86400000),nextReviewAt:new Date(),box:3};
+    const file=makeOfflineArchive(child,[row],[{wordId:word.id,wrongCount:2}]);
+    const upload=(data:unknown,password=credentials.password)=>post('/children/offline-import').send({...credentials,password,archive:JSON.stringify(data)});
+    await upload(file,'incorrect-phrase').expect(403);
+    await upload({...file,points:300}).expect(400);
+    await upload({...file,grade:8}).expect(400);
+    await upload(makeOfflineArchive(child,[row,row],[])).expect(400);
+    await upload(makeOfflineArchive(child,[{...row,word:{...word,spelling:word.spelling+'!'}}],[])).expect(400);
+    expect(await db.child.count({where:{parentId:auth.user.id}})).toBe(1);
+    const first=(await upload(file).expect(201)).body;
+    expect(first).toMatchObject({count:1,replayed:false});
+    const id=first.childId;
+    expect(id).not.toEqual(sibling.id);
+    await upload(file).expect(201,{...first,replayed:true});
+    await upload(makeOfflineArchive({...child,newWordsPerDay:10},[row],[])).expect(409);
+    expect(await db.child.count({where:{parentId:auth.user.id}})).toBe(2);
+    expect((await db.parent.findUniqueOrThrow({where:{id:auth.user.id}})).currentChildId).toBe(sibling.id);
+    expect(await db.child.findUniqueOrThrow({where:{id}})).toMatchObject({nickname:'原手机',newWordsPerDay:9,paceWithReviews:true});
+    expect(await db.reviewState.findMany({where:{childId:id}})).toMatchObject([{box:3,wordId:word.id}]);
+    expect(await db.wrongWord.findMany({where:{childId:id}})).toMatchObject([{wrongCount:2,wordId:word.id}]);
+    expect(await db.walletLedger.count({where:{childId:id}})).toBe(0);
+    expect(await db.studyAttempt.count({where:{childId:id}})).toBe(0);
+    expect(await db.practiceSession.count({where:{childId:id}})).toBe(0);
+  });
+
+  it('carries the current vocabulary library within the ordinary request limit, keeping the other family isolated',async()=>{
+    const api=request(app.getHttpServer()),db=app.get(PrismaService);
+    const credentials={username:'max-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
+    const auth=(await api.post('/api/auth/family/register').send(credentials).expect(201)).body;
+    const words=await db.word.findMany({where:{retired:false},select:{id:true,spelling:true,meaning:true}});
+    const child={id:randomUUID(),grade:1,nickname:'完整档案',textbookId:'pep-g1a-v1',newWordsPerDay:30,paceWithReviews:true};
+    const createdAt=new Date(Date.now()-86400000),nextReviewAt=new Date(Date.now()+86400000*59);
+    const file=makeOfflineArchive(child,words.map(word=>({word,createdAt,nextReviewAt,box:7})),
+      words.map(word=>({wordId:word.id,wrongCount:1})));
+    expect(file.count).toBeGreaterThan(0);
+    const payload={...credentials,archive:JSON.stringify(file)};
+    expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(100*1024);
+    const submit=(token:string)=>api.post('/api/children/offline-import').auth(token,{type:'bearer'}).send(payload);
+    const alien=(await api.post('/api/auth/family/register').send({...credentials,username:'alt-'+randomBytes(5).toString('hex')}).expect(201)).body;
+    await submit(alien.token).expect(403);
+    expect(await db.child.count({where:{parentId:alien.user.id}})).toBe(0);
+    const {childId}= (await submit(auth.token).expect(201)).body;
+    expect((await db.parent.findUniqueOrThrow({where:{id:auth.user.id}})).currentChildId).toBe(childId);
+    expect(await db.reviewState.count({where:{childId,box:7,intervalDays:60}})).toBe(file.count);
+    expect(await db.wrongWord.count({where:{childId,wrongCount:1}})).toBe(file.count);
+    expect(await db.walletLedger.count({where:{childId}})).toBe(0);
+  },30000);
 
   it('restores an existing child on a second device with family login', async () => {
     const api = request(app.getHttpServer());

@@ -20,6 +20,7 @@ model Parent {
   reminder       ReminderSetting?
   reminderLogs   ReminderLog[]
   familyLogin    FamilyCredential?
+  devices        FamilyDevice[]
 }
 
 model FamilyCredential {
@@ -239,10 +240,39 @@ model PracticeSession {
   questions String
   result    String?
   answerHash String?
+  checkpoint StudyCheckpoint?
   createdAt DateTime @default(now())
   child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
 
   @@index([childId, createdAt])
+}
+
+// No raw session credentials or answers used as grading keys are stored here.
+model FamilyDevice {
+  id          String   @id
+  parentId    String
+  revision    Int
+  name        String
+  createdAt   DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  parent      Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@index([parentId, revision, expiresAt])
+}
+
+model StudyCheckpoint {
+  sessionId  String   @id
+  version    Int
+  editId     String
+  route      String
+  state      String
+  updatedAt  DateTime @default(now())
+  finishedAt DateTime?
+  session    PracticeSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([finishedAt, updatedAt])
 }
 
 model StudyAttempt {

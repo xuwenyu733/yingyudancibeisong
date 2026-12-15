@@ -6,7 +6,8 @@ import { computed, ref } from '@client/utils/reactivity';
 import { startPractice } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
 import type { PracticeExercise, SessionResult } from '../contracts/api';
-import { capturePracticeProfile, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, practiceVersion, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
+import { beforeSubmit, hasPendingCheckpoint, latestPractice, refreshContinuity, syncConflict, syncDraft, type SyncStatus } from './continuity';
+import { capturePracticeProfile, familyDeviceSession, forgetPractice, forgetPreparedLesson, practiceProfileIsCurrent, practiceVersion, readPreparedLesson, readPractice, readPracticeRecap, rememberPracticeChild, rememberPracticeRecap, holdResultForPage, resultOnlyOnPage, requirePracticeProfile, selectedPracticeChild, writePractice, type PracticeDraft } from './practice-storage';
 import { learningSessionIsCurrent } from './learning-session';
 import { coursePracticeRequest, courseTrackSuffix, decorateCoursePacket, loadCourseCatalog, type CourseId } from '@client/utils/course-packs';
 import { testReceipt, matchesPracticeSpelling, spellingFeedback, practiceEvidence, practiceRecap, type CorrectionSupport, type PracticeRecap } from './practice-recap';
@@ -53,6 +54,75 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const saveFailed = ref(false);
   const storageFailed = ref(false);
   const progressChanged = ref(false);
+  const elsewhere = ref(false);
+  const newerOnDevice = ref(false);
+  const syncNotice = ref('');
+  let deferred: ReturnType<typeof setTimeout> | undefined;
+  function clearDeferred() { clearTimeout(deferred); deferred = undefined; }
+  // A WebView can signal "online" before the local Wi-Fi route is ready,
+  // or omit the event after reopening from an offline cold start.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let backoff = 1200;
+  function stopRetry() {
+    clearTimeout(retry);
+    retry = undefined;
+    backoff = 1200;
+  }
+  function retryPending() {
+    const serial = sequence;
+    const pending = readPractice(track,true);
+    if (retry || !pending || pending.sessionId !== draft.value?.sessionId ||
+        !hasPendingCheckpoint(pending) || !pageShown || storageFailed.value ||
+        (typeof document !== 'undefined' && document.hidden)) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (active && serial === sequence && practiceProfileIsCurrent(loadedProfile)) checkOnReturn();
+    }, backoff);
+    backoff = Math.min(backoff * 2, 30000);
+  }
+  function receiveSync(status: SyncStatus) {
+    if (!active || !checkProfile() || checkSettled() || progressChanged.value) return;
+    if (status === 'changed') {
+      elsewhere.value = true;
+      syncNotice.value = '';
+      pauseForProgress();
+      return;
+    }
+    if (status === 'offline' || status === 'local') {
+      syncNotice.value = status === 'offline' ? '进度已留在本机。连上学习服务器后再同步。' : '进度已留在本机，暂时无法在别处续学。';
+      if (status === 'offline') retryPending();
+      else stopRetry();
+    } else if (status === 'saved' || status === 'ready') {
+      stopRetry();
+      syncNotice.value = '已同步，可在其他设备继续';
+    }
+    checkProgress();
+  }
+  function flushDraft() {
+    clearDeferred();
+    const state = draft.value;
+    if (!state || !familyDeviceSession(loadedProfile.session.token) || storageFailed.value || saving.value ||
+        state.waitingForSync || progressChanged.value || !active || !checkProfile()) return;
+    const serial = sequence;
+    void syncDraft(loadedProfile,track,state.sessionId).then(status => {
+      if (serial === sequence && !saving.value && !deferred) receiveSync(status);
+    });
+  }
+  async function reload() {
+    if (elsewhere.value && draft.value) {
+      if (saving.value || !checkProfile()) return;
+      const state = draft.value;
+      saving.value = true;
+      const status = await latestPractice(loadedProfile,state.sessionId,savedVersion);
+      saving.value = false;
+      if (!active || !checkProfile() || checkSettled()) return;
+      if (status === 'local' || status === 'offline' || status === 'skipped') {
+        syncNotice.value = status === 'local' ? '本机空间不足，答案仍保留，请腾出空间再试。' : '还没连上学习服务器，原进度仍保留，请联网再试。';
+        return;
+      }
+    }
+    return load(originalRequest, lesson);
+  }
   let savedVersion = '';
   let active = true;
   let sequence = 0;
@@ -80,6 +150,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     }, manual);
   }
   function reconnect() {
+    flushDraft();
+    checkOnReturn();
     resumePending();
     if (voiceStatus.value && !['ready','loading','limited','full'].includes(voiceStatus.value.state)) prepareAudio();
   }
@@ -239,9 +311,12 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   function showPractice(shown: boolean) {
     pageShown = shown;
     markPractice();
+    if (!shown) stopRetry();
+    if (!shown && deferred) flushDraft();
   }
 
   function pauseForProgress() {
+    stopRetry();
     progressChanged.value = true;
     timer.mark(null);
     stopPreparing?.();
@@ -256,14 +331,56 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (latest && practiceVersion(latest) !== savedVersion) pauseForProgress();
   }
 
+  let checking = 0;
+  // A return from another app or tab can find a newer answer (or receipt)
+  // even if localStorage never changed on this device. Never replace the
+  // live question while the child is typing or the answer is being saved.
+  function checkOnReturn() {
+    checkProgress();
+    const state = draft.value;
+    if (!pageShown || (typeof document !== 'undefined' && document.hidden) ||
+        !state || !active || loading.value || paused.value || progressChanged.value ||
+        storageFailed.value || saving.value || deferred || state.waitingForSync ||
+        !familyDeviceSession(loadedProfile.session.token) || checking === sequence ||
+        resolvedSession === state.sessionId || !checkProfile()) return;
+    const serial = sequence;
+    checking = serial;
+    void refreshContinuity(loadedProfile,track).then(outcome => {
+      if (!active || sequence !== serial || !checkProfile() || checkSettled() ||
+          progressChanged.value || saving.value || storageFailed.value || !draft.value) return;
+      if (outcome.status === 'changed') return receiveSync('changed');
+      const current = readPractice(track,true);
+      if (current && current.sync && practiceVersion(current) !== savedVersion) {
+        newerOnDevice.value = true;
+        syncNotice.value = '';
+        pauseForProgress();
+      } else if (current?.sessionId === draft.value.sessionId && !deferred) {
+        if (hasPendingCheckpoint(current)) {
+          if (outcome.status === 'offline' || outcome.status === 'local') receiveSync(outcome.status);
+        } else if (current.sync?.editId && current.sync.editId === current.writeId && outcome.status !== 'offline') {
+          receiveSync('ready');
+        }
+      }
+    }).finally(() => { if (checking === serial) checking = 0; });
+  }
+
   function persist() {
     if (!draft.value || !checkProfile() || checkSettled() || progressChanged.value) return;
     markPractice();
     draft.value.typed = typed.value;
     const outcome = writePractice(track, draft.value, savedVersion);
     if (outcome === 'changed') { pauseForProgress(); return; }
+    stopRetry();
     storageFailed.value = outcome === 'failed';
-    if (outcome === 'saved') savedVersion = practiceVersion(draft.value);
+    if (outcome === 'saved') {
+      savedVersion = practiceVersion(draft.value);
+      if (familyDeviceSession(loadedProfile.session.token) && hasPendingCheckpoint(draft.value)) {
+        clearDeferred();
+        syncNotice.value = '正在同步进度…';
+        if (draft.value.typed && !draft.value.picked) deferred = setTimeout(flushDraft,350);
+        else flushDraft();
+      }
+    }
     checkSettled();
   }
 
@@ -273,6 +390,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (resolvedSession === state.sessionId) return true;
     const recap = readPracticeRecap(state.sessionId);
     if (!recap || recap.result.total !== state.words.length || resultOnlyOnPage(recap)) return false;
+    stopRetry();
     resolvedSession = state.sessionId;
     forgetPractice(track, state.childId, state.sessionId);
     forgetPreparedLesson(state.preparedLesson || state.courseId, state);
@@ -298,9 +416,34 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + (next.group ? ':group:' + next.group : '') + courseTrackSuffix(prepareId);
     resolvedSession = '';
     loading.value = true; error.value = ''; draft.value = null;
-    progressChanged.value = storageFailed.value = saveFailed.value = false;
+    clearDeferred();
+    stopRetry();
+    syncNotice.value = '';
+    let continuityStatus: SyncStatus = 'skipped';
+    newerOnDevice.value = elsewhere.value = progressChanged.value = storageFailed.value = saveFailed.value = false;
     typed.value = '';
     try {
+      if (familyDeviceSession(profile.session.token) && profile.childId) {
+        const previous = readPractice(track,true);
+        const synced = await refreshContinuity(profile,track);
+        if (!active || serial !== sequence) return;
+        requirePracticeProfile(profile);
+        const receipt = previous && readPracticeRecap(previous.sessionId);
+        if (receipt) {
+          resolvedSession = receipt.sessionId;
+          onResult(receipt.result,receipt,true);
+          return;
+        }
+        const current = readPractice(track,true);
+        if (current && synced.status === 'changed') {
+          draft.value = current;
+          savedVersion = practiceVersion(current);
+          elsewhere.value = true;
+          pauseForProgress();
+          return;
+        }
+        continuityStatus = synced.status;
+      }
       const saved = readPractice(track, true);
       savedVersion = practiceVersion(saved);
       if (saved && (!saved.unitTest || saved.waitingForSync)) {
@@ -311,6 +454,11 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         title.value = saved.title;
         listeningFallback.value = !!saved.readingFallbackNow && !saved.listeningRestored;
         if (checkSettled()) return;
+        if (hasPendingCheckpoint(saved) && (continuityStatus === 'offline' || continuityStatus === 'local')) {
+          receiveSync(continuityStatus);
+        } else if (saved.sync && saved.sync.editId === saved.writeId && continuityStatus !== 'skipped') {
+          syncNotice.value = continuityStatus === 'offline' ? '已打开本机进度，联网后会核对最新进度。' : '已接上学习进度';
+        }
         if (saved.settlementUnconfirmed && !saved.syncedResult) {
           saveFailed.value = true;
           error.value = unconfirmedMessage(true);
@@ -393,13 +541,18 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const savedTrack = track;
     timer.mark(state, false);
     saving.value = true; error.value = ''; saveFailed.value = false;
+    clearDeferred();
+    stopRetry();
     state.waitingForSync = true;
     state.finishedAt ??= Date.now();
     persist();
     const submittedVersion = savedVersion;
     try {
       if (progressChanged.value || resolvedSession === state.sessionId) return;
-      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state));
+      const version = !state.syncedResult && familyDeviceSession(started.session.token)
+        ? await beforeSubmit(started, savedTrack, state) : undefined;
+      if (!practiceProfileIsCurrent(started) || checkSettled()) return;
+      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state), version);
       if (!learningSessionIsCurrent(started.session)) return;
       if (serial === sequence && checkSettled()) return;
       const recap = practiceRecap(state, result);
@@ -418,6 +571,16 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       }
     } catch (e) {
       if (!active || serial !== sequence || !practiceProfileIsCurrent(started) || checkSettled()) return;
+      if ((isSettlementConflict(e) || syncConflict(e)) && familyDeviceSession(started.session.token)) {
+        const status = await latestPractice(started,state.sessionId);
+        if (!active || serial !== sequence || !practiceProfileIsCurrent(started) || checkSettled()) return;
+        if (status === 'changed' || status === 'saved') {
+          elsewhere.value = true;
+          syncNotice.value = '';
+          pauseForProgress();
+          return;
+        }
+      }
       saveFailed.value = true;
       if (isSettlementConflict(e)) {
         state.settlementUnconfirmed = true;
@@ -462,8 +625,12 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function visibilityChanged() {
     markPractice();
-    if (typeof document !== 'undefined' && document.hidden) silencePractice();
-    checkProgress();
+    if (typeof document !== 'undefined' && document.hidden) {
+      stopRetry();
+      if (deferred) flushDraft();
+      silencePractice();
+      checkProgress();
+    } else checkOnReturn();
   }
 
   // Keep unsaved answers in this page only. Switching back does not silently
@@ -474,6 +641,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (!paused.value) {
       timer.mark(null);
       paused.value = true;
+      stopRetry();
       stopPreparing?.();
       ++sequence;
       resetPracticeAudio();
@@ -600,7 +768,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     return showPictures.value ? pictureFor(choice) : undefined;
   }
 
-  function dispose() { timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
+  function dispose() { stopRetry(); if (deferred) flushDraft(); timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { progressChanged, checkProgress, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload: () => load(originalRequest, lesson), choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { progressChanged, elsewhere, newerOnDevice, syncNotice, checkProgress, checkOnReturn, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

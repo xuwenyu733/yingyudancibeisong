@@ -8,12 +8,17 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<{
-      headers: { authorization?: string; 'x-learning-child'?: string };
+      headers: { authorization?: string; 'x-learning-child'?: string; 'x-room-binding'?: string };
       user?: ParentUser;
     }>();
     const header = request.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
     request.user = await this.authService.verify(token, request.headers['x-learning-child']);
+    if (request.user.deviceId && request.headers['x-room-binding'] === '1') {
+      const response = context.switchToHttp().getResponse<{setHeader(name:string, value:string):void}>();
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('X-Room-Binding', this.authService.roomCheckProof(request.user.deviceId));
+    }
     return true;
   }
 }

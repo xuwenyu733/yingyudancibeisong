@@ -26,6 +26,7 @@ public final class Entry extends Activity {
   private static final String LAUNCH=ORIGIN+"/index.html";
   private static final int PHOTO=241;
   private static final int AVATAR=242;
+  private static final int STUDY=243;
   private static final String[] AVATAR_TYPES={"image/jpeg","image/png","image/webp"};
   private ValueCallback<Uri[]> avatarPicker;
   private static final int CREAM=0xfffff9ef;
@@ -267,6 +268,27 @@ public final class Entry extends Activity {
     finishAvatar(image);
   }
   public final class PhotoExport {
+    @JavascriptInterface public boolean saveStudy(String json){
+      if(json==null||json.length()>100000||!json.startsWith("{\"format\":\"wordquest.review.v1\",")||
+          !saving.compareAndSet(false,true))return false;
+      byte[] data=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      if(data.length>100000){saving.set(false);return false;}
+      pending=data;
+      runOnUiThread(()->{
+        try{
+          String url=browser==null?null:browser.getUrl();
+          String page=url==null?null:Uri.parse(url).getFragment();
+          if(page==null||!page.matches("/pages/parent/index(\\?.*)?")) throw new IllegalStateException();
+          Intent request=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+              .setType("application/json").putExtra(Intent.EXTRA_TITLE,"WordQuest-study.json");
+          startActivityForResult(request,STUDY);
+        }catch(RuntimeException e){
+          pending=null;saving.set(false);
+          Toast.makeText(Entry.this,"没能打开文件选择器，学习记录还在本机。",Toast.LENGTH_LONG).show();
+        }
+      });
+      return true;
+    }
     @JavascriptInterface public boolean save(String uri){
       final String head="data:image/jpeg;base64,";
       if(uri==null||!uri.startsWith(head)||uri.length()>2200000||!saving.compareAndSet(false,true))return false;
@@ -287,13 +309,14 @@ public final class Entry extends Activity {
   @Override protected void onActivityResult(int request,int result,Intent data) {
     super.onActivityResult(request,result,data);
     if(request==AVATAR){receiveAvatar(result,data);return;}
-    if(request!=PHOTO)return;
+    if(request!=PHOTO&&request!=STUDY)return;
     byte[] bytes=pending;pending=null;saving.set(false);
     if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null)return;
+    if(!"content".equals(data.getData().getScheme())){Toast.makeText(this,"请选择系统文件夹保存。",Toast.LENGTH_LONG).show();return;}
     try(OutputStream out=getContentResolver().openOutputStream(data.getData())){
        if(out==null)throw new IOException();
        out.write(bytes);
-       Toast.makeText(this,"照片已保存",Toast.LENGTH_SHORT).show();
-    }catch(IOException|SecurityException e){Toast.makeText(this,"照片没有导出，请重新选择保存位置。",Toast.LENGTH_LONG).show();}
+       Toast.makeText(this,request==STUDY?"学习文件已保存":"照片已保存",Toast.LENGTH_SHORT).show();
+    }catch(IOException|SecurityException e){Toast.makeText(this,request==STUDY?"学习文件未保存，原档案还在。":"照片没有导出，请重新选择保存位置。",Toast.LENGTH_LONG).show();}
   }
 }

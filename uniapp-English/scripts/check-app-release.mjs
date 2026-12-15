@@ -30,6 +30,7 @@ function isReleaseEndpoint(raw, pathPattern) {
 export function clientReleaseProblems(target, env, manifest = {}) {
   if (!['pc','h5','app','mp-weixin'].includes(target)) return ['未识别的客户端'];
   const problems = [];
+  if (env.VITE_PAIRED_LAN === '1') problems.push('家庭局域网联调配置不能用于正式发布');
   if (!isReleaseEndpoint(env.VITE_API_BASE, /^\/(?:[A-Za-z0-9_.~-]+\/)*api$/)) {
     problems.push('VITE_API_BASE 需要配置可供手机访问、以 /api 结尾的正式 HTTPS 接口地址');
   }

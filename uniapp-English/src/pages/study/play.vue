@@ -14,12 +14,14 @@
       <button v-else class="btn" :disabled="saving" @click="practice.resumeProfile">继续这组练习</button>
     </view>
     <view v-else-if="progressChanged" class="card" role="status">
-      <view class="prompt">另一页更新了这组练习</view>
-      <view>{{ storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</view>
+      <view class="prompt">{{ elsewhere || newerOnDevice ? '另一台设备有新进度' : '另一页更新了这组练习' }}</view>
+      <view>{{ elsewhere ? '两边的答案有差异。继续后会用最新进度，本机答案会另存一份。' : storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</view>
       <button class="btn" :disabled="saving" @click="practice.reload">继续最新进度</button>
+        <view v-if="elsewhere && syncNotice" class="muted">{{ syncNotice }}</view>
     </view>
     <template v-else>
-    <view v-if="draft && storageFailed" class="card unsaved-note" role="alert">
+    <view v-if="draft && syncNotice && !storageFailed && !loading && !saving && !saveFailed" class="muted sync-note" role="status">{{ syncNotice }}</view>
+      <view v-if="draft && storageFailed" class="card unsaved-note" role="alert">
       <text>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</text>
       <button class="btn btn-line" @click="persist">重新保存进度</button>
     </view>
@@ -160,7 +162,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   openResult(query);
 });
-const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -272,8 +274,8 @@ onLoad((query) => {
   // #ifdef H5
   watchBrowserExit();
   window.addEventListener('storage',onStudyStorage);
-  window.addEventListener('focus',practice.checkProgress);
-  window.addEventListener('pageshow',practice.checkProgress);
+  window.addEventListener('focus',practice.checkOnReturn);
+  window.addEventListener('pageshow',practice.checkOnReturn);
   document.addEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
   discardUnscopedWrongDetails();
@@ -294,8 +296,9 @@ function onReconnect() {
   if (disposed || completed || !visible) return;
   // #ifdef H5
   // A cached hash route can briefly outlive its DOM and its page unload hook.
-  const root = studyForm.value as { $el?: HTMLElement } | null;
-  if (!root?.$el?.isConnected || !root.$el.getClientRects().length) return;
+  const value = studyForm.value as { $el?: unknown } | HTMLElement | null;
+  const root = value instanceof HTMLElement ? value : value?.$el;
+  if (!(root instanceof HTMLElement) || !root.isConnected || !root.getClientRects().length) return;
   // #endif
   practice.reconnect();
 }
@@ -319,7 +322,7 @@ onShow(() => {
   uni.onNetworkStatusChange?.(networkChanged);
   // #endif
   if (practice.checkProfile() && pendingReceipt) openResult(pendingReceipt);
-  else practice.checkProgress();
+  else practice.checkOnReturn();
 });
 onHide(() => {
   visible = false;
@@ -342,8 +345,8 @@ function cleanup() {
   removePracticeFocus?.();
   window.removeEventListener('beforeunload',beforeUnload);
   window.removeEventListener('storage',onStudyStorage);
-  window.removeEventListener('focus',practice.checkProgress);
-  window.removeEventListener('pageshow',practice.checkProgress);
+  window.removeEventListener('focus',practice.checkOnReturn);
+  window.removeEventListener('pageshow',practice.checkOnReturn);
   document.removeEventListener('visibilitychange', practice.visibilityChanged);
   // #endif
   practice.dispose();
@@ -361,6 +364,7 @@ function back() {
 </script>
 
 <style scoped>
+.sync-note { font-size: 13px; line-height: 1.4; text-align: center; color: #446860; }
 .voice-pack { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; justify-content:center; color:#536675; margin:12px auto 0; font-size:13px; line-height:1.55; text-align:center; }
 .voice-pack.ready { color:#22634f }
 .voice-pack button { margin:0; padding:0 13px; font:inherit; font-weight:bold; background:#effaf4; color:#126048; min-height:44px; border:1px solid #a8d8c6; border-radius:14px; cursor:pointer; }

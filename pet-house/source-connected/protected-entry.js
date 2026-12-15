@@ -26,7 +26,18 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
  window.addEventListener('pagehide',pageHidden);
  function showStatus(value){let badge=document.getElementById('database-sync-status');if(!badge){badge=document.createElement('output');badge.id='database-sync-status';badge.className='social-sync-status';badge.setAttribute('role','status');document.body.append(badge);}badge.replaceChildren();badge.append(document.createTextNode(({synced:'装修已保存',pending:'正在保存装修',offline:'网络中断，装修已保留在本机',conflict:'发现不同版本的存档'})[value.state]||value.message));if(value.state==='conflict'){const retry=document.createElement('button');retry.type='button';retry.textContent='重新进入并检查';retry.onclick=()=>location.reload();badge.append(retry);}badge.dataset.state=value.state;}
  try{
-  access=await connectRoomAccess({apiBase,isActive:()=>!landscape.blocked});
+  access=await connectRoomAccess({apiBase,isActive:()=>!landscape.blocked,onExpired(){
+   if(disposed)return;
+   try{dispose();demoRoom?.dispose();}finally{
+    const message=document.createElement('section');message.className='room-entry-message';
+    message.setAttribute('role','alert');
+    const title=document.createElement('h1');title.textContent='这台设备已退出家庭登录';
+    const detail=document.createElement('p');detail.textContent='回到学习页重新登录后，可以再进小屋。';
+    const back=document.createElement('button');back.type='button';back.textContent='返回学习';back.onclick=exit;
+    message.append(title,detail,back);
+    document.body.replaceChildren(message);back.focus();
+   }
+  }});
   if(disposed){access.dispose();return;}
   const [
    {openDatabaseStorage},{isRoomLesson},{createRoomGraphicsRecovery},{createRoomLanguageView},{resolveQuality},capabilities,

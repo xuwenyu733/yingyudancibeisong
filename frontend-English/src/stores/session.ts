@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { request } from '../api/http';
+import { familyDeviceSession } from '../utils/practice-storage';
 import { captureLearningSession, setLearningToken } from '../utils/learning-session'
 
 export const useSessionStore = defineStore('session', () => {
@@ -14,6 +16,8 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function logout() {
+    // Dispatch with the old bearer before invalidating local callbacks.
+    if (familyDeviceSession()) void request('/auth/logout', { method:'POST' }).catch(() => undefined);
     setLearningToken('')
     token.value = ''
   }

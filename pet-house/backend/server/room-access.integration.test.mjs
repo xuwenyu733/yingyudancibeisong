@@ -6,14 +6,22 @@ import {createAppServer} from './server.mjs';
 test('real MySQL child identities and unlimited online statistics survive legacy locks and restarts', {skip:process.env.PET_ROOM_SOCIAL_INTEGRATION!=='1'},async()=>{
  const suffix=randomBytes(8).toString('hex'),aId='room-qa-a-'+suffix,bId='room-qa-b-'+suffix,cId='room-qa-c-'+suffix;
  let selected=aId,now=Date.UTC(2026,10,5,2),app,base;const keys=new Set(),config={...await loadConfig(),roomAccessEnabled:true};
+ const binding='d03a7211-1993-4b39-a46a-143d419a57fc.'+'b'.repeat(64);
+ let attach=false,login='ok';
  const learningFetcher=async(url,options)=>{
+  if(url.endsWith('/auth/room-status')){
+   assert.equal(options.headers.Authorization,'RoomCheck '+binding);
+   assert.equal(options.method,'POST');
+   if(login==='offline')throw Error('Disconnected');
+   return login==='ok'?Response.json({active:true}):new Response('{}',{status:401});
+  }
   if(options.headers.Authorization!=='Bearer '+ 'a'.repeat(40))return new Response('{}',{status:401});
   const childId=options.headers['X-Learning-Child']||selected;
   if(![aId,bId,cId].includes(childId))return new Response('{}',{status:404});
   const endpoint=new URL(url);
   if(endpoint.pathname.endsWith('/economy/wallet'))return Response.json({childId,ledger:[],nextCursor:0,hasMore:false});
   assert(endpoint.pathname.endsWith('/children'));
-  return Response.json({currentChildId:childId,items:[{id:childId,nickname:'小屋测试'}]});
+  return Response.json({currentChildId:childId,items:[{id:childId,nickname:'小屋测试'}]},attach?{headers:{'X-Room-Binding':binding}}:{});
  };
  async function start(){app=await createAppServer(config,{roomClock:()=>now,learningFetcher});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;}
  async function call(path,{token,data,origin}={}){const res=await fetch(base+path,{method:data===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{}),...(origin?{Origin:origin}:{})},body:data===undefined?undefined:JSON.stringify(data)});return {status:res.status,body:await res.json()};}
@@ -60,6 +68,23 @@ test('real MySQL child identities and unlimited online statistics survive legacy
   const current=sessions.at(-1),other=sessions.at(-2);ok(await call('/api/v1/room-access/revoke',{token:current.accessToken,data:{all:false}}));assert.equal((await call('/api/v1/social/me',{token:current.accessToken})).status,401);ok(await call('/api/v1/social/me',{token:other.accessToken}));
   ok(await call('/api/v1/room-access/revoke',{token:other.accessToken,data:{all:true}}));assert.equal((await call('/api/v1/social/me',{token:other.accessToken})).status,401);ok(await call('/api/v1/social/me',{token:b.accessToken}));
   const legacy=await enter(aId);await app.pool.execute('UPDATE social_sessions SET created_at=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 2 DAY),expires_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 400 DAY) WHERE token_hash=SHA2(?,256)',[legacy.accessToken]);assert.equal((await call('/api/v1/social/me',{token:legacy.accessToken})).status,401,'historical 400-day learner tokens cannot outlive the 24-hour age bound');
-  console.log(JSON.stringify({verifiedChildIdentity:true,ticketsSingleUse:true,perUserIsolation:true,multipleTabsCountOnce:true,noMandatoryBreak:true,noDailyLimit:true,reopenAndRestartAllowed:true,reportingBoundaryOnly:true}));
+  // Device logout must protect both a previously redeemed session and
+  // a ticket issued before revocation. A sibling login must stay usable.
+  attach=true;
+  const session=await enter(aId);
+  const pending=ok(await call('/api/v1/room-access/ticket',{token:'a'.repeat(40),data:{childId:aId}}));
+  const probe=()=>call('/api/v1/social/me',{token:session.accessToken});
+  ok(await probe());
+  await app.close(); await start();
+  ok(await probe());
+  login='offline';
+  assert.equal((await probe()).status,503);
+  login='ok';ok(await probe());
+  login='revoked';
+  assert.equal((await probe()).status,401);
+  assert.equal((await call('/api/v1/room-access/redeem',{data:{ticket:pending.ticket,childId:aId}})).status,401);
+  assert.equal((await call('/api/v1/room-access/heartbeat',{token:session.accessToken,data:{sessionId:'after-logout',sequence:2,active:true}})).status,401);
+  ok(await call('/api/v1/social/me',{token:b.accessToken}));
+  console.log(JSON.stringify({deviceLogout:true,proofSurvivesRestart:true,verifiedChildIdentity:true,ticketsSingleUse:true,perUserIsolation:true,multipleTabsCountOnce:true,noMandatoryBreak:true,noDailyLimit:true,reopenAndRestartAllowed:true,reportingBoundaryOnly:true}));
  }finally{if(app){for(const key of keys){await app.pool.execute('DELETE FROM usr_accounts WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM sys_save_slots WHERE namespace=?',[key]);await app.pool.execute('DELETE FROM social_accounts WHERE account_key=?',[key]);}await app.close();}}
 });

@@ -15,3 +15,19 @@ test('online recording sends the final inactive update, stops hidden polling and
  doc.hidden=false;doc.visibilityState='visible';events.get('visibilitychange')();await new Promise(resolve=>setImmediate(resolve));assert.equal(timers.size,1);assert.equal(beats.length,4);assert.equal(beats.at(-1).active,true);
  access.dispose();assert.equal(timers.size,0);assert.equal(events.size,0);
 });
+test('an explicit revoked login pauses the active room once, but a temporary failure does not log the child out',async()=>{
+ const timers=new Set(),events=new Map(),storage=new Map([['room-private-session:http://localhost','b'.repeat(64)]]);
+ const win={location:{hash:''},crypto:webcrypto,sessionStorage:{getItem:k=>storage.get(k),removeItem:k=>storage.delete(k)},setInterval(fn){timers.add(fn);return fn},clearInterval:fn=>timers.delete(fn),addEventListener:()=>{},removeEventListener:()=>{},dispatchEvent:()=>{},CustomEvent:class{}};
+ const doc={defaultView:win,hidden:false,visibilityState:'visible',querySelector:()=>null,getElementById:()=>null,addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name)};
+ let status=200,exits=0;
+ const fetcher=async url=>url.endsWith('/social/me')?Response.json({identity:{accountKey:'learner-test'}}):Response.json({ok:status===200},{status});
+ const access=await connectRoomAccess({apiBase:'http://localhost',doc,fetcher,onExpired:()=>exits++});
+ status=503;
+ await access.check();assert.equal(access.allowed,true);assert.equal(storage.size,1);assert.equal(exits,0);
+ status=401;
+ await Promise.all([access.check(),access.check()]);
+ assert.equal(exits,1);assert.equal(access.allowed,false);assert.equal(storage.size,0);
+ assert.equal(timers.size,0);assert.equal(events.size,0);
+ await assert.rejects(access.fetcher('/api/v1/social/me'),{code:'ROOM_ENTRY_REOPEN_REQUIRED'});
+ access.dispose();
+});

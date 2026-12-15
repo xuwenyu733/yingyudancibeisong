@@ -213,13 +213,48 @@
       </view>
     </view>
 
+    <view v-if="connected" class="card family-practice device-panel">
+      <text class="device-heading">家庭账号 · 登录设备</text>
+      <text class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</text>
+      <button class="btn btn-line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
+      <view v-for="device in devices" :key="device.id" class="device-row">
+        <text class="device-name">{{ device.name }}{{ device.current ? ' · 当前登录' : '' }}</text>
+        <text class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</text>
+        <button v-if="!device.current && selectedDevice !== device.id" class="btn btn-line" :disabled="loadingDevices" @click="selectDevice(device.id)">让这次登录退出</button>
+        <view v-if="selectedDevice === device.id" class="device-fields">
+          <text>仅退出选中的登录。原设备上还没同步的内容不会传过来。</text>
+          <input v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
+          <input v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+          <button class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>
+          <button class="btn btn-line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
+        </view>
+      </view>
+      <text v-if="deviceNotice" role="status">{{ deviceNotice }}</text>
+    </view>
+    <!-- #ifdef H5 -->
+    <view v-if="connected" class="card family-practice device-panel">
+      <text class="device-heading">把旧离线版的学习记录带过来</text>
+      <text class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</text>
+      <button class="btn btn-line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
+      <view v-if="transfer" class="device-fields">
+        <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
+        <text class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</text>
+        <input v-model.trim="importAccount" class="field" aria-label="接收档案的家庭账号" placeholder="家庭账号" maxlength="32" />
+        <input v-model="importPassword" class="field" :password="true" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
+        <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在核对记录…' : '确认迁入新档案' }}</button>
+        <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消</button>
+      </view>
+      <text v-if="transferMessage" role="status">{{ transferMessage }}</text>
+    </view>
+    <!-- #endif -->
     <view class="card family-practice">
-      <button class="btn btn-line" @click="showBind = !showBind">换设备时如何找回档案</button>
+      <button class="btn btn-line" @click="showBind = !showBind">{{ connected ? '家庭账号恢复与小屋权限' : '换设备时如何找回档案' }}</button>
       <view v-if="showBind" class="family-practice">
-        <text class="muted">给当前家庭绑定账号，之后可以在电脑和手机继续学习。</text>
-        <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" placeholder="设置家庭账号" />
-        <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" placeholder="设置至少 10 个字符的密码" />
-        <button class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
+        <text v-if="connected" class="muted">换设备时用同一个家庭账号登录，选择同一个孩子。需要更新恢复码或调整权限时，请在下方验证身份。</text>
+        <text v-else class="muted">给当前家庭绑定账号，之后可以在电脑和手机继续学习。</text>
+        <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" :placeholder="connected ? '家庭账号' : '设置家庭账号'" />
+        <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" :placeholder="connected ? '家庭密码' : '设置至少 10 个字符的密码'" />
+        <button v-if="!connected" class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
         <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
         <view v-if="currentId" class="family-practice">
           <text class="muted">管理当前孩子的小屋私聊与朋友参观，请先填写已有的家庭账号和密码。</text>
@@ -270,6 +305,7 @@ import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
 import { learningSessionIsCurrent } from "../../utils/learning-session";
 import { useDailyGoal } from '../../utils/daily-goal';
+import { useFamilyDevices } from '../../utils/family-devices';
 import { useGuardianPage } from "../../utils/use-guardian-page";
 
 const children = ref<Child[]>([]);
@@ -322,7 +358,7 @@ async function getRecoveryCode() {
 
 async function connectFamily() {
   const profile = scope.start();
-  if (!profile || binding.value) return;
+  if (!profile || connected.value || binding.value) return;
   binding.value = true;
   bindingMessage.value = '';
   try {
@@ -382,7 +418,12 @@ function barHeight(count: number) {
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
+const { choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
+  connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
+  closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
+
 const scope = useGuardianPage(() => {
+  closeDevices();
   resetGoal();
   hideChildSheet(false);
   switching.value = binding.value = testing.value = updating.value = false;
@@ -594,18 +635,45 @@ function logout() {
   session.logout();
 }
 
+let selectingFile = false;
 onShow(() => {
   if (!ensureLogin()) return;
+  // A native document picker temporarily backgrounds Android's WebView.
+  // Do not tear down its input or lose the result on the way back.
+  if (selectingFile) {
+    selectingFile = false;
+    if (scope.start()) return;
+  }
   scope.show();
   watchGoal();
 });
-function leaveParent() { unwatchGoal(); hideChildSheet(false); scope.hide(); }
-onHide(leaveParent);
+function leaveParent() {
+  selectingFile = false;
+  unwatchGoal();
+  hideChildSheet(false);
+  scope.hide();
+}
+onHide(() => {
+  // #ifdef H5
+  if (choosingArchive() && document.hidden && /^#\/pages\/parent\/index(?:\?|$)/.test(location.hash)) {
+    selectingFile = true;
+    loginPassword.value = devicePassword.value = importPassword.value = "";
+    return;
+  }
+  // #endif
+  leaveParent();
+});
 onUnload(leaveParent);
 </script>
 
 <style scoped src="../../../../packages/design-system/parent-goal.css"></style>
 <style scoped>
+.device-panel, .device-row, .device-fields { display:flex; flex-direction:column; gap:10px; align-items:stretch; }
+.device-panel .device-heading { font-weight:800; font-size:18px; }
+.device-name { font-weight:700; }
+.device-row { padding:12px 0; border-top:1px solid rgba(24,108,91,.15); }
+.device-panel .field { box-sizing:border-box; width:100%; min-width:0; }
+.device-panel .btn { align-self:flex-start; margin:0; }
 
 
 .profile-name {font-size:22px; font-weight:750; margin-bottom:2px; overflow-wrap:anywhere;}

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { OfflineImportDto, OfflineImportService } from './offline-import.service';
+import { Body, Controller, Get, Ip, Param, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
@@ -10,7 +11,12 @@ import { UpdateChildTextbookDto } from './dto/update-child-textbook.dto';
 @Controller('children')
 @UseGuards(AuthGuard)
 export class ChildrenController {
-  constructor(private readonly childrenService: ChildrenService) {}
+  constructor(private readonly childrenService: ChildrenService, private readonly offlineImport: OfflineImportService) {}
+
+  @Post('offline-import')
+  importOffline(@CurrentUser() parent:ParentUser, @Body() dto:OfflineImportDto, @Ip() address:string) {
+    return this.offlineImport.import(parent,dto,address);
+  }
 
   @Get()
   list(@CurrentUser() parent: ParentUser) {

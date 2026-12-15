@@ -9,6 +9,7 @@ import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { chromium, devices, webkit } from 'playwright';
 import { createAppServer } from '../pet-house/backend/server/server.mjs';
 import { loadConfig } from '../pet-house/backend/server/config.mjs';
+import { checkFamilyContinuity } from './check-family-continuity.mjs';
 import { checkRoomDesignSharing } from './check-room-design-sharing.mjs';
 
 const root = process.cwd();
@@ -19,7 +20,10 @@ const sqliteName = '.browser-quality-' + randomUUID() + '.db';
 const sqlite = resolve(backend, 'prisma', sqliteName);
 const apiPort = Number(process.env.QA_LEARNING_PORT || 3023);
 const apiBase = 'http://127.0.0.1:' + apiPort + '/api';
-const learningPort = useWebKit ? Number(process.env.QA_LEARNING_BACKEND_PORT || apiPort + 1) : apiPort;
+const onlyFamily = process.env.QA_FAMILY_ONLY === '1';
+const proxyLearning = useWebKit || onlyFamily;
+const checkpointNetwork = { reachable: true, failuresLeft: 0 };
+const learningPort = proxyLearning ? Number(process.env.QA_LEARNING_BACKEND_PORT || apiPort + 1) : apiPort;
 const directApi = 'http://127.0.0.1:' + learningPort + '/api';
 let pcUrl, mobileUrl;
 let blockedPreviewOrigin = '';
@@ -105,7 +109,7 @@ async function closeContext(context) {
 async function checkListenerIsolation() {
   const ports=new Set([apiPort,learningPort,roomPort]);
   if (localVoice) ports.add(localVoice);
-  if (ports.size!==(useWebKit?3:2)+(localVoice?1:0) || [...ports].some(port=>!Number.isInteger(port)||port<1025||port>65535)) {
+  if (ports.size!==(proxyLearning?3:2)+(localVoice?1:0) || [...ports].some(port=>!Number.isInteger(port)||port<1025||port>65535)) {
     throw new Error('Each test listener requires its own valid loopback port.');
   }
   const probes=[];
@@ -860,8 +864,8 @@ try {
   const h5Dist = process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5';
   if (process.env.QA_JOURNEY_MOBILE_ONLY !== '1') await verifyJourneyTargets(pcDist, 'PC');
   await verifyJourneyTargets(h5Dist, 'H5');
-  const config = await loadConfig();
-  if (config.host !== '127.0.0.1' || config.port === 3306) throw new Error('Browser integration requires its own loopback MySQL instance.');
+  const config = onlyFamily ? null : await loadConfig();
+  if (config && (config.host !== '127.0.0.1' || config.port === 3306)) throw new Error('Browser integration requires its own loopback MySQL instance.');
   previews.push(await preview(pcDist));
   previews.push(await preview(h5Dist));
   [pcUrl,mobileUrl] = previews.map(server => 'http://127.0.0.1:' + server.address().port);
@@ -882,9 +886,19 @@ try {
   assert.equal(update.status,0);
   learning = spawn(process.execPath,[join(backend,'dist/main.js')],{cwd:backend,env,stdio:['ignore','ignore','inherit']});
   await waitForHealth(learning);
-  if (useWebKit) {
+  if (proxyLearning) {
     learningProxy = createServer((incoming,outgoing) => {
       if (blockedPreviewOrigin) { incoming.socket.destroy(); return; }
+      // Windows WebKit can bypass route interception on the first request
+      // after setOffline(false). Count real uploads at the isolated API edge.
+      if (onlyFamily && incoming.method === 'POST' && incoming.url === '/api/study/continuity' &&
+          (!checkpointNetwork.reachable || checkpointNetwork.failuresLeft > 0)) {
+        if (checkpointNetwork.reachable) checkpointNetwork.failuresLeft--;
+        incoming.resume();
+        outgoing.writeHead(503,{'Content-Type':'application/json','Access-Control-Allow-Origin':mobileUrl});
+        outgoing.end('{"message":"Reconnect in progress"}');
+        return;
+      }
       const upstream = forwardHttp({
         hostname:'127.0.0.1', port:learningPort, path:incoming.url,
         method:incoming.method, headers:incoming.headers,
@@ -900,8 +914,10 @@ try {
       learningProxy.listen(apiPort,'127.0.0.1',accept);
     });
   }
-  room = await createAppServer({...config,learningApi:apiBase,learningWebOrigin:pcUrl,roomHostOrigins:[pcUrl,mobileUrl,'null']});
-  await new Promise((accept,reject)=>{room.server.once('error',reject);room.server.listen(roomPort,'127.0.0.1',accept);});
+  if (config) {
+    room = await createAppServer({...config,learningApi:apiBase,learningWebOrigin:pcUrl,roomHostOrigins:[pcUrl,mobileUrl,'null']});
+    await new Promise((accept,reject)=>{room.server.once('error',reject);room.server.listen(roomPort,'127.0.0.1',accept);});
+  }
   if (useWebKit) {
     await startWebKit();
   } else {
@@ -913,7 +929,8 @@ try {
   const onlyFirstProfile = process.env.QA_FIRST_PROFILE_ONLY === '1';
   const onlyExperience = process.env.QA_LEARNING_EXPERIENCE_ONLY === '1';
   const onlyEvidence = process.env.QA_LEARNING_EVIDENCE_ONLY === '1';
-  if (!onlyFirstProfile && !onlyExperience && !onlyEvidence) {
+  if (onlyFamily) await checkFamilyContinuity(browser,{pcUrl,mobileUrl,chooseExperienceAnswer,checkpointNetwork});
+  if (!onlyFamily && !onlyFirstProfile && !onlyExperience && !onlyEvidence) {
     const includePc = process.env.QA_JOURNEY_MOBILE_ONLY !== '1';
     await checkStaleChildEntries(includePc);
     if (includePc) await checkReviewPacing(browser, false);
@@ -925,7 +942,7 @@ try {
     await rotateWindowsWebKit();
     if (includePc && !useWebKit) await checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice });
   }
-  if (onlyFirstProfile || process.env.QA_FIRST_PROFILE_TEST === '1') await checkFirstProfileAfterLostResponse(browser);
+  if (!onlyFamily && (onlyFirstProfile || process.env.QA_FIRST_PROFILE_TEST === '1')) await checkFirstProfileAfterLostResponse(browser);
   if (onlyExperience || process.env.QA_LEARNING_EXPERIENCE === '1') {
     const includePc=process.env.QA_JOURNEY_MOBILE_ONLY !== '1';
     await checkLearningExperience(browser,includePc);

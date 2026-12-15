@@ -24,7 +24,7 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
     query: { receipt: recap.sessionId, from: origin, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
+const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -94,8 +94,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('online', practice.reconnect)
   window.addEventListener('storage', onStudyStorage)
-  window.addEventListener('focus', practice.checkProgress)
-  window.addEventListener('pageshow', practice.checkProgress)
+  window.addEventListener('focus', practice.checkOnReturn)
+  window.addEventListener('pageshow', practice.checkOnReturn)
   document.addEventListener('visibilitychange', practice.visibilityChanged)
   window.addEventListener('beforeunload', beforeUnload)
   const focus = route.query.focus
@@ -111,9 +111,9 @@ onMounted(() => {
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
-  window.removeEventListener('pageshow', practice.checkProgress)
+  window.removeEventListener('pageshow', practice.checkOnReturn)
   document.removeEventListener('visibilitychange', practice.visibilityChanged)
-  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkProgress); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
+  window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkOnReturn); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
 function back() {
   if (origin) {
     const to = origin === 'tasks' ? '/partner/tasks' : '/partner'
@@ -142,12 +142,14 @@ function back() {
     </section>
     <section v-else-if="progressChanged" class="content">
       <div class="card" role="status">
-        <h1>另一页更新了这组练习</h1>
-        <p>{{ storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</p>
+        <h1>{{ elsewhere || newerOnDevice ? '另一台设备有新进度' : '另一页更新了这组练习' }}</h1>
+        <p>{{ elsewhere ? '两边的答案有差异。继续后会用最新进度，本机答案会另存一份。' : storageFailed ? '本页还有未保存的内容，继续后将使用另一页的进度。' : '接着上次的进度做，已经答过的题不用重来。' }}</p>
         <button class="btn" type="button" :disabled="saving" @click="practice.reload">继续最新进度</button>
+        <div v-if="elsewhere && syncNotice" class="muted">{{ syncNotice }}</div>
       </div>
     </section>
     <section v-else class="content">
+      <div v-if="draft && syncNotice && !storageFailed && !loading && !saving && !saveFailed" class="muted sync-note" role="status">{{ syncNotice }}</div>
       <aside v-if="draft && storageFailed" class="card unsaved-note" role="alert">
         <div>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</div>
         <button class="btn line" type="button" @click="persist">重新保存进度</button>
@@ -225,6 +227,7 @@ function back() {
 </template>
 
 <style scoped>
+.sync-note { font-size: 13px; line-height: 1.4; text-align: center; color: #446860; }
 .voice-pack { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; justify-content:center; color:#536675; margin:12px auto 0; font-size:13px; line-height:1.55; text-align:center; }
 .voice-pack.ready { color:#22634f }
 .voice-pack button { margin:0; padding:0 13px; font:inherit; font-weight:bold; background:#effaf4; color:#126048; min-height:44px; border:1px solid #a8d8c6; border-radius:14px; cursor:pointer; }

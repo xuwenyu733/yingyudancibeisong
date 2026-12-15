@@ -4,9 +4,12 @@ import {setRoomInteractivity} from './room-interactivity.mjs';
 export const ROOM_ENTRY_REOPEN_REQUIRED='ROOM_ENTRY_REOPEN_REQUIRED';
 function reopenError(message){return Object.assign(new Error(message),{code:ROOM_ENTRY_REOPEN_REQUIRED});}
 /** Verified child identity and online statistics. No countdown or time-based lockout. */
-export async function connectRoomAccess({apiBase=location.origin,doc=document,fetcher=fetch,isActive=()=>true}={}){
+export async function connectRoomAccess({apiBase=location.origin,doc=document,fetcher=fetch,isActive=()=>true,onExpired=()=>{}}={}){
  const win=doc.defaultView,base=new URL(apiBase);if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw new Error('小屋服务地址无效');
  const origin=base.origin,key='room-private-session:'+origin;
+ // Only the same-origin, locally paired gateway needs its HTTP-only entry
+ // cookie. All normal rooms keep using a room-only bearer without cookies.
+ const paired=win.location?.origin===origin && doc.querySelector?.('meta[name="wq-family-paired"]')?.content==='1';
  const hash=new URLSearchParams(win.location.hash.slice(1)),ticket=hash.get('roomTicket');
  const rewardPending=!!ticket&&hash.get('roomPending')==='1';
  const childKey=key+':verified-child';
@@ -24,7 +27,7 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
   try{win.history.replaceState(null,'',win.location.pathname+win.location.search+suffix);}
   catch{try{win.location.replace('#'+remaining);}catch{}}
  }
- async function raw(path,options={}){return fetcher(origin+path,{...options,credentials:'omit',cache:'no-store',headers:{...options.headers,...(token?{Authorization:'Bearer '+token}:{})},signal:options.signal||AbortSignal.timeout(8000)});}
+ async function raw(path,options={}){return fetcher(origin+path,{...options,credentials:paired?'same-origin':'omit',cache:'no-store',headers:{...options.headers,...(token?{Authorization:'Bearer '+token}:{})},signal:options.signal||AbortSignal.timeout(8000)});}
  if(ticket){
   // A one-use ticket is carried only in the URL fragment, never in HTTP URLs/logs.
   const childId=hash.get('roomChild');
@@ -59,23 +62,38 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
   throw reopenError('小屋身份已失效，请从学习页面重新打开');
  }
  if(!meResponse.ok)throw new Error(me?.message||'小屋服务暂时不可用，请稍后重新连接');
- let disposed=false,sequence=0,current=null,pending=null,room=null;
+ let disposed=false,expired=false,sequence=0,current=null,pending=null,room=null;
+ function expire(){
+  if(disposed||expired)return;
+  expired=true;
+  // A late heartbeat from a retired frame must not clear a newer login.
+  try{if(win.sessionStorage.getItem(key)===token)forgetSession();}catch{}
+  token='';childBinding=null;
+  ticker.dispose();
+  win.removeEventListener('pagehide',hide);
+  if(attached)onExpired();
+ }
  const sessionId=createRequestId(win.crypto).replaceAll('-','');
  function pause(){try{const inactive=setRoomInteractivity(doc,room?.api,'availability',!isActive());win.dispatchEvent(new win.CustomEvent('room-access-pause',{detail:{paused:inactive}}));}catch{}}
  async function beat(){
-  if(disposed)return current;if(pending)return pending;
+  if(disposed||expired)return current;if(pending)return pending;
   pending=(async()=>{try{
-   const response=await raw('/api/v1/room-access/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId,sequence:++sequence,active:doc.visibilityState==='visible'&&isActive()})});const value=await response.json();
+   const response=await raw('/api/v1/room-access/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId,sequence:++sequence,active:doc.visibilityState==='visible'&&isActive()})});
+   if(response.status===401){expire();return null;}
+   const value=await response.json();
    if(!response.ok||!value.ok)throw new Error('暂时无法同步在线记录');current=value;return value;
   }catch{return null;}finally{pending=null;}})();return pending;
  }
  const visible=()=>{pause();void (async()=>{if(pending)await pending;if(!disposed)await beat();})();};
  const hide=()=>{try{void raw('/api/v1/room-access/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId,sequence:++sequence,active:false}),keepalive:true}).catch(()=>{});}catch{}};win.addEventListener('pagehide',hide);
+ let attached=false;
  const ticker=createVisibleTicker({doc,interval:5000,onTick:()=>void beat(),onHidden:visible,onVisible:visible});await beat();
+ if(expired)throw reopenError('这台设备已退出家庭登录，请回学习页重新登录。');
+ attached=true;
  const childId=childBinding?.token===token&&childBinding.accountKey===accountKey&&validChild(childBinding.childId)?childBinding.childId:null;
- return {identity:me.identity,childId,rewardPending,get allowed(){return !disposed;},get status(){return current;},
-  fetcher(input,options={}){const path=new URL(input,origin);if(path.origin!==origin||!path.pathname.startsWith('/api/v1/'))throw new Error('小屋凭据不能发送给其他服务');return raw(path.pathname+path.search,options);},
+ return {identity:me.identity,childId,rewardPending,get allowed(){return !disposed&&!expired;},get status(){return current;},
+  fetcher(input,options={}){if(expired)return Promise.reject(reopenError('这台设备已退出家庭登录。'));const path=new URL(input,origin);if(path.origin!==origin||!path.pathname.startsWith('/api/v1/'))throw new Error('小屋凭据不能发送给其他服务');return raw(path.pathname+path.search,options);},
   attach(value){room=value;pause();},check:beat,async refreshActivity(){pause();if(pending)await pending;if(!disposed)return beat();},
-  dispose(){if(disposed)return;hide();disposed=true;ticker.dispose();win.removeEventListener('pagehide',hide);setRoomInteractivity(doc,room?.api,'availability',false);},
+  dispose(){if(disposed)return;if(!expired)hide();disposed=true;ticker.dispose();win.removeEventListener('pagehide',hide);setRoomInteractivity(doc,room?.api,'availability',false);},
  };
 }

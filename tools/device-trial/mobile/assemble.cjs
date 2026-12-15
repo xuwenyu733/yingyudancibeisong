@@ -41,9 +41,18 @@ edit('src/pages/auth/login.vue',s=>s.replace(/<view ref="familyForm" class="fami
       </view>
       <!-- #endif -->`)
  .replace('首次使用，可以请家长陪你一起完成','首次使用，请和家长一起建立学习档案。'));
-edit('src/pages/parent/index.vue',s=>s.replace(/    <view class="card family-practice">\n      <button class="btn btn-line" @click="showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
+fs.copyFileSync(local('mobile/export-study.ts'),file('src/utils/export-study.ts'));
+edit('src/pages/parent/index.vue',s=>s
+ .replace('<script setup lang="ts">', `<script setup lang="ts">
+import { useTrialExport } from "../../utils/export-study";
+const { exportStudy, exporting, exportMessage, clearExport } = useTrialExport(() => scope);`)
+ .replace('const scope = useGuardianPage(() => {','const scope = useGuardianPage(() => {\n  clearExport();')
+ .replace(/    <view class="card family-practice">\n      <button class="btn btn-line" @click="showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
       <text class="tip-title">本机档案</text>
       <text class="muted">学习记录和小屋仅在这台设备上保存。卸载或清除应用数据会删除记录。测试版不连接线上账号或好友。</text>
+      <text class="muted">换到联机版时，先完成手上的练习，再为每个孩子单独导出。积分、测验、小屋和照片仍留在这里。</text>
+      <button class="btn btn-line" :disabled="exporting" @click="exportStudy">导出学习记录</button>
+      <text v-if="exportMessage" role="status" class="muted">{{ exportMessage }}</text>
     </view>
 `).replaceAll('退出登录','返回开始页'));
 edit('src/pages/home/index.vue',s=>s.replace(/  if \(navigator\.onLine === false\) \{[^]*?\n  \}\n/,''));

@@ -9,6 +9,7 @@
       <view class="meta">
         <text class="meta-item chip">📅 {{ errorText ? '本机练习' : streakMessage(task?.streak) }}</text>
         <text v-if="!errorText" class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
+        <button v-if="syncLabel" class="meta-item parent" @click="continuity.refresh(true)">{{ syncLabel }}</button>
         <button class="meta-item parent" @click="goParent">家长入口</button>
       </view>
     </view>
@@ -139,6 +140,7 @@ import { streakMessage, activityHeight, studyMinutes } from "../../utils/learnin
 import { batchHint, dailyHeading, pacedGoal, studyAction, compactHeading } from '../../utils/today-plan';
 import { practiceHome } from '../../utils/practice-home';
 import { gradeTheme } from '../../../../packages/design-system/grade'
+import { createContinuityMonitor } from '../../utils/continuity';
 import { syncPendingPractice } from '../../utils/practice-submission';
 import { syncRoomEvidence } from '../../utils/room-lesson';
 import LearningHub from '../../components/LearningHub.vue';
@@ -261,12 +263,16 @@ function isInForeground() {
   // #endif
 }
 
+const syncLabel = ref('');
+const continuity = createContinuityMonitor(isInForeground, value => { syncLabel.value = value; });
+
 function scheduleDayCheck() {
   clearTimeout(dayTimer);
   if (isInForeground()) dayTimer = setTimeout(checkStudyDay, untilNextStudyDay() + 50);
 }
 
 function checkStudyDay() {
+  continuity.refresh();
   if (!isInForeground()) { clearTimeout(dayTimer); return; }
   if (checkedDay !== studyDay() || !practiceProfileIsCurrent(shownPractice)) void load();
   else scheduleDayCheck();
@@ -303,6 +309,7 @@ function reconnectHome() {
 }
 
 async function readHome(keepCurrent: boolean) {
+  continuity.stop();
   const version = ++loadVersion;
   const current = () => active && version === loadVersion;
   checkedDay = studyDay();
@@ -348,6 +355,11 @@ async function readHome(keepCurrent: boolean) {
         }
       } catch (error) { if (latest()) errorText.value = errorMessage(error); }
     }
+    continuity.start(profile, settled => {
+      if (!stillSelected()) return;
+      refreshPractice();
+      if (settled) { void player.refreshWallet().catch(() => undefined); void loadRoute(); void readPlan(); }
+    });
     void syncPendingPractice().then(submitted => {
       if (!stillSelected()) return;
       refreshPractice();
@@ -448,6 +460,7 @@ onShow(() => {
   void load();
 });
 onHide(() => {
+  continuity.stop();
   active = false;
   loadVersion++;
   clearTimeout(dayTimer);
