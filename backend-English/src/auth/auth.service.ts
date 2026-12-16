@@ -17,6 +17,7 @@ import { DataStore } from '../store/data.store';
 import { authSecret } from '../common/env';
 
 interface TokenPayload {
+  typ?: 'learning';
   sub: string;
   exp: number;
   revision?: number;
@@ -297,7 +298,7 @@ export class AuthService {
 
   private sign(userId: string, revision: number, sid?: string): string {
     const payload: TokenPayload = {
-      sub: userId, sid,
+      typ: 'learning', sub: userId, sid,
       revision,
       exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     };
@@ -323,10 +324,17 @@ export class AuthService {
       throw new UnauthorizedException('请先登录');
     }
 
-    const payload = JSON.parse(
-      Buffer.from(body, 'base64url').toString(),
-    ) as TokenPayload;
-    if (!payload.sub || payload.exp < Date.now()) {
+    let payload: TokenPayload;
+    try {
+      payload = JSON.parse(Buffer.from(body, 'base64url').toString()) as TokenPayload;
+    } catch { throw new UnauthorizedException('登录已失效，请重新登录'); }
+    // Older family and developer sessions predate the explicit type.
+    if (!payload || typeof payload.sub !== 'string' || !payload.sub ||
+        (payload.typ !== undefined && payload.typ !== 'learning') ||
+        'role' in payload || 'credentialTag' in payload ||
+        (payload.revision !== undefined && (!Number.isSafeInteger(payload.revision) || payload.revision < 0)) ||
+        (payload.sid !== undefined && (typeof payload.sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(payload.sid))) ||
+        !Number.isSafeInteger(payload.exp) || payload.exp <= Date.now()) {
       throw new UnauthorizedException('登录已过期');
     }
     return payload;

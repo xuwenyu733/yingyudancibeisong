@@ -29,7 +29,11 @@ export function pairPage() {
   `const f=document.querySelector('#form'), statusLine=document.querySelector('#state'), action=document.querySelector('#submit');
   f.onsubmit=async event=>{ event.preventDefault(); if(action.disabled)return;action.disabled=true;
     try{const r=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:f.querySelector('input').value.trim()})});
-    if(r.ok){location.replace('/');return}
+    if(r.ok){
+      const code=new URLSearchParams(location.search).get('design')||'';
+      location.replace(/^(?:[0-9]{4}|s[0-9a-f]{24})$/.test(code)?'/?design='+code:'/');
+      return
+    }
     statusLine.textContent=(await r.json()).message; f.querySelector('input').value='';}
     catch{statusLine.textContent='连接中断了，请确认电脑开着，再点一次配对。'}finally{action.disabled=false}};`);
 }

@@ -43,7 +43,7 @@ export function offlineArchive(raw:string):Archive {
   try{ f=JSON.parse(raw) as Archive; }catch{return invalid();}
   if(!f||typeof f!=='object'||Object.keys(f).length!==10||f.format!=='wordquest.review.v1'||
     typeof f.source!=='string'||!/^[0-9a-f]{64}$/.test(f.source)||
-    typeof f.nickname!=='string'||!f.nickname.trim()||f.nickname.length>12||/[\u0000-\u001f\u007f<>]/.test(f.nickname)||
+    typeof f.nickname!=='string'||!f.nickname.trim()||f.nickname.length>12||Array.from(f.nickname).some(c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127 || c==='<' || c==='>')||
     !Number.isInteger(f.grade)||f.grade<1||f.grade>9||
     typeof f.textbookId!=='string'||!/^[\w.-]{1,128}$/.test(f.textbookId)||
     !Number.isInteger(f.newWordsPerDay)||f.newWordsPerDay<1||f.newWordsPerDay>30||

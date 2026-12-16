@@ -1,0 +1,193 @@
+import { test, after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+import { chromium } from 'playwright';
+
+let browser,server,url;
+const who = name => ({id:name,username:name,role:name==='operator'?'ADMIN':'SUPER_ADMIN',enabled:true});
+const empty={items:[],total:0,page:1,pageSize:20};
+const child=(nickname='测试档案')=>({id:'child1',parentNickname:'测试家长',nickname,grade:3,balance:0,attempts:0});
+before(async()=>{
+  const dist=resolve('admin-English/dist');
+  await readFile(resolve(dist,'index.html'));
+  server=createServer(async (req,res)=>{
+    const path=new URL(req.url,'http://localhost').pathname;
+    const type={'.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'}[extname(path)];
+    const file=resolve(dist,type?'.'+path:'index.html');
+    if(!file.startsWith(dist+sep)) return res.writeHead(404).end();
+    try { const data=await readFile(file); res.writeHead(200,{'content-type':type||'text/html; charset=utf-8'}).end(data); }
+    catch {res.writeHead(404).end();}
+  });
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  url='http://127.0.0.1:'+server.address().port;
+  browser=await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE||undefined});
+});
+after(async()=>{await browser?.close();server?.close();});
+async function fixture(t,custom){
+  const context=await browser.newContext({serviceWorkers:'block'});
+  t.after(()=>context.close());
+  context.setDefaultTimeout(5400);
+  await context.route('**/*', async route=>{
+    const request=route.request(), target=new URL(request.url());
+    if(target.origin===url&&!target.pathname.startsWith('/api/'))return route.continue();
+    if(!target.pathname.startsWith('/api/admin/'))return route.abort();
+    const path=target.pathname.slice('/api/admin/'.length);
+    const headers={'access-control-allow-origin':url,'access-control-allow-headers':'content-type,authorization','access-control-allow-methods':'POST, GET, PATCH, DELETE, OPTIONS'};
+    const send=(json,status=200)=>route.fulfill({status,headers,json});
+    if(request.method()==='OPTIONS')return send({});
+    const user=request.headers().authorization?.split(' ')[1];
+    if(path==='auth/login'){
+      const {username}=request.postDataJSON();return send({token:username,user:who(username)});
+    }
+    if(path==='me') return send(who(user));
+    if(path==='dashboard')return send({parents:1,children:1,words:1,orders:0,paidOrders:0,orderByStatus:[],last7Days:[],recentAudits:[]});
+    if(await custom?.({route,path,request,send,user,q:target.searchParams.get('q')}))return;
+    if(path==='children')return send({...empty,items:[child()],total:1});
+    return send(empty);
+  });
+  const p=await context.newPage();
+  const login=async(page,name)=>{
+    await page.goto(url+'/login');
+    await page.locator('input[autocomplete=username]').fill(name);
+    await page.locator('input[type=password]').fill('fixture-password');
+    await page.getByText('进入后台',{exact:true}).click();
+    await page.locator('.topbar-user').filter({hasText:name}).waitFor();
+  };
+  await login(p,'qa-owner');
+  await p.goto(url+'/users');
+  await p.getByText('选中加分').waitFor();
+  return {p,context,login};
+}
+test('后台退出及换账号会使旧标签里的用户资料与发放表单失效',async t=>{
+  const {p,context,login}=await fixture(t);
+  await p.getByText('选中加分').click();
+  const other=await context.newPage();
+  await other.goto(url+'/dashboard');
+  await other.getByRole('button',{name:'退出',exact:true}).click();
+  await other.waitForURL('**/login');
+  await login(other,'operator');
+  await p.bringToFront();
+  await p.getByRole('cell',{name:'测试档案',exact:true}).waitFor({state:'hidden'});
+  await p.getByText('发放积分',{exact:true}).waitFor({state:'hidden'});
+  assert.doesNotMatch(await p.locator('body').innerText(),/qa-owner/);
+});
+test('发放已成功但回执丢失，重载核对沿用一次操作号',async t=>{
+  const ids=[];
+  const {p}=await fixture(t,async ({route,path,request,send})=>{
+    if(!path.endsWith('/credit'))return;
+    ids.push(request.postDataJSON().eventId);
+    if(ids.length===1) await route.abort('connectionreset');
+    else await send({applied:false,balance:10,delta:10});
+    return true;
+  });
+  await p.getByText('选中加分').click();
+  await p.getByText('发放积分',{exact:true}).click();
+  await p.getByText(/网络异常|发放结果待确认|未收到发放/).first().waitFor();
+  assert.ok(ids[0],'需要稳定的发放编号');
+  await p.reload();
+  await p.getByRole('button',{name:/核对.*发放|重试.*发放/}).click();
+  await p.getByText(/已入账|已发放/).first().waitFor();
+  assert.deepEqual(ids,[ids[0],ids[0]]);
+});
+test('旧的搜索响应不能覆盖刚刚选定的孩子',async t=>{
+  let release;
+  const paused=new Promise(ok=>{release=ok});
+  const {p}=await fixture(t,async ({path,q,send})=>{
+    if(path!=='children'||!q)return;
+    if(q==='甲')await paused;
+    await send({...empty,items:[child(q)],total:1});
+    return true;
+  });
+  const field=p.locator('input[placeholder*="昵称 / 家长"]');
+  const older=p.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  await field.fill('甲');await field.press('Enter');await older;
+  const finished=p.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  try{
+    await field.fill('乙');await field.press('Enter');
+    await p.getByRole('cell',{name:'乙',exact:true}).waitFor();
+  }finally{release()}
+  await (await finished).finished();
+  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  assert.equal(await p.getByRole('cell',{name:'乙',exact:true}).count(),1);
+});
+
+async function catalogueFixture(t,{holdUnits,holdSave}={}) {
+  const books = ['a','b'].map(id=>({id,grade:3,volume:'上册',publisher:'词库测试',name:'词书'+id}));
+  const units=books.map(book=>({id:book.id+'1',textbookId:book.id,title:'单元'+book.id,order:1,free:true}));
+  const posted=[];
+  const {p}=await fixture(t,async({path,request,send})=>{
+    const params=new URL(request.url()).searchParams;
+    if(path==='textbooks')await send(books);
+    else if(path==='units'){
+      const selected=params.get('textbookId');
+      if(selected==='b')await holdUnits;
+      await send(units.filter(u=>u.textbookId===selected));
+    } else if(path==='words'&&request.method()==='POST'){
+      posted.push(request.postDataJSON());await holdSave;await send(posted.at(-1),201);
+    } else if(path==='words'){
+      const unitId=params.get('unitId');
+      await send({...empty,total:1,items:[{id:unitId+'w',unitId,spelling:unitId==='a1'?'tree':'plant',meaning:'植物',phonetic:'',example:''}]});
+    } else return false;
+    return true;
+  });
+  await p.goto(url+'/catalog');
+  await p.getByRole('cell',{name:'tree',exact:true}).click();
+  const word=p.locator('#editor-wordForm input').nth(1);
+  assert.equal(await word.inputValue(),'tree');
+  return {p,word,posted};
+}
+
+test('切换教材后不再把上一单元的内容写回旧词书',async t=>{
+  const gate=Promise.withResolvers();
+  const {p,word,posted}=await catalogueFixture(t,{holdUnits:gate.promise});
+  try {
+    await p.getByLabel('选择教材').selectOption('b');
+    const save=p.getByRole('button',{name:'保存单词',exact:true});
+    if(await save.isEnabled()) await save.click();
+    assert.equal(await word.inputValue(),'');
+    assert.deepEqual(posted,[]);
+    assert.equal(await save.isDisabled(),true);
+    assert.equal(await p.getByLabel('选择单元').inputValue(),'');
+  } finally { gate.resolve() }
+  await p.getByRole('cell',{name:'plant',exact:true}).waitFor();
+  assert.equal(await p.getByLabel('选择单元').inputValue(),'b1');
+  assert.equal(await p.getByRole('button',{name:'保存单词',exact:true}).isEnabled(),true);
+});
+
+test('上一单元保存完成时保留新单元正在编辑的单词',async t=>{
+  const gate=Promise.withResolvers();
+  const {p,word,posted}=await catalogueFixture(t,{holdSave:gate.promise});
+  const save=p.getByRole('button',{name:'保存单词',exact:true});
+  try {
+    const request=p.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/admin/words'));
+    await save.click();
+    await request;
+    await p.getByLabel('选择教材').selectOption('b');
+    await p.getByRole('cell',{name:'plant',exact:true}).click();
+    await word.fill('plants');
+  } finally { gate.resolve() }
+  await p.waitForFunction(()=>!document.querySelector('button[form="editor-wordForm"]').disabled);
+  assert.equal(await word.inputValue(),'plants');
+  assert.equal(posted.length,1);
+  assert.equal(posted[0].unitId,'a1');
+});
+
+test('批量导入草稿只跟随所属单元，返回时可继续编辑', async t=>{
+  const {p}=await catalogueFixture(t);
+  const book=p.getByLabel('选择教材');
+  const draft=p.locator('details.word-import textarea');
+  const summary=p.locator('details.word-import summary');
+  await summary.click();
+  await draft.fill('spelling\t拼写');
+  await book.selectOption('b');
+  await p.getByRole('cell',{name:'plant',exact:true}).waitFor();
+  await summary.click();
+  assert.equal(await draft.inputValue(),'');
+  await draft.fill('seed\t种子');
+  await book.selectOption('a');
+  await p.getByRole('cell',{name:'tree',exact:true}).waitFor();
+  await summary.click();
+  assert.equal(await draft.inputValue(),'spelling\t拼写');
+});

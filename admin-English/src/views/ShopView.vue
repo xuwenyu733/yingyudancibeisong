@@ -11,11 +11,11 @@ const message = ref('')
 const form = ref<ShopItem>({
   id: '',
   name: '',
-  category: 'food',
+  category: 'furniture',
   price: 10,
   desc: '',
-  roomAction: 'feed',
-  active: true,
+  roomAction: '{}',
+  active: false,
 })
 
 async function load() {
@@ -43,6 +43,7 @@ async function save() {
   if (savePending.value) return
   if (!session.isSuper) return
   message.value = ''
+  error.value = ''
   savePending.value = true
   try {
     await upsertShop({ ...form.value, price: Number(form.value.price) })
@@ -56,7 +57,7 @@ async function save() {
 }
 
 async function remove(id: string) {
-  if (!session.isSuper || !confirm('确认删除？')) return
+  if (!session.isSuper || !confirm('确认删除未兑换的商品？内置商品或已兑换的商品请改为下架。')) return
   error.value = ''
   try {
     await deleteShop(id)
@@ -83,9 +84,15 @@ async function remove(id: string) {
       <form class="form-grid" id="editor-form" @submit.prevent="save">
         <label>ID<input v-model.trim="form.id" required /></label>
         <label>名称<input ref="editorInput" v-model.trim="form.name" required /></label>
-        <label>分类<input v-model.trim="form.category" required /></label>
-        <label>价格<input v-model.number="form.price" required min="0" step="1" type="number" /></label>
-        <label>房间动作<input v-model="form.roomAction" /></label>
+        <label>分类
+          <select v-model="form.category" required>
+            <option value="furniture">家具方案</option>
+            <option value="decor">装饰</option>
+            <option value="outfit">伙伴外观</option>
+          </select>
+        </label>
+        <label>价格<input v-model.number="form.price" required min="0" max="2147483647" step="1" type="number" /></label>
+        <p class="hint full">在下方选择已有商品进行编辑。房间动作与商品编号绑定，新编号可先保存为下架草稿。</p>
         <label>
           上架
           <select v-model="form.active">

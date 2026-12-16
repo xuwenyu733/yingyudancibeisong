@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {createAppServer} from './server.mjs';
+import {createAppServer,viewerColumn} from './server.mjs';
+import {localRequest} from './social-routes.mjs';
 
 test('all four Chinese views and ordinary tables honor namespace filters without changing global catalogs',async()=>{
   const views=['v_account_overview','v_room_furniture_search','v_room_storage_search','v_wallet_receipt_search'];
@@ -38,4 +39,23 @@ test('startup detects a missing worlds migration using read-only queries and nev
   const pool={async query(sql){calls.push(sql);return [[],[]];},async execute(sql){calls.push(sql);return [[],[]];},async end(){ended=true;}};
   await assert.rejects(createAppServer({sourceRoot:fileURLToPath(new URL('../../source-connected',import.meta.url)),database:'pet_room'},{pool}),error=>error.code==='SCHEMA_MIGRATION_REQUIRED');
   assert.equal(ended,true);assert.equal(calls.every(sql=>sql.startsWith('SELECT ')),true);
+});
+
+test('the local viewer is unavailable for a public configuration, forwarded request or a different site',()=>{
+  const direct={socket:{remoteAddress:'127.0.0.1'},headers:{host:'localhost:8899'}};
+  assert.equal(localRequest(direct),true);
+  for(const setting of [{httpHost:'0.0.0.0'},{trustProxy:true},{publicOrigin:'https://room.example.org'}]){
+    assert.equal(localRequest(direct,setting),false);
+  }
+  for (const field of ['via','forwarded','x-forwarded-for','x-real-ip','x-forwarded-host']) {
+    assert.equal(localRequest({...direct,headers:{...direct.headers,[field]:'gateway'}}),false);
+  }
+  assert.equal(localRequest({...direct,headers:{...direct.headers,'sec-fetch-site':'cross-site'}}),false);
+});
+test('viewer masks credentials, private photos and unstructured storage while keeping ordinary catalog fields',()=>{
+  for (const key of ['ticket_hash','token_hash','password_hash','password_salt','status_proof','avatar_data_url','image','value_text']) {
+    assert.equal(viewerColumn(key),"'[受保护]' AS "+String.fromCharCode(96)+key+String.fromCharCode(96));
+  }
+  assert.match(viewerColumn('snapshot_json'),/OCTET_LENGTH/);
+  assert.equal(viewerColumn('名称'),'`名称`');
 });

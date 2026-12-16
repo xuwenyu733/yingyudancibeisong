@@ -83,9 +83,11 @@
           <text class="letter">{{ choiceMark(option, i) }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text v-else-if="picture(option)" class="symbol" aria-hidden="true">{{ picture(option) }}</text><text>{{ option }}</text>
         </button>
       </view>
-      <view v-if="draft.picked" class="rate-card card" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }" aria-live="polite">
-        <text class="rate-title">{{ answerFeedback }}</text>
-        <button class="btn" tabindex="0" :disabled="saving" @click="next">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? (draft.unitTest ? '交卷' : '完成练习') : '下一题' }}</button>
+      <!-- Keep the feedback controls mounted. Android WebView can omit a
+           freshly inserted live region from its accessibility tree. -->
+      <view v-show="!!draft.picked" class="rate-card card" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }" role="group" aria-label="答题反馈">
+        <text class="rate-title" role="status" aria-live="polite">{{ answerFeedback }}</text>
+        <button class="btn" tabindex="0" :aria-label="nextLabel" :disabled="!draft.picked || saving" @click="next">{{ nextLabel }}</button>
       </view>
       <view v-if="error" class="card" role="status">{{ error }}</view>
       <view v-if="voiceLabel" class="voice-pack" :class="{ ready: voiceStatus?.state === 'ready' }">
@@ -103,14 +105,14 @@ import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 // #ifdef APP-PLUS
 import { onBackPress } from '@dcloudio/uni-app';
 // #endif
-import { ref, onUnmounted } from 'vue';
+import { computed, ref, onUnmounted } from 'vue';
 import { usePlayerStore } from '../../stores/player';
 import { isCourseId, type CourseId } from '../../utils/course-packs';
 import { resolveRetest } from '../../utils/practice-storage';
 import { usePractice } from '../../utils/use-practice';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
-import { nextTick, onMounted } from 'vue';
+import { nextTick, onMounted, watch } from 'vue';
 import { useH5InputLabels } from '../../utils/h5-input-labels';
 import { rememberPracticeResultFocus } from '../../utils/practice-result-focus';
 const studyForm = ref<unknown>(null);
@@ -163,6 +165,14 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   openResult(query);
 });
 const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const nextLabel = computed(() => {
+  const current = draft.value;
+  if (saving.value) return '保存中…';
+  if (current?.settlementUnconfirmed) return '查看已提交的结果';
+  if (saveFailed.value) return '重试保存';
+  if (current && current.cursor + 1 === current.steps.length) return current.unitTest ? '交卷' : '完成练习';
+  return '下一题';
+});
 const unsaved = () => !completed && !!draft.value && storageFailed.value;
 const exitMessage = '这组答案还在当前页面，离开后可能丢失。确定离开？';
 
@@ -197,6 +207,24 @@ onMounted(() => {
   if (!(element instanceof HTMLElement)) return;
   const root: HTMLElement = element;
   let latestActivation = 0;
+  // Keep the full action in reach even when the example adds several lines.
+  // Scroll the minimum distance, never move focus away from the current control.
+  watch(() => draft.value?.picked, (picked, previous) => {
+    if ((!picked && !previous) || disposed || !visible) return;
+    const serial = draft.value?.sessionId;
+    requestAnimationFrame(() => {
+      if (disposed || !visible || serial !== draft.value?.sessionId ||
+          picked !== draft.value?.picked || !root.getClientRects().length) return;
+      const action = root.querySelector<HTMLElement>(picked ? '.rate-card .btn' : '.bar');
+      if (!action) return;
+      const box = action.getBoundingClientRect();
+      if (picked && box.bottom > window.innerHeight - 6) {
+        action.scrollIntoView({ block:'nearest', behavior:'instant' });
+      } else if (!picked && box.top < -1) {
+        action.scrollIntoView({ block:'start', behavior:'instant' });
+      }
+    });
+  }, { flush:'post' });
 
   function moveAfterActivation(action: 'answer' | 'next') {
     const attempt = draft.value;
@@ -816,6 +844,12 @@ function back() {
 .quiz .study-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
 .quiz .study-tools:empty {display:none}
 .quiz .study-tools .play {margin:0;flex:0 1 auto}
+@media(max-height:760px) and (orientation:portrait) {
+  .rate-card {display:flex;align-items:center;gap:10px;padding:10px 12px;margin-top:12px;}
+  .rate-card .rate-title {flex:1;min-width:0;font-size:15px;line-height:1.45;margin:0;text-align:left;overflow-wrap:anywhere;}
+  .rate-card .btn {flex:none;margin:0;width:auto;min-width:104px;max-width:51%;min-height:44px;line-height:1.35;padding:10px;white-space:normal;}
+}
+.rate-card .btn {scroll-margin-bottom:calc(10px + env(safe-area-inset-bottom));}
 @media(max-width:540px){
   .quiz .study-tools .play {padding-inline:10px}
   .quiz .study-tools.previewing .play {flex:1 1 auto}

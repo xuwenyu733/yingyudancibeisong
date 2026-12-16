@@ -9,7 +9,7 @@
     <view class="brand-right">
       <view v-if="avatar" class="avatar-photo avatar-custom" :style="{background:avatar.bg,color:avatar.color}">{{ avatarLetter(label) }}</view>
       <image v-else
-        class="avatar-photo"
+        class="avatar-photo" aria-hidden="true"
         src="/static/illustrations/xiaoyu-avatar.png?v=20261110w2"
         mode="aspectFill"
       />

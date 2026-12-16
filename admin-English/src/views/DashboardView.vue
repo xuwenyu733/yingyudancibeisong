@@ -162,7 +162,7 @@ onMounted(async () => {
 
         <div class="panel">
           <h2 class="panel-title">
-            最近操作
+            {{ session.isSuper ? '最近操作' : '我的最近操作' }}
             <router-link
               v-if="session.isSuper"
               to="/audits"

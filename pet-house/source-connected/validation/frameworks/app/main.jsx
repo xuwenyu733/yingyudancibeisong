@@ -49,20 +49,41 @@ button.addEventListener('click',async()=>{
     assert(vueApi.getShop().balance===1000&&vueApi.getShop().pets.active==='apricot-fox','另一实例被修改');
   });
   await check('嵌入宿主 form 后，打开商店不会提交表单',async()=>{
-    document.querySelector('#react .room-shop__trigger').click();await tick();
+    document.querySelector('#react .room-shop__trigger').click();
+    await until(()=>document.querySelector('#react .room-shop__sheet')?.hidden===false,'商店样式或内容未加载');
     assert(!document.querySelector('#react .room-shop__sheet').hidden,'商店未打开');assert(formSubmits===0,'宿主表单被提交');
     document.querySelector('#react .room-shop__close').click();
   });
-  await check('生产包中5张实际角色图片均加载，商店静置不继续提交WebGL帧',async()=>{
-    document.querySelector('#react .room-shop__trigger').click();await tick();
-    const images=[...document.querySelectorAll('#react .room-shop__card .room-shop__product-art > .room-shop__pet-model-preview')];assert(images.length===5,'角色图片数量不正确');await Promise.all(images.map(image=>image.decode()));assert(images.every(image=>image.naturalWidth===512),'角色图片未从构建资源中加载');
+  await check('当前伙伴唯一，打开更换后才展示其余4个选择，5张图片可用且商店暂停绘制',async()=>{
+    document.querySelector('#react .room-shop__trigger').click();
+    await until(()=>document.querySelector('#react .room-shop__sheet')?.hidden===false,'商店样式或内容未加载');
+    const root=document.querySelector('#react');
+    root.querySelector('[data-shop-tab="pets"]').click();
+    const current=root.querySelectorAll('.room-shop__pet-card');
+    assert(current.length===1&&current[0].dataset.petSku==='cloud-bunny','当前已拥有的宠物只应有一只');
+    const picker=root.querySelector('.pet-switcher');
+    assert(picker.hidden,'未主动更换时不显示其他宠物');
+    const openPicker=[...root.querySelectorAll('.pet-settings-actions button')].find(b=>b.textContent==='更换宠物');
+    openPicker.click();
+    assert(!picker.hidden,'更换面板未打开');
+    const choices=[...picker.querySelectorAll('[data-pet-choice]')];
+    assert(choices.length===4&&new Set(['cloud-bunny',...choices.map(b=>b.dataset.petChoice)]).size===5,'更换列表必须排除当前宠物并显示四只不同的候选');
+    const images=[current[0].querySelector('.room-shop__pet-model-preview'),...choices.map(b=>b.querySelector('img'))];
+    await Promise.all(images.map(image=>image.decode()));
+    assert(new Set(images.map(img=>img.currentSrc)).size===5&&images.every(image=>image.naturalWidth===512),'角色图片未从构建资源中加载');
+    [...picker.querySelectorAll('button')].find(b=>b.textContent==='暂不更换').click();
+    const shop=reactApi.getShop();
+    assert(picker.hidden&&shop.pets.active==='cloud-bunny'&&shop.balance===700,'取消更换后伙伴和余额应保持不变');
     const before=reactApi.getState().metrics;assert(before.presentationPaused,'商店未暂停实时画布');await new Promise(resolve=>setTimeout(resolve,650));assert(reactApi.getState().metrics.renderCount===before.renderCount,'弹窗背后仍在不断绘制');document.querySelector('#react .room-shop__close').click();
   });
-  await check('生产包中41张商品实图及4类未解锁收藏预览、获取提示均可加载',async()=>{
+  await check('生产包41张商品图片、3类收藏目标与唯一伙伴预览均可用',async()=>{
     const images=[...document.querySelectorAll('#react .room-shop__card .room-shop__product-art > .room-shop__model-preview')];assert(images.length===41,`商品实图数量错误：${images.length}`);await Promise.all(images.map(image=>image.decode()));assert(images.every(image=>image.naturalWidth===512&&image.naturalHeight===384),'构建后的商品实图未完整加载');
     const goals=[...document.querySelectorAll('#react .room-shop__collection-goal')];assert(goals.length===4,'缺少分类收藏目标');
     const previews=goals.map(goal=>goal.querySelector('.room-shop__goal-art img'));assert(previews.every(Boolean),'未解锁收藏缺少实图预览');await Promise.all(previews.map(image=>image.decode()));assert(previews.every(image=>image.naturalWidth===512),'收藏预览未从构建资源中加载');
-    assert(goals.every(goal=>goal.querySelector('.room-shop__goal-hint').textContent.includes('未解锁')&&goal.querySelector('[role="progressbar"]')&&goal.querySelector('.room-shop__goal-action').getAttribute('aria-label').includes('待收藏')),'收藏目标缺少解锁提示、进度或跳转入口');
+    const pet=goals.find(goal=>goal.dataset.collectionGoal==='pets');
+    assert(pet?.querySelector('.room-shop__goal-count')?.textContent.includes('只养一只') &&
+      pet.querySelector('.room-shop__goal-action').hidden && pet.querySelector('[role="progressbar"]').hidden,'伙伴栏应明确当前单宠，不应鼓励再购买一只');
+    assert(goals.filter(goal=>goal!==pet).every(goal=>goal.querySelector('.room-shop__goal-hint').textContent.includes('未解锁')&&goal.querySelector('[role="progressbar"]')&&goal.querySelector('.room-shop__goal-action').getAttribute('aria-label').includes('待收藏')),'收藏目标缺少解锁提示、进度或跳转入口');
   });
   await check('React 路由卸载清理 UI，旧 API 无法继续写存档',async()=>{
     const old=reactApi,before=JSON.stringify([...reactStorage.data]);reactRoot.unmount();reactRoot=null;reactApi=null;await tick();
@@ -104,9 +125,12 @@ button.addEventListener('click',async()=>{
   });
   await check('桌面上的320px窄容器与隐藏后显示均正常',async()=>{
     const host=document.getElementById('small');host.style.display='none';const room=mountPetHouse({container:host,quality:'low',initialPoints:1000,storageAdapter:storage()});await room.ready;
-    host.style.display='block';await tick();document.querySelector('#small .room-shop__trigger').click();await tick();
+    try {
+      host.style.display='block';await tick();document.querySelector('#small .room-shop__trigger').click();
+      await until(()=>host.querySelector('.room-shop__sheet')?.hidden===false,'窄容器商店未打开');
     const rect=document.querySelector('#small .room-shop__sheet').getBoundingClientRect(),outer=host.getBoundingClientRect();
-    assert(rect.width>240&&rect.left>=outer.left-1&&rect.right<=outer.right+1,'商店溢出窄容器');room.dispose();host.style.display='none';
+    assert(rect.width>240&&rect.left>=outer.left-1&&rect.right<=outer.right+1,'商店溢出窄容器');
+    } finally {room.dispose();host.style.display='none';}
   });
   await check('相对 assetsBaseUrl 在子目录部署中能加载3个模型',async()=>{
     const host=document.createElement('div');host.style.height='320px';document.body.append(host);
@@ -127,7 +151,7 @@ button.addEventListener('click',async()=>{
       connectedCallback(){const scope=this.attachShadow({mode:'open'}),host=document.createElement('div');host.style.height='320px';scope.append(host);this.room=mountPetHouse({container:host,storageAdapter:null,quality:'low'});}
       disconnectedCallback(){this.room?.dispose();}
     });
-    const element=document.createElement(tag);document.body.append(element);try{await element.room.ready;const root=element.shadowRoot.querySelector('.pet-room-view');assert(getComputedStyle(root).position==='relative','Shadow DOM内部没有加载样式');root.querySelector('.room-shop__trigger').click();await tick();assert(element.room.api.getState().metrics.presentationPaused,'Shadow DOM商店未暂停画布');}finally{const old=element.room.api;element.remove();assert(old.getState().lifecycle==='disposed','Custom Element移除未卸载');}
+    const element=document.createElement(tag);document.body.append(element);try{await element.room.ready;const root=element.shadowRoot.querySelector('.pet-room-view');assert(getComputedStyle(root).position==='relative','Shadow DOM内部没有加载样式');root.querySelector('.room-shop__trigger').click();await until(()=>root.querySelector('.room-shop__sheet')?.hidden===false,'Shadow DOM未打开商店');assert(element.room.api.getState().metrics.presentationPaused,'Shadow DOM商店未暂停画布');}finally{const old=element.room.api;element.remove();assert(old.getState().lifecycle==='disposed','Custom Element移除未卸载');}
   });
   await check('iframe/WebView 页面：限定来源的桥接能查询与兑换宠物',async()=>{
     const frame=document.createElement('iframe');document.getElementById('frame-host').append(frame);let ready=false,count=0;const pending=new Map();
@@ -141,7 +165,7 @@ button.addEventListener('click',async()=>{
   });
   await check('全部卸载后，场景、共享样式、工具提示均清空且无未处理异常',async()=>{
     reactRoot?.unmount();reactRoot=null;vueApp?.unmount();vueApp=null;if(svelteComponent)await unmountSvelte(svelteComponent);svelteComponent=null;await tick();
-    assert(document.querySelectorAll('.pet-room-view').length===0,'场景未清空');assert(document.querySelectorAll('link[data-pet-house-style]').length===0,'共享样式未释放');assert(document.querySelectorAll('.pet-room-hint').length===0,'工具提示遗留');assert(errors.length===0,errors.join('; '));
+    assert(document.querySelectorAll('.pet-room-view').length===0,'场景未清空');assert(document.querySelectorAll('link[data-pet-house-style],link[data-pet-house-shop-style]').length===0,'共享样式未释放');assert(document.querySelectorAll('.pet-room-hint').length===0,'工具提示遗留');assert(errors.length===0,errors.join('; '));
   });
   summary.textContent=`验证完成：${all.length} 项通过 / ${failures.length} 项失败`;summary.dataset.result=failures.length?'fail':'pass';
   button.textContent='验证完成';

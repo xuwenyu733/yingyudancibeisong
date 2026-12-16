@@ -18,7 +18,7 @@ for (const [mobile,path,button] of [
 ]) {
   const root = resolve(mobile ? process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'
                               : process.env.QA_PC_DIST || 'frontend-English/dist');
-  for (const scenario of ['sibling','account','before-storage-event',...path==='shop'?['open-confirmation','confirm-before-event','cancel-offer']:[]]) {
+  for (const scenario of ['sibling','account','before-storage-event',...path==='shop'?['open-confirmation','confirm-before-event','cancel-offer','changed-price','receipt-before-list-error']:[]]) {
     test((mobile?'H5':'PC') + ' ' + path + ' protects actions during ' + scenario, async t=>{
       const context = await browser.newContext({
         ...mobile ? devices['Pixel 7'] : {viewport:{width:1320,height:810}},serviceWorkers:'block',
@@ -29,6 +29,7 @@ for (const [mobile,path,button] of [
       t.after(() => context.close());
       let selected = 'first';
       const posts=[];
+      let confirmedPrice;
       const errors=[];
       await context.route('**/*',async route=>{
         const req = route.request();
@@ -36,10 +37,19 @@ for (const [mobile,path,button] of [
         if(req.method()==='OPTIONS')return route.fulfill({headers,status:204});
         if(req.method()==='POST'){
           posts.push([url.pathname,req.headers()['x-learning-child']]);
+          if (scenario==='changed-price' || scenario==='receipt-before-list-error') {
+            confirmedPrice=req.postDataJSON()?.expectedPrice;
+            if(scenario==='receipt-before-list-error')return route.fulfill({headers,status:201,json:{
+              alreadyOwned:false,balance:30,item:{id:'chair',name:'座椅first',price:10,category:'furniture',owned:true},
+            }});
+            return route.fulfill({headers,status:409,json:{message:'兑换价格已变化，未扣积分。请按新价格重新确认。'}});
+          }
           return route.fulfill({headers,status:409,json:{message:'fixture-only'}});
         }
         if(url.pathname.startsWith('/api/')){
           const item={id:'chair',name:'座椅'+selected,desc:'模拟',category:'furniture',price:10};
+          if (posts.length && scenario==='changed-price')item.price=15;
+          if (posts.length && scenario==='receipt-before-list-error' && url.pathname.endsWith('/inventory')) return route.abort();
           const api={
             '/api/children':{currentChildId:selected,items:['first','second'].map(id=>({id,nickname:id,grade:3}))},
             '/api/economy/shop':{balance:40,items:[item]},
@@ -64,6 +74,21 @@ for (const [mobile,path,button] of [
       const actionFor=()=>p.getByText(button,{exact:true});
       const action=actionFor('first');
       await action.waitFor();
+      if (scenario==='changed-price'||scenario==='receipt-before-list-error') {
+        await action.tap();
+        await p.getByText('确认兑换',{exact:true}).tap();
+        if(scenario==='changed-price'){
+          await p.getByText('兑换 · 15',{exact:true}).waitFor();
+          assert.equal(await p.locator('#shop-offer').count(),0);
+        } else {
+          await p.getByText(/物品已在背包/).first().waitFor();
+          assert.equal(await action.count(),0);
+        }
+        assert.equal(confirmedPrice,10);
+        assert.equal(posts.length,1);
+        assert.deepEqual(errors,[]);
+        return;
+      }
       if(scenario==='cancel-offer'){
         for (const width of [320,390]) {
           await p.setViewportSize({width,height:width===320?568:844});

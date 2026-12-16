@@ -159,7 +159,7 @@ async function run({path,method='GET',data={},header={}}){
  if(path==='/economy/check-in'&&post)return econ.checkIn(parent);
  if(a[1]==='economy'&&post){
     if(a[2]==='tasks'&&a[4]==='claim')return econ.claimTask(parent,a[3]);
-    if(a[2]==='shop'&&a[4]==='buy')return econ.buy(parent,a[3]);
+    if(a[2]==='shop'&&a[4]==='buy')return econ.buy(parent,a[3],data?.expectedPrice);
     if(a[2]==='inventory'&&['equip','disable'].includes(a[4]))return econ.equip(parent,a[3],a[4]==='equip');
  }
  if(path==='/reminders/status')return reminders.status(parent);

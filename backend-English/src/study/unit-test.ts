@@ -5,6 +5,7 @@ import type { ChildProfile } from '../domain/types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { shanghaiDate } from '../common/day';
 import { gradedUsage, schoolUsage } from '../common/word';
+import { readUnitPaper, readStoredResult, type StoredResult } from './saved-practice';
 import { judgeZhToEn } from './answer-judge';
 import type { AnswerDto } from './dto/submit-session.dto';
 
@@ -27,24 +28,33 @@ export async function unitTestSummary(db: PrismaService, childId: string) {
     where: { childId, mode: { startsWith: PREFIX } },
     select: { mode: true, result: true },
   });
-  return new Map(rows.map(({ mode, result }) => {
-    const score = result ? JSON.parse(result) as { correct: number; total: number; day: string } : null;
-    return [mode.slice(PREFIX.length), score
-      ? { status: 'done' as const, correct: score.correct, total: score.total, day: score.day }
-      : { status: 'started' as const }];
-  }));
+  type Summary = {status:'done';correct:number;total:number;day:string} | {status:'started'};
+  const items = new Map<string, Summary>();
+  for (const {mode,result} of rows) {
+    let score: StoredResult | null;
+    try { score = result ? readStoredResult(result) : null; }
+    catch (error) {
+      // A single damaged receipt must not take down the entire textbook menu.
+      if (!(error instanceof ConflictException)) throw error;
+      continue;
+    }
+    items.set(mode.slice(PREFIX.length), score
+      ? { status: 'done', correct: score.correct, total: score.total, day: score.day }
+      : { status: 'started' });
+  }
+  return items;
 }
 
 function packet(row: PracticeSession, child: ChildProfile, unitId: string) {
   if (row.childId !== child.id || row.mode !== PREFIX + unitId) throw new NotFoundException('没有找到这份单元测试');
-  const { title, questions } = JSON.parse(row.questions) as Paper;
+  const { title, questions } = readUnitPaper(row.questions);
   return {
     childId: child.id, sessionId: row.id, grade: child.grade, title, unitTest: true,
     // Keep answers, phonetics and example sentences on the server until grading.
     words: row.result ? [] : questions.map(({ id, meaning, usageCue }) => ({
       id, unitId, meaning, usageCue, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
     })),
-    ...(row.result ? { completedTest: JSON.parse(row.result) } : {}),
+    ...(row.result ? { completedTest: readStoredResult(row.result) } : {}),
   };
 }
 
@@ -87,7 +97,7 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
 }
 
 export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeSession, answers: AnswerDto[], dailyLimit: number, now: Date) {
-  const { questions, title, unitId } = JSON.parse(row.questions) as Paper;
+  const { questions, title, unitId } = readUnitPaper(row.questions);
   if (!questions.length || answers.length !== questions.length) throw new BadRequestException('请先完成全部测试题。');
   const wrongs = questions.flatMap((word, index) => {
     const answer = answers[index];

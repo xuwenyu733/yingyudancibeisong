@@ -13,7 +13,9 @@ const status = ref('')
 const loading = ref(false)
 const error = ref('')
 
+let requestId = 0
 async function load() {
+  const id = ++requestId
   loading.value = true
   error.value = ''
   try {
@@ -23,12 +25,14 @@ async function load() {
       page: page.value,
       pageSize,
     })
+    if (id !== requestId) return
     rows.value = res.items
     total.value = res.total
   } catch (e) {
+    if (id !== requestId) return
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 

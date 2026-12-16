@@ -486,7 +486,9 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
       mark.replaceChildren();mark.dataset.src=source.src;
       const img=doc.createElement('img');img.className='storage-strip__thumb';img.alt=source.alt||item.name||'';
       img.draggable=false;img.loading='lazy';img.decoding='async';
-      img.src=new URL(source.src,import.meta.url).href;
+      // Vite cannot resolve new URL(variable, import.meta.url) in a subdirectory.
+      const preview=/^\.\/assets\/products\/previews\/([\w-]+)\.png$/.exec(source.src);
+      img.src=preview ? new URL(`./assets/products/previews/${preview[1]}.png`,import.meta.url).href : source.src;
       img.addEventListener('error',()=>{if(mark.dataset.src===source.src){mark.dataset.thumbFailed='1';mark.dataset.src='';mark.replaceChildren();mark.textContent='📦';}},{once:true});
       mark.append(img);
     }else{

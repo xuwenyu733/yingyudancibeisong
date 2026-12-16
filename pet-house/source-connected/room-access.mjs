@@ -16,52 +16,76 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
  const validChild=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(value);
  let token='',childBinding=null;
  try{token=win.sessionStorage.getItem(key)||'';childBinding=JSON.parse(win.sessionStorage.getItem(childKey)||'null');}catch{}
+ // A new child may open in a different frame of this tab while an old
+ // request is in flight. Only the active exchange may replace cached identity.
+ const attemptKey=key+':opening',attempt=ticket?createRequestId(win.crypto):'';
+ let observed=token,marked=false;
+ if(attempt)try{win.sessionStorage.setItem(attemptKey,attempt);marked=true;}catch{}
+ function superseded(){
+  try{return (marked&&win.sessionStorage.getItem(attemptKey)!==attempt) ||
+    (win.sessionStorage.getItem(key)||'')!==observed;}catch{return false;}
+ }
+ function releaseAttempt(){
+  if(marked)try{if(win.sessionStorage.getItem(attemptKey)===attempt)win.sessionStorage.removeItem(attemptKey);}catch{}
+  marked=false;
+ }
+ function requireActiveEntry(){
+  if(superseded())throw reopenError('已切换小屋，请从当前档案重新进入。');
+ }
  function forgetSession(){
+  if(!superseded())try{win.sessionStorage.removeItem(key);win.sessionStorage.removeItem(childKey);}catch{}
   token='';childBinding=null;
-  try{win.sessionStorage.removeItem(key);win.sessionStorage.removeItem(childKey);}catch{}
  }
  function clearTicketFragment(){
+  if (new URLSearchParams(win.location.hash.slice(1)).get('roomTicket') !== ticket) return;
   hash.delete('roomPending');hash.delete('roomTicket');hash.delete('roomChild');
   const remaining=hash.toString();
   const suffix=remaining?'#'+remaining:'';
   try{win.history.replaceState(null,'',win.location.pathname+win.location.search+suffix);}
   catch{try{win.location.replace('#'+remaining);}catch{}}
  }
- async function raw(path,options={}){return fetcher(origin+path,{...options,credentials:paired?'same-origin':'omit',cache:'no-store',headers:{...options.headers,...(token?{Authorization:'Bearer '+token}:{})},signal:options.signal||AbortSignal.timeout(8000)});}
- if(ticket){
-  // A one-use ticket is carried only in the URL fragment, never in HTTP URLs/logs.
-  const childId=hash.get('roomChild');
-  const redeem=data=>raw('/api/v1/room-access/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  let verifiedChild=validChild(childId)?childId:null;
-  let response=await redeem(verifiedChild?{ticket,childId:verifiedChild}:{ticket});
-  // Legacy room servers can reject the optional field before reading the ticket.
-  // A verified child mismatch uses 403 and must never be retried without the child.
-  if(verifiedChild&&response.status===400){verifiedChild=null;response=await redeem({ticket});}
-  const value=await response.json().catch(()=>null);
-  if(!response.ok){
-   if([400,401,403,410].includes(response.status)){
-    clearTicketFragment();forgetSession();
-    throw reopenError(value?.message||'入屋凭据已失效，请从学习页面重新打开');
+ async function raw(path,options={}){return fetcher(origin+path,{...options,credentials:paired?'same-origin':'omit',cache:'no-store',headers:{...options.headers,...(token&&path!=='/api/v1/room-access/redeem'?{Authorization:'Bearer '+token}:{})},signal:options.signal||AbortSignal.timeout(8000)});}
+ let me,accountKey;
+ try{
+  if(ticket){
+   // A one-use ticket is carried only in the URL fragment, never in HTTP URLs/logs.
+   const childId=hash.get('roomChild');
+   const redeem=data=>raw('/api/v1/room-access/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+   let verifiedChild=validChild(childId)?childId:null;
+   let response=await redeem(verifiedChild?{ticket,childId:verifiedChild}:{ticket});
+   requireActiveEntry();
+   // Legacy room servers can reject the optional field before reading the ticket.
+   // A verified child mismatch uses 403 and must never be retried without the child.
+   if(verifiedChild&&response.status===400){verifiedChild=null;response=await redeem({ticket});}
+   const value=await response.json().catch(()=>null);
+   requireActiveEntry();
+   if(!response.ok){
+    if([400,401,403,410].includes(response.status)){
+     clearTicketFragment();forgetSession();
+     throw reopenError(value?.message||'入屋凭据已失效，请从学习页面重新打开');
+    }
+    throw new Error(value?.message||'暂时无法核验小屋身份，请稍后重新连接');
    }
-   throw new Error(value?.message||'暂时无法核验小屋身份，请稍后重新连接');
+   if(typeof value?.accessToken!=='string'||!/^[a-f0-9]{64}$/.test(value.accessToken)){
+    clearTicketFragment();forgetSession();
+    throw reopenError('没有收到有效的小屋凭据，请从学习页面重新打开');
+   }
+   token=value.accessToken;
+   childBinding=verifiedChild&&value.childId===verifiedChild?{childId:verifiedChild,accountKey:value.identity?.accountKey,token}:null;
+   try{win.sessionStorage.setItem(key,token);observed=token;if(childBinding)win.sessionStorage.setItem(childKey,JSON.stringify(childBinding));else win.sessionStorage.removeItem(childKey);}catch{}
+   clearTicketFragment();
   }
-  if(typeof value?.accessToken!=='string'||!/^[a-f0-9]{64}$/.test(value.accessToken)){
-   clearTicketFragment();forgetSession();
-   throw reopenError('没有收到有效的小屋凭据，请从学习页面重新打开');
+  if(!/^[a-f0-9]{64}$/.test(token||''))throw reopenError('请返回学习页，选择孩子后打开对应的小屋存档');
+  const meResponse=await raw('/api/v1/social/me');
+  me=await meResponse.json().catch(()=>null);
+  requireActiveEntry();
+  accountKey=me?.identity?.accountKey;
+  if([401,403].includes(meResponse.status)||(meResponse.ok&&(typeof accountKey!=='string'||!accountKey.startsWith('learner-')))){
+   forgetSession();
+   throw reopenError('小屋身份已失效，请从学习页面重新打开');
   }
-  token=value.accessToken;
-  childBinding=verifiedChild&&value.childId===verifiedChild?{childId:verifiedChild,accountKey:value.identity?.accountKey,token}:null;
-  try{win.sessionStorage.setItem(key,token);if(childBinding)win.sessionStorage.setItem(childKey,JSON.stringify(childBinding));else win.sessionStorage.removeItem(childKey);}catch{}
-  clearTicketFragment();
- }
- if(!/^[a-f0-9]{64}$/.test(token||''))throw reopenError('请返回学习页，选择孩子后打开对应的小屋存档');
- const meResponse=await raw('/api/v1/social/me'),me=await meResponse.json().catch(()=>null);
- const accountKey=me?.identity?.accountKey;
- if([401,403].includes(meResponse.status)||(meResponse.ok&&(typeof accountKey!=='string'||!accountKey.startsWith('learner-')))){
-  forgetSession();
-  throw reopenError('小屋身份已失效，请从学习页面重新打开');
- }
- if(!meResponse.ok)throw new Error(me?.message||'小屋服务暂时不可用，请稍后重新连接');
+  if(!meResponse.ok)throw new Error(me?.message||'小屋服务暂时不可用，请稍后重新连接');
+ }finally{releaseAttempt();}
  let disposed=false,expired=false,sequence=0,current=null,pending=null,room=null;
  function expire(){
   if(disposed||expired)return;
@@ -88,11 +112,12 @@ export async function connectRoomAccess({apiBase=location.origin,doc=document,fe
  const hide=()=>{try{void raw('/api/v1/room-access/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId,sequence:++sequence,active:false}),keepalive:true}).catch(()=>{});}catch{}};win.addEventListener('pagehide',hide);
  let attached=false;
  const ticker=createVisibleTicker({doc,interval:5000,onTick:()=>void beat(),onHidden:visible,onVisible:visible});await beat();
- if(expired)throw reopenError('这台设备已退出家庭登录，请回学习页重新登录。');
+ if(superseded()&&!expired)expire();
+ if(expired)throw reopenError('这台设备已退出或切换登录，请回学习页重新进入。');
  attached=true;
  const childId=childBinding?.token===token&&childBinding.accountKey===accountKey&&validChild(childBinding.childId)?childBinding.childId:null;
  return {identity:me.identity,childId,rewardPending,get allowed(){return !disposed&&!expired;},get status(){return current;},
-  fetcher(input,options={}){if(expired)return Promise.reject(reopenError('这台设备已退出家庭登录。'));const path=new URL(input,origin);if(path.origin!==origin||!path.pathname.startsWith('/api/v1/'))throw new Error('小屋凭据不能发送给其他服务');return raw(path.pathname+path.search,options);},
+  fetcher(input,options={}){if(expired||(disposed&&!options.keepalive))return Promise.reject(reopenError('这台设备已退出家庭登录。'));const path=new URL(input,origin);if(path.origin!==origin||!path.pathname.startsWith('/api/v1/'))throw new Error('小屋凭据不能发送给其他服务');return raw(path.pathname+path.search,options);},
   attach(value){room=value;pause();},check:beat,async refreshActivity(){pause();if(pending)await pending;if(!disposed)return beat();},
   dispose(){if(disposed)return;if(!expired)hide();disposed=true;ticker.dispose();win.removeEventListener('pagehide',hide);setRoomInteractivity(doc,room?.api,'availability',false);},
  };

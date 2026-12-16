@@ -143,7 +143,13 @@ test('phone room keeps the profile above the HUD, a readable pet name and usable
     const original=await state();
     await tap('.room-mobile-dock button');
     await tap('[data-trial-sku="clover-planter"]');
-    assert.equal(await page.locator('.studio-trial .studio-primary').textContent(),'确认兑换 · 120 积分');
+    const confirmTrial=page.locator('.studio-trial .studio-primary');
+    assert.equal(await confirmTrial.textContent(),'确认兑换 · 120 积分');
+    const valid=await page.evaluate(()=>HamsterRoom.getFurnitureTrial().valid);
+    assert.equal(await confirmTrial.isEnabled(),valid && original.balance>=120);
+    if(original.balance<120 && valid) {
+      assert((await page.locator('.studio-trial output').innerText()).includes('还差 '+(120-original.balance)+' 积分'));
+    }
     const pos=()=>page.evaluate(()=>HamsterRoom.getFurnitureTrial().placement);
     const marker=page.locator('.studio-trial-marker');
     const visible=await marker.boundingBox();

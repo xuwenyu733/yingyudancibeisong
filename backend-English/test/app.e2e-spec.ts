@@ -3,8 +3,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { execFileSync } from 'child_process';
 import { createHash, createCipheriv, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from 'crypto';
 import { existsSync, mkdtempSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
-import { basename, join } from 'path';
+import { join } from 'path';
 import request from 'supertest';
+import { reply } from './response';
 import { App } from 'supertest/types';
 
 import { makeOfflineArchive } from '../src/children/offline-archive';
@@ -14,6 +15,7 @@ import { resolveCorsOptions } from '../src/common/cors';
 import { toPublicWord } from '../src/common/word';
 import { pepWords } from '../src/data/pep-catalog';
 import { adminAuthSecret, validateEnv } from '../src/common/env';
+import { AdminService } from '../src/admin/admin.service';
 import { DEV_ADMIN_CREDENTIALS, hashPassword } from '../src/admin/password';
 import { WalletService } from '../src/economy/wallet.service';
 import { ShopService } from '../src/economy/shop.service';
@@ -27,7 +29,8 @@ describe('AppController (e2e)', () => {
   const dbPath = join(dir, 'test.db');
 
   beforeAll(() => {
-    process.env.DATABASE_URL = 'file:./' + basename(dir) + '/test.db';
+    // The generated Prisma client can live in a shared dependency directory.
+    process.env.DATABASE_URL = 'file:' + dbPath.replaceAll('\\', '/');
     process.env.AUTH_SECRET = randomBytes(32).toString('hex');
     process.env.WECHAT_DEV_LOGIN = '1';
     writeFileSync(dbPath, '', { flag: 'wx' });
@@ -71,19 +74,19 @@ describe('AppController (e2e)', () => {
     expect(word.audioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
     expect(word.exampleAudioUrl).toMatch(/^pronunciation\/[0-9a-f]{24}\.mp3$/);
     const sentence = await api.get('/api/' + word.exampleAudioUrl).expect(200).expect('Content-Type', /audio\/mpeg/);
-    expect(word.exampleAudioUrl).toContain(createHash('sha256').update(sentence.body).digest('hex').slice(0, 24));
+    expect(word.exampleAudioUrl).toContain(createHash('sha256').update(reply.recording(sentence)).digest('hex').slice(0, 24));
     expect(word.exampleAudioUrl).not.toBe(word.audioUrl);
     const url = '/api/' + word.audioUrl;
     const response = await api.get(url).expect(200).expect('Content-Type', /audio\/mpeg/);
-    const full = response.body as Buffer;
+    const full = reply.recording(response);
     expect(full.length).toBeGreaterThan(1000);
     expect(word.audioUrl).toContain(createHash('sha256').update(full).digest('hex').slice(0, 24));
     await api.head(url).expect(200).expect('Content-Length', String(full.length));
     const head = await api.get(url).set('Range', 'bytes=0-1').expect(206)
       .expect('Content-Range', 'bytes 0-1/' + full.length).expect('Content-Length', '2');
-    expect(head.body).toEqual(full.subarray(0, 2));
+    expect(reply.recording(head)).toEqual(full.subarray(0, 2));
     const last = await api.get(url).set('Range', 'bytes=-3').expect(206);
-    expect(last.body).toEqual(full.subarray(-3));
+    expect(reply.recording(last)).toEqual(full.subarray(-3));
     await api.get(url).set('Range', 'bytes=' + full.length + '-').expect(416)
       .expect('Content-Range', 'bytes */' + full.length);
     await api.get(url).set('If-Range', '"old"').set('Range','bytes=0-7').expect(200)
@@ -96,7 +99,7 @@ describe('AppController (e2e)', () => {
   it('emits production browser permissions only for the configured source', async () => {
     const options = resolveCorsOptions({ NODE_ENV: 'production', CORS_ORIGINS: 'https://learn.example.test' });
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    const server = moduleFixture.createNestApplication();
+    const server: INestApplication<App> = moduleFixture.createNestApplication();
     server.enableCors(options);
     server.setGlobalPrefix('api');
     try {
@@ -118,16 +121,16 @@ describe('AppController (e2e)', () => {
 
   it('keeps browser families separate and restores the saved daily goal', async () => {
     const api = request(app.getHttpServer());
-    const first = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const second = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const first = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const second = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     expect(first.user.id).not.toBe(second.user.id);
-    const child = (await api.post('/api/children').auth(first.token, { type: 'bearer' })
-      .send({ nickname: '小满', grade: 3, newWordsPerDay: 15 }).expect(201)).body;
-    const returning = (await api.post('/api/auth/browser')
-      .send({ deviceKey: first.deviceKey }).expect(201)).body;
-    const own = (await api.get('/api/children').auth(returning.token, { type: 'bearer' }).expect(200)).body;
+    const child = reply.child(await api.post('/api/children').auth(first.token, { type: 'bearer' })
+      .send({ nickname: '小满', grade: 3, newWordsPerDay: 15 }).expect(201));
+    const returning = reply.browser(await api.post('/api/auth/browser')
+      .send({ deviceKey: first.deviceKey }).expect(201));
+    const own = reply.children(await api.get('/api/children').auth(returning.token, { type: 'bearer' }).expect(200));
     expect(own.items).toEqual([expect.objectContaining({ id: child.id, newWordsPerDay: 15 })]);
-    const other = (await api.get('/api/children').auth(second.token, { type: 'bearer' }).expect(200)).body;
+    const other = reply.children(await api.get('/api/children').auth(second.token, { type: 'bearer' }).expect(200));
     expect(other.items).toEqual([]);
   });
 
@@ -135,32 +138,32 @@ describe('AppController (e2e)', () => {
   it('shares a draft and one immutable receipt across family devices without handing over sibling data', async () => {
     const api=request(app.getHttpServer());
     const credentials={username:'sync-'+randomBytes(4).toString('hex'),password:randomBytes(12).toString('hex')};
-    const a=(await api.post('/api/auth/family/register').set('User-Agent','Windows NT 10.0').send(credentials).expect(201)).body.token;
-    const b=(await api.post('/api/auth/family/login').set('User-Agent','iPhone').send(credentials).expect(201)).body.token;
-    const other=(await api.post('/api/auth/family/register').send({...credentials,username:credentials.username+'z'}).expect(201)).body.token;
+    const a=reply.family(await api.post('/api/auth/family/register').set('User-Agent','Windows NT 10.0').send(credentials).expect(201)).token;
+    const b=reply.family(await api.post('/api/auth/family/login').set('User-Agent','iPhone').send(credentials).expect(201)).token;
+    const other=reply.family(await api.post('/api/auth/family/register').send({...credentials,username:credentials.username+'z'}).expect(201)).token;
     const as=(token:string)=>({
       post:(path:string)=>api.post('/api'+path).auth(token,{type:'bearer'}),
       get:(path:string)=>api.get('/api'+path).auth(token,{type:'bearer'}),
     });
-    const add=async (token:string,nickname:string)=>(await as(token).post('/children').send({nickname,grade:1,textbookId:'pep-g1a-v1'}).expect(201)).body;
+    const add=async (token:string,nickname:string)=>reply.child(await as(token).post('/children').send({nickname,grade:1,textbookId:'pep-g1a-v1'}).expect(201));
     const first=await add(a,'桃子');
-    const {sessionId,words}=(await as(a).post('/study/practice').send({focus:'today',mode:'normal'}).expect(201)).body;
+    const {sessionId,words}=reply.packet(await as(a).post('/study/practice').send({focus:'today',mode:'normal'}).expect(201));
     expect(words.length).toBeGreaterThan(1);
     const answers=words.map((w:{id:string;exercise:string;meaning:string;spelling:string})=>({wordId:w.id,answer:['listen','read'].includes(w.exercise)?w.meaning:w.spelling}));
     const state={title:'今日练习',answers:answers.slice(0,1),cursor:1,typed:'a',
       steps:words.map((_:unknown,word:number)=>({word,retry:false})),result:{earnedPoints:999999},words:[{spelling:'fake'}]};
     const draft={sessionId,route:'normal||today|',version:0,editId:'first-edit',state};
-    const write=(token:string,data:unknown)=>as(token).post('/study/continuity').set('X-Learning-Child',first.id).send(data);
+    const write=(token:string,data:object)=>as(token).post('/study/continuity').set('X-Learning-Child',first.id).send(data);
     const detail='/study/continuity/'+sessionId;
     await write(a,{...draft,state:{...state,cursor:444}}).expect(400);
     await write(a,{...draft,state:{...state,answers:[{wordId:'unrelated',answer:'1'}]}}).expect(400);
-    const saved=(await write(a,draft).expect(201)).body;
+    const saved=reply.checkpoint(await write(a,draft).expect(201));
     expect(saved.version).toBe(1);
-    expect((await write(a,draft).expect(201)).body).toEqual(saved);
-    const list=(await as(b).get('/study/continuity').expect(200)).body;
+    expect(reply.checkpoint(await write(a,draft).expect(201))).toEqual(saved);
+    const list=reply.progress(await as(b).get('/study/continuity').expect(200));
     expect(list.open[0].sessionId).toBe(sessionId);
-    const pull=(await as(b).get(detail).expect(200)).body;
-    expect(pull.packet.words[0].spelling).toBe(words[0].spelling);
+    const pull=reply.detail(await as(b).get(detail).expect(200));
+    expect(pull.packet.words[0]).toHaveProperty('spelling', words[0].spelling);
     expect(pull.state.result).toBeUndefined();
     expect(pull.state.words).toBeUndefined();
     expect(pull.state.typed).toBe('a');
@@ -176,32 +179,33 @@ describe('AppController (e2e)', () => {
     await write(b,{...draft,editId:'third-edit',version:2,state:{...state,answers:[{...answers[0],answer:'changed'}]}}).expect(409);
     await as(a).post('/study/sessions').send({sessionId,answers,syncVersion:1}).expect(409);
     await as(b).post('/study/sessions').send({sessionId,answers:answers.slice(0,-1),syncVersion:2}).expect(400);
-    expect((await as(a).get(detail).set('X-Learning-Child',first.id).expect(200)).body.version).toBe(2);
-    const result=(await as(b).post('/study/sessions').send({sessionId,answers,syncVersion:2}).expect(201)).body;
+    expect(reply.detail(await as(a).get(detail).set('X-Learning-Child',first.id).expect(200)).version).toBe(2);
+    const result=reply.score(await as(b).post('/study/sessions').send({sessionId,answers,syncVersion:2}).expect(201));
     expect(result.correct).toBe(words.length);
     await write(b,{...draft,version:2}).expect(409);
-    const replay=(await as(a).post('/study/sessions').send({sessionId,answers,syncVersion:1}).expect(201)).body;
+    const replay=reply.score(await as(a).post('/study/sessions').send({sessionId,answers,syncVersion:1}).expect(201));
     expect(replay).toEqual(result);
-    const after=(await as(a).get('/study/continuity').set('X-Learning-Child',first.id).expect(200)).body;
+    const after=reply.progress(await as(a).get('/study/continuity').set('X-Learning-Child',first.id).expect(200));
     expect(after.open).toHaveLength(0);
     expect(after.recent[0].sessionId).toBe(sessionId);
-    const receipt=(await as(a).get(detail).set('X-Learning-Child',first.id).expect(200)).body;
+    const receipt=reply.detail(await as(a).get(detail).set('X-Learning-Child',first.id).expect(200));
     expect(receipt.result).toEqual(result);
     expect(receipt.state.answers).toEqual(answers);
-    expect((await as(b).get('/study/continuity').set('X-Learning-Child',sibling.id).expect(200)).body.recent).toHaveLength(0);
+    expect(reply.progress(await as(b).get('/study/continuity').set('X-Learning-Child',sibling.id).expect(200)).recent).toHaveLength(0);
     const unitId = words[0].unitId;
-    const paper=(await as(a).post('/study/practice').set('X-Learning-Child',first.id)
-      .send({mode:'normal',focus:'unitTest',unitId}).expect(201)).body;
+    const paper=reply.packet(await as(a).post('/study/practice').set('X-Learning-Child',first.id)
+      .send({mode:'normal',focus:'unitTest',unitId}).expect(201));
     await write(a,{...draft,sessionId:paper.sessionId,route:'normal|'+unitId+'|unitTest|',
       state:{title:paper.title,steps:paper.words.map((_:unknown,word:number)=>({word,retry:false})),answers:[],typed:'h',cursor:0}}).expect(201);
-    const copy=(await as(b).get('/study/continuity/'+paper.sessionId).set('X-Learning-Child',first.id).expect(200)).body;
+    const copy=reply.detail(await as(b).get('/study/continuity/'+paper.sessionId).set('X-Learning-Child',first.id).expect(200));
     expect(copy.packet.choicePool).toBeUndefined();
     expect(copy.packet.words).toEqual(paper.words);
-    expect(copy.packet.words.every((w:{spelling:string})=>w.spelling==='')).toBe(true);
+    for (const word of copy.packet.words) expect(word).toHaveProperty('spelling', '');
     expect(copy.state.typed).toBe('h');
-    const devices=(await as(a).get('/auth/devices').expect(200)).body.items;
+    const devices=reply.devices(await as(a).get('/auth/devices').expect(200)).items;
     expect(devices.map((d:{name:string})=>d.name).sort()).toEqual(['Windows 电脑','iPhone']);
-    const old=devices.find((d:{current:boolean})=>!d.current);
+    const old = devices.find(d => !d.current);
+    if (!old) throw new Error('Expected the other signed-in device');
     const mint = async (token:string) => (await as(token).get('/children').set('X-Room-Binding','1').expect(200)).headers['x-room-binding'];
     const proof = await mint(b), remaining = await mint(a);
     expect(proof).toMatch(/^[0-9a-f-]{36}\.[0-9a-f]{64}$/);
@@ -225,9 +229,9 @@ describe('AppController (e2e)', () => {
   it('imports validated offline review data once into a separate child, without credits or false study evidence', async()=>{
     const api=request(app.getHttpServer()),db=app.get(PrismaService);
     const credentials={username:'old-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
-    const auth=(await api.post('/api/auth/family/register').send(credentials).expect(201)).body;
+    const auth=reply.family(await api.post('/api/auth/family/register').send(credentials).expect(201));
     const post=(path:string)=>api.post('/api'+path).auth(auth.token,{type:'bearer'});
-    const sibling=(await post('/children').send({nickname:'原有档案',grade:1,textbookId:'pep-g1a-v1'}).expect(201)).body;
+    const sibling=reply.child(await post('/children').send({nickname:'原有档案',grade:1,textbookId:'pep-g1a-v1'}).expect(201));
     const word=await db.word.findFirstOrThrow({where:{retired:false}});
     const child={id:randomUUID(),grade:1,nickname:'原手机',textbookId:'pep-g1a-v1',newWordsPerDay:9,paceWithReviews:true};
     const row={word,createdAt:new Date(Date.now()-86400000),nextReviewAt:new Date(),box:3};
@@ -239,7 +243,7 @@ describe('AppController (e2e)', () => {
     await upload(makeOfflineArchive(child,[row,row],[])).expect(400);
     await upload(makeOfflineArchive(child,[{...row,word:{...word,spelling:word.spelling+'!'}}],[])).expect(400);
     expect(await db.child.count({where:{parentId:auth.user.id}})).toBe(1);
-    const first=(await upload(file).expect(201)).body;
+    const first=reply.imported(await upload(file).expect(201));
     expect(first).toMatchObject({count:1,replayed:false});
     const id=first.childId;
     expect(id).not.toEqual(sibling.id);
@@ -258,7 +262,7 @@ describe('AppController (e2e)', () => {
   it('carries the current vocabulary library within the ordinary request limit, keeping the other family isolated',async()=>{
     const api=request(app.getHttpServer()),db=app.get(PrismaService);
     const credentials={username:'max-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
-    const auth=(await api.post('/api/auth/family/register').send(credentials).expect(201)).body;
+    const auth=reply.family(await api.post('/api/auth/family/register').send(credentials).expect(201));
     const words=await db.word.findMany({where:{retired:false},select:{id:true,spelling:true,meaning:true}});
     const child={id:randomUUID(),grade:1,nickname:'完整档案',textbookId:'pep-g1a-v1',newWordsPerDay:30,paceWithReviews:true};
     const createdAt=new Date(Date.now()-86400000),nextReviewAt=new Date(Date.now()+86400000*59);
@@ -268,10 +272,10 @@ describe('AppController (e2e)', () => {
     const payload={...credentials,archive:JSON.stringify(file)};
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(100*1024);
     const submit=(token:string)=>api.post('/api/children/offline-import').auth(token,{type:'bearer'}).send(payload);
-    const alien=(await api.post('/api/auth/family/register').send({...credentials,username:'alt-'+randomBytes(5).toString('hex')}).expect(201)).body;
+    const alien=reply.family(await api.post('/api/auth/family/register').send({...credentials,username:'alt-'+randomBytes(5).toString('hex')}).expect(201));
     await submit(alien.token).expect(403);
     expect(await db.child.count({where:{parentId:alien.user.id}})).toBe(0);
-    const {childId}= (await submit(auth.token).expect(201)).body;
+    const {childId}= reply.imported(await submit(auth.token).expect(201));
     expect((await db.parent.findUniqueOrThrow({where:{id:auth.user.id}})).currentChildId).toBe(childId);
     expect(await db.reviewState.count({where:{childId,box:7,intervalDays:60}})).toBe(file.count);
     expect(await db.wrongWord.count({where:{childId,wrongCount:1}})).toBe(file.count);
@@ -280,28 +284,28 @@ describe('AppController (e2e)', () => {
 
   it('restores an existing child on a second device with family login', async () => {
     const api = request(app.getHttpServer());
-    const original = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const child = (await api.post('/api/children').auth(original.token, { type: 'bearer' })
-      .send({ nickname: '已有档案', grade: 3 }).expect(201)).body;
+    const original = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const child = reply.child(await api.post('/api/children').auth(original.token, { type: 'bearer' })
+      .send({ nickname: '已有档案', grade: 3 }).expect(201));
     const credentials = { username: 'e2e-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex') };
     await api.post('/api/auth/family/bind').auth(original.token, { type: 'bearer' }).send(credentials).expect(201);
-    const migrated = (await api.post('/api/auth/family/login').send(credentials).expect(201)).body;
+    const migrated = reply.family(await api.post('/api/auth/family/login').send(credentials).expect(201));
     expect(migrated.user.id).toBe(original.user.id);
-    const result = (await api.get('/api/children').auth(migrated.token, { type: 'bearer' }).expect(200)).body;
+    const result = reply.children(await api.get('/api/children').auth(migrated.token, { type: 'bearer' }).expect(200));
     expect(result.currentChildId).toBe(child.id);
   });
 
   it('previews the next Shanghai review day only for the owner and retains the original settlement on replay', async () => {
     const api = request(app.getHttpServer());
-    const parent = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const visitor = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const parent = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const visitor = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(parent.token, { type: 'bearer' });
     const today = (child?: string) => {
       const call = api.get('/api/study/today').auth(parent.token, { type: 'bearer' });
       return (child ? call.set('X-Learning-Child', child) : call).expect(200);
     };
-    const own = (await post('/children').send({ nickname: '日期测试', grade: 2, textbookId: 'original-g2-home-v1' }).expect(201)).body;
-    const sibling = (await post('/children').send({ nickname: '另一个孩子', grade: 2, textbookId: 'original-g2-home-v1' }).expect(201)).body;
+    const own = reply.child(await post('/children').send({ nickname: '日期测试', grade: 2, textbookId: 'original-g2-home-v1' }).expect(201));
+    const sibling = reply.child(await post('/children').send({ nickname: '另一个孩子', grade: 2, textbookId: 'original-g2-home-v1' }).expect(201));
     const db = app.get(PrismaService);
     const unitId = 'original-g2-home-v1-garden';
     const words = await db.word.findMany({ where: { unitId, retired: false }, orderBy: { id: 'asc' } });
@@ -318,39 +322,39 @@ describe('AppController (e2e)', () => {
     await seed(sibling.id, words[1].id, dayAfter + 'T00:00:00.000+08:00');
     const retired = await db.word.create({ data: { ...words[0], id: randomUUID(), retired: true } });
     await seed(own.id, retired.id, tomorrow + 'T00:00:00.000+08:00');
-    const summary = (await today(own.id)).body;
+    const summary = reply.today(await today(own.id));
     expect(summary).toMatchObject({ day, reviewDue: 1, nextReview: { day: tomorrow, count: 2 } });
-    expect((await today()).body.nextReview).toEqual({ day: dayAfter, count: 1 });
+    expect(reply.today(await today()).nextReview).toEqual({ day: dayAfter, count: 1 });
 
-    const packet = (await post('/study/practice').set('X-Learning-Child', own.id)
-      .send({ unitId, wordIds: [words[4].id] }).expect(201)).body;
+    const packet = reply.packet(await post('/study/practice').set('X-Learning-Child', own.id)
+      .send({ unitId, wordIds: [words[4].id] }).expect(201));
     const body = {
       sessionId: packet.sessionId,
       answers: [{ wordId: words[4].id, answer: '—' }],
     };
-    const issued = (await post('/study/sessions').send(body).expect(201)).body;
+    const issued = reply.score(await post('/study/sessions').send(body).expect(201));
     expect(issued).toMatchObject({ correct: 0, total: 1, day, nextReview: { day: tomorrow, count: 3 } });
-    expect((await today(own.id)).body.nextReview).toEqual(issued.nextReview);
+    expect(reply.today(await today(own.id)).nextReview).toEqual(issued.nextReview);
 
     await db.reviewState.updateMany({
       where: { childId: own.id, nextReviewAt: { gte: new Date(tomorrow + 'T00:00:00+08:00') } },
       data: { nextReviewAt: new Date(dayAfter + 'T00:00:00+08:00') },
     });
-    expect((await today(own.id)).body.nextReview).toEqual({ day: dayAfter, count: 4 });
-    expect((await post('/study/sessions').set('X-Learning-Child', sibling.id).send(body).expect(201)).body).toEqual(issued);
+    expect(reply.today(await today(own.id)).nextReview).toEqual({ day: dayAfter, count: 4 });
+    expect(reply.score(await post('/study/sessions').set('X-Learning-Child', sibling.id).send(body).expect(201))).toEqual(issued);
     await api.post('/api/study/sessions').auth(visitor.token, { type: 'bearer' }).send(body).expect(404);
-    expect((await today()).body.nextReview).toEqual({ day: dayAfter, count: 1 });
+    expect(reply.today(await today()).nextReview).toEqual({ day: dayAfter, count: 1 });
   });
 
   it('binds observed study time to one child and receipt without minting extra credit on retry', async () => {
     const api = request(app.getHttpServer());
-    const parent = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const parent = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(parent.token, { type: 'bearer' });
-    const child = (await post('/children').send({ nickname: '计时甲', grade: 2 }).expect(201)).body;
+    const child = reply.child(await post('/children').send({ nickname: '计时甲', grade: 2 }).expect(201));
     const db = app.get(PrismaService);
     const unitId = 'original-g2-home-v1-garden';
     const word = await db.word.findFirstOrThrow({ where: { unitId, retired: false } });
-    const pack = (await post('/study/practice').send({ unitId, wordIds: [word.id] }).expect(201)).body;
+    const pack = reply.packet(await post('/study/practice').send({ unitId, wordIds: [word.id] }).expect(201));
     const item = pack.words[0];
     const answer = ['spell', 'write', 'context'].includes(item.exercise) ? item.spelling : item.meaning;
     const body = { sessionId: pack.sessionId, answers: [{ wordId: item.id, answer }] };
@@ -360,14 +364,14 @@ describe('AppController (e2e)', () => {
     await submit(2.5).expect(400);
     const started = Date.now() - 30_000;
     await db.practiceSession.update({ where: { id: pack.sessionId }, data: { createdAt: new Date(started) } });
-    const result = (await submit(14400).expect(201)).body;
+    const result = reply.score(await submit(14400).expect(201));
     expect(result.activeSeconds).toBeGreaterThanOrEqual(30);
     expect(result.activeSeconds).toBeLessThanOrEqual(Math.floor((Date.now() - started) / 1000));
     expect(result.earnedPoints).toBe(10);
-    expect((await submit(1).expect(201)).body).toEqual(result);
-    const credits = async (id: string) => (await api.get('/api/economy/wallet?rewardCursor=0')
-      .auth(parent.token, { type: 'bearer' }).set('X-Learning-Child', id).expect(200)).body.ledger;
-    const sibling = (await post('/children').send({ nickname: '计时乙', grade: 2 }).expect(201)).body;
+    expect(reply.score(await submit(1).expect(201))).toEqual(result);
+    const credits = async (id: string) => reply.credits(await api.get('/api/economy/wallet?rewardCursor=0')
+      .auth(parent.token, { type: 'bearer' }).set('X-Learning-Child', id).expect(200)).ledger;
+    const sibling = reply.child(await post('/children').send({ nickname: '计时乙', grade: 2 }).expect(201));
     expect(await credits(sibling.id)).toEqual([]);
     expect(await credits(child.id)).toMatchObject([
       { eventId: result.eventId, delta: 10, activeSeconds: result.activeSeconds },
@@ -376,7 +380,7 @@ describe('AppController (e2e)', () => {
 
   it('filters selected practice words before quota and opens subsequent units without a purchase', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
     await post('/children').send({ nickname: '练指定词', grade: 2, newWordsPerDay: 3 }).expect(201);
     const db = app.get(PrismaService);
@@ -384,25 +388,25 @@ describe('AppController (e2e)', () => {
     const main = await db.word.findMany({ where: { unitId, retired: false }, orderBy: { id: 'asc' } });
     const [other] = await db.word.findMany({ where: { unitId: 'original-g2-home-v1-snack', retired: false }, take: 1 });
     const requested = [main[1].id, main[3].id, main[5].id];
-    const packet = (await post('/study/practice')
-      .send({ unitId, wordIds: [...requested, other.id, 'unavailable-word', requested[0]] }).expect(201)).body;
+    const packet = reply.packet(await post('/study/practice')
+      .send({ unitId, wordIds: [...requested, other.id, 'unavailable-word', requested[0]] }).expect(201));
     expect(packet.words.map((item: { id: string }) => item.id)).toEqual(requested);
-    const unrestricted = (await post('/study/practice').send({ unitId }).expect(201)).body;
+    const unrestricted = reply.packet(await post('/study/practice').send({ unitId }).expect(201));
     expect(unrestricted.words.map((item: { id: string }) => item.id)).toEqual(main.slice(0, 3).map(item => item.id));
-    const noWords = (await post('/study/practice').send({ unitId, wordIds: [] }).expect(201)).body;
+    const noWords = reply.packet(await post('/study/practice').send({ unitId, wordIds: [] }).expect(201));
     expect(noWords).toMatchObject({ sessionId: '', words: [] });
     const open = await post('/study/practice').send({ unitId: other.unitId, wordIds: [other.id] }).expect(201);
-    expect(open.body.words).toMatchObject([{ id: other.id }]);
+    expect(reply.packet(open).words).toMatchObject([{ id: other.id }]);
   });
 
   it('orders new words by textbook, carries the daily goal across units and isolates siblings', async () => {
     const api = request(app.getHttpServer());
-    const login = async () => (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const login = async () => reply.browser(await api.post('/api/auth/browser').send({}).expect(201)).token;
     const token = await login(), stranger = await login();
     const post = (path: string, data: object, status=201) =>
       api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(status);
-    const today = async () => (await api.get('/api/study/today').auth(token, { type: 'bearer' }).expect(200)).body;
-    const child = (await post('/children', { nickname: '果果', grade: 1 })).body;
+    const today = async () => reply.today(await api.get('/api/study/today').auth(token, { type: 'bearer' }).expect(200));
+    const child = reply.child(await post('/children', { nickname: '果果', grade: 1 }));
     expect(child).toMatchObject({ textbookId: 'pep-g1a-v1', newWordsPerDay: 10 });
     const target = '/children/' + child.id + '/daily-goal';
     for (const bad of [0, 31, -1, 1.5, null]) await post(target,{ newWordsPerDay: bad },400);
@@ -412,15 +416,15 @@ describe('AppController (e2e)', () => {
     const day = await today();
     expect(day.words.map((w: {spelling:string}) => w.spelling)).toEqual(['hello','hi']);
     await post('/study/practice', { focus:'unitTest',unitId:unit },409);
-    const first = (await post('/study/practice', { focus: 'today' })).body;
-    const saved = (await post('/study/sessions', { sessionId:first.sessionId,
-      answers:first.words.map((w:{id:string;meaning:string}) => ({wordId:w.id,answer:w.meaning})) })).body;
+    const first = reply.packet(await post('/study/practice', { focus: 'today' }));
+    const saved = reply.score(await post('/study/sessions', { sessionId:first.sessionId,
+      answers:first.words.map((w:{id:string;meaning:string}) => ({wordId:w.id,answer:w.meaning})) }));
     expect(saved).toMatchObject({correct:2, introduced:2, nextReview:{day:addDays(day.day,1),count:2}});
     expect(await today()).toMatchObject({introducedToday:2,newRemaining:0,words:[]});
     await post(target,{newWordsPerDay:1});
     expect(await today()).toMatchObject({newRemaining:0,words:[]});
     await post(target,{newWordsPerDay:5});
-    const next=(await post('/study/practice',{focus:'today'})).body;
+    const next=reply.packet(await post('/study/practice',{focus:'today'}));
     expect(next.words).toMatchObject([{spelling:'bye'}]);
     await post('/study/sessions',{sessionId:next.sessionId,answers:[{wordId:next.words[0].id,answer:'再见'}]});
     await post(target,{newWordsPerDay:3});
@@ -428,16 +432,17 @@ describe('AppController (e2e)', () => {
     expect(nextDay).toMatchObject({unit:{id:child.textbookId + '-u02'},newBatchSize:0,newRemaining:0,words:[]});
     await post(target,{newWordsPerDay:5});
     const increased = await today();
+    if (!increased.unit || !nextDay.unit) throw new Error('Expected the next unit after changing the goal');
     expect(increased.unit.id).toBe(nextDay.unit.id);
     expect(increased.words.map((w:{spelling:string})=>w.spelling)).toEqual(['pencil','book']);
     for (const focus of ['dictation','tiles','learned']) {
-      const pack=(await post('/study/practice',{mode:'review', focus, unitId:unit})).body;
+      const pack=reply.packet(await post('/study/practice',{mode:'review', focus, unitId:unit}));
       expect(pack.words.map((w:{spelling:string})=>w.spelling)).toEqual(['hello','hi','bye']);
       if (focus!=='learned') expect(pack.words.every((w:{exercise:string})=>w.exercise===focus)).toBe(true);
     }
-    const other=(await post('/children',{nickname:'桔子',grade:1})).body;
+    const other=reply.child(await post('/children',{nickname:'桔子',grade:1}));
     expect(await today()).toMatchObject({child:{id:other.id},newLimit:10,introducedToday:0});
-    expect((await post('/study/practice',{mode:'review',focus:'tiles',unitId:unit})).body.words).toEqual([]);
+    expect(reply.packet(await post('/study/practice',{mode:'review',focus:'tiles',unitId:unit})).words).toEqual([]);
     await post('/study/practice',{focus:'unitTest',unitId:unit},409);
     await post('/children/'+child.id+'/current',{});
     expect(await today()).toMatchObject({child:{id:child.id},newLimit:5,introducedToday:3});
@@ -445,10 +450,10 @@ describe('AppController (e2e)', () => {
 
   it('disambiguates school prompts in both blind papers without sending the key or alternative terms', async () => {
     const api = request(app.getHttpServer()), db = app.get(PrismaService);
-    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
-    const post = async (path: string, data: object) =>
-      (await api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201)).body;
-    const child = await post('/children', { nickname: '用法', grade: 2, textbookId: 'pep-g2a-start-v1' });
+    const token = reply.browser(await api.post('/api/auth/browser').send({}).expect(201)).token;
+    const post = (path: string, data: object) =>
+      api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201);
+    const child = reply.child(await post('/children', { nickname: '用法', grade: 2, textbookId: 'pep-g2a-start-v1' }));
     const unitId = child.textbookId + '-u01';
     const words = await db.word.findMany({ where: { unitId } });
     const target = words.find(word => word.spelling === 'father')!;
@@ -458,7 +463,7 @@ describe('AppController (e2e)', () => {
       wordId: word.id, childId: child.id, nextReviewAt: new Date(), createdAt: word.id === target.id ? day7 : new Date(),
     })) });
     for (const query of [{ focus: 'unitTest', unitId }, { mode: 'review', focus: 'recall' }]) {
-      const paper = await post('/study/practice', query);
+      const paper = reply.packet(await post('/study/practice', query));
       const question = paper.words.find((word: {id:string}) => word.id === target.id);
       expect(question).toMatchObject({ meaning: '爸爸', usageCue: '比较正式的称呼', spelling: '', example: '', phonetic: '' });
       expect(JSON.stringify(paper)).not.toMatch(/father|\bdad\b|usageContrasts|answerCue|audioUrl|exampleZh|choicePool/i);
@@ -466,39 +471,41 @@ describe('AppController (e2e)', () => {
         sessionId: paper.sessionId,
         answers: paper.words.map(({id}: {id:string}) => ({wordId:id, answer:id === target.id ? 'dad' : '—'})),
       };
-      const result = await post('/study/sessions', submission);
+      const result = reply.score(await post('/study/sessions', submission));
       const mistakes = result.unitTest?.wrongs ?? result.assessmentWrongs;
-      expect(mistakes.find((item: {wordId:string}) => item.wordId === target.id)).toMatchObject({
+      if (!mistakes) throw new Error('Missing spelling feedback');
+      expect(mistakes.find(item => item.wordId === target.id)).toMatchObject({
         wordId:target.id, userAnswer:'dad', spelling:'father', usageCue:'比较正式的称呼', answerCue:'在家亲昵地叫爸爸',
       });
       expect(result.earnedPoints).toBe(0);
-      const retry = await post('/study/practice', { mode: 'review', focus:'rewrite', wordIds:[target.id, target.id, 'missing'] });
+      const retry = reply.packet(await post('/study/practice', { mode: 'review', focus:'rewrite', wordIds:[target.id, target.id, 'missing'] }));
       expect(retry.words).toMatchObject([{id: target.id, spelling:'father', exercise:'write', skill:'spelling', usageCue:'比较正式的称呼'}]);
       expect(retry.assessmentDays).toBeUndefined();
       expect(retry.sessionId).not.toBe(paper.sessionId);
-      expect(await post('/study/sessions', submission)).toEqual(result);
+      expect(reply.score(await post('/study/sessions', submission))).toEqual(result);
     }
   });
 
   it('reserves one blind exam per child/unit and only settles it once, including after reconnect', async () => {
     const api = request(app.getHttpServer()), db=app.get(PrismaService);
-    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const token = reply.browser(await api.post('/api/auth/browser').send({}).expect(201)).token;
     const post=(path:string, data:object,status=201)=>api.post('/api'+path).auth(token,{type:'bearer'}).send(data).expect(status);
-    const child = (await post('/children',{nickname:'答题',grade:1})).body;
+    const child = reply.child(await post('/children',{nickname:'答题',grade:1}));
     const unitId = child.textbookId+'-u01';
     const query={focus:'unitTest',unitId};
-    const learn = (await post('/study/practice',{focus:'today'})).body;
+    const learn = reply.packet(await post('/study/practice',{focus:'today'}));
     type Entry = {id:string;spelling:string;meaning:string;exercise:string};
     const terms:Entry[]=learn.words;
     await post('/study/sessions',{sessionId:learn.sessionId,answers:terms.map(w=>({
       wordId:w.id,answer:w.exercise==='spell'?w.spelling:w.meaning,
     }))});
-    const get=async ()=>(await post('/study/practice',query)).body;
+    const get=async ()=>reply.packet(await post('/study/practice',query));
     const [a,b]=await Promise.all([get(),get()]);
     expect(a).toEqual(b);
     expect(a.words).toHaveLength(3);
+    const textValue: unknown = expect.any(String);
     for (const item of a.words) expect(item).toEqual({
-      id:expect.any(String),unitId,meaning:expect.any(String),spelling:'',phonetic:'',example:'',exercise:'write',skill:'spelling',
+      id:textValue,unitId,meaning:textValue,spelling:'',phonetic:'',example:'',exercise:'write',skill:'spelling',
     });
     const answers=a.words.map((q:Entry,index:number)=>({wordId:q.id,answer:index===0?'skip':terms.find(w=>w.id===q.id)!.spelling}));
     const submit=(data:object[],status=201)=>post('/study/sessions',{sessionId:a.sessionId,answers:data},status);
@@ -507,32 +514,32 @@ describe('AppController (e2e)', () => {
     await submit(answers.map((answer:object)=>({...answer,assisted:true})),400);
     const before = await db.reviewState.findMany({where:{childId:child.id},orderBy:{wordId:'asc'}});
     const [receipt,replay]=await Promise.all([submit(answers),submit(answers)]);
-    expect(receipt.body).toMatchObject({correct:2,total:3,earnedPoints:0,unitTest:{unitId,wrongs:[{wordId:answers[0].wordId}]}});
-    expect(replay.body).toEqual(receipt.body);
-    expect((await submit(answers.map((entry:object)=>({...entry,answer:'different'})))).body).toEqual(receipt.body);
-    expect(await get()).toMatchObject({sessionId:a.sessionId,words:[],completedTest:receipt.body});
+    expect(reply.score(receipt)).toMatchObject({correct:2,total:3,earnedPoints:0,unitTest:{unitId,wrongs:[{wordId:answers[0].wordId}]}});
+    expect(reply.score(replay)).toEqual(reply.score(receipt));
+    expect(reply.score(await submit(answers.map((entry:object)=>({...entry,answer:'different'}))))).toEqual(reply.score(receipt));
+    expect(await get()).toMatchObject({sessionId:a.sessionId,words:[],completedTest:reply.score(receipt)});
     expect(await db.practiceSession.count({where:{childId:child.id,mode:'unit-test:'+unitId}})).toBe(1);
     expect(await db.studyAttempt.count({where:{childId:child.id}})).toBe(3);
     expect(await db.reviewState.findMany({where:{childId:child.id},orderBy:{wordId:'asc'}})).toEqual(before);
-    const retry=(await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId,'unknown',answers[0].wordId]})).body;
+    const retry=reply.packet(await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId,'unknown',answers[0].wordId]}));
     expect(retry.words).toMatchObject([{id:answers[0].wordId}]);
-    const second=(await post('/children',{nickname:'妹妹',grade:1})).body;
+    const second=reply.child(await post('/children',{nickname:'妹妹',grade:1}));
     await post('/study/practice',query,409);
-    expect((await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId]})).body.words).toEqual([]);
+    expect(reply.packet(await post('/study/practice',{mode:'review',wordIds:[answers[0].wordId]})).words).toEqual([]);
     expect(second.id).not.toBe(child.id);
     const retryOnly = {mode:'review',focus:'rewrite',wordIds:[answers[0].wordId]};
-    expect((await post('/study/practice',retryOnly)).body.words).toEqual([]);
+    expect(reply.packet(await post('/study/practice',retryOnly)).words).toEqual([]);
     await post('/study/practice',{...retryOnly,wordIds:[]},400);
     await post('/study/practice',{...retryOnly,mode:'normal'},400);
-    const foreign = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
+    const foreign = reply.browser(await api.post('/api/auth/browser').send({}).expect(201)).token;
     await api.post('/api/study/sessions').auth(foreign,{type:'bearer'}).send({sessionId:a.sessionId,answers}).expect(404);
   });
 
   it('requires the exact verified step for each single-action room activity', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
-    const childId = (await post('/children').send({ nickname: '小屋动作', grade: 2 }).expect(201)).body.id;
+    const childId = reply.child(await post('/children').send({ nickname: '小屋动作', grade: 2 }).expect(201)).id;
     const submit = (body: object) => post('/study/context-evidence').set('X-Learning-Child', childId).send(body);
     for (const [activity, stepId, other] of [['room-water', 'water', 'share'], ['room-share', 'share', 'water']]) {
       const attempt = {
@@ -552,12 +559,12 @@ describe('AppController (e2e)', () => {
 
   it('commits a practice one time and rolls back a practice with an invalid final answer', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/family/register').send({
+    const auth = reply.family(await api.post('/api/auth/family/register').send({
       username: 'e2e-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex'),
-    }).expect(201)).body;
+    }).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
-    const child = (await post('/children').send({ nickname: '结算测试', grade: 3 }).expect(201)).body;
-    const group = (await post('/study/practice').send({ mode: 'normal' }).expect(201)).body;
+    const child = reply.child(await post('/children').send({ nickname: '结算测试', grade: 3 }).expect(201));
+    const group = reply.packet(await post('/study/practice').send({ mode: 'normal' }).expect(201));
     const payload = {
       sessionId: group.sessionId,
       answers: group.words.map((word: { id: string; exercise: string; spelling: string; meaning: string }) => ({
@@ -573,30 +580,30 @@ describe('AppController (e2e)', () => {
     const submissions = await Promise.all([
       post('/study/sessions').send(payload).expect(201), post('/study/sessions').send(payload).expect(201),
     ]);
-    expect(submissions[0].body).toEqual(submissions[1].body);
+    expect(reply.score(submissions[0])).toEqual(reply.score(submissions[1]));
     expect(await db.studyAttempt.count({ where: { childId: child.id } })).toBe(payload.answers.length);
     expect(await db.walletLedger.count({ where: { childId: child.id } })).toBe(1);
-    expect(submissions[0].body.earnedPoints).toBe(payload.answers.length * 10);
+    expect(reply.score(submissions[0]).earnedPoints).toBe(payload.answers.length * 10);
     const word = group.words[0];
     await db.reviewState.update({ where: { childId_wordId: { childId: child.id, wordId: word.id } },
       data: { box: 4, nextReviewAt: new Date(), createdAt: new Date(Date.now() - 8 * 86_400_000) } });
-    const recall = (await post('/study/practice').send({ focus: 'recall' }).expect(201)).body;
+    const recall = reply.packet(await post('/study/practice').send({ focus: 'recall' }).expect(201));
     expect(recall.words[0].exercise).toBe('write');
     await post('/study/sessions').send({ sessionId: recall.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201);
-    const pending = (await post('/study/practice').send({ focus: 'recall' }).expect(201)).body;
+    const pending = reply.packet(await post('/study/practice').send({ focus: 'recall' }).expect(201));
     expect(pending.words).toEqual([]);
-    const report = (await api.get('/api/reports/weekly').auth(auth.token, { type: 'bearer' }).expect(200)).body;
+    const report = reply.report(await api.get('/api/reports/weekly').auth(auth.token, { type: 'bearer' }).expect(200));
     expect(report.delayedRecall).toEqual({ total: 1, correct: 1, accuracy: 100 });
   });
 
   it('records a reading fallback separately from listening and preserves first-answer evidence', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
-    const child = (await post('/children').send({
+    const child = reply.child(await post('/children').send({
       nickname: '离线听力', grade: 2, textbookId: 'original-g2-home-v1',
-    }).expect(201)).body;
-    const packet = (await post('/study/practice').send({ unitId: 'original-g2-home-v1-garden' }).expect(201)).body;
+    }).expect(201));
+    const packet = reply.packet(await post('/study/practice').send({ unitId: 'original-g2-home-v1-garden' }).expect(201));
     type Word = { id: string; meaning: string; spelling: string; exercise: string };
     const words = packet.words as Word[];
     const listening = words.find(word => word.exercise === 'listen')!;
@@ -607,7 +614,7 @@ describe('AppController (e2e)', () => {
       ...(word.id === listening.id ? { readingFallback: true } : {}),
     }));
     const payload = { sessionId: packet.sessionId, answers };
-    const result = (await post('/study/sessions').send(payload).expect(201)).body;
+    const result = reply.score(await post('/study/sessions').send(payload).expect(201));
     expect(result.correct).toBe(words.length);
     expect(result.independentCorrect).toBeLessThan(result.correct);
     await post('/study/sessions').send(payload).expect(201).expect(result);
@@ -621,18 +628,18 @@ describe('AppController (e2e)', () => {
 
   it('breaks a repeated listening miss, preserves the mistake and scopes the pivot to the same child', async () => {
     const api = request(app.getHttpServer()), db = app.get(PrismaService);
-    const token = (await api.post('/api/auth/browser').send({}).expect(201)).body.token;
-    const post = async (path: string, data: object) =>
-      (await api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201)).body;
-    const first = await post('/children', { nickname: '小青', grade: 1 });
+    const token = reply.browser(await api.post('/api/auth/browser').send({}).expect(201)).token;
+    const post = (path: string, data: object) =>
+      api.post('/api' + path).auth(token, { type: 'bearer' }).send(data).expect(201);
+    const first = reply.child(await post('/children', { nickname: '小青', grade: 1 }));
     type Entry = { id: string; exercise: string; meaning: string; spelling: string };
     const failOne = async () => {
-      const pack = await post('/study/practice', { focus: 'today' });
+      const pack = reply.packet(await post('/study/practice', { focus: 'today' }));
       const word = (pack.words as Entry[]).find(item => item.exercise === 'listen')!;
       const answers = (pack.words as Entry[]).map(item => ({
         wordId: item.id, answer: item.id === word.id ? '—' : item.exercise === 'spell' ? item.spelling : item.meaning,
       }));
-      await post('/study/sessions', { sessionId: pack.sessionId, answers });
+      reply.score(await post('/study/sessions', { sessionId: pack.sessionId, answers }));
       return word.id;
     };
     const wordId = await failOne();
@@ -640,14 +647,14 @@ describe('AppController (e2e)', () => {
       const where = { childId, wordId };
       await db.reviewState.updateMany({ where, data: { nextReviewAt: new Date(0) } });
       await db.wordSkillState.updateMany({ where, data: { dueAt: new Date(0) } });
-      const task = await post('/study/practice', { focus: 'today', mode: 'review', wordIds: [wordId] });
+      const task = reply.packet(await post('/study/practice', { focus: 'today', mode: 'review', wordIds: [wordId] }));
       expect(task.words).toHaveLength(1);
       return task;
     };
     const second = await next(first.id);
     expect(second.words[0].exercise).toBe('listen');
-    await post('/study/sessions', { sessionId: second.sessionId, answers: [{ wordId, answer: '—' }] });
-    const other = await post('/children', { nickname: '小雨', grade: 1 });
+    reply.score(await post('/study/sessions', { sessionId: second.sessionId, answers: [{ wordId, answer: '—' }] }));
+    const other = reply.child(await post('/children', { nickname: '小雨', grade: 1 }));
     expect(await failOne()).toBe(wordId);
     expect((await next(other.id)).words[0].exercise).toBe('listen');
     await post('/children/' + first.id + '/current', {});
@@ -658,7 +665,7 @@ describe('AppController (e2e)', () => {
     })) });
     const varied = await next(first.id);
     expect(varied.words[0].exercise).toBe('read');
-    await post('/study/sessions', { sessionId: varied.sessionId, answers: [{ wordId, answer: varied.words[0].meaning }] });
+    reply.score(await post('/study/sessions', { sessionId: varied.sessionId, answers: [{ wordId, answer: varied.words[0].meaning }] }));
     expect((await next(first.id)).words[0].exercise).toBe('listen');
     expect(await db.wordSkillState.findFirst({ where: { childId: first.id, wordId, skill: 'listening' } }))
       .toMatchObject({ lastError: 'skipped', independentStreak: 0, attempts: 2 });
@@ -666,16 +673,17 @@ describe('AppController (e2e)', () => {
 
   it('grades the junior science cloze in its own skill without revealing its target', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
-    const child = (await post('/children').send({
+    const child = reply.child(await post('/children').send({
       nickname: '科学小组', grade: 7, textbookId: 'original-g7-science-v1',
-    }).expect(201)).body;
-    const packet = (await post('/study/practice').send({ unitId: 'original-g7-science-v1-observe' }).expect(201)).body;
+    }).expect(201));
+    const packet = reply.packet(await post('/study/practice').send({ unitId: 'original-g7-science-v1-observe' }).expect(201));
     type Word = { id: string; meaning: string; spelling: string; exercise: string; contextPrompt?: string; skill?: string };
     const words = packet.words as Word[];
     const question = words.find(word => word.exercise === 'context')!;
-    expect(question).toMatchObject({ skill: 'context', contextPrompt: expect.stringContaining('_____') });
+    const blank: unknown = expect.stringContaining('_____');
+    expect(question).toMatchObject({ skill: 'context', contextPrompt: blank });
     expect(question.contextPrompt?.toLowerCase()).not.toContain(question.spelling.toLowerCase());
     await post('/study/sessions').send({
       sessionId: packet.sessionId,
@@ -692,10 +700,10 @@ describe('AppController (e2e)', () => {
 
   it('opens fixed assessment windows and excludes the prior day’s exposure from clean samples', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
-    const child = (await post('/children').send({ nickname: '小测窗口', grade: 3 }).expect(201)).body;
-    const packet = (await post('/study/practice').send({}).expect(201)).body;
+    const child = reply.child(await post('/children').send({ nickname: '小测窗口', grade: 3 }).expect(201));
+    const packet = reply.packet(await post('/study/practice').send({}).expect(201));
     type Word = { id: string; meaning: string; spelling: string; exercise: string };
     const words = packet.words as Word[];
     await post('/study/sessions').send({
@@ -713,8 +721,8 @@ describe('AppController (e2e)', () => {
         data: { createdAt: new Date(now - old * day), lastStudiedAt: new Date(now - (index === 0 ? day / 3 : 3 * day)) },
       });
     }
-    const day7 = (await post('/study/practice').send({ focus: 'recall' }).expect(201)).body;
-    const day30 = (await post('/study/practice').send({ focus: 'recall30' }).expect(201)).body;
+    const day7 = reply.packet(await post('/study/practice').send({ focus: 'recall' }).expect(201));
+    const day30 = reply.packet(await post('/study/practice').send({ focus: 'recall30' }).expect(201));
     expect(day7).toMatchObject({ assessmentDays: 7, words: [{ id: words[0].id }] });
     expect(day30).toMatchObject({ assessmentDays: 30, words: [{ id: words[1].id }] });
     for (const assessment of [day7, day30]) {
@@ -727,7 +735,7 @@ describe('AppController (e2e)', () => {
         sessionId: assessment.sessionId, answers: [{ wordId: question.id, answer }],
       }).expect(201);
     }
-    const report = (await api.get('/api/reports/weekly').auth(auth.token, { type: 'bearer' }).expect(200)).body;
+    const report = reply.report(await api.get('/api/reports/weekly').auth(auth.token, { type: 'bearer' }).expect(200));
     expect(report.recallWindows).toEqual([
       expect.objectContaining({ days: 7, tested: 1, recentExposure: 1, cleanSample: 0 }),
       expect.objectContaining({ days: 30, tested: 1, recentExposure: 0, cleanSample: 1, cleanCorrect: 1 }),
@@ -740,18 +748,20 @@ describe('AppController (e2e)', () => {
       data:{recallAssessedAt:new Date(now - 23*day)}});
     await db.reviewState.update({where:{childId_wordId:{childId:child.id,wordId:words[3].id}},
       data:{createdAt:new Date(now - 7.5*day)}});
-    const later = (await api.get('/api/reports/weekly').auth(auth.token,{type:'bearer'}).expect(200)).body;
+    const later = reply.report(await api.get('/api/reports/weekly').auth(auth.token,{type:'bearer'}).expect(200));
     expect(later.recallWindows[1]).toMatchObject({withoutEarlierTest:0,cleanSample:1});
     expect(later.recallWindows[0]).toMatchObject({pending:1,missed:1});
-    expect(Date.parse(later.recallWindows[0].nextClose)).toBe(now + 1.5*day);
+    const window = later.recallWindows[0];
+    if (!('nextClose' in window) || !window.nextClose) throw new Error('Missing closing date for active recall');
+    expect(Date.parse(window.nextClose)).toBe(now + 1.5*day);
   });
 
   it('keeps room lesson evidence separate and reconciles identical replays only for the same child', async () => {
     const api = request(app.getHttpServer());
-    const parent = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const visitor = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const parent = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const visitor = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string, token = parent.token) => api.post('/api' + path).auth(token, { type: 'bearer' });
-    const child = (await post('/children').send({ nickname: '小小花园', grade: 2 }).expect(201)).body;
+    const child = reply.child(await post('/children').send({ nickname: '小小花园', grade: 2 }).expect(201));
     const attempt = {
       childId: child.id, attemptId: randomUUID(), activity: 'garden-transfer', version: 1,
       startedAt: Date.now() - 40_000, completedAt: Date.now(),
@@ -764,7 +774,7 @@ describe('AppController (e2e)', () => {
     await post('/study/context-evidence').send(attempt).expect(201).expect({ ok: true });
     await post('/study/context-evidence').send(attempt).expect(201).expect({ ok: true });
     await post('/study/context-evidence').send({ ...attempt, completedAt: attempt.completedAt - 500 }).expect(409);
-    const report = (await api.get('/api/reports/weekly').auth(parent.token, { type: 'bearer' }).expect(200)).body;
+    const report = reply.report(await api.get('/api/reports/weekly').auth(parent.token, { type: 'bearer' }).expect(200));
     expect(report.contextEvidence).toEqual([
       { activity: 'garden-transfer', completed: 1, steps: 2, independentCorrect: 1, assisted: 1 },
     ]);
@@ -773,11 +783,11 @@ describe('AppController (e2e)', () => {
 
   it('verifies the original sibling header and preserves exact room-evidence rejection contracts', async () => {
     const api = request(app.getHttpServer());
-    const parent = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const visitor = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const parent = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const visitor = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string, token = parent.token) => api.post('/api' + path).auth(token, { type: 'bearer' });
-    const first = (await post('/children').send({ nickname: '先做任务的孩子', grade: 2 }).expect(201)).body;
-    const second = (await post('/children').send({ nickname: '后来切换的孩子', grade: 7 }).expect(201)).body;
+    const first = reply.child(await post('/children').send({ nickname: '先做任务的孩子', grade: 2 }).expect(201));
+    const second = reply.child(await post('/children').send({ nickname: '后来切换的孩子', grade: 7 }).expect(201));
     const attempt = {
       childId: first.id, attemptId: randomUUID(), activity: 'garden-transfer', version: 1,
       startedAt: Date.now() - 40_000, completedAt: Date.now(),
@@ -788,14 +798,14 @@ describe('AppController (e2e)', () => {
     };
     const path = '/study/context-evidence';
     const original = () => post(path).set('X-Learning-Child', first.id);
-    expect((await post(path).send(attempt).expect(404)).body.message).toBe('找不到对应的小屋学习档案');
-    expect((await post(path, visitor.token).set('X-Learning-Child', first.id).send(attempt).expect(404)).body.message).toBe('找不到这个孩子档案');
+    expect(reply.error(await post(path).send(attempt).expect(404)).message).toBe('找不到对应的小屋学习档案');
+    expect(reply.error(await post(path, visitor.token).set('X-Learning-Child', first.id).send(attempt).expect(404)).message).toBe('找不到这个孩子档案');
     await original().send(attempt).expect(201).expect({ ok: true });
-    expect((await original().send({ ...attempt, completedAt: attempt.completedAt - 500 }).expect(409)).body.message)
+    expect(reply.error(await original().send({ ...attempt, completedAt: attempt.completedAt - 500 }).expect(409)).message)
       .toBe('此小屋任务已经保存了另一份记录');
-    expect((await original().send({ ...attempt, attemptId: randomUUID(), steps: [attempt.steps[1], attempt.steps[0]] }).expect(400)).body.message)
+    expect(reply.error(await original().send({ ...attempt, attemptId: randomUUID(), steps: [attempt.steps[1], attempt.steps[0]] }).expect(400)).message)
       .toBe('小屋任务记录不完整或时间无效');
-    expect((await original().send({ ...attempt, attemptId: 'invalid' }).expect(400)).body.message)
+    expect(reply.validation(await original().send({ ...attempt, attemptId: 'invalid' }).expect(400)).message)
       .toContain('attemptId must be a UUID');
     expect(await app.get(PrismaService).roomContextEvidence.count({ where: { childId: first.id } })).toBe(1);
     expect(await app.get(PrismaService).roomContextEvidence.count({ where: { childId: second.id } })).toBe(0);
@@ -810,14 +820,14 @@ describe('AppController (e2e)', () => {
 
   async function lessonFamily(goal = 3) {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
     const get = (path: string) => api.get('/api' + path).auth(auth.token, { type: 'bearer' });
-    const child = (await post('/children').send({
+    const child = reply.child(await post('/children').send({
       nickname: '学习测试', grade: 2, textbookId: 'original-g2-home-v1', newWordsPerDay: goal,
-    }).expect(201)).body;
+    }).expect(201));
     const start = async (data: { mode?: string; focus?: string; unitId?: string; wordIds?: string[] } = { unitId: garden }) =>
-      (await post('/study/practice').send(data).expect(201)).body as { sessionId: string; words: PracticeQuestion[]; assessmentDays?: number };
+      reply.packet(await post('/study/practice').send(data).expect(201)) as { sessionId: string; words: PracticeQuestion[]; assessmentDays?: number };
     return { post, get, child, start, db: app.get(PrismaService) };
   }
 
@@ -830,23 +840,25 @@ describe('AppController (e2e)', () => {
       ...(i === 2 ? { assisted: true } : {}),
       ...(i === 4 ? { answer: '—' } : {}),
     }));
-    const saved = (await post('/study/sessions').send({ sessionId: packet.sessionId, answers }).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send({ sessionId: packet.sessionId, answers }).expect(201));
     expect(saved).toMatchObject({ correct: 4, choiceCorrect: 2, independentCorrect: 0, hintedCorrect: 1, fallbackCorrect: 1 });
-    const weekly = (await get('/reports/weekly').expect(200)).body;
+    const weekly = reply.report(await get('/reports/weekly').expect(200));
     expect(weekly.firstAttempts).toEqual({ independent: 0, choice: 2, hint: 1, reading: 1, missed: 1, unknown: 0 });
     expect(weekly.familyPractice).toHaveLength(3);
     const missed = packet.words[4];
+    if (!weekly.familyPractice) throw new Error('Missing family practice recommendation');
     expect(weekly.familyPractice[0]).toMatchObject({ id: missed.id, reason: '这周答错过' });
     const practice = await start({ mode: 'review', focus: 'dictation', unitId: garden, wordIds: [missed.id] });
     await post('/study/sessions').send({ sessionId: practice.sessionId, answers: [{ wordId: missed.id, answer: missed.spelling }] }).expect(201);
-    const later = (await get('/reports/weekly').expect(200)).body;
+    const later = reply.report(await get('/reports/weekly').expect(200));
     expect(later.firstAttempts).toMatchObject({ independent: 1, missed: 1 });
-    expect(later.familyPractice.map((item: { id: string }) => item.id)).not.toContain(missed.id);
+    if (!later.familyPractice) throw new Error('Missing updated family practice recommendations');
+    expect(later.familyPractice.map(item => item.id)).not.toContain(missed.id);
     expect(later.wrongTop[0].spelling).toBe(missed.spelling);
     await db.studyAttempt.updateMany({ where: { childId: child.id, wordId: packet.words[1].id }, data: { answerSupport: null } });
-    expect((await get('/reports/weekly').expect(200)).body.firstAttempts).toMatchObject({ unknown: 1 });
-    const sibling = (await post('/children').send({ nickname: '家人', grade: 2 }).expect(201)).body;
-    expect((await get('/reports/weekly').set('X-Learning-Child', sibling.id).expect(200)).body).toMatchObject({
+    expect(reply.report(await get('/reports/weekly').expect(200)).firstAttempts).toMatchObject({ unknown: 1 });
+    const sibling = reply.child(await post('/children').send({ nickname: '家人', grade: 2 }).expect(201));
+    expect(reply.report(await get('/reports/weekly').set('X-Learning-Child', sibling.id).expect(200))).toMatchObject({
       familyPractice: [], studiedCount: 0, firstAttempts: { independent: 0, choice: 0 },
     });
   });
@@ -860,32 +872,32 @@ describe('AppController (e2e)', () => {
     const paper = await start({ focus: 'recall' });
     expect(paper.words[0]).toMatchObject({ spelling: '', phonetic: '', example: '' });
     const payload = { sessionId: paper.sessionId, answers: [{ wordId: word.id, answer: 'unknown' }] };
-    const score = (await post('/study/sessions').send(payload).expect(201)).body;
+    const score = reply.score(await post('/study/sessions').send(payload).expect(201));
     expect(score).toMatchObject({ correct: 0, earnedPoints: 0, assessmentWrongs: [
       { spelling: word.spelling, meaning: word.meaning, userAnswer: 'unknown' },
     ] });
     await post('/study/sessions').send(payload).expect(201).expect(score);
-    expect((await get('/reports/weekly').expect(200)).body).toMatchObject({ studiedCount: 1, accuracy: 100, wrongTop: [] });
+    expect(reply.report(await get('/reports/weekly').expect(200))).toMatchObject({ studiedCount: 1, accuracy: 100, wrongTop: [] });
     expect(await db.walletLedger.count({ where: { childId: child.id } })).toBe(1);
   });
 
   it('batches first exposures without changing a daily goal, unit order or the three-word due route', async () => {
     const { post, get, child, start, db } = await lessonFamily(30);
     await db.child.update({ where: { id: child.id }, data: { grade: 7, textbookId: 'pep-g7a-v1', reviewLimitPerDay: 4 } });
-    const plan = (await get('/study/today').expect(200)).body;
+    const plan = reply.today(await get('/study/today').expect(200));
     expect(plan).toMatchObject({ newRemaining:30, newBatchSize:10, reviewBacklog:0 });
     const paper = await start({ focus:'today', mode:'normal' });
     expect(paper.words).toHaveLength(10);
     const ids = paper.words.map(word => word.id);
-    expect(ids).toEqual(plan.words.slice(0,10).map((word: PracticeQuestion) => word.id));
+    expect(ids).toEqual(plan.words.slice(0,10).map(word => word.id));
     await post('/study/sessions').send({ sessionId:paper.sessionId, answers:paper.words.map(grade) }).expect(201);
     await db.reviewState.updateMany({ where:{childId:child.id}, data:{nextReviewAt:new Date(Date.now()-60_000)} });
-    expect((await get('/study/today').expect(200)).body).toMatchObject({reviewDue:4,reviewBacklog:6,newRemaining:20});
+    expect(reply.today(await get('/study/today').expect(200))).toMatchObject({reviewDue:4,reviewBacklog:6,newRemaining:20});
     const review = await start({ focus:'today', mode:'review' });
     expect(review.words).toHaveLength(3);
     expect(review.words.every(word => ids.includes(word.id))).toBeTruthy();
     const fresh = await start({ focus:'today', mode:'normal' });
-    expect(fresh.words.map(word => word.id)).toEqual(plan.words.slice(10,20).map((word: PracticeQuestion) => word.id));
+    expect(fresh.words.map(word => word.id)).toEqual(plan.words.slice(10,20).map(word => word.id));
   });
 
   it('paces the daily shortcut per child without discarding open rounds, explicit unit practice or points', async () => {
@@ -896,7 +908,7 @@ describe('AppController (e2e)', () => {
     for (const value of ['false', 'true', null, 1]) {
       await post(target).send({ newWordsPerDay: 30, paceWithReviews: value }).expect(400);
     }
-    const today = async () => (await get('/study/today').expect(200)).body;
+    const today = async () => reply.today(await get('/study/today').expect(200));
     const before = await today();
     expect(before).toMatchObject({ suggestedNew: 30, newRemaining: 30, child: { paceWithReviews: false } });
     const startedBeforeChange = await start({ focus:'today', mode:'normal' });
@@ -913,8 +925,8 @@ describe('AppController (e2e)', () => {
     })) });
     await post(target).send({ newWordsPerDay:30, paceWithReviews:true }).expect(201);
     // A client predating this feature may edit the number only.
-    expect((await post(target).send({ newWordsPerDay:28 }).expect(201)).body.paceWithReviews).toBe(true);
-    const parentReport = (await get('/reports/weekly').expect(200)).body;
+    expect(reply.goal(await post(target).send({ newWordsPerDay:28 }).expect(201)).paceWithReviews).toBe(true);
+    const parentReport = reply.report(await get('/reports/weekly').expect(200));
     expect(parentReport.recallCoverage).toEqual({ eligible:0, assessed:0 });
     expect(parentReport.reviewLoad).toMatchObject({
       capacity: 2, due: 3, reviewed: 0, scheduledTomorrow: 35, introduced: 0, reviewLimit: 40,
@@ -923,20 +935,21 @@ describe('AppController (e2e)', () => {
     const daily = await start({ focus:'today', mode:'normal' });
     expect(daily.words.map(w => w.id)).toEqual(startedBeforeChange.words.slice(0, 2).map(w => w.id));
     const payload = { sessionId: startedBeforeChange.sessionId, answers: startedBeforeChange.words.map(grade) };
-    const result = (await post('/study/sessions').send(payload).expect(201)).body;
+    const result = reply.score(await post('/study/sessions').send(payload).expect(201));
     expect(result).toMatchObject({ introduced: 10, correct:10, learned:10 });
     await post('/study/sessions').send(payload).expect(201).expect(result);
     expect(await db.walletLedger.count({where:{childId}})).toBe(1);
     expect(await today()).toMatchObject({ suggestedNew:10, newRemaining:18, newBatchSize:0, reviewDue:3 });
-    expect((await get('/reports/weekly').expect(200)).body.reviewLoad).toMatchObject({
+    expect(reply.report(await get('/reports/weekly').expect(200)).reviewLoad).toMatchObject({
       introduced:10, scheduledTomorrow:45, capacity:2,
     });
+    if (!before.unit) throw new Error('Expected an active unit');
     const nextUnit = await start({ unitId: before.unit.id, focus: 'units' });
     expect(nextUnit.words.length).toBeGreaterThan(0);
     expect(nextUnit.words[0].id).toBe(before.words[10].id);
-    const second = (await post('/children').send({ grade:7,nickname:'同家庭另一个孩子',newWordsPerDay:30 }).expect(201)).body;
+    const second = reply.child(await post('/children').send({ grade:7,nickname:'同家庭另一个孩子',newWordsPerDay:30 }).expect(201));
     expect(await today()).toMatchObject({ child:{id:second.id, paceWithReviews:false}, reviewDue:0, suggestedNew:30 });
-    expect((await get('/reports/weekly').expect(200)).body.reviewLoad).toMatchObject({ due:0, scheduledTomorrow:0 });
+    expect(reply.report(await get('/reports/weekly').expect(200)).reviewLoad).toMatchObject({ due:0, scheduledTomorrow:0 });
     await post('/children/' + childId + '/current').send({}).expect(201);
     expect(await today()).toMatchObject({ child:{id:childId,paceWithReviews:true}, newBatchSize:0 });
     await post(target).send({newWordsPerDay:28,paceWithReviews:false}).expect(201);
@@ -950,55 +963,57 @@ describe('AppController (e2e)', () => {
     await post(target).send({ newWordsPerDay: 15, expectedPaceWithReviews:false }).expect(400);
     await post(target).send({ newWordsPerDay: 15, expectedNewWordsPerDay:10 }).expect(400);
     const change = { ...initial, newWordsPerDay:15 };
-    const first = (await post(target).send(change).expect(201)).body;
+    const first = reply.goal(await post(target).send(change).expect(201));
     expect(first).toMatchObject({ newWordsPerDay:15, paceWithReviews:false });
     await post(target).send(change).expect(201).expect(first);
     await post(target).send({ ...initial, newWordsPerDay:10, paceWithReviews:true }).expect(409);
-    expect((await get('/study/today').expect(200)).body.child).toMatchObject({newWordsPerDay:15,paceWithReviews:false});
+    expect(reply.today(await get('/study/today').expect(200)).child).toMatchObject({newWordsPerDay:15,paceWithReviews:false});
     const fresh = { ...initial, expectedNewWordsPerDay:15 };
     await post(target).send({ ...fresh, newWordsPerDay:15, paceWithReviews:true }).expect(201);
     await post(target).send({ ...fresh, newWordsPerDay:12 }).expect(409);
-    expect((await get('/study/today').expect(200)).body.child).toMatchObject({newWordsPerDay:15,paceWithReviews:true});
+    expect(reply.today(await get('/study/today').expect(200)).child).toMatchObject({newWordsPerDay:15,paceWithReviews:true});
   });
 
   it('limits reminder batches to operations and keeps both family preview routes read-only', async () => {
     const api = request(app.getHttpServer());
     const { get, post, db } = await lessonFamily();
-    const setting = (await post('/reminders/accept').send({}).expect(201)).body;
+    const setting = reply.reminder(await post('/reminders/accept').send({}).expect(201));
     expect(setting).toMatchObject({ accepted: true, enabled: true, lastSentDay: null });
     const keys = ['WECHAT_APPID', 'WECHAT_SECRET', 'WECHAT_SUBSCRIBE_TEMPLATE_ID', 'WECHAT_DEV_LOGIN'];
     const previous = keys.map(key => process.env[key]);
-    const send = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-      if (String(input).includes('/cgi-bin/token?')) return Response.json({ access_token: 'fixture' });
-      if (String(input).includes('/message/subscribe/send?')) return Response.json({ errcode: 0 });
-      throw new Error('Unexpected external request');
+    const urlOf = (input: RequestInfo | URL) => input instanceof Request ? input.url : input.toString();
+    const send = jest.spyOn(globalThis, 'fetch').mockImplementation(input => {
+      if (urlOf(input).includes('/cgi-bin/token?')) return Promise.resolve(Response.json({ access_token: 'fixture' }));
+      if (urlOf(input).includes('/message/subscribe/send?')) return Promise.resolve(Response.json({ errcode: 0 }));
+      return Promise.reject(new Error('Unexpected external request'));
     });
     try {
       const [ops, staff] = await Promise.all(DEV_ADMIN_CREDENTIALS.slice(0, 2).map(async ({username, password}) =>
-        (await api.post('/api/admin/auth/login').send({ username, password }).expect(201)).body.token));
+        reply.admin(await api.post('/api/admin/auth/login').send({ username, password }).expect(201)).token));
       const path = '/api/reminders/run-check';
       const run = () => api.post(path).auth(ops, { type: 'bearer' }).expect(201);
       await api.post(path).expect(401);
       await post('/reminders/run-check').send({}).expect(401);
       await api.post(path).auth(staff, { type: 'bearer' }).expect(403);
-      expect((await run()).body).toMatchObject({ sent: 0, mock: 1 });
+      expect(reply.batch(await run())).toMatchObject({ sent: 0, mock: 1 });
       Object.assign(process.env, { WECHAT_APPID:'fixture', WECHAT_SECRET:'fixture',
         WECHAT_SUBSCRIBE_TEMPLATE_ID:'fixture', WECHAT_DEV_LOGIN:'0' });
       let parentId = '';
       for (const endpoint of ['preview', 'mock-send']) {
-        const result = (await post('/reminders/' + endpoint).send({}).expect(201)).body;
+        const result = reply.preview(await post('/reminders/' + endpoint).send({}).expect(201));
         parentId = result.parentId;
-        expect(result).toMatchObject({ status: 'mock', reason: expect.stringContaining('仅预览，未发送') });
+        const reason: unknown = expect.stringContaining('仅预览，未发送');
+        expect(result).toMatchObject({ status: 'mock', reason });
       }
       expect(send).not.toHaveBeenCalled();
-      expect((await get('/reminders/status').expect(200)).body).toMatchObject({
+      expect(reply.reminder(await get('/reminders/status').expect(200))).toMatchObject({
         lastSentDay: null, lastSentAt: null, accepted: true,
       });
       await db.parent.update({ where:{id:parentId}, data:{openid:'test-' + randomUUID()} });
       const batches = await Promise.all([run(), run()]);
-      expect(batches.reduce((sum,r) => sum + r.body.sent, 0)).toBe(1);
-      expect((await run()).body).toMatchObject({ sent: 0 });
-      expect(send.mock.calls.filter(([url]) => String(url).includes('/subscribe/send?'))).toHaveLength(1);
+      expect(batches.reduce((sum,r) => sum + reply.batch(r).sent, 0)).toBe(1);
+      expect(reply.batch(await run())).toMatchObject({ sent: 0 });
+      expect(send.mock.calls.filter(([url]) => urlOf(url).includes('/subscribe/send?'))).toHaveLength(1);
       expect(await db.reminderSetting.findUnique({where:{parentId}})).toMatchObject({
         accepted: false, lastSentDay: shanghaiDate(),
       });
@@ -1016,25 +1031,25 @@ describe('AppController (e2e)', () => {
     const { get, post, start, child, db } = await lessonFamily(3);
     const initial = await start();
     const packet = { sessionId: initial.sessionId, answers: initial.words.map(grade) };
-    const result = (await post('/study/sessions').send(packet).expect(201)).body;
-    expect((await get('/wrong-words').expect(200)).body.items).toHaveLength(0);
+    const result = reply.score(await post('/study/sessions').send(packet).expect(201));
+    expect(reply.wrongWords(await get('/wrong-words').expect(200)).items).toHaveLength(0);
     expect(result).toMatchObject({ correct: 3, introduced: 3, practicedReviews: 0, retryWords: 0, earnedPoints: 30 });
     expect(await db.wrongWord.count({ where: { childId: child.id } })).toBe(0);
     expect(await db.reviewState.count({ where: { childId: child.id } })).toBe(3);
-    const review = (await get('/study/review').expect(200)).body;
+    const review = reply.review(await get('/study/review').expect(200));
     expect(review).toMatchObject({ totalWrong: 0, words: [] });
     expect(review.optionalWords).toHaveLength(3);
     expect((await start({ mode: 'review', focus: 'mistakes' })).words).toHaveLength(0);
     expect((await start({ mode: 'review', unitId: garden })).words).toHaveLength(3);
     // Old versions inserted one mistake for every new word, even a correct one.
     await db.wrongWord.create({ data: { childId: child.id, wordId: initial.words[0].id, wrongCount: 1 } });
-    expect((await get('/wrong-words').expect(200)).body.items).toEqual([]);
+    expect(reply.wrongWords(await get('/wrong-words').expect(200)).items).toEqual([]);
     const repeat = await start({ mode: 'review', wordIds: [initial.words[0].id] });
     const missed = { sessionId: repeat.sessionId, answers: [{ wordId: repeat.words[0].id, answer: '—' }] };
-    const saved = (await post('/study/sessions').send(missed).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send(missed).expect(201));
     await post('/study/sessions').send(missed).expect(201).expect(saved);
     expect(saved).toMatchObject({ correct: 0, introduced: 0, practicedReviews: 1, retryWords: 1, earnedPoints: 0 });
-    expect((await get('/wrong-words').expect(200)).body.items)
+    expect(reply.wrongWords(await get('/wrong-words').expect(200)).items)
       .toEqual([expect.objectContaining({ id: initial.words[0].id, wrongCount: 1 })]);
   });
 
@@ -1044,20 +1059,20 @@ describe('AppController (e2e)', () => {
     const [miss, due] = initial.words;
     const answers = initial.words.map(grade);
     answers[0].answer = '—';
-    const result = (await post('/study/sessions').send({ sessionId: initial.sessionId, answers }).expect(201)).body;
+    const result = reply.score(await post('/study/sessions').send({ sessionId: initial.sessionId, answers }).expect(201));
     expect(result).toMatchObject({ introduced: 3, practicedReviews: 0, learned: 2, correct: 2, earnedPoints: 20, retryWords: 1 });
     await db.reviewState.update({ where: { childId_wordId: { childId: child.id, wordId: due.id } }, data: { nextReviewAt: new Date(0) } });
-    const notebook = (await get('/wrong-words').expect(200)).body.items;
+    const notebook = reply.wrongWords(await get('/wrong-words').expect(200)).items;
     expect(notebook).toEqual([expect.objectContaining({ id: miss.id, wrongCount: 1 })]);
-    const review = (await get('/study/review').expect(200)).body;
-    expect(review.words.map((word: PracticeQuestion) => word.id)).toEqual([due.id]);
+    const review = reply.review(await get('/study/review').expect(200));
+    expect(review.words.map(word => word.id)).toEqual([due.id]);
     expect(review.totalWrong).toBe(1);
     expect((await start({ mode: 'review', focus: 'mistakes' })).words.map(word => word.id)).toEqual([miss.id]);
     expect((await start({ mode: 'review', focus: 'today' })).words.map(word => word.id)).toEqual([due.id]);
     expect((await start({ mode: 'review', unitId: garden })).words.map(word => word.id)).toEqual([due.id, miss.id, initial.words[2].id]);
-    const sibling = (await post('/children').send({ nickname: '新档案', grade: 2 }).expect(201)).body;
+    const sibling = reply.child(await post('/children').send({ nickname: '新档案', grade: 2 }).expect(201));
     expect(sibling.id).not.toBe(child.id);
-    expect((await get('/study/review').expect(200)).body).toMatchObject({ totalWrong: 0, words: [], optionalWords: [] });
+    expect(reply.review(await get('/study/review').expect(200))).toMatchObject({ totalWrong: 0, words: [], optionalWords: [] });
     expect((await start({ mode: 'review', focus: 'mistakes' })).words).toHaveLength(0);
   });
 
@@ -1084,7 +1099,7 @@ describe('AppController (e2e)', () => {
         { childId: child.id, wordId: recall30.id, createdAt: new Date('2023-12-01T16:00:00.000Z'), nextReviewAt: new Date('2024-01-05T16:00:00.000Z') },
       ] });
       await db.studyAttempt.create({ data: { id: randomUUID(), childId: child.id, wordId: old.id, day: '2023-12-31', correct: true, review: true, createdAt: before } });
-      const sibling = (await post('/children').send({ nickname: '另一个孩子', grade: 2 }).expect(201)).body;
+      const sibling = reply.child(await post('/children').send({ nickname: '另一个孩子', grade: 2 }).expect(201));
       await db.wrongWord.create({ data: { childId: sibling.id, wordId: early.id, wrongCount: 1 } });
       const today = () => get('/study/today').set('X-Learning-Child', child.id).expect(200);
       const practice = (id: string, focus?: 'today') => post('/study/practice').set('X-Learning-Child', id)
@@ -1098,29 +1113,29 @@ describe('AppController (e2e)', () => {
       });
 
       const todaySpy = crossMidnightDuringCount();
-      const straddledToday = (await today()).body;
+      const straddledToday = reply.today(await today());
       todaySpy.mockRestore();
       expect(straddledToday).toMatchObject({ day: '2023-12-31', reviewDue: 1, studiedToday: 1, recallReady: 0, recall30Ready: 0,
         nextReview: { day: '2024-01-01', count: 2 } });
 
       jest.setSystemTime(before);
       const startSpy = crossMidnightDuringCount();
-      const straddledStart = (await practice(child.id)).body;
+      const straddledStart = reply.packet(await practice(child.id));
       startSpy.mockRestore();
-      expect(straddledStart.words.map((word: PracticeQuestion) => word.id)).toEqual([old.id]);
-      expect((await today()).body).toMatchObject({ day: '2024-01-01', reviewDue: 2, studiedToday: 0, recallReady: 1, recall30Ready: 1,
+      expect(straddledStart.words.map(word => word.id)).toEqual([old.id]);
+      expect(reply.today(await today())).toMatchObject({ day: '2024-01-01', reviewDue: 2, studiedToday: 0, recallReady: 1, recall30Ready: 1,
         nextReview: { day: '2024-01-02', count: 1 } });
 
       jest.setSystemTime(before);
-      expect((await practice(child.id, 'today')).body).toMatchObject({ title: '先复习 1 个词', words: [{ id: old.id }] });
-      expect((await practice(sibling.id, 'today')).body).toMatchObject({ sessionId: '', words: [] });
-      expect((await practice(sibling.id)).body.words.map((word: PracticeQuestion) => word.id)).toEqual([early.id]);
+      expect(reply.packet(await practice(child.id, 'today'))).toMatchObject({ title: '先复习 1 个词', words: [{ id: old.id }] });
+      expect(reply.packet(await practice(sibling.id, 'today'))).toMatchObject({ sessionId: '', words: [] });
+      expect(reply.packet(await practice(sibling.id)).words.map(word => word.id)).toEqual([early.id]);
 
       jest.setSystemTime(midnight);
       await db.child.update({ where: { id: child.id }, data: { reviewLimitPerDay: 10 } });
       await db.reviewState.update({ where: { childId_wordId: { childId: child.id, wordId: further.id } }, data: { nextReviewAt: midnight } });
-      expect((await today()).body.reviewDue).toBe(4);
-      const capped = (await practice(child.id, 'today')).body;
+      expect(reply.today(await today()).reviewDue).toBe(4);
+      const capped = reply.packet(await practice(child.id, 'today'));
       expect(capped.title).toBe('先复习 3 个词');
       expect(capped.words).toHaveLength(3);
     } finally {
@@ -1144,13 +1159,13 @@ describe('AppController (e2e)', () => {
       await db.studyAttempt.createMany({ data: [attempt(old.id, oldError, false), attempt(recent.id, new Date(), true)] });
       await db.wrongWord.create({ data: { childId: child.id, wordId: old.id, wrongCount: 1, updatedAt: oldError } });
 
-      const endOfYear = (await get('/reports/weekly').expect(200)).body;
+      const endOfYear = reply.report(await get('/reports/weekly').expect(200));
       expect(endOfYear).toMatchObject({ period: { start: '2023-12-25', end: '2023-12-31' }, accuracy: 50 });
       expect(endOfYear.wrongTop).toEqual([{ spelling: old.spelling, meaning: old.meaning, wrongCount: 1 }]);
 
       jest.setSystemTime(new Date('2023-12-31T16:00:00.000Z'));
       await db.studyAttempt.createMany({ data: [attempt(recent.id, new Date(), true), attempt(old.id, new Date(), false, true)] });
-      const newYear = (await get('/reports/weekly').expect(200)).body;
+      const newYear = reply.report(await get('/reports/weekly').expect(200));
       expect(newYear).toMatchObject({ period: { start: '2023-12-26', end: '2024-01-01' }, accuracy: 100, studiedCount: 2, wrongTop: [] });
       expect(newYear.practiceSuggestion).not.toContain(old.spelling);
 
@@ -1158,10 +1173,10 @@ describe('AppController (e2e)', () => {
         attempt(recent.id, new Date('2023-12-27T09:00:00.000Z'), false),
         attempt(recent.id, new Date('2023-12-29T09:00:00.000Z'), false),
       ] });
-      const repeated = (await get('/reports/weekly').expect(200)).body;
+      const repeated = reply.report(await get('/reports/weekly').expect(200));
       expect(repeated.wrongTop).toEqual([{ spelling: recent.spelling, meaning: recent.meaning, wrongCount: 2 }]);
       expect(repeated.practiceSuggestion).toContain(recent.spelling);
-      const notebook = (await get('/wrong-words').expect(200)).body.items;
+      const notebook = reply.wrongWords(await get('/wrong-words').expect(200)).items;
       expect(notebook).toContainEqual(expect.objectContaining({ id: old.id, wrongCount: 1 }));
     } finally {
       jest.useRealTimers();
@@ -1177,16 +1192,16 @@ describe('AppController (e2e)', () => {
     });
     const online = await start({ unitId: different.id });
     expect(online.words.map(word => word.id).some(id => offline.words.some(word => word.id === id))).toBe(false);
-    const live = (await post('/study/sessions').send({ sessionId: online.sessionId, answers: online.words.map(grade) }).expect(201)).body;
+    const live = reply.score(await post('/study/sessions').send({ sessionId: online.sessionId, answers: online.words.map(grade) }).expect(201));
     expect(live).toMatchObject({ earnedPoints: 20, uncreditedAnswers: 0 });
     const submitted = { sessionId: offline.sessionId, answers: offline.words.map(grade) };
-    const saved = (await post('/study/sessions').send(submitted).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send(submitted).expect(201));
     expect(saved).toMatchObject({ correct: 2, total: 2, earnedPoints: 0, uncreditedAnswers: 2, studiedToday: 2 });
     await post('/study/sessions').send(submitted).expect(201).expect(saved);
     expect(await db.studyAttempt.count({ where: { childId: child.id, diagnosticOnly: true } })).toBe(2);
     expect(await db.reviewState.count({ where: { childId: child.id } })).toBe(2);
     expect(await db.walletLedger.count({ where: { childId: child.id } })).toBe(1);
-    const dashboard = (await get('/study/today').expect(200)).body;
+    const dashboard = reply.today(await get('/study/today').expect(200));
     expect(dashboard).toMatchObject({ newRemaining: 0, studiedToday: 2 });
   });
 
@@ -1202,7 +1217,7 @@ describe('AppController (e2e)', () => {
     await post('/study/sessions').send({ sessionId: online.sessionId, answers: [grade(overlap)] }).expect(201);
     const stateBefore = await db.reviewState.findUniqueOrThrow({ where: { childId_wordId: { childId: child.id, wordId: overlap.id } } });
     const answers = offline.words.map(question => question.id === overlap.id ? { wordId: question.id, answer: '—' } : grade(question));
-    const saved = (await post('/study/sessions').send({ sessionId: offline.sessionId, answers }).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send({ sessionId: offline.sessionId, answers }).expect(201));
     expect(saved).toMatchObject({ uncreditedAnswers: 1, correct: 2, total: 3, earnedPoints: 20, studiedToday: 3 });
     expect(await db.reviewState.findUniqueOrThrow({ where: { childId_wordId: { childId: child.id, wordId: overlap.id } } })).toEqual(stateBefore);
     expect(await db.studyAttempt.findFirst({ where: { childId: child.id, diagnosticOnly: true } }))
@@ -1218,10 +1233,10 @@ describe('AppController (e2e)', () => {
     expect(cached.words.map(question => question.id)).toEqual([word.id]);
     await db.word.update({ where: { id: word.id }, data: { retired: true } });
     try {
-      const wrongs = (await get('/wrong-words').expect(200)).body.items;
+      const wrongs = reply.wrongWords(await get('/wrong-words').expect(200)).items;
       expect(wrongs).not.toContainEqual(expect.objectContaining({ id: word.id }));
       expect((await start({ mode: 'review', wordIds: [word.id] })).words).toEqual([]);
-      const saved = (await post('/study/sessions').send({ sessionId: cached.sessionId, answers: cached.words.map(grade) }).expect(201)).body;
+      const saved = reply.score(await post('/study/sessions').send({ sessionId: cached.sessionId, answers: cached.words.map(grade) }).expect(201));
       expect(saved).toMatchObject({ total: 1, correct: 1, earnedPoints: 0, uncreditedAnswers: 1 });
       expect(await db.studyAttempt.count({ where: { childId: child.id, wordId: word.id } })).toBe(2);
     } finally {
@@ -1241,7 +1256,7 @@ describe('AppController (e2e)', () => {
     const packed = await start({ unitId });
     await db.unit.delete({ where: { id: unitId } });
     const payload = { sessionId: packed.sessionId, answers: packed.words.map(grade) };
-    const result = (await post('/study/sessions').send(payload).expect(201)).body;
+    const result = reply.score(await post('/study/sessions').send(payload).expect(201));
     expect(result).toMatchObject({ total: 1, correct: 1, earnedPoints: 0, uncreditedAnswers: 1 });
     await post('/study/sessions').send(payload).expect(201).expect(result);
     expect(await db.studyAttempt.count({ where: { childId: child.id } })).toBe(0);
@@ -1259,10 +1274,10 @@ describe('AppController (e2e)', () => {
     const firstAssessment = await start({ focus: 'recall' });
     const duplicate = await start({ focus: 'recall' });
     await post('/study/sessions').send({ sessionId: firstAssessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201);
-    const saved = (await post('/study/sessions').send({ sessionId: duplicate.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send({ sessionId: duplicate.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201));
     expect(saved).toMatchObject({ total: 1, correct: 1, uncreditedAnswers: 1, earnedPoints: 0, studiedToday: 1 });
     expect(await db.studyAttempt.count({ where: { childId: child.id, assessmentDays: 7 } })).toBe(1);
-    expect((await get('/study/today').expect(200)).body.studiedToday).toBe(1);
+    expect(reply.today(await get('/study/today').expect(200)).studiedToday).toBe(1);
   });
 
   it('records late answers while excluding them from both timely and legacy recall scores', async () => {
@@ -1274,9 +1289,9 @@ describe('AppController (e2e)', () => {
     await db.reviewState.update({ where, data: { createdAt: new Date(Date.now() - 8 * 86_400_000) } });
     const assessment = await start({ focus: 'recall' });
     await db.reviewState.update({ where, data: { createdAt: new Date(Date.now() - 10 * 86_400_000) } });
-    const saved = (await post('/study/sessions').send({ sessionId: assessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201)).body;
+    const saved = reply.score(await post('/study/sessions').send({ sessionId: assessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201));
     expect(saved).toMatchObject({ correct: 1, outsideWindow: 1, independentCorrect: 0, earnedPoints: 0 });
-    const report = (await get('/reports/weekly').expect(200)).body;
+    const report = reply.report(await get('/reports/weekly').expect(200));
     expect(report.delayedRecall).toEqual({ total: 0, correct: 0, accuracy: null });
     expect(report.recallWindows[0]).toMatchObject({ days: 7, tested: 0, late: 1 });
   });
@@ -1301,14 +1316,14 @@ describe('AppController (e2e)', () => {
     const api = request(app.getHttpServer());
     const credentials = () => ({ username: 'lab-' + randomBytes(6).toString('hex'), password: randomBytes(12).toString('hex') });
     const family = credentials(), other = credentials();
-    const first = (await api.post('/api/auth/family/register').send(family).expect(201)).body.token;
-    const second = (await api.post('/api/auth/family/login').send(family).expect(201)).body.token;
-    const outsider = (await api.post('/api/auth/family/register').send(other).expect(201)).body.token;
+    const first = reply.family(await api.post('/api/auth/family/register').send(family).expect(201)).token;
+    const second = reply.family(await api.post('/api/auth/family/login').send(family).expect(201)).token;
+    const outsider = reply.family(await api.post('/api/auth/family/register').send(other).expect(201)).token;
     const [childA, childB] = [
-      (await api.post('/api/children').auth(first, { type: 'bearer' }).send({ nickname: '甲', grade: 2 }).expect(201)).body,
-      (await api.post('/api/children').auth(second, { type: 'bearer' }).send({ nickname: '乙', grade: 7 }).expect(201)).body,
+      reply.child(await api.post('/api/children').auth(first, { type: 'bearer' }).send({ nickname: '甲', grade: 2 }).expect(201)),
+      reply.child(await api.post('/api/children').auth(second, { type: 'bearer' }).send({ nickname: '乙', grade: 7 }).expect(201)),
     ];
-    const group = (await api.post('/api/study/practice').auth(first, { type: 'bearer' }).set('X-Learning-Child', childA.id).send({}).expect(201)).body;
+    const group = reply.packet(await api.post('/api/study/practice').auth(first, { type: 'bearer' }).set('X-Learning-Child', childA.id).send({}).expect(201));
     expect(group.childId).toBe(childA.id);
     const answers = group.words.map((word: { id: string; exercise: string; spelling: string; meaning: string }) => ({
       wordId: word.id, answer: ['spell', 'write'].includes(word.exercise) ? word.spelling : word.meaning,
@@ -1325,10 +1340,10 @@ describe('AppController (e2e)', () => {
   it('consumes a recovery code once and revokes the previous learning sessions', async () => {
     const api = request(app.getHttpServer());
     const family = { username: 'recovery-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex') };
-    const login = (await api.post('/api/auth/family/register').send(family).expect(201)).body;
-    const recovery = (await api.post('/api/auth/family/recovery-code').auth(login.token, { type: 'bearer' }).send(family).expect(201)).body;
+    const login = reply.family(await api.post('/api/auth/family/register').send(family).expect(201));
+    const recovery = reply.recovery(await api.post('/api/auth/family/recovery-code').auth(login.token, { type: 'bearer' }).send(family).expect(201));
     const reset = { username: family.username, password: randomBytes(16).toString('hex'), recoveryCode: recovery.recoveryCode };
-    const restored = (await api.post('/api/auth/family/reset').send(reset).expect(201)).body;
+    const restored = reply.family(await api.post('/api/auth/family/reset').send(reset).expect(201));
     await api.get('/api/children').auth(login.token, { type: 'bearer' }).expect(401);
     await api.get('/api/children').auth(restored.token, { type: 'bearer' }).expect(200);
     await api.post('/api/auth/family/reset').send(reset).expect(401);
@@ -1336,19 +1351,23 @@ describe('AppController (e2e)', () => {
 
   it('redeems a preset once, propagates later changes even without new rewards and isolates siblings', async () => {
     const api = request(app.getHttpServer());
-    const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const login = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const post = (path: string) => api.post('/api/economy/' + path).auth(login.token, { type: 'bearer' }).send({});
     const get = (path: string) => api.get('/api/economy/' + path).auth(login.token, { type: 'bearer' });
-    const child = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱甲', grade:2 }).expect(201)).body;
+    const child = reply.child(await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱甲', grade:2 }).expect(201));
     const db = app.get(PrismaService);
     await app.get(WalletService).credit({ childId:child.id, eventId:'study:' + child.id + ':first', amount:500, reason:'fixture' });
-    const first = (await get('wallet?rewardCursor=0').expect(200)).body;
-    const latest = async () => (await get('wallet?rewardCursor=' + first.nextCursor).expect(200)).body;
+    const first = reply.credits(await get('wallet?rewardCursor=0').expect(200));
+    const latest = async () => reply.credits(await get('wallet?rewardCursor=' + first.nextCursor).expect(200));
     await post('inventory/table-center/equip').expect(400);
-    const attempts = await Promise.all([post('shop/table-center/buy').expect(201),post('shop/table-center/buy').expect(201)]);
-    expect(attempts.map(res => res.body.alreadyOwned).sort()).toEqual([false,true]);
+    await post('shop/table-center/buy').send({expectedPrice:60}).expect(409);
+    await post('shop/table-center/buy').send({expectedPrice:-1}).expect(400);
+    expect(reply.wallet(await get('wallet').expect(200)).balance).toBe(500);
+    expect(await db.inventoryItem.count({where:{childId:child.id}})).toBe(0);
+    const attempts = await Promise.all([post('shop/table-center/buy').send({expectedPrice:80}).expect(201),post('shop/table-center/buy').expect(201)]);
+    expect(attempts.map(res => reply.purchase(res).alreadyOwned).sort()).toEqual([false,true]);
     expect(await db.walletLedger.count({where:{childId:child.id,delta:-80}})).toBe(1);
-    expect((await get('wallet').expect(200)).body.balance).toBe(420);
+    expect(reply.wallet(await get('wallet').expect(200)).balance).toBe(420);
     expect((await latest()).roomStyle).toBeUndefined();
     await post('inventory/table-center/equip').expect(201);
     const initial = await latest();
@@ -1361,15 +1380,15 @@ describe('AppController (e2e)', () => {
     await post('shop/outfit-mint/buy').expect(201); // A repeated purchase must not change the active coat.
     const after = await latest();
     expect(after.roomStyle).toEqual({revision:4,night:true,outfit:'pink',table:1,sofa:0});
-    const catalog = (await get('shop').expect(200)).body;
+    const catalog = reply.shop(await get('shop').expect(200));
     expect(catalog.items.filter((row:{equipped:boolean;category:string})=>row.equipped && row.category==='outfit'))
       .toMatchObject([{id:'outfit-pink'}]);
     await post('inventory/lamp-night/disable').expect(201);
     await post('inventory/table-center/equip').expect(201);
-    const changed = (await get('wallet').expect(200)).body;
+    const changed = reply.wallet(await get('wallet').expect(200));
     expect(changed.roomStyle).toEqual({revision:6,night:false,outfit:'pink',table:6,sofa:0});
     expect(changed.balance).toBe(60);
-    const sibling = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱乙', grade:2 }).expect(201)).body;
+    const sibling = reply.child(await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname:'衣橱乙', grade:2 }).expect(201));
     const other = await latest();
     expect(other.childId).toBe(sibling.id);
     expect(other.roomStyle).toBeUndefined();
@@ -1379,8 +1398,8 @@ describe('AppController (e2e)', () => {
 
   it('rolls back the debit and receipt when redemption cannot finish', async () => {
     const api = request(app.getHttpServer());
-    const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const child = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({nickname:'兑换保护',grade:2}).expect(201)).body;
+    const login = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const child = reply.child(await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({nickname:'兑换保护',grade:2}).expect(201));
     const wallet = app.get(WalletService);
     const shop = app.get(ShopService);
     const db = app.get(PrismaService);
@@ -1401,20 +1420,20 @@ describe('AppController (e2e)', () => {
 
   it('pages old unclaimed study rewards once, including rewards after the first page', async () => {
     const api = request(app.getHttpServer());
-    const login = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const child = (await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname: '奖励补账', grade: 2 }).expect(201)).body;
+    const login = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const child = reply.child(await api.post('/api/children').auth(login.token, { type: 'bearer' }).send({ nickname: '奖励补账', grade: 2 }).expect(201));
     const db = app.get(PrismaService);
     const original = Array.from({ length: 140 }, (_, index) => ({ id: randomUUID(), childId: child.id, eventId: 'study:' + child.id + ':legacy-' + index, delta: 1, balanceAfter: index + 1, reason: 'fixture' }));
     await db.walletLedger.createMany({ data: original });
     const list = (cursor: number) => api.get('/api/economy/wallet?rewardCursor=' + cursor).auth(login.token, { type: 'bearer' });
-    const first = (await list(0).expect(200)).body;
-    const second = (await list(first.nextCursor).expect(200)).body;
+    const first = reply.credits(await list(0).expect(200));
+    const second = reply.credits(await list(first.nextCursor).expect(200));
     expect(first.ledger).toHaveLength(128);
     expect(first.hasMore).toBe(true);
     expect(second.ledger).toHaveLength(12);
     expect(second.hasMore).toBe(false);
     expect(new Set([...first.ledger, ...second.ledger].map(row => row.eventId))).toEqual(new Set(original.map(row => row.eventId)));
-    expect((await list(0).expect(200)).body.nextCursor).toBe(first.nextCursor);
+    expect(reply.credits(await list(0).expect(200)).nextCursor).toBe(first.nextCursor);
   });
 
   it('preserves operator changes to missions and shop items on startup', async () => {
@@ -1435,9 +1454,9 @@ describe('AppController (e2e)', () => {
 
   it('keeps check-in and task receipts atomic under failed credits and double taps', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
-    const child = (await api.post('/api/children').auth(auth.token,{type:'bearer'})
-      .send({nickname:'小雨',grade:3,newWordsPerDay:10}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
+    const child = reply.child(await api.post('/api/children').auth(auth.token,{type:'bearer'})
+      .send({nickname:'小雨',grade:3,newWordsPerDay:10}).expect(201));
     const db = app.get(PrismaService);
     const missions = app.get(MissionService);
     const wallet = app.get(WalletService);
@@ -1477,7 +1496,7 @@ describe('AppController (e2e)', () => {
 
   it('retires purchase creation and mock payments without changing historical orders', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const db = app.get(PrismaService);
     const get = (path: string) => api.get('/api/membership/' + path).auth(auth.token, { type: 'bearer' });
     const post = (path: string) => api.post('/api/membership/' + path).auth(auth.token, { type: 'bearer' });
@@ -1486,14 +1505,14 @@ describe('AppController (e2e)', () => {
     await get('plans').expect(200, { items: [] });
     await post('orders').send({ planId: 'month' }).expect(410);
     await post('orders/' + row.id + '/mock-pay').expect(410);
-    expect((await get('orders').expect(200)).body.items).toMatchObject([{ amount: 1580, status: 'paid' }]);
+    expect(reply.orders(await get('orders').expect(200)).items).toMatchObject([{ amount: 1580, status: 'paid' }]);
     expect(await db.order.findMany({ where: { parentId: auth.user.id } })).toEqual([row]);
     expect(await db.membership.findUnique({ where: { parentId: auth.user.id } })).toBeNull();
   });
 
   it('checks a signed payment once, rejects amount mismatches, and keeps query timeouts pending', async () => {
     const api = request(app.getHttpServer());
-    const auth = (await api.post('/api/auth/browser').send({}).expect(201)).body;
+    const auth = reply.browser(await api.post('/api/auth/browser').send({}).expect(201));
     const db = app.get(PrismaService);
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const saved = { ...process.env };
@@ -1558,11 +1577,11 @@ describe('AppController (e2e)', () => {
         await sync(checkout.id).expect(503);
       }
       query.mockResolvedValueOnce(providerResponse({ ...approved, trade_state:'NOTPAY', transaction_id:undefined }));
-      expect((await sync(checkout.id).expect(201)).body.order.status).toBe('pending');
+      expect(reply.order(await sync(checkout.id).expect(201)).order.status).toBe('pending');
       expect((await db.order.findUniqueOrThrow({where:{id:checkout.id}})).status).toBe('pending');
       expect(await db.membership.findUnique({where:{parentId:auth.user.id}})).toBeNull();
       query.mockResolvedValueOnce(providerResponse(approved));
-      expect((await sync(checkout.id).expect(201)).body.order.status).toBe('paid');
+      expect(reply.order(await sync(checkout.id).expect(201)).order.status).toBe('paid');
       expect(new Headers(query.mock.calls.at(-1)?.[1]?.headers).get('Wechatpay-Serial')).toBe('PUB_KEY_ID_merchant-lab');
       query.mockRestore();
       const first = await db.membership.findUniqueOrThrow({where:{parentId:auth.user.id}});
@@ -1584,11 +1603,11 @@ describe('AppController (e2e)', () => {
 
   it('previews a bulk vocabulary correction before publishing it atomically', async () => {
     const api = request(app.getHttpServer()), db = app.get(PrismaService);
-    const admin = (await api.post('/api/admin/auth/login').send({ username: 'admin', password: 'Admin123!' }).expect(201)).body;
+    const admin = reply.admin(await api.post('/api/admin/auth/login').send({ username: 'admin', password: 'Admin123!' }).expect(201));
     const word = await db.word.findFirstOrThrow({ where: { spelling: 'hello' } });
     const publish = (path: string) => api.post('/api/admin/words/import/' + path).auth(admin.token, { type: 'bearer' });
     const data = { unitId: word.unitId, rows: 'hello\t你好，见面打招呼\nlantern\t灯笼' };
-    const view = (await publish('preview').send(data).expect(201)).body;
+    const view = reply.words(await publish('preview').send(data).expect(201));
     expect(view.rows.map((row: {before: unknown}) => Boolean(row.before))).toEqual([true, false]);
     expect((await db.word.findUniqueOrThrow({ where: { id: word.id } })).meaning).toBe(word.meaning);
     await publish('publish').send({ ...data, previewId: view.previewId }).expect(201);
@@ -1600,6 +1619,113 @@ describe('AppController (e2e)', () => {
     expect(await db.word.count({ where: { spelling: 'lantern', unitId: word.unitId, retired: true } })).toBe(1);
     expect(await db.wordImportRevision.count({ where: { unitId: word.unitId, revertedAt: { not: null } } })).toBe(1);
     await publish('rollback/' + word.unitId).expect(404);
+  });
+
+  it('does not remove owned items or erase previously granted task rewards from the admin view',async()=>{
+    const db=app.get(PrismaService),admin=app.get(AdminService);
+    const parentId=randomUUID(),childId=randomUUID(),itemId=randomUUID(),taskId=randomUUID();
+    await db.parent.create({data:{id:parentId,openid:parentId,nickname:'测试',children:{create:{id:childId,grade:1,nickname:'测试'}}}});
+    await db.shopItem.create({data:{id:itemId,name:'测试',category:'outfit',price:8,desc:'测试',roomAction:'{}'}});
+    await db.dailyTaskDef.create({data:{id:taskId,key:taskId,title:'测试',desc:'测试',metric:'correct',target:1,reward:6}});
+    try{
+      await db.inventoryItem.create({data:{childId,itemId,equipped:true}});
+      await db.dailyTaskClaim.create({data:{childId,taskId,day:'2026-12-16',reward:6}});
+      const results=await Promise.allSettled([admin.deleteShop(itemId),admin.deleteTask(taskId)]);
+      expect(await db.inventoryItem.count({where:{childId,itemId,equipped:true}})).toBe(1);
+      expect(await db.dailyTaskClaim.count({where:{childId,taskId}})).toBe(1);
+      expect(results.every(r=>r.status==='rejected')).toBe(true);
+    }finally{
+      await db.parent.delete({where:{id:parentId}});
+      await db.shopItem.deleteMany({where:{id:itemId}});
+      await db.dailyTaskDef.deleteMany({where:{id:taskId}});
+    }
+  });
+
+  it('removes empty catalog units after retiring their unused words while protecting linked reviews',async()=>{
+    const db=app.get(PrismaService),admin=app.get(AdminService);
+    const id=randomUUID(),unitId=randomUUID(),word=randomUUID(),parentId=randomUUID(),childId=randomUUID();
+    await db.textbook.create({data:{id,name:'测试',publisher:'测试',grade:1,volume:'上'}});
+    await db.unit.create({data:{id:unitId,textbookId:id,title:'测试',order:1,free:true}});
+    await db.parent.create({data:{id:parentId,openid:parentId,nickname:'测试',children:{create:{id:childId,grade:1,textbookId:id,nickname:'测试'}}}});
+    try{
+      await admin.upsertWord({id:word,unitId,spelling:'paper',meaning:'纸',phonetic:'',example:'Here is some paper.'});
+      await admin.deleteWord(word);
+      expect((await admin.listUnits(id))[0]._count.words).toBe(0);
+      await db.reviewState.create({data:{wordId:word,childId,nextReviewAt:new Date(),box:1,intervalDays:1}});
+      await expect(admin.deleteUnit(unitId)).rejects.toHaveProperty('status',400);
+      expect(await db.reviewState.count({where:{wordId:word,childId}})).toBe(1);
+      await db.reviewState.deleteMany({where:{wordId:word,childId}});
+      await admin.deleteUnit(unitId);
+      await expect(admin.deleteTextbook(id)).rejects.toHaveProperty('status',400);
+    }finally{
+      await db.parent.delete({where:{id:parentId}});
+      await db.textbook.deleteMany({where:{id}});
+    }
+  });
+
+  it('keeps manual credit receipts scoped, rejects conflicting retries and never grants a study credit', async () => {
+    const db = app.get(PrismaService), admin = app.get(AdminService);
+    const [one,two] = [randomUUID(),randomUUID()];
+    const owner = await db.parent.create({ data: {
+      id:randomUUID(),openid:randomUUID(),nickname:'管理测试',
+      children:{create:[one,two].map(id=>({id,nickname:'测试',grade:3}))},
+    } });
+    const data = {eventId:randomUUID(),amount:17,reason:'阅读练习'};
+    try {
+      expect(await admin.creditWallet(one,data)).toMatchObject({balance:17,applied:true});
+      await admin.creditWallet(one,{...data,eventId:randomUUID(),amount:3});
+      expect(await admin.creditWallet(one,data)).toMatchObject({balance:20,applied:false});
+      await expect(admin.creditWallet(two,data)).rejects.toHaveProperty('status',409);
+      await expect(admin.creditWallet(one,{...data,amount:20})).rejects.toHaveProperty('status',409);
+      await expect(admin.creditWallet(one,{...data,reason:'不同原因'})).rejects.toHaveProperty('status',409);
+      await expect(admin.creditWallet(one,{...data,eventId:'study:'+one+':'+randomUUID()})).rejects.toHaveProperty('status',400);
+      await expect(admin.creditWallet(one,{...data,eventId:randomUUID(),amount:2147483640})).rejects.toHaveProperty('status',400);
+      expect(await db.walletLedger.count({where:{childId:one}})).toBe(2);
+      expect(await db.roomLearningCredit.count({where:{childId:one}})).toBe(0);
+      expect(await db.wallet.findUnique({where:{childId:two}})).toBeNull();
+    } finally { await db.parent.delete({where:{id:owner.id}}); }
+  });
+
+  it('groups dashboard dates by Shanghai midnight and limits operation summaries to their audience', async () => {
+    const db = app.get(PrismaService), admin = app.get(AdminService);
+    const id=randomUUID(), other=randomUUID(), now=new Date('2034-01-01T00:04:00+08:00');
+    await db.parent.create({data:{id,openid:id,nickname:'报表测试'}});
+    try {
+      for (const offset of [0,1]) {
+        await db.order.create({data:{id:randomUUID(),parentId:id,planId:'qa',amount:1,status:'paid',
+          createdAt:new Date(Date.parse('2033-12-31T16:00:00Z')-offset)}});
+      }
+      for (const adminId of [id,other]) {
+        await db.adminAuditLog.create({data:{
+          id:randomUUID(),adminId,username:adminId,role:'ADMIN',action:'预览',method:'POST',path:'/admin',createdAt:now,
+        }});
+      }
+      const view=await admin.dashboard({id,role:'ADMIN'},now);
+      expect(view.last7Days.slice(-2)).toEqual([
+        {day:'2033-12-31',total:1,paid:1},{day:'2034-01-01',total:1,paid:1},
+      ]);
+      expect(view.recentAudits.map(row=>row.username)).toEqual([id]);
+      expect((await admin.dashboard({id,role:'SUPER_ADMIN'},now)).recentAudits.map(r=>r.username)).toContain(other);
+    } finally {
+      await db.adminAuditLog.deleteMany({where:{adminId:{in:[id,other]}}});
+      await db.order.deleteMany({where:{parentId:id}});
+      await db.parent.delete({where:{id}});
+    }
+  });
+
+  it('serializes two administrator changes and preserves at least one enabled superadmin', async () => {
+    const db=app.get(PrismaService), admin=app.get(AdminService);
+    const left=randomUUID(), right=randomUUID();
+    const passwordHash=hashPassword(randomUUID());
+    for (const id of [left,right]) {
+      await db.adminUser.create({data:{id,username:'r-'+id,role:'SUPER_ADMIN',passwordHash}});
+    }
+    try {
+      const update=(id:string,actor:string)=>admin.updateAdmin(id,{enabled:false},{id:actor,role:'SUPER_ADMIN'});
+      const results=await Promise.allSettled([update(left,right),update(right,left)]);
+      expect(results.filter(row=>row.status==='fulfilled')).toHaveLength(1);
+      expect(await db.adminUser.count({where:{id:{in:[left,right]},enabled:true}})).toBe(1);
+    } finally { await db.adminUser.deleteMany({where:{id:{in:[left,right]}}}); }
   });
 
   describe('production admin safeguards', () => {
@@ -1628,12 +1754,12 @@ describe('AppController (e2e)', () => {
       await db.adminUser.create({
         data: { id: configured.id, username: configured.username, passwordHash: hashPassword(configured.password), role: 'ADMIN', enabled: true },
       });
-      const old = (await login(developmentAdmin.username, developmentAdmin.password).expect(201)).body;
+      const old = reply.admin(await login(developmentAdmin.username, developmentAdmin.password).expect(201));
       process.env.NODE_ENV = 'production';
       await login(developmentAdmin.username, developmentAdmin.password).expect(401);
       await login(developmentRoot.username, developmentRoot.password).expect(401);
       await api.get('/api/admin/me').auth(old.token, { type: 'bearer' }).expect(401);
-      const signed = (await login(configured.username, configured.password).expect(201)).body;
+      const signed = reply.admin(await login(configured.username, configured.password).expect(201));
       await api.get('/api/admin/me').auth(signed.token, { type: 'bearer' }).expect(200);
     });
 
@@ -1666,7 +1792,7 @@ describe('AppController (e2e)', () => {
       const recovered = await db.adminUser.findUniqueOrThrow({ where: { username } });
       expect(recovered.id).toBe(before.id);
       expect(recovered.passwordHash).not.toBe(before.passwordHash);
-      const auth = (await api.post('/api/admin/auth/login').send({ username, password: newPassword }).expect(201)).body;
+      const auth = reply.admin(await api.post('/api/admin/auth/login').send({ username, password: newPassword }).expect(201));
       await api.get('/api/admin/admins').auth(auth.token, { type: 'bearer' }).expect(200);
 
       process.env.BOOTSTRAP_ADMIN_PASSWORD = randomBytes(20).toString('hex');
@@ -1684,7 +1810,7 @@ describe('AppController (e2e)', () => {
       process.env.NODE_ENV = 'production';
       const login = (password: string) => api.post('/api/admin/auth/login').send({ username: configured.username, password });
       const me = (token: string) => api.get('/api/admin/me').auth(token, { type: 'bearer' });
-      const before = (await login(configured.password).expect(201)).body;
+      const before = reply.admin(await login(configured.password).expect(201));
       const oldPayload = Buffer.from(JSON.stringify({ sub: configured.id, typ: 'admin', role: 'SUPER_ADMIN', exp: Date.now() + 60_000 })).toString('base64url');
       const oldSignature = createHmac('sha256', adminAuthSecret()).update(oldPayload).digest('base64url');
       await me(oldPayload + '.' + oldSignature).expect(401);
@@ -1701,8 +1827,207 @@ describe('AppController (e2e)', () => {
       await rotate(changed).expect(200);
       await me(before.token).expect(401);
       await login(configured.password).expect(401);
-      const after = (await login(changed).expect(201)).body;
+      const after = reply.admin(await login(changed).expect(201));
       await me(after.token).expect(200);
+    });
+  });
+
+  describe('catalog integrity', () => {
+    const bookId = 'qa-' + randomUUID();
+    const altBook = 'qa-' + randomUUID();
+    const unitId = 'u-' + randomUUID();
+    const otherUnit = 'u-' + randomUUID();
+    const parentName = 'qa-' + randomUUID().slice(0, 12);
+    const book = { id: bookId, name: '独立测试教材', grade: 4, publisher: '测试', volume: '上册' };
+    const unit = { id: unitId, title: '松鼠', textbookId: bookId, order: 1, free: true };
+    const word = { id: 'w-' + randomUUID(), unitId, spelling: 'tree', phonetic: '', meaning: '树', example: '' };
+    let key: string;
+    let parent: string;
+    let child: string;
+    const admin = (path: string) => request(app.getHttpServer()).post('/api/admin/' + path).auth(key, { type: 'bearer' });
+    const get = (path: string) => request(app.getHttpServer()).get('/api/' + path).auth(parent, { type: 'bearer' });
+    beforeEach(async () => {
+      const api = request(app.getHttpServer());
+      // The rotation tests deliberately retire built-in accounts. Use a fresh
+      // operator for each scenario, including when the whole suite runs together.
+      const username = 'catalog-' + randomUUID();
+      const password = randomUUID();
+      await app.get(PrismaService).adminUser.create({
+        data: { id: randomUUID(), username, passwordHash: hashPassword(password), role: 'ADMIN' },
+      });
+      key = reply.admin(await api.post('/api/admin/auth/login').send({ username, password }).expect(201)).token;
+      parent = reply.family(await api.post('/api/auth/family/register')
+        .send({ username: parentName + '-' + randomUUID().slice(0, 6), password: randomUUID() }).expect(201)).token;
+      await admin('textbooks').send(book).expect(201);
+      await admin('textbooks').send({ ...book, id: altBook }).expect(201);
+      await admin('units').send(unit).expect(201);
+      await admin('units').send({ ...unit, id: otherUnit, order: 2 }).expect(201);
+      await admin('words').send(word).expect(201);
+      child = reply.child(await api.post('/api/children').auth(parent, { type: 'bearer' })
+        .send({ grade: book.grade, textbookId: book.id, nickname: '小树' }).expect(201)).id;
+    });
+    afterEach(async () => {
+      const db = app.get(PrismaService);
+      await db.textbook.deleteMany({ where: { id: { in: [bookId, altBook] } } });
+    });
+    it('does not change the grade of a book a child is studying', async () => {
+      await admin('textbooks').send({ ...book, grade: 9 }).expect(400);
+      await admin('textbooks').send({ ...book, name: '更新名称' }).expect(201);
+      const shelves = reply.textbooks(await get('textbooks').expect(200));
+      expect(shelves.items.find(item => item.id === book.id)).toMatchObject({
+        grade: book.grade, name: '更新名称', units: [{ id: unitId, wordCount: 1, learnedCount: 0 }, { id: otherUnit, wordCount: 0 }],
+      });
+      expect(reply.children(await get('children').expect(200)).currentChildId).toBe(child);
+    });
+    it('does not move a unit or a word through reuse of another catalogue id', async () => {
+      await admin('units').send({ ...unit, textbookId: altBook }).expect(400);
+      await admin('words').send({ ...word, unitId: otherUnit }).expect(400);
+      await admin('words').send({ ...word, meaning: '树木' }).expect(201);
+      const words = reply.unit(await get('units/' + unitId + '/words').expect(200));
+      expect(words.unit).toMatchObject({ id: unitId, wordCount: 1 });
+      expect(words.words).toMatchObject([{ id: word.id, meaning: '树木' }]);
+      await get('units/no-unit-' + randomUUID() + '/words').expect(404);
+    });
+    it('preserves spelling as a vocabulary word and skips only a real TSV header', async () => {
+      const preview = (rows: string) => admin('words/import/preview').send({ unitId, rows }).expect(201);
+      const lines = 'spelling\t拼写\nletter\t字母';
+      for (const header of ['', 'spelling\tmeaning\n', '单词\t中文释义\n']) {
+        const data = reply.words(await preview(header + lines));
+        expect(data.rows.map(row => row.after.spelling)).toEqual(['spelling', 'letter']);
+      }
+    });
+    it('rejects a stale editor for a retired item instead of reporting a successful invisible edit', async () => {
+      const item = { ...word, id: 'removed-' + randomUUID() };
+      await admin('words').send(item).expect(201);
+      const remove = () => request(app.getHttpServer()).delete('/api/admin/words/' + item.id).auth(key, { type: 'bearer' });
+      await remove().expect(200);
+      await admin('words').send({ ...item, meaning: '树木' }).expect(400);
+      await remove().expect(404);
+      expect(reply.unit(await get('units/' + unitId + '/words').expect(200)).words.map(w => w.id)).not.toContain(item.id);
+    });
+    it('accepts only usable practice IDs and keeps generated IDs within checkpoint limits', async () => {
+      await admin('units').send({ ...unit, id: 'bad/unit' }).expect(400);
+      await admin('words').send({ ...word, id: 'broken|route' }).expect(400);
+      await admin('words').send({ ...word, id: 'new-word', unitId: 'missing-unit' }).expect(404);
+      const id = 'u' + randomUUID().replaceAll('-', '').repeat(3) + 'x'.repeat(31);
+      await admin('units').send({ ...unit, id, order: 9 }).expect(201);
+      await admin('words').send({ ...word, id: undefined, unitId: id }).expect(201);
+      const rows = 'leaf\t叶子';
+      const preview = reply.words(await admin('words/import/preview').send({ unitId: id, rows }).expect(201));
+      await admin('words/import/publish').send({ unitId: id, rows, previewId: preview.previewId }).expect(201);
+      const list = reply.unit(await get('units/' + id + '/words').expect(200));
+      expect(list.words).toHaveLength(2);
+      for (const entry of list.words) expect(entry.id).toMatch(/^[A-Za-z0-9_.-]{1,128}$/);
+    });
+  });
+
+  describe('operator workflows', () => {
+    const api = () => request(app.getHttpServer());
+    let superToken: string;
+    const operatorId = randomUUID();
+    const username = 'ops-' + randomUUID();
+    const logIn = (name: string, password: string) => api().post('/api/admin/auth/login').send({ username: name, password });
+    const post = (path: string, auth = superToken) => api().post('/api/admin/' + path).auth(auth, { type: 'bearer' });
+    const get = (path: string, auth = superToken) => api().get('/api/admin/' + path).auth(auth, { type: 'bearer' });
+    const patch = (id: string) => api().patch('/api/admin/admins/' + id).auth(superToken, { type: 'bearer' });
+    beforeEach(async () => {
+      const password = randomUUID();
+      await app.get(PrismaService).adminUser.create({ data: {
+        id: operatorId, username, passwordHash: hashPassword(password), role: 'SUPER_ADMIN',
+      } });
+      superToken = reply.admin(await logIn(username, password).expect(201)).token;
+    });
+    afterEach(async () => {
+      await app.get(PrismaService).adminUser.deleteMany({ where: { id: operatorId } });
+    });
+
+    it('rejects duplicate and out-of-range task settings without breaking the student task list', async () => {
+      const task = { id: 'view-' + randomUUID(), key: randomUUID(), title: '答题检查', desc: '练习', metric: 'attempts', target: 1, reward: 12, sort: 3 };
+      const other = 'second-' + randomUUID();
+      try {
+        await post('tasks').send(task).expect(201);
+        await post('tasks').send({ ...task, title: '完成练习' }).expect(201);
+        const duplicate = await post('tasks').send({ ...task, id: other });
+        const invalid = await post('tasks').send({ ...task, id: other, key: randomUUID(), reward: 2 ** 31 });
+        expect([duplicate.status, invalid.status]).toEqual([400, 400]);
+        for (const values of [{ sort: -(2 ** 31) - 1 }, { sort: 2 ** 31 }, { target: 2 ** 31 }, { key: '   ' }]) {
+          await post('tasks').send({ ...task, ...values }).expect(400);
+        }
+        await post('tasks').send({ ...task, active: false }).expect(201);
+        await post('tasks').send({ ...task, title: '保留停用状态' }).expect(201);
+        expect((await app.get(PrismaService).dailyTaskDef.findUniqueOrThrow({ where: { id: task.id } })).active).toBe(false);
+        await post('shop').send({ id: 'example', name: '测试', category: 'outfit',
+          price: 2 ** 31, desc: '', roomAction: '{}', active: false }).expect(400);
+        await get('tasks').expect(200);
+        expect(await app.get(PrismaService).dailyTaskDef.findUnique({ where: { id: other } })).toBeNull();
+        await api().delete('/api/admin/tasks/' + task.id).auth(superToken, { type: 'bearer' }).expect(200);
+      } finally {
+        await app.get(PrismaService).dailyTaskDef.deleteMany({ where: { id: { in: [task.id, other] } } });
+      }
+    });
+
+    it('preserves an explicitly hidden product when changing only its name or price', async () => {
+      const db = app.get(PrismaService);
+      const item = await db.shopItem.findUniqueOrThrow({ where: { id: 'outfit-mint' } });
+      const { id, category, price, name, desc, roomAction } = item;
+      const input = { id, category, price, name, desc, roomAction };
+      try {
+        await post('shop').send({ ...input, active: false }).expect(201);
+        await post('shop').send({ ...input, price: price + 1 }).expect(201);
+        expect(await db.shopItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ active: false, price: price + 1 });
+        await post('shop').send({ ...input, active: true }).expect(201);
+        expect((await db.shopItem.findUniqueOrThrow({ where: { id } })).active).toBe(true);
+      } finally {
+        await db.shopItem.update({ where: { id }, data: { active: item.active, price, roomAction } });
+      }
+    });
+
+    it('normalizes staff names before validation and handles simultaneous creation without a server error', async () => {
+      const name = 'operator-' + randomUUID();
+      const data = { username: name, role: 'ADMIN', password: randomUUID() };
+      const empty = await post('admins').send({ ...data, username: '   ' });
+      const created = await Promise.all([post('admins').send(data), post('admins').send({ ...data, username: '  ' + name + '  ' })]);
+      const duplicate = await post('admins').send({ ...data, username: ' ' + name });
+      expect([empty.status, duplicate.status, ...created.map(r => r.status).sort()]).toEqual([400, 400, 201, 400]);
+      expect(await app.get(PrismaService).adminUser.count({ where: { username: name } })).toBe(1);
+    });
+
+    it('limits staff access, issues exactly one adjustment and revokes access when disabled', async () => {
+      const db = app.get(PrismaService);
+      const name = 'assistant-' + randomUUID(), password = randomUUID();
+      const created = await post('admins').send({ username: name, role: 'ADMIN', password }).expect(201);
+      expect(created.text).not.toContain(password);
+      expect(created.text).not.toContain('passwordHash');
+      const operator = await db.adminUser.findUniqueOrThrow({ where: { username: name } });
+      const agent = reply.admin(await logIn(name, password).expect(201)).token;
+      await get('admins', agent).expect(403);
+      await get('audits', agent).expect(403);
+      await post('tasks', agent).send({}).expect(403);
+      await post('shop', agent).send({}).expect(403);
+      await patch(operatorId).send({ enabled: false }).expect(400);
+      await patch(operatorId).send({ role: 'ADMIN' }).expect(400);
+      const family = reply.browser(await api().post('/api/auth/browser').send({}).expect(201));
+      const newChild = reply.child(await api().post('/api/children').auth(family.token, { type: 'bearer' })
+        .send({ nickname: '积分核对', grade: 1 }).expect(201));
+      const path = 'wallets/' + newChild.id + '/credit';
+      const credit = { eventId: 'qa-' + randomUUID(), amount: 7, reason: '重复回执核对' };
+      await post(path, agent).send(credit).expect(403);
+      await post(path).send(credit).expect(201, { balance: 7, applied: true, delta: 7 });
+      await post(path).send(credit).expect(201, { balance: 7, applied: false, delta: 7 });
+      await post(path).send({ ...credit, amount: 8 }).expect(409);
+      expect(await db.walletLedger.count({ where: { childId: newChild.id } })).toBe(1);
+      const result = await get('children?q=' + encodeURIComponent('积分核对') + '&pageSize=999', agent).expect(200);
+      expect(result.text).toContain(newChild.id);
+      expect(result.text).toContain('"pageSize":100');
+      await get('dashboard',agent).expect(200);
+      await get('orders?status=pending',agent).expect(200);
+      await get('parents?page=1&pageSize=3',agent).expect(200);
+      await get('shop',agent).expect(200);
+      const audit = await get('audits?q=' + encodeURIComponent(username)).expect(200);
+      expect(audit.text).not.toContain(password);
+      await patch(operator.id).send({ enabled: false }).expect(200);
+      await get('me', agent).expect(401);
+      await logIn(name, password).expect(401);
     });
   });
 

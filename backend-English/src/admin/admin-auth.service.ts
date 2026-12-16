@@ -4,7 +4,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   assertLoginAllowed,
@@ -12,7 +12,8 @@ import {
   recordLoginFailure,
 } from './admin-rate-limit';
 import { AdminRole, AdminTokenPayload, AdminUserRecord } from './admin.types';
-import { isPublishedAdminPassword, verifyPassword } from './password';
+import { FamilyLoginLimit } from '../auth/family-login-limit';
+import { hashPassword, isPublishedAdminPassword, verifyPassword } from './password';
 import { adminAuthSecret } from '../common/env';
 
 function matchesSignature(actual: string, expected: string): boolean {
@@ -25,10 +26,13 @@ function matchesSignature(actual: string, expected: string): boolean {
 export class AdminAuthService {
   /** 优先独立密钥，未配置则回落到 AUTH_SECRET:admin，无硬编码默认值 */
   private readonly secret = adminAuthSecret();
+  private readonly addressLimit = new FamilyLoginLimit();
+  private readonly missingAccountHash = hashPassword(randomBytes(32).toString('hex'));
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async login(username: string, password: string) {
+  async login(username: string, password: string, address: string) {
+    this.addressLimit.take('admin:' + address, 45);
     const name = username.trim();
     try {
       assertLoginAllowed(name);
@@ -43,7 +47,8 @@ export class AdminAuthService {
       where: { username: name },
     });
     const published = process.env.NODE_ENV === 'production' && isPublishedAdminPassword(password);
-    if (!user || !user.enabled || published || !verifyPassword(password, user.passwordHash)) {
+    const valid = verifyPassword(password, user?.passwordHash ?? this.missingAccountHash);
+    if (!user || !user.enabled || published || !valid) {
       recordLoginFailure(name);
       throw new UnauthorizedException('账号或密码错误');
     }
@@ -59,7 +64,7 @@ export class AdminAuthService {
     const user = await this.prisma.adminUser.findUnique({
       where: { id: payload.sub },
     });
-    if (!user || !user.enabled ||
+    if (!user || !user.enabled || user.role !== payload.role ||
         !matchesSignature(payload.credentialTag, this.credentialTag(user.id, user.passwordHash))) {
       throw new UnauthorizedException('登录已失效');
     }
@@ -99,7 +104,7 @@ export class AdminAuthService {
     }
     let payload: AdminTokenPayload;
     try {
-      payload = JSON.parse(Buffer.from(body, 'base64url').toString());
+      payload = JSON.parse(Buffer.from(body, 'base64url').toString()) as AdminTokenPayload;
     } catch {
       throw new UnauthorizedException('登录已失效');
     }

@@ -26,6 +26,8 @@ public final class Entry extends Activity {
   private byte[] pending;
   private String authority;
   private boolean exiting, reporting;
+  private View connectionView;
+  private Runnable slowHint;
 
   @Override public void onCreate(Bundle state) {
     super.onCreate(state);
@@ -61,7 +63,43 @@ public final class Entry extends Activity {
   private TextView label(String s,int size) {
     TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(GREEN);t.setPadding(0,dp(10),0,dp(12));return t;
   }
+  private void hideConnection() {
+    if(slowHint!=null)surface.removeCallbacks(slowHint);
+    slowHint=null;
+    if(connectionView!=null)surface.removeView(connectionView);
+    connectionView=null;
+  }
+  private void showConnection(WebView page,String ip) {
+    hideConnection();
+    ScrollView cover=new ScrollView(this);
+    cover.setBackgroundColor(CREAM);cover.setFillViewport(true);cover.setClickable(true);
+    LinearLayout box=new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);box.setGravity(Gravity.CENTER_HORIZONTAL|Gravity.CENTER_VERTICAL);
+    box.setPadding(dp(26),dp(20),dp(26),dp(20));cover.addView(box);
+    TextView title=label("正在连接家庭电脑",24);
+    title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);box.addView(title);
+    TextView hint=label("请保持电脑开机，并连接同一个 Wi-Fi。",16);
+    hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);box.addView(hint);
+    Button retry=new Button(this);
+    retry.setText("重新连接");retry.setTextSize(17);retry.setVisibility(View.GONE);
+    retry.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GREEN));retry.setTextColor(Color.WHITE);
+    retry.setOnClickListener(v->{if(page==browser)open(ip);});
+    box.addView(retry,new LinearLayout.LayoutParams(-1,dp(58)));
+    Button edit=new Button(this);edit.setText("更换电脑地址");edit.setTextSize(16);edit.setTextColor(GREEN);
+    edit.setOnClickListener(v->{if(page==browser)settings("请填写电脑连接页显示的地址。");});
+    box.addView(edit,new LinearLayout.LayoutParams(-1,dp(58)));
+    connectionView=cover;
+    surface.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+    slowHint=()->{
+      if(browser!=page||cover!=connectionView||isDestroyed()||isFinishing())return;
+      title.setText("还没连上电脑");
+      hint.setText("请检查电脑是否已启动家庭联调。如果换了 Wi-Fi，请核对电脑地址。");
+      retry.setVisibility(View.VISIBLE);
+    };
+    surface.postDelayed(slowHint,6000);
+  }
   private void clearBrowser() {
+    hideConnection();
     finishSelection(null);
     WebView old=browser;browser=null;
     if(old!=null){surface.removeView(old);old.destroy();}
@@ -158,17 +196,25 @@ public final class Entry extends Activity {
         return !local(u) || (request.isForMainFrame()&&!Arrays.asList("/","/index.html","/connect").contains(u.getPath()));
       }
       @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){orient(url);}
+      private boolean failed;
+      @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
+        if(v==browser&&url!=null&&local(Uri.parse(url)))failed=false;
+      }
       @Override public void onPageFinished(WebView v,String url){
-        if(v!=browser||url==null||!local(Uri.parse(url)))return;
+        if(v!=browser||failed||reporting||url==null||!local(Uri.parse(url)))return;
+        hideConnection();
         getPreferences(0).edit().putString("address",ip).apply();
         CookieManager.getInstance().flush();
         orient(url);
       }
       @Override public void onReceivedError(WebView v,WebResourceRequest request,WebResourceError e){
-        if(request.isForMainFrame())issue(v,"请确认电脑已启动家庭联调，手机和电脑连的是同一网络，然后再试。");
+        if(request.isForMainFrame()){failed=true;issue(v,"请确认电脑已启动家庭联调，手机和电脑连的是同一网络，然后再试。");}
+      }
+      @Override public void onReceivedHttpError(WebView v,WebResourceRequest request,WebResourceResponse response){
+        if(request.isForMainFrame()){failed=true;issue(v,"电脑没有正常打开学习页，请重新连接。");}
       }
       @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){
-        h.cancel();issue(v,"不能验证这台家庭电脑。请核对地址和本机联机版安装包，不要输入家庭密码。");
+        h.cancel();failed=true;issue(v,"不能验证这台家庭电脑。请核对地址和本机联机版安装包，不要输入家庭密码。");
       }
       @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
         if(browser==v)settings("手机暂时回收了页面，重新连接即可恢复已保存的学习进度。");
@@ -188,6 +234,7 @@ public final class Entry extends Activity {
       } catch(RuntimeException e){pending=null;toast("请先保存到小屋相册，再试着导出。");}
     });
     surface.addView(page,new FrameLayout.LayoutParams(-1,-1));
+    showConnection(page,ip);
     page.loadUrl("https://"+authority+"/");
   }
   private void orient(String url){
@@ -237,6 +284,7 @@ public final class Entry extends Activity {
   private void goBack(){
     if(exiting)return;
     if(browser==null){finish();return;}
+    if(connectionView!=null){settings("请检查家庭电脑地址，或按返回键离开。");return;}
     exiting=true;
     browser.evaluateJavascript("typeof window.wordQuestGoBack==='function'&&window.wordQuestGoBack()",result->{
       exiting=false;

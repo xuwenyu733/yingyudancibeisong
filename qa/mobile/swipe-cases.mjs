@@ -130,9 +130,22 @@ export async function registerSwipeChecks(check, {desktop, child, unit, useWebKi
       const start=await scrollY(page);
       await drag(page,x,y, start>30?55:-55);
       await page.waitForFunction(start=>Math.abs(scrollY-start)>25,start);
-      assert.equal(await page.getByText('下一题',{exact:true}).count(),0);
+      // Android needs a stable feedback element. Inspect what a child can
+      // activate and the persisted answer, not whether a hidden node exists.
+      const next=page.getByRole('button',{name:'下一题',exact:true});
+      const saved=()=>page.evaluate(()=>{
+        const key=Object.keys(localStorage).find(k=>k.startsWith('wq-practice-v1:'));
+        if(!key)return null;
+        const draft=JSON.parse(window.uni?.getStorageSync?.(key)||localStorage.getItem(key));
+        return {picked:!!draft.picked,answers:draft.answers.length,cursor:draft.cursor};
+      });
+      assert.equal(await next.count(),0);
+      assert.equal(await page.locator('.rate-card .btn').isVisible(),false);
+      assert.equal(await choice.evaluate(el=>el.matches(':disabled,[aria-disabled=true],[disabled]')),false);
+      assert.deepEqual(await saved(),{picked:false,answers:0,cursor:0});
       await choice.tap();
-      await page.getByText('下一题',{exact:true}).waitFor();
+      await next.waitFor();
+      assert.deepEqual(await saved(),{picked:true,answers:1,cursor:0});
     },{width:320,height:330});
   }
 }

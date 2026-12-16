@@ -374,8 +374,12 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     storageFailed.value = outcome === 'failed';
     if (outcome === 'saved') {
       savedVersion = practiceVersion(draft.value);
-      if (familyDeviceSession(loadedProfile.session.token) && hasPendingCheckpoint(draft.value)) {
+      if (familyDeviceSession(loadedProfile.session.token)) {
         clearDeferred();
+        if (!hasPendingCheckpoint(draft.value)) {
+          syncNotice.value = '';
+          return;
+        }
         syncNotice.value = '正在同步进度…';
         if (draft.value.typed && !draft.value.picked) deferred = setTimeout(flushDraft,350);
         else flushDraft();
@@ -473,7 +477,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       // A test can be completed on another device. Check the server before
       // resuming, but keep a local unfinished paper usable on a network failure.
       const raw = prepared || await startPractice(request).catch(error => {
-        if (saved?.unitTest && request.focus === 'unitTest' && (error as { status?: number })?.status == null) return saved;
+        const status = (error as { status?: number })?.status;
+        if (saved?.unitTest && request.focus === 'unitTest' &&
+            (status == null || status === 408 || (status >= 500 && status <= 599))) return saved;
         throw error;
       });
       if (!active || serial !== sequence) return;
@@ -492,6 +498,12 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         markPractice();
         title.value = saved.title;
         typed.value = saved.typed || '';
+        if (raw === saved) {
+          syncNotice.value = '正在使用本机保存的单元测试，连接恢复后可以交卷。';
+          if (familyDeviceSession(profile.session.token) && hasPendingCheckpoint(saved)) retryPending();
+        } else if (saved.sync && saved.sync.editId === saved.writeId && continuityStatus !== 'offline') {
+          syncNotice.value = '已接上学习进度';
+        }
         checkProgress();
         return;
       }

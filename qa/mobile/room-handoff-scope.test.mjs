@@ -125,6 +125,7 @@ function fixture(platform = 'APP-PLUS') {
       syncRoomEvidence:async () => {},
     },
     '../../utils/room-bridge':bridge,
+    '../../utils/shared-design':component(loadApp('utils/shared-design.ts'),platform,{},{}),
     '../../utils/practice-storage':practice,
     '../../utils/room-entry-contract':contracts,
     '../../utils/safe-area':{ chromePadStyle:()=>({}), hydrateSafeArea() {}, statusBarPx:{ value:0 } },

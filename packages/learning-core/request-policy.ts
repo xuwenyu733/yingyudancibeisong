@@ -16,5 +16,7 @@ export function responseMessage(status: number, body: unknown): string {
 
 export function requestDeadline(path: string, method: 'GET' | 'POST' = 'GET') {
   if (path === '/study/continuity' || path.startsWith('/study/continuity/')) return 5_000;
+  if (path.startsWith('/auth/') || path === '/children/offline-import' ||
+      path.startsWith('/economy/')) return 15_000;
   return method === 'GET' || boundedStudyRequests.has(path) || path.endsWith('/daily-goal') ? 12_000 : undefined;
 }

@@ -46,8 +46,12 @@ describe('locally edited school material', () => {
   it('explains the difference between two school targets without changing the original definition', () => {
     const flag = pepWords.find(word => word.spelling === 'raise' && word.meaning === '升起')!;
     const sun = pepWords.find(word => word.spelling === 'rise' && word.meaning === '升起')!;
-    expect(toPublicWord(flag)).toMatchObject({ meaning: '升起', usageCue: expect.stringContaining('旗子'),
-      usageContrasts: [{ spelling: 'rise', cue: expect.stringContaining('太阳') }] });
+    const flagWord = toPublicWord(flag);
+    expect(flagWord.meaning).toEqual('升起');
+    expect(flagWord.usageCue).toContain('旗子');
+    expect(flagWord.usageContrasts).toHaveLength(1);
+    expect(flagWord.usageContrasts?.[0]?.spelling).toEqual('rise');
+    expect(flagWord.usageContrasts?.[0]?.cue).toContain('太阳');
     expect(toPublicWord(sun).usageCue).toContain('太阳');
     expect(toPublicWord({ ...flag, example: 'An edited sentence.' }).usageCue).toBeUndefined();
     expect(toPublicWord({ ...sun, id: 'teacher' }).usageContrasts).toBeUndefined();
@@ -60,7 +64,8 @@ describe('locally edited school material', () => {
     expect(changed.filter(w => !w.exampleForm?.note || !w.example.includes(w.exampleForm.phrase))).toEqual([]);
     const source = pepWords.find(w => w.spelling === "try one's best")!;
     const card = toPublicWord(source);
-    expect(card.exampleForm).toMatchObject({ phrase: 'try my best', note: expect.stringContaining('my') });
+    expect(card.exampleForm?.phrase).toBe('try my best');
+    expect(card.exampleForm?.note).toContain('my');
     expect(toPublicWord({ ...source, example: 'Always try your best.' }).exampleForm).toBeUndefined();
     expect(toPublicWord({ ...source, id: 'mine', example: card.example }).exampleForm).toBeUndefined();
     expect(toPublicWord({ ...source, meaning: '另一个意思' }).exampleForm).toBeUndefined();

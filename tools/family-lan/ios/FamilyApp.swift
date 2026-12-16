@@ -27,6 +27,7 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var inRoom = false
     private var opened = false
     private let help = UIButton(type: .system)
+    private let connectionNotice = UILabel()
     private var bookTop: NSLayoutConstraint?
     private let background = UIColor(red: 1, green: 0.976, blue: 0.937, alpha: 1)
     private let pine = UIColor(red: 0.06, green: 0.32, blue: 0.27, alpha: 1)
@@ -44,12 +45,22 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         help.addTarget(self, action: #selector(editAddress), for: .touchUpInside)
         help.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(help)
+        connectionNotice.font = .preferredFont(forTextStyle: .body)
+        connectionNotice.textColor = pine
+        connectionNotice.numberOfLines = 0
+        connectionNotice.textAlignment = .center
+        connectionNotice.text = "请在上方填写家庭电脑地址"
+        connectionNotice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(connectionNotice)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             help.topAnchor.constraint(equalTo: safe.topAnchor),
             help.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             help.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            help.heightAnchor.constraint(equalToConstant: 44)
+            help.heightAnchor.constraint(equalToConstant: 44),
+            connectionNotice.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
+            connectionNotice.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
+            connectionNotice.centerYAnchor.constraint(equalTo: safe.centerYAnchor)
         ])
     }
 
@@ -143,7 +154,15 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
                 self.setRoom(route == "/pages/room/index")
             }
         }
-        browser.load(URLRequest(url: target))
+        view.bringSubviewToFront(connectionNotice)
+        connectionNotice.text = "正在连接家庭电脑…"
+        connectionNotice.isHidden = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self, weak browser] in
+            guard let self = self, let browser = browser, self.web === browser,
+                  !self.connectionNotice.isHidden, browser.isLoading else { return }
+            self.connectionNotice.text = "还没连上电脑。请确认家庭联调已启动，或点上方按钮重新连接。"
+        }
+        browser.load(URLRequest(url: target, timeoutInterval: 20))
     }
 
     private func ours(_ url: URL) -> Bool {
@@ -196,14 +215,38 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         present(share, animated: true)
     }
 
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard webView === web, let source = frame.request.url, ours(source),
+              view.window != nil, presentedViewController == nil else { completionHandler(false); return }
+        let dialog = UIAlertController(title: "单词闯关", message: message, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+        dialog.addAction(UIAlertAction(title: "确定", style: .default) { [weak self, weak webView] _ in
+            guard let self = self, let webView = webView else { completionHandler(false); return }
+            completionHandler(self.web === webView && self.ours(source))
+        })
+        present(dialog, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard webView === web, let source = frame.request.url, ours(source),
+              view.window != nil, presentedViewController == nil else { completionHandler(); return }
+        let dialog = UIAlertController(title: "单词闯关", message: message, preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "知道了", style: .default) { _ in completionHandler() })
+        present(dialog, animated: true)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === web, let url = webView.url, ours(url) {
+            connectionNotice.isHidden = true
             UserDefaults.standard.set(host, forKey:"family-ip")
         }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard web === webView, (error as NSError).code != NSURLErrorCancelled else { return }
         setRoom(false)
+        connectionNotice.text = "连接未完成，请点上方按钮检查电脑地址。"
         ask("暂时无法验证或连接家庭电脑。请检查 Wi-Fi、家庭联调地址和安装包。请勿在其他页面输入密码。")
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
@@ -25,8 +25,11 @@ export class EconomyController {
   }
 
   @Post('shop/:itemId/buy')
-  buy(@CurrentUser() parent: ParentUser, @Param('itemId') itemId: string) {
-    return this.economy.buy(parent, itemId);
+  buy(@CurrentUser() parent: ParentUser, @Param('itemId') itemId: string, @Body('expectedPrice') expectedPrice?: number) {
+    if (expectedPrice !== undefined && (!Number.isSafeInteger(expectedPrice) || expectedPrice < 0)) {
+      throw new BadRequestException('请刷新商品价格后再确认。');
+    }
+    return this.economy.buy(parent, itemId, expectedPrice);
   }
 
   @Get('inventory')

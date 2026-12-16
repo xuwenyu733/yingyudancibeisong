@@ -1,7 +1,7 @@
 <template>
   <view class="room-page">
     <view class="bar" :style="barStyle">
-      <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : '返回伙伴页'" @click="back" />
+      <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : sharedDesign ? '返回今日冒险' : '返回伙伴页'" @click="back" />
       <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
         <button v-if="roomSrc && !profileChanged && !fromTaskList" class="back task-entry" @click="openTasks">任务列表</button>
@@ -73,6 +73,8 @@ const signedOut = ref(false);
 let openingProfile: PracticeProfile | undefined;
 const tip = ref("");
 const tipFading = ref(false);
+import { designReference } from '../../utils/shared-design';
+let sharedDesign = '';
 let activity: RoomActivity | undefined;
 let handoff: Awaited<ReturnType<typeof buildAuthenticatedRoomUrl>> | undefined;
 const fromPracticeResult = ref(false);
@@ -81,6 +83,11 @@ onLoad(query => {
   const pages = getCurrentPages();
   fromTaskList.value = query?.from === 'tasks' && pages[pages.length - 2]?.route === 'pages/pet/tasks';
   activity = fromTaskList.value ? takeCourseActivity() : roomActivity(query?.activity);
+  // #ifdef H5
+  if (import.meta.env.VITE_PAIRED_LAN === '1' && !activity && !fromTaskList.value) {
+    sharedDesign = designReference(query?.design);
+  }
+  // #endif
   if (fromTaskList.value && !activity) {
     uni.showToast({ title: '任务已更新，请重新选择。', icon: 'none' });
     uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/pet/index' }) });
@@ -194,6 +201,7 @@ function checkRoomProfile() {
   openingProfile = undefined;
   roomSrc.value = "";
   activity = undefined;
+  sharedDesign = '';
   fromPracticeResult.value = false;
   fromTaskList.value = false;
   clearLayoutTimer();
@@ -213,7 +221,7 @@ async function refresh() {
   player.hydrate(); hydrateSafeArea(); roomSrc.value = "";
   showTip("正在连接你的小屋…", true);
   try {
-    const entry = await buildAuthenticatedRoomUrl(activity);
+    const entry = await buildAuthenticatedRoomUrl(activity,sharedDesign);
     if (serial !== roomGeneration) return;
     if (!practiceProfileIsCurrent(entry.profile)) throw new Error("档案刚发生切换，请重新打开小屋。");
     handoff = entry;
@@ -279,7 +287,8 @@ function back() {
   clearLayoutTimer();
   ++roomGeneration;
   roomOrientation.leave();
-  let returnToPreviousPage = fromPracticeResult.value || fromTaskList.value;
+  let returnToPreviousPage = fromPracticeResult.value || fromTaskList.value ||
+    (!!sharedDesign && !profileChanged.value && getCurrentPages().length > 1);
   // #ifdef APP-PLUS
   returnToPreviousPage = !profileChanged.value && getCurrentPages().length > 1;
   // #endif
@@ -385,6 +394,7 @@ onShow(() => {
     if (previous.childId === current.childId && previous.session.token === current.session.token &&
         previous.session.generation === current.session.generation) {
       activity = undefined;
+      sharedDesign = '';
       fromPracticeResult.value = false;
       fromTaskList.value = false;
     } else checkRoomProfile();

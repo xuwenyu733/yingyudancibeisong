@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { creditWallet, fetchChildren, fetchParents } from '../api'
+import { AdminRequestError } from '../api/http'
 import { useSessionStore } from '../stores/session'
 import type { ChildRow, ParentRow } from '../types'
 
@@ -21,24 +22,42 @@ const creditInput = ref<HTMLInputElement | null>(null)
 const crediting = ref(false)
 const creditForm = ref({ childId: '', amount: 10, reason: '后台手动加积分' })
 
+type Credit = typeof creditForm.value & { eventId: string }
+const receiptKey = 'wq-admin-credit:' + session.user?.id
+const pending = ref<Credit | null>(null)
+try {
+  const saved = JSON.parse(sessionStorage.getItem(receiptKey) || 'null')
+  if (typeof saved?.childId === 'string' && typeof saved.reason === 'string' &&
+      typeof saved.eventId === 'string' && Number.isSafeInteger(saved.amount) && saved.amount > 0) {
+    pending.value = saved
+    creditForm.value = { childId: saved.childId, amount: saved.amount, reason: saved.reason }
+  }
+} catch { /* A new operation checks that it can persist before sending. */ }
+
+let parentsVersion = 0
+let childrenVersion = 0
 async function loadParents() {
-  const res = await fetchParents({
-    q: parentQ.value.trim() || undefined,
-    page: parentPage.value,
-    pageSize,
-  })
-  parents.value = res.items
-  parentTotal.value = res.total
+  const version = ++parentsVersion
+  try {
+    const res = await fetchParents({
+      q: parentQ.value.trim() || undefined, page: parentPage.value, pageSize,
+    })
+    if (version !== parentsVersion) return
+    parents.value = res.items
+    parentTotal.value = res.total
+  } catch (error) { if (version === parentsVersion) throw error }
 }
 
 async function loadChildren() {
-  const res = await fetchChildren({
-    q: childQ.value.trim() || undefined,
-    page: childPage.value,
-    pageSize,
-  })
-  children.value = res.items
-  childTotal.value = res.total
+  const version = ++childrenVersion
+  try {
+    const res = await fetchChildren({
+      q: childQ.value.trim() || undefined, page: childPage.value, pageSize,
+    })
+    if (version !== childrenVersion) return
+    children.value = res.items
+    childTotal.value = res.total
+  } catch (error) { if (version === childrenVersion) throw error }
 }
 
 async function reload() {
@@ -106,32 +125,55 @@ async function changeChildPage(delta: number) {
 }
 
 function pickChild(c: ChildRow) {
+  if (pending.value || crediting.value) return
   creditForm.value.childId = c.id
   creditInput.value?.focus()
 }
 
+function clearCredit() {
+  pending.value = null
+  try { sessionStorage.removeItem(receiptKey) } catch { /* replay is idempotent */ }
+}
+
 async function doCredit() {
-  if (crediting.value) return
-  const { childId, amount, reason } = creditForm.value
+  if (crediting.value || !session.isSuper) return
+  const { childId, amount, reason } = pending.value || creditForm.value
   if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !reason.trim()) {
     error.value = '请填写孩子 ID、正整数积分和发放原因'
     return
   }
-  crediting.value = true
-  message.value = ''
   error.value = ''
-  try {
-    await creditWallet(creditForm.value.childId.trim(), {
-      amount: Number(creditForm.value.amount),
-      reason: creditForm.value.reason,
-    })
-    message.value = '积分已发放'
-    await loadChildren()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '发放失败'
-  } finally {
-    crediting.value = false
+  message.value = ''
+  if (!pending.value) {
+    try {
+      const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+      const operation = { childId: childId.trim(), amount, reason: reason.trim(), eventId }
+      sessionStorage.setItem(receiptKey, JSON.stringify(operation))
+      pending.value = operation
+    } catch {
+      error.value = '无法保存操作编号，本次没有发放。请检查浏览器存储后再试。'
+      return
+    }
   }
+  const operation = pending.value
+  crediting.value = true
+  try {
+    const result = await creditWallet(operation.childId, {
+      amount: operation.amount, reason: operation.reason, eventId: operation.eventId,
+    })
+    clearCredit()
+    creditForm.value.childId = ''
+    message.value = result.applied ? '积分已发放' : '这笔积分已入账，没有重复发放。'
+    try { await loadChildren() }
+    catch { error.value = '列表暂时无法刷新，积分已入账，请勿重新发放。' }
+  } catch (e) {
+    if (e instanceof AdminRequestError && e.status >= 400 && e.status < 500 && e.status !== 408) {
+      clearCredit()
+      error.value = e.message
+    } else {
+      error.value = '未收到发放结果，请核对这笔操作。重试不会重复发放。'
+    }
+  } finally { crediting.value = false }
 }
 </script>
 
@@ -149,20 +191,21 @@ async function doCredit() {
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
       <div class="toolbar"><strong>手动加积分</strong></div>
+      <p v-if="pending && !crediting" role="status">上次发放结果待确认，请用原操作编号核对。</p>
       <div class="form-grid">
         <label>
           孩子 ID
-          <input v-model="creditForm.childId" list="child-ids" />
+          <input :disabled="crediting || !!pending" v-model="creditForm.childId" list="child-ids" />
           <datalist id="child-ids">
             <option v-for="c in children" :key="c.id" :value="c.id">
               {{ c.nickname }}
             </option>
           </datalist>
         </label>
-        <label>数量<input ref="creditInput" v-model.number="creditForm.amount" type="number" min="1" /></label>
-        <label class="full">原因<input v-model="creditForm.reason" /></label>
+        <label>数量<input :disabled="crediting || !!pending" ref="creditInput" v-model.number="creditForm.amount" type="number" min="1" /></label>
+        <label class="full">原因<input :disabled="crediting || !!pending" v-model="creditForm.reason" maxlength="200" /></label>
       </div>
-      <button class="btn" type="button" @click="doCredit" :disabled="crediting || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '发放中…' : '发放积分' }}</button>
+      <button class="btn" type="button" @click="doCredit" :disabled="crediting || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}</button>
     </div>
 
     <div class="panel" style="margin-bottom: 14px">
@@ -250,7 +293,7 @@ async function doCredit() {
               <td>{{ c.attempts }}</td>
               <td>{{ c.id }}</td>
               <td v-if="session.isSuper">
-                <button class="btn ghost sm" type="button" @click="pickChild(c)">选中加分</button>
+                <button class="btn ghost sm" type="button" :disabled="crediting || !!pending" @click="pickChild(c)">选中加分</button>
               </td>
             </tr>
             <tr v-if="!children.length">

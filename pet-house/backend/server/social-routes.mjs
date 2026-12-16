@@ -1,5 +1,16 @@
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-export function localRequest(req){const address=req.socket?.remoteAddress||'';return ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address)&&!req.headers['x-forwarded-for'];}
+const loopbackHosts = new Set(['localhost','127.0.0.1','::1','[::1]']);
+export function localRequest(req,config={}) {
+  // A proxy on the same machine can itself be the TCP peer. The database
+  // viewer is for the private workstation process only.
+  if (config.trustProxy || !loopbackHosts.has(config.httpHost||'127.0.0.1') ||
+      config.publicOrigin && !loopbackHosts.has(new URL(config.publicOrigin).hostname)) return false;
+  if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)) return false;
+  if (Object.keys(req.headers).some(k=>/^(?:forwarded|x-forwarded-.*|x-real-ip|via)$/i.test(k))) return false;
+  const site=req.headers['sec-fetch-site'];
+  return (!site || site==='same-origin' || site==='none') &&
+    (!req.headers.origin || req.headers.origin==='http://'+req.headers.host || req.headers.origin==='https://'+req.headers.host);
+}
 export function sessionToken(req){const bearer=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization||'');if(bearer)return bearer[1];const match=/(?:^|;\s*)pr_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'');return match?.[1]||'';}
 export async function socialRoute({req,res,path,url,service,body,json,config,repository,validate,getIdentity}){
  if(!path.startsWith('/api/v1/social/'))return false;

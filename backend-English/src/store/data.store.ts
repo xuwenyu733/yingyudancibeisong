@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
 import { bySyllabus, currentCatalogId, installPepCatalog } from '../data/pep-catalog';
 import { randomUUID } from 'crypto';
 import { DEV_ADMIN_CREDENTIALS, hashPassword, isPublishedAdminPassword, verifyPassword } from '../admin/password';
@@ -242,13 +242,14 @@ export class DataStore implements OnModuleInit {
   }
 
   async createChildAndSelect(child: ChildProfile, fingerprint?: string): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.child.create({ data: { ...child, creationRequestFingerprint: fingerprint } }),
-      this.prisma.parent.update({
-        where: { id: child.parentId },
-        data: { currentChildId: child.id },
-      }),
-    ]);
+    await this.prisma.$transaction(async db => {
+      // Child.textbookId is retained for legacy imports, without a foreign key.
+      if (child.textbookId && !await db.textbook.findFirst({
+        where: { id: child.textbookId, grade: child.grade }, select: { id: true },
+      })) throw new ConflictException('教材已变化，请重新选择。');
+      await db.child.create({ data: { ...child, creationRequestFingerprint: fingerprint } });
+      await db.parent.update({ where: { id: child.parentId }, data: { currentChildId: child.id } });
+    });
   }
 
   // A parent may edit the book and goal in different tabs. Update just the
@@ -258,6 +259,15 @@ export class DataStore implements OnModuleInit {
     data: { newWordsPerDay: number; paceWithReviews?: boolean } | { textbookId: string },
     expected?: { newWordsPerDay: number; paceWithReviews?: boolean },
   ) {
+    if ('textbookId' in data) {
+      return this.prisma.$transaction(async db => {
+        const book = await db.textbook.findUnique({ where: { id: data.textbookId }, select: { grade: true } });
+        if (!book) throw new ConflictException('教材已变化，请重新选择。');
+        const result = await db.child.updateMany({ where: { parentId, id, grade: book.grade }, data });
+        if (!result.count) return undefined;
+        return this.toChild(await db.child.findUniqueOrThrow({ where: { id } }));
+      });
+    }
     const updated = await this.prisma.child.updateMany({ where: { parentId, id, ...expected }, data });
     return updated.count ? this.findChild(id) : undefined;
   }

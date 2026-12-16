@@ -24,5 +24,9 @@ export function stageLabel(grade: number) {
 }
 
 export function errorMessage(error: unknown) {
+  if (error instanceof Error && (error.name === 'QuotaExceededError' || /setStorageSync:fail|storage quota/i.test(error.message))) {
+    return '本机空间不足，请腾出空间后再试。请保留尚未同步的学习数据。'
+  }
+  if (error instanceof Error && error.name === 'SecurityError') return '请检查浏览器是否允许本网站保存数据。'
   return error instanceof Error ? error.message : '请求失败'
 }

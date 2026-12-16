@@ -37,9 +37,9 @@ export class EconomyService {
     return this.shop.listCatalog(child.id);
   }
 
-  async buy(parent: ParentUser, itemId: string) {
+  async buy(parent: ParentUser, itemId: string, expectedPrice?: number) {
     const child = await this.requireChild(parent);
-    return this.shop.buy(child.id, itemId);
+    return this.shop.buy(child.id, itemId, expectedPrice);
   }
 
   async inventory(parent: ParentUser) {

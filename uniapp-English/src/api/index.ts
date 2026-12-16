@@ -176,12 +176,12 @@ export function fetchShop() {
   return request<{ balance: number; items: ShopGoods[] }>("/economy/shop");
 }
 
-export function buyShopItem(itemId: string) {
+export function buyShopItem(itemId: string, expectedPrice: number) {
   return request<{
     alreadyOwned: boolean;
     balance: number;
     item: ShopGoods;
-  }>(`/economy/shop/${itemId}/buy`, { method: "POST" });
+  }>(`/economy/shop/${encodeURIComponent(itemId)}/buy`, { method: "POST", data: { expectedPrice } });
 }
 
 export function fetchInventory() {

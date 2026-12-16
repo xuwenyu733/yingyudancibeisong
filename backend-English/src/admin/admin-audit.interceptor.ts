@@ -30,7 +30,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    const path = req.originalUrl || req.url || '';
+    const path = (req.originalUrl || req.url || '').split('?')[0] ?? '';
     if (path.includes('/admin/auth/login')) {
       return next.handle();
     }
@@ -59,10 +59,8 @@ export class AdminAuditInterceptor implements NestInterceptor {
       const admin = req.admin;
       const action = this.guessAction(method, path);
       const detail = this.safeDetail(req.body, req.params);
-      const ip =
-        req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
-        req.ip ||
-        '';
+      // Express resolves req.ip using its trusted proxy settings.
+      const ip = req.ip || '';
       await this.prisma.adminAuditLog.create({
         data: {
           id: randomUUID(),

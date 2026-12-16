@@ -8,8 +8,7 @@ const identityA = { accountKey: 'learner-one', publicId: 'PET-ONE', name: '孩�
 const identityB = { accountKey: 'learner-two', publicId: 'PET-TWO', name: '孩子二' };
 
 function roomClient({ fragment = '', stored = {}, token, childId, identity,
-  childStatus, redeemStatus, meStatus, failHistory = false }) {
-  const storage = new Map(Object.entries(stored));
+  childStatus, redeemStatus, meStatus, failHistory = false, storage = new Map(Object.entries(stored)), gate }) {
   const calls = [];
   const changes = [];
   const doc = new EventTarget();
@@ -37,6 +36,7 @@ function roomClient({ fragment = '', stored = {}, token, childId, identity,
     const pathname = new URL(url).pathname;
     const body = request.body ? JSON.parse(request.body) : null;
     calls.push({ pathname, body });
+    if(gate)await gate(pathname);
     if (pathname.endsWith('/redeem')) {
       if (body.childId && childStatus) return Response.json({ message: '档案校验失败' }, { status: childStatus });
       if (redeemStatus) return Response.json({ message: '凭据核验未完成' }, { status: redeemStatus });
@@ -145,4 +145,45 @@ test('expired persisted room session cannot be retried under the remembered chil
   });
   await assert.rejects(client.run(), {code:ROOM_ENTRY_REOPEN_REQUIRED});
   assert.equal(client.storage.size, 0);
+});
+
+// In one tab two WebViews can share sessionStorage while the first one is
+// unloading. A delayed response must not replace or delete the newer login.
+for(const [phase,status] of [['redeem',200],['redeem',401],['me',401],['me',200]]) {
+  test('a previous '+phase+' response ('+status+') cannot displace a newer room login',async t=>{
+    const storage=new Map();
+    const waiting=Promise.withResolvers(), release=Promise.withResolvers();
+    const make=(id,token,identity,gate)=>roomClient({
+      fragment:'#roomTicket='+token.repeat(64)+'&roomChild='+id, token:token.repeat(64),
+      identity, childId:id, storage, gate,
+      ...(gate?{[phase+'Status']:status===200?undefined:status}:{}),
+    });
+    const original=make('child-a','a',identityA,async path=>{
+      if(path.endsWith('/'+phase)){waiting.resolve();await release.promise;}
+    });
+    const opening=original.run();
+    t.after(()=>opening.then(access=>access.dispose(),()=>{}));
+    await waiting.promise;
+    const current=make('child-b','b',identityB);
+    const access=await current.run();
+    t.after(()=>access.dispose());
+    release.resolve();
+    await opening.catch(()=>undefined);
+    assert.equal(storage.get(sessionKey),'b'.repeat(64));
+    assert.equal(JSON.parse(storage.get(sessionKey+':verified-child')).childId,'child-b');
+    await assert.rejects(opening,{code:ROOM_ENTRY_REOPEN_REQUIRED});
+    assert.equal(access.allowed,true);
+  });
+}
+
+test('a disposed room rejects new mutations but allows the final keepalive save',async()=>{
+  const client=roomClient({fragment:'#roomTicket='+'1'.repeat(64)+'&roomChild=child-a',
+    token:'a'.repeat(64),childId:'child-a',identity:identityA});
+  const room=await client.run();
+  room.dispose();
+  const count=client.calls.length;
+  await assert.rejects(room.fetcher('/api/v1/life/action',{method:'POST'}),{code:ROOM_ENTRY_REOPEN_REQUIRED});
+  assert.equal(client.calls.length,count);
+  await room.fetcher('/api/v1/save',{method:'PUT',keepalive:true});
+  assert.equal(client.calls.length,count+1);
 });

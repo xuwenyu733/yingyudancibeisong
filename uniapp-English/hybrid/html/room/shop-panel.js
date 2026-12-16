@@ -17,35 +17,55 @@ const format=value=>number(value).toLocaleString('zh-CN');
 const localDate=()=>{const now=new Date();return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;};
 
 const shopStyles=new WeakMap();
-const roomStyleURL=name=>new URL(name,import.meta.url).href;
-const shopStyleURL=roomStyleURL('./shop-panel.css');
-const legacyShopStyleURL=roomStyleURL('./shop.css');
+// Keep literal paths so bundlers can emit and fingerprint the real files.
+const shopStyleURL=new URL('./shop-panel.css',import.meta.url).href;
+const legacyShopStyleURL=new URL('./shop.css',import.meta.url).href;
+const bundledStyleURL=new URL('./styles.css',import.meta.url).href;
 
-function pendingShopStyles(root){
+function pendingShopStyles(root,lease){
   const doc=root.ownerDocument,tree=root.getRootNode(),scope=tree?.host?tree:doc.head;
   const links=[...scope.querySelectorAll('link[rel="stylesheet"]')];
-  if(links.some(link=>link.sheet&&[shopStyleURL,legacyShopStyleURL].includes(link.href)))return null;
   const existing=shopStyles.get(scope);
-  if(existing)return existing.ready;
+  if(existing){
+    existing.users.add(lease);
+    lease.shared=existing;
+    return existing.loaded?null:existing.ready;
+  }
+  if(links.some(link=>link.sheet&&[shopStyleURL,legacyShopStyleURL].includes(link.href)))return null;
   const link=doc.createElement('link');link.rel='stylesheet';link.href=shopStyleURL;
-  const eventScope=new doc.defaultView.AbortController();
-  let timer;
-  const ready=new Promise((resolve,reject)=>{
-    const finish=loaded=>{
-      doc.defaultView.clearTimeout(timer);eventScope.abort();
-      if(loaded)resolve();
-      else{link.remove();shopStyles.delete(scope);reject(new Error('商店样式暂时没加载成功。'));}
+  link.dataset.petHouseShopStyle='true';
+  const events=new doc.defaultView.AbortController();
+  const shared={users:new Set([lease]),loaded:false};
+  let finish;
+  shared.ready=new Promise((resolve,reject)=>{
+    const timer=doc.defaultView.setTimeout(()=>finish(false),10000);
+    finish=loaded=>{
+      if(events.signal.aborted)return;
+      doc.defaultView.clearTimeout(timer);events.abort();
+      if(loaded){shared.loaded=true;resolve();}
+      else{
+        link.remove();
+        if(shopStyles.get(scope)===shared)shopStyles.delete(scope);
+        shared.users.clear();
+        reject(new Error('商店样式暂时没加载成功。'));
+      }
     };
-    link.addEventListener('load',()=>finish(true),{signal:eventScope.signal});
-    link.addEventListener('error',()=>finish(false),{signal:eventScope.signal});
-    timer=doc.defaultView.setTimeout(()=>finish(false),10000);
+    link.addEventListener('load',()=>finish(true),{signal:events.signal});
+    link.addEventListener('error',()=>finish(false),{signal:events.signal});
   });
-  shopStyles.set(scope,{ready});
+  shared.release=user=>{
+    if(!shared.users.delete(user)||shared.users.size)return;
+    if(shopStyles.get(scope)===shared)shopStyles.delete(scope);
+    link.remove();
+    finish(true); // Settle a pending open only after the last owner has gone.
+  };
+  shopStyles.set(scope,shared);
+  lease.shared=shared;
   // Keep navigation and theme overrides later in the cascade.
   const hud=links.find(item=>item.hasAttribute('data-room-hud-style'));
-  const bundled=links.find(item=>item.href===roomStyleURL('./styles.css'));
+  const bundled=links.find(item=>item.href===bundledStyleURL);
   if(hud)hud.after(link);else if(bundled)bundled.before(link);else scope.append(link);
-  return ready;
+  return shared.ready;
 }
 
 export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}={}){
@@ -585,11 +605,12 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     revealTab();
     queueMicrotask(()=>{if(opened&&!disposed)closeButton.focus({preventScroll:true});});
   }
+  const styleLease={};
   function open(tab='furniture'){
     if(disposed)return;
     if(!opened&&styleNotice.hidden)returnFocus=activeElementFor(root);
     selectTab(tab);
-    const pendingStyle=pendingShopStyles(root);
+    const pendingStyle=pendingShopStyles(root,styleLease);
     if(!pendingStyle){revealShop();return;}
     const generation=++styleGeneration;
     setStyleState('loading');styleCancel.focus({preventScroll:true});
@@ -631,5 +652,6 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   return {update,open,close,dispose(){if(disposed)return;const focused=wrapper.contains(activeElementFor(root));disposed=true;events.abort();if(opened)api.setPresentationPaused?.(false);
     // 装修按钮属于 view，商店只借用其位置；卸载商店必须归还，便于宿主重复挂载。
     if(decorate&&decorateParent&&decorate.parentNode===topbar){decorate.className=decorateClass;decorateParent.insertBefore(decorate,decorateNext?.parentNode===decorateParent?decorateNext:null);}
+    styleLease.shared?.release(styleLease);styleLease.shared=null;
     petSettings.dispose();wrapper.remove();cards.clear();petCards.clear();storageCards.clear();roomCards.clear();if(focused)root.querySelector('[data-room-control="room"]')?.focus({preventScroll:true});}};
 }

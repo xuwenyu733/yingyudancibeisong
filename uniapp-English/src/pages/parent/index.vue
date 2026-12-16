@@ -203,7 +203,7 @@
 
     <view v-if="report?.studiedCount" class="tip">
       <image
-        class="tip-art"
+        class="tip-art" aria-hidden="true"
         src="/static/illustrations/parent-tip.png?v=20261110w2"
         mode="aspectFill"
       />

@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { PrismaService } from '../prisma/prisma.service';
 import type { ParentUser } from '../domain/types';
 import type { StudyCheckpointDto } from './dto/study-checkpoint.dto';
+import { readSavedCheckpoint, readStoredResult } from './saved-practice';
 import { assertPrefix, changed, checkpointPaper, validateCheckpoint } from './checkpoint-state';
 
 const visible = {sessionId:true,version:true,route:true,editId:true,updatedAt:true,finishedAt:true} as const;
@@ -45,8 +46,8 @@ export class ContinuityService {
       childId:session.childId,sessionId:id,version:row.version,route:row.route,editId:row.editId,
       updatedAt:row.updatedAt,finishedAt:row.finishedAt,
       packet:{...paper,grade:session.child.grade,choicePool},
-      state:JSON.parse(row.state),
-      result:row.finishedAt && session.result ? JSON.parse(session.result) : undefined,
+      state:readSavedCheckpoint(row.state, !!row.finishedAt),
+      result:row.finishedAt && session.result ? readStoredResult(session.result) : undefined,
     };
   }
 

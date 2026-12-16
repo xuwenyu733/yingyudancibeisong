@@ -26,9 +26,33 @@ export async function loadConfig({env=process.env,admin=false,configFile,default
   const loaded={...config,password,publicOrigin,lifeEnabled:config.lifeEnabled!==false,roomAccessEnabled:config.roomAccessEnabled!==false,learningApi:env.PET_ROOM_LEARNING_API||config.learningApi||'http://127.0.0.1:3010/api',designCodesEnabled:config.designCodesEnabled!==false,socialEnabled:env.PET_ROOM_SOCIAL==='0'?false:config.socialEnabled===true||env.PET_ROOM_SOCIAL==='1'||config.socialEnabled!==false,trustProxy:env.PET_ROOM_TRUST_PROXY==='1'||config.trustProxy===true,httpHost:env.PET_ROOM_HTTP_HOST||config.httpHost||'127.0.0.1',sourceRoot:resolve(dirname(file),config.sourceRoot||'../source-connected'),configFile:file};
   // Keep the original API identifier for an existing database when changing the network URL.
   loaded.learningWebOrigin=env.PET_ROOM_LEARNING_WEB_ORIGIN||config.learningWebOrigin;
+  loaded.mobileWebOrigin=env.PET_ROOM_MOBILE_WEB_ORIGIN||config.mobileWebOrigin;
+  learningHosts(loaded);
   loaded.learningIdentityNamespace=env.PET_ROOM_LEARNING_IDENTITY_NAMESPACE||config.learningIdentityNamespace||'http://127.0.0.1:3010/api';
   if(typeof loaded.learningIdentityNamespace!=='string'||loaded.learningIdentityNamespace.length>256)throw new Error('学习身份命名空间无效');
   if(!admin)assertSafeExposure(loaded);return loaded;
+}
+const loopback = new Set(['localhost','127.0.0.1','::1','[::1]']);
+export function learningHosts(config) {
+ const external = !loopback.has(config.httpHost||'127.0.0.1') ||
+   !!(config.publicOrigin && !loopback.has(new URL(config.publicOrigin).hostname));
+ const defaults = external ? [] :
+   ['http://127.0.0.1:5173','http://localhost:5173','http://127.0.0.1:5174','http://localhost:5174','null'];
+ const entries = config.roomHostOrigins ?? defaults;
+ if(!Array.isArray(entries))throw Error('小屋网页来源须为站点列表');
+ const origins = new Set();
+ for(const entry of [...entries,config.learningWebOrigin,config.mobileWebOrigin]) {
+   if(entry===undefined||entry==='')continue;
+   if(entry==='null' && entries.includes(entry) && !external){origins.add(entry);continue;}
+   let parsed;
+   try { parsed=new URL(entry); } catch { throw Error('学习站点地址无效'); }
+   if(parsed.origin!==entry||!['https:','http:'].includes(parsed.protocol)||
+      parsed.host.includes('*')||external&&(parsed.protocol!=='https:'||loopback.has(parsed.hostname))) {
+     throw Error('学习站点请填写准确的 HTTPS 来源，不要包含路径、通配符或本机地址。');
+   }
+   origins.add(parsed.origin);
+ }
+ return { origins, external };
 }
 export function assertSafeExposure(config){
  const local=new Set(['127.0.0.1','localhost','::1','[::1]']);

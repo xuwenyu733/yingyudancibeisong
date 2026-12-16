@@ -353,7 +353,7 @@ export function createRoomLanguageView({
       } catch { speechFailed(); }
     };
     try {
-      const src = new URL('./assets/course-audio/room-' + current.stepId + '.mp3', import.meta.url);
+      const src = new URL(`./assets/course-audio/room-${current.stepId}.mp3`, import.meta.url);
       audio = new win.Audio(src.href);
       audio.onended = () => audioFinished(serial);
       audio.onerror = fallback;

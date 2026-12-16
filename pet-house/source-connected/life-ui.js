@@ -326,7 +326,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  function playPhotoPhrase(){
   const phrase=lifePhotoPhrase(phraseId);if(!phrase)return;stopPhraseAudio();
   try{
-   const audio=new win.Audio(new URL('./assets/course-audio/room-'+phrase.id+'.mp3',import.meta.url).href);phraseAudio=audio;
+   const audio=new win.Audio(new URL(`./assets/course-audio/room-${phrase.id}.mp3`,import.meta.url).href);phraseAudio=audio;
    const unavailable=()=>{if(phraseAudio===audio){stopPhraseAudio();say('录音暂时无法播放，可以读下方的双语短句。',true);}};
    audio.onerror=unavailable;audio.onended=()=>{if(phraseAudio===audio)stopPhraseAudio();};
    Promise.resolve(audio.play()).catch(unavailable);

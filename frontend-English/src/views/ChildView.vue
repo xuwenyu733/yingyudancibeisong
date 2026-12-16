@@ -58,7 +58,7 @@ watch(grade, () => {
 })
 
 async function submit() {
-  if (loading.value || importing.value || transfer.value) return
+  if (loading.value || importing.value || transfer.value || loadingBooks.value || bookError.value) return
   const name = nickname.value.trim()
   if (!name) {
     errorText.value = '请填写孩子昵称'
@@ -142,7 +142,8 @@ onMounted(() => {
             type="button"
             class="avatar"
             :class="{ active: avatarId === item.id }"
-            :title="item.label" :aria-label="item.label" :aria-pressed="avatarId === item.id"
+            :title="item.label" :aria-description="item.label"
+            :aria-label="nickname.trim() ? Array.from(nickname.trim())[0]?.toUpperCase() + '，' + item.label : item.label.slice(0,2)" :aria-pressed="avatarId === item.id"
             :style="{ background: item.bg, borderColor: item.color }"
             @click="avatarId = item.id"
           >

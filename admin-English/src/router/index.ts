@@ -64,8 +64,19 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const session = useSessionStore()
+  if (session.isLoggedIn && (!session.user || to.meta.superOnly)) {
+    try { await session.refreshMe() }
+    catch (error) {
+      // A failed identity lookup must not grant privileged UI from cached data.
+      if (!session.user) {
+        session.flash(error instanceof Error ? error.message : '无法确认当前登录，请重试')
+        return to.path === '/login' ? true : '/login'
+      }
+      return '/dashboard'
+    }
+  }
   if (to.meta.public) {
     if (session.isLoggedIn && to.path === '/login') return '/dashboard'
     return true

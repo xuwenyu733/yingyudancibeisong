@@ -1,4 +1,4 @@
-param([switch]$CheckOnly,[switch]$Configure,[switch]$NonInteractive)
+﻿param([switch]$CheckOnly,[switch]$Configure,[switch]$NonInteractive)
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
 $backendDir = Join-Path $PSScriptRoot 'backend'
@@ -13,7 +13,7 @@ try {
         $configPath = Join-Path $backendDir 'app.local.json'
         if (-not (Test-Path -LiteralPath $configPath)) { $configPath = Join-Path $backendDir 'mysql.local.json' }
     }
-    $configPath = [IO.Path]::GetFullPath($configPath)
+    $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($configPath)
     $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
     # Resolve before changing directory so Node receives the same file.
     $env:PET_ROOM_MYSQL_CONFIG = $configPath
@@ -40,7 +40,7 @@ try {
     try {
         if ($CheckOnly) { & node server/check-connection.mjs }
         else {
-            Write-Host '小屋限时已启用，请从学习页面的仓鼠屋入口进入。'
+            Write-Host '小屋服务启动后，请从「我的伙伴」进入。当前仅记录在线时长，不限制使用时间。'
             Write-Host ('小屋服务：http://127.0.0.1:{0}/?storage=mysql' -f $effectivePort)
             Write-Host ('数据库目录：http://127.0.0.1:{0}/database' -f $effectivePort)
             Write-Host '按 Ctrl+C 停止服务。'

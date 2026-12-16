@@ -41,6 +41,9 @@ export function validateEnv(): void {
       `启动失败：ADMIN_AUTH_SECRET 仍是已公开的默认弱密钥，请更换。${GENERATE_HINT}`,
     );
   }
+  if (adminSecret && (adminSecret.length < 32 || adminSecret === authSecret)) {
+    throw new Error('启动失败：ADMIN_AUTH_SECRET 需至少 32 个字符且与 AUTH_SECRET 不同。也可留空，使用独立派生值。');
+  }
 }
 
 /** C 端登录密钥（已由 validateEnv 保证存在且安全） */

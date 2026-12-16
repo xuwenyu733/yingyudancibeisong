@@ -127,6 +127,7 @@ export class MissionService {
     map: Record<'attempts' | 'correct' | 'review_correct', number>,
     metric: string,
   ) {
+    if (metric === 'study_count') return map.attempts; // Already saved by the original admin form.
     if (metric === 'attempts' || metric === 'correct' || metric === 'review_correct') {
       return map[metric];
     }

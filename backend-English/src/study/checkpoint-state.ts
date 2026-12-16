@@ -3,6 +3,7 @@ import type { ParentUser } from '../domain/types';
 import type { PracticeSession, Prisma, StudyCheckpoint } from '@prisma/client';
 import type { StudyCheckpointDto } from './dto/study-checkpoint.dto';
 import type { AnswerDto, SubmitSessionDto } from './dto/submit-session.dto';
+import { readSavedCheckpoint, readStudyQuestions, readUnitPaper } from './saved-practice';
 import { isUnitTest } from './unit-test';
 
 type Step = { word: number; retry: boolean; round?: number; exercise?: string; streak?: number };
@@ -23,7 +24,7 @@ function integer(item:unknown, limit:number): number {
   return item;
 }
 function text(item:unknown, max=200): string {
-  if (typeof item !== 'string' || item.length > max || /[\u0000-\u001f]/.test(item)) invalid();
+  if (typeof item !== 'string' || item.length > max || Array.from(item).some(c => c.charCodeAt(0) < 32)) invalid();
   return item;
 }
 function oneOf(item: unknown, values: string[]) {
@@ -36,13 +37,14 @@ function oneOf(item: unknown, values: string[]) {
 export function checkpointPaper(session: Pick<PracticeSession,'questions'|'mode'>) {
   const unitTest = isUnitTest(session.mode);
   const days = session.mode === 'recall' ? 7 : session.mode === 'recall30' ? 30 : undefined;
-  const raw = JSON.parse(session.questions);
-  const questions = (unitTest ? raw.questions : raw) as WordSnapshot[];
+  const paper = unitTest ? readUnitPaper(session.questions) : undefined;
+  const questions: WordSnapshot[] = paper
+    ? paper.questions.map(q => ({ ...q, unitId:paper.unitId })) : readStudyQuestions(session.questions);
   const words = unitTest || days ? questions.map(q => ({
-    id:q.id, unitId:unitTest ? raw.unitId : q.unitId, meaning:q.meaning, usageCue:q.usageCue,
+    id:q.id, unitId:q.unitId, meaning:q.meaning, usageCue:q.usageCue,
     timeWindowClosesAt:q.timeWindowClosesAt, spelling:'', phonetic:'', example:'', exercise:'write', skill:'spelling',
   })) : questions;
-  return { words, unitTest:unitTest || undefined, assessmentDays:days, title:unitTest ? raw.title as string : undefined };
+  return { words, unitTest:unitTest || undefined, assessmentDays:days, title:paper?.title };
 }
 
 function validatedRoute(route:string, mode:string, words:WordSnapshot[]) {
@@ -121,8 +123,8 @@ export function validateCheckpoint(dto: StudyCheckpointDto, session: PracticeSes
 // A lost acknowledgement may be replayed, but a stale device cannot replace
 // the first answer already received from the same child on another device.
 export function assertPrefix(previous: StudyCheckpoint, answers: AnswerDto[], cursor?: number) {
-  const before = JSON.parse(previous.state) as { cursor:number; answers:AnswerDto[] };
-  if ((cursor !== undefined && cursor < before.cursor) || before.answers.some((row,i)=>{
+  const before = readSavedCheckpoint(previous.state);
+  if ((cursor !== undefined && cursor < (before.cursor ?? 0)) || before.answers.some((row,i)=>{
     const next = answers[i];
     return !next || next.wordId !== row.wordId || next.answer?.trim() !== row.answer?.trim() ||
       !!next.assisted !== !!row.assisted || !!next.readingFallback !== !!row.readingFallback;
@@ -142,7 +144,7 @@ export async function closeCheckpoint(db:Prisma.TransactionClient,session:Practi
   } else if (dto.syncVersion) changed();
   if (!previous && !parent.deviceId) return;
   const finishedAt=new Date();
-  const prior=previous ? JSON.parse(previous.state) : {};
+  const prior: UnknownFields = previous ? readSavedCheckpoint(previous.state) : {};
   const state=JSON.stringify({
     title:prior.title || '上次练习',answers:dto.answers.map(({wordId,answer,assisted,readingFallback})=>({wordId,answer,assisted,readingFallback})),
     courseId:prior.courseId,dailyPractice:prior.dailyPractice,corrections:prior.corrections,

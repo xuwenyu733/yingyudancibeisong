@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -35,10 +36,19 @@ export class WalletService {
   }, db?: Prisma.TransactionClient): Promise<{ balance: number; applied: boolean; delta: number }> {
     if (!db) return this.prisma.$transaction((tx) => this.credit(params, tx));
 
-    const amount = Math.floor(params.amount);
-    const { childId, eventId, reason } = params;
+    const { childId, eventId, reason, amount } = params;
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 2147483647) {
+      throw new BadRequestException('积分数量无效');
+    }
     const existing = await db.walletLedger.findUnique({ where: { eventId } });
-    if (existing) return { balance: existing.balanceAfter, applied: false, delta: existing.delta };
+    if (existing && (existing.childId !== childId || existing.delta !== amount || existing.reason !== reason)) {
+      throw new ConflictException('操作编号已有其他积分记录，请核对孩子、数量和原因。');
+    }
+    const current = await db.wallet.findUnique({ where: { childId } });
+    if (existing) return { balance: current?.balance ?? 0, applied: false, delta: existing.delta };
+    if ((current?.balance ?? 0) > 2147483647 - amount) {
+      throw new BadRequestException('积分余额将超过上限，本次未入账。');
+    }
 
     const wallet = await db.wallet.upsert({
       where: { childId },

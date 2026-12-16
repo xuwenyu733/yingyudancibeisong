@@ -1,11 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from './wallet.service';
+import { SHOP_CATALOG } from '../data/seed';
+
+// Only publish items with an implemented, server-approved room preset.
+function supported(item: {id: string; category: string}) {
+  return SHOP_CATALOG.some(slot=>slot.id===item.id && slot.category===item.category);
+}
 
 @Injectable()
 export class ShopService {
@@ -25,7 +32,7 @@ export class ShopService {
     const itemsById = new Map(owned.map((row) => [row.itemId, row]));
     return {
       balance: await this.wallet.getBalance(childId),
-      items: items.map((item) => ({
+      items: items.filter(supported).map((item) => ({
         id: item.id,
         name: item.name,
         category: item.category,
@@ -38,18 +45,20 @@ export class ShopService {
     };
   }
 
-  async buy(childId: string, itemId: string) {
-    const item = await this.prisma.shopItem.findUnique({ where: { id: itemId } });
-    if (!item || !item.active) throw new NotFoundException('商品不存在');
-
+  async buy(childId: string, itemId: string, expectedPrice?: number) {
     // Spending, ownership and outfit selection share a transaction. A retried
     // purchase cannot leave a debit without the item or reset a newer outfit.
     return this.prisma.$transaction(async db => {
+      const item = await db.shopItem.findUnique({ where: { id: itemId } });
+      if (!item?.active || !supported(item)) throw new NotFoundException('商品已下架，请刷新商城。');
       const key = { childId_itemId: { childId, itemId } };
       const existing = await db.inventoryItem.findUnique({ where: key });
       if (existing && item.price > 0) {
         const current = await db.wallet.findUnique({ where: { childId } });
         return { alreadyOwned: true, balance: current?.balance ?? 0, item: this.toPublicItem(item, true) };
+      }
+      if (expectedPrice !== undefined && expectedPrice !== item.price) {
+        throw new ConflictException('兑换价格已变化，未扣积分。请按新价格重新确认。');
       }
       const paid = await this.wallet.debit({
         childId, eventId: `buy:${childId}:${itemId}`, amount: item.price, reason: `兑换 ${item.name}`,

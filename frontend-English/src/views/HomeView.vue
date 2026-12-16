@@ -193,12 +193,12 @@ async function readHome(keepCurrent: boolean) {
         }
       } catch (error) { if (latest()) errorText.value = errorMessage(error) }
     }
-    continuity.start(profile, settled => {
+    const monitoring = continuity.start(profile, settled => {
       if (!current()) return;
       refreshPractice();
       if (settled) { void loadRoute(); void readPlan(); }
     });
-    void syncPendingPractice().then(submitted => {
+    if (!monitoring) void syncPendingPractice().then(submitted => {
       if (!current()) return
       refreshPractice()
       if (submitted) { void loadRoute(); void readPlan() }

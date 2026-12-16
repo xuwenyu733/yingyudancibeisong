@@ -4,9 +4,10 @@ import { keys, write } from '@client/utils/platform-storage';
 import type { SessionResult, PracticePacket } from '../contracts/api';
 import {
   practiceProfileIsCurrent, requirePracticeProfile, familyDeviceSession,
-  draftKey, readPractice, practiceVersion, clearSettledDraft, readPracticeRecap, rememberPracticeRecap,
+  draftKey, readPractice, practiceVersion, clearSettledDraft, readPracticeRecap, rememberPracticeRecap, listPendingPractice,
   type PracticeDraft, type PracticeProfile,
 } from './practice-storage';
+import { syncPendingPractice } from './practice-submission';
 import { practiceRecap, validPracticeReceipt } from './practice-recap';
 
 type Stamp = { sessionId: string; version: number; updatedAt: string; finishedAt: string | null; route: string; editId: string };
@@ -233,7 +234,7 @@ export async function refreshContinuity(profile: PracticeProfile, track?: string
 // a response from a previous login/child to update the visible plan.
 export function createContinuityMonitor(visible: () => boolean, label: (value:string) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let run: (() => Promise<void>) | undefined;
+  let run: ((manual?: boolean) => Promise<void>) | undefined;
   let revision = 0;
   function stop() {
     clearTimeout(timer);
@@ -243,30 +244,43 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
   }
   function start(profile:PracticeProfile, updated:(settled:boolean)=>void) {
     stop();
-    if (!active(profile)) return;
+    if (!active(profile)) return false;
     const serial = revision;
-    let busy = false;
+    let busy = false, requested = false;
     const current = () => serial === revision && active(profile);
-    run = async () => {
-      if (!current() || !visible() || busy) return;
+    const hasPending = () => listPendingPractice().some(({draft}) =>
+      draft.childId === profile.childId && !draft.settlementUnconfirmed);
+    run = async (manual=false) => {
+      if (!current() || !visible()) return;
+      if (manual) label('正在同步…');
+      if (busy) { requested ||= manual; return; }
       clearTimeout(timer);
       busy = true;
-      const result = await refreshContinuity(profile);
-      busy = false;
-      if (!current()) return;
-      label(result.status === 'changed' ? '有新进度，点继续查看' :
-        result.status === 'offline' || result.status === 'local' ? '重试同步' : '同步进度');
-      if (visible()) {
-        if (result.status !== 'skipped') updated(result.settled);
-        if (current()) timer = setTimeout(() => void run?.(),20000);
+      try {
+        const result = await refreshContinuity(profile);
+        if (!current()) return;
+        // A saved draft and a submitted receipt use different endpoints.
+        // Recover lost save acknowledgements before retrying the final answers.
+        if (visible() && !offline() && result.status !== 'changed' && hasPending()) {
+          const submitted = await syncPendingPractice();
+          if (!current()) return;
+          result.settled ||= submitted;
+        }
+        label(result.status === 'changed' ? '有新进度，点继续查看' :
+          result.status === 'offline' || result.status === 'local' || hasPending() ? '重试同步' : '同步进度');
+        if (visible() && result.status !== 'skipped') updated(result.settled);
+      } finally {
+        busy = false;
+        if (current() && visible()) {
+          const again = requested;
+          requested = false;
+          timer = setTimeout(() => void run?.(again), again ? 0 : 20000);
+        }
       }
     };
     label('同步进度');
     void run();
+    return true;
   }
-  return { start, stop, refresh: (manual=false) => {
-    if (!run || !visible()) return;
-    if (manual) label('正在同步…');
-    void run();
-  } };
+  return { start, stop, refresh: (manual=false) => { void run?.(manual); } };
 }

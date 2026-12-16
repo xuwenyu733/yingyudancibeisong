@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { addDays, shanghaiDate } from '../common/day';
 import { WalletService } from '../economy/wallet.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DataStore } from '../store/data.store';
@@ -20,8 +22,23 @@ import {
 } from './dto/admin.dto';
 import { hashPassword, isPublishedAdminPassword } from './password';
 import { createHash } from 'crypto';
-import type { Prisma as Db } from '@prisma/client';
+import { Prisma as Db } from '@prisma/client';
+import { DAILY_TASKS, SHOP_CATALOG, TEXTBOOKS } from '../data/seed';
+import { currentCatalogId } from '../data/pep-catalog';
 import { WordImportDto } from './dto/word-import.dto';
+
+// Some families still store a demo ID that the study screens resolve to
+// its replacement book. Protect those readers as well as direct references.
+function storedBookIds(id: string) {
+  const aliases = TEXTBOOKS.filter(book => book.id !== id && currentCatalogId(book.id) === id);
+  return [id, ...aliases.map(book => book.id)];
+}
+
+function newWordId(unitId: string) {
+  // Keep the generated ID within the same 128-character limit as a saved answer.
+  const suffix = randomUUID();
+  return unitId.length + suffix.length + 2 <= 128 ? unitId + '-w' + suffix : 'w-' + suffix;
+}
 
 @Injectable()
 export class AdminService {
@@ -32,10 +49,9 @@ export class AdminService {
     private readonly adminAuth: AdminAuthService,
   ) {}
 
-  async dashboard() {
-    const since = new Date();
-    since.setHours(0, 0, 0, 0);
-    since.setDate(since.getDate() - 6);
+  async dashboard(actor: { id: string; role: string }, now = new Date()) {
+    const first = addDays(shanghaiDate(now), -6);
+    const since = new Date(first + 'T00:00:00+08:00');
 
     const [
       parents,
@@ -57,10 +73,12 @@ export class AdminService {
         _count: { _all: true },
       }),
       this.prisma.order.findMany({
-        where: { createdAt: { gte: since } },
-        select: { createdAt: true, status: true, amount: true },
+        where: { createdAt: { gte: since, lte: now } },
+        select: { createdAt: true, status: true },
       }),
       this.prisma.adminAuditLog.findMany({
+        where: actor.role === 'SUPER_ADMIN' ? {} : { adminId: actor.id },
+        select: { id: true, username: true, action: true, path: true, createdAt: true },
         orderBy: { createdAt: 'desc' },
         take: 8,
       }),
@@ -73,13 +91,11 @@ export class AdminService {
 
     const dayMap = new Map<string, { total: number; paid: number }>();
     for (let i = 0; i < 7; i += 1) {
-      const d = new Date(since);
-      d.setDate(since.getDate() + i);
-      const key = d.toISOString().slice(0, 10);
+      const key = addDays(first, i);
       dayMap.set(key, { total: 0, paid: 0 });
     }
     for (const order of recentOrders) {
-      const key = order.createdAt.toISOString().slice(0, 10);
+      const key = shanghaiDate(order.createdAt);
       const bucket = dayMap.get(key);
       if (!bucket) continue;
       bucket.total += 1;
@@ -159,59 +175,74 @@ export class AdminService {
   }
 
   async upsertTextbook(dto: UpsertTextbookDto) {
-    return this.prisma.textbook.upsert({
-      where: { id: dto.id },
-      create: dto,
-      update: {
-        name: dto.name,
-        publisher: dto.publisher,
-        grade: dto.grade,
-        volume: dto.volume,
-      },
+    return this.prisma.$transaction(async db => {
+      const existing = await db.textbook.findUnique({ where: { id: dto.id } });
+      if (existing && existing.grade !== dto.grade && await db.child.findFirst({
+        where: { textbookId: { in: storedBookIds(dto.id) } }, select: { id: true },
+      })) throw new BadRequestException('已有孩子在使用这本教材，请保留原年级或新建一本教材。');
+      return db.textbook.upsert({
+        where: { id: dto.id },
+        create: dto,
+        update: { name: dto.name, publisher: dto.publisher, grade: dto.grade, volume: dto.volume },
+      });
     });
   }
 
   async deleteTextbook(id: string) {
-    const units = await this.prisma.unit.count({ where: { textbookId: id } });
-    if (units > 0) {
-      throw new BadRequestException(
-        `该教材下还有 ${units} 个单元，请先删空单元后再删教材`,
-      );
-    }
-    await this.prisma.textbook.delete({ where: { id } });
-    return { ok: true };
+    return this.prisma.$transaction(async db => {
+      if (await db.unit.count({ where: { textbookId: id } })) {
+        throw new BadRequestException('请先移除教材中的单元。');
+      }
+      if (await db.child.count({ where: { textbookId: { in: storedBookIds(id) } } })) {
+        throw new BadRequestException('还有孩子使用这本教材，请先切换教材。');
+      }
+      const removed = await db.textbook.deleteMany({ where: { id, units: { none: {} } } });
+      if (!removed.count) throw new NotFoundException('教材已变化，请刷新');
+      return { ok: true };
+    });
   }
 
   async listUnits(textbookId?: string) {
     return this.prisma.unit.findMany({
       where: textbookId ? { textbookId } : undefined,
       orderBy: { order: 'asc' },
-      include: { _count: { select: { words: true } } },
+      include: { _count: { select: { words: { where: { retired: false } } } } },
     });
   }
 
   async upsertUnit(dto: UpsertUnitDto) {
-    return this.prisma.unit.upsert({
-      where: { id: dto.id },
-      create: dto,
-      update: {
-        textbookId: dto.textbookId,
-        title: dto.title,
-        order: dto.order,
-        free: true,
-      },
+    return this.prisma.$transaction(async db => {
+      if (!await db.textbook.findUnique({ where: { id: dto.textbookId } })) throw new NotFoundException('教材已变化，请重新选择。');
+      const previous = await db.unit.findUnique({ where: { id: dto.id } });
+      if (previous && previous.textbookId !== dto.textbookId) {
+        throw new BadRequestException('该单元编号已属于另一本教材，请换一个新编号。');
+      }
+      return db.unit.upsert({
+        where: { id: dto.id },
+        create: { ...dto, free: true },
+        update: { title: dto.title, order: dto.order, free: true },
+      });
     });
   }
 
   async deleteUnit(id: string) {
-    const words = await this.prisma.word.count({ where: { unitId: id } });
-    if (words > 0) {
-      throw new BadRequestException(
-        `该单元下还有 ${words} 个单词，请先删空单词后再删单元`,
-      );
-    }
-    await this.prisma.unit.delete({ where: { id } });
-    return { ok: true };
+    return this.prisma.$transaction(async db => {
+      if (await db.word.count({ where: { unitId: id, retired: false } })) {
+        throw new BadRequestException('该单元还有在用单词，请先移除单词。');
+      }
+      // A rolled-back import may leave invisible words that still own study
+      // records. A cascade must not remove a child's learning history.
+      const protectedWord = await db.word.findFirst({
+        where: { unitId: id, OR: [
+          { attempts: { some: {} } }, { reviewStates: { some: {} } },
+          { wrongWords: { some: {} } }, { skills: { some: {} } },
+        ] }, select: { id: true },
+      });
+      if (protectedWord) throw new BadRequestException('该单元仍有学习记录，已保留。');
+      const removed = await db.unit.deleteMany({ where: { id } });
+      if (!removed.count) throw new NotFoundException('单元已变化，请刷新。');
+      return { ok: true };
+    });
   }
 
   async listWords(params: {
@@ -251,7 +282,10 @@ export class AdminService {
     const unit = await db.unit.findUnique({ where: { id: dto.unitId } });
     if (!unit) throw new NotFoundException('选择的单元不存在');
     const lines = dto.rows.replace(/^\uFEFF/, '').split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter((row) => row.line.trim());
-    if (lines[0]?.line.split('\t')[0].trim().toLowerCase().match(/^(单词|拼写|spelling)$/)) lines.shift();
+    const [first, second] = lines[0]?.line.split('\t').map(cell => cell.trim().toLowerCase()) ?? [];
+    // “spelling” itself is a vocabulary word. Do not silently drop the first data row.
+    if (first === '单词' || first === '拼写' ||
+        (first === 'spelling' && /^(meaning|definition|translation|中文|中文释义|释义)$/.test(second))) lines.shift();
     if (!lines.length || lines.length > 100) throw new BadRequestException('每次请粘贴 1 至 100 行单词');
     const existing = await db.word.findMany({ where: { unitId: unit.id, retired: false }, orderBy: { id: 'asc' } });
     const seen = new Set<string>();
@@ -281,7 +315,7 @@ export class AdminService {
       if (preview.previewId !== dto.previewId) throw new BadRequestException('内容已变化，请重新预览后再发布');
       const changes = [];
       for (const row of preview.rows) {
-        const id = row.before?.id ?? dto.unitId + '-w' + randomUUID();
+        const id = row.before?.id ?? newWordId(dto.unitId);
         if (row.before) await db.word.update({ where: { id }, data: row.after });
         else await db.word.create({ data: { id, unitId: dto.unitId, ...row.after } });
         const before = row.before && {
@@ -323,46 +357,40 @@ export class AdminService {
   }
 
   async upsertWord(dto: UpsertWordDto) {
-    const id = dto.id || `${dto.unitId}-w${randomUUID().slice(0, 8)}`;
-    return this.prisma.word.upsert({
-      where: { id },
-      create: {
-        id,
-        unitId: dto.unitId,
-        spelling: dto.spelling,
-        phonetic: dto.phonetic,
-        meaning: dto.meaning,
-        example: dto.example,
-      },
-      update: {
-        unitId: dto.unitId,
-        spelling: dto.spelling,
-        phonetic: dto.phonetic,
-        meaning: dto.meaning,
-        example: dto.example,
-      },
+    const id = dto.id || newWordId(dto.unitId);
+    return this.prisma.$transaction(async db => {
+      if (!await db.unit.findUnique({ where: { id: dto.unitId } })) throw new NotFoundException('单元已变化，请重新选择。');
+      const previous = await db.word.findUnique({ where: { id } });
+      if (previous?.retired) throw new BadRequestException('该单词已移除，请刷新词表后再操作。');
+      if (previous && previous.unitId !== dto.unitId) {
+        throw new BadRequestException('该单词编号已在别的单元使用，请更换编号或留空自动生成。');
+      }
+      const content = { spelling: dto.spelling, phonetic: dto.phonetic, meaning: dto.meaning, example: dto.example };
+      return db.word.upsert({
+        where: { id },
+        create: { id, unitId: dto.unitId, ...content },
+        update: content,
+      });
     });
   }
 
   async deleteWord(id: string) {
-    const [wrong, reviews, attempts] = await Promise.all([
-      this.prisma.wrongWord.count({ where: { wordId: id } }),
-      this.prisma.reviewState.count({ where: { wordId: id } }),
-      this.prisma.studyAttempt.count({ where: { wordId: id } }),
-    ]);
-    const related = wrong + reviews + attempts;
-    if (related > 0) {
-      throw new BadRequestException(
-        `该单词已有 ${related} 条学习相关记录，暂不可删除`,
-      );
-    }
-    await this.prisma.word.update({ where: { id }, data: { retired: true } });
-    return { ok: true };
+    return this.prisma.$transaction(async db => {
+      const word = await db.word.findFirst({
+        where: { id, retired: false },
+        select: { _count: { select: { wrongWords: true, reviewStates: true, attempts: true, skills: true } } },
+      });
+      if (!word) throw new NotFoundException('单词已移除，请刷新词表。');
+      const related = Object.values(word._count).reduce((a, b) => a + b, 0);
+      if (related) throw new BadRequestException(`该单词已有 ${related} 条学习相关记录，暂不可删除`);
+      await db.word.update({ where: { id }, data: { retired: true } });
+      return { ok: true };
+    });
   }
 
   private pageOf(page?: number, pageSize?: number) {
-    const p = Math.max(1, Number(page) || 1);
-    const size = Math.min(100, Math.max(1, Number(pageSize) || 20));
+    const size = Number.isSafeInteger(pageSize) ? Math.min(100, Math.max(1, Number(pageSize))) : 20;
+    const p = Number.isSafeInteger(page) ? Math.min(Math.floor(2147483647 / size), Math.max(1, Number(page))) : 1;
     return { page: p, pageSize: size, skip: (p - 1) * size };
   }
 
@@ -506,6 +534,12 @@ export class AdminService {
   }
 
   async upsertShop(dto: UpsertShopItemDto) {
+    const slot = SHOP_CATALOG.find(item => item.id === dto.id);
+    if (dto.active !== false && (!slot || slot.category !== dto.category)) {
+      throw new BadRequestException('小屋还不支持这个商品编号或分类，暂时只能保存为下架草稿。');
+    }
+    // The room uses predefined actions, never raw instructions from the editor.
+    const roomAction = slot ? JSON.stringify(slot.roomAction) : dto.roomAction;
     return this.prisma.shopItem.upsert({
       where: { id: dto.id },
       create: {
@@ -514,7 +548,7 @@ export class AdminService {
         category: dto.category,
         price: dto.price,
         desc: dto.desc,
-        roomAction: dto.roomAction,
+        roomAction,
         active: dto.active ?? true,
       },
       update: {
@@ -522,14 +556,16 @@ export class AdminService {
         category: dto.category,
         price: dto.price,
         desc: dto.desc,
-        roomAction: dto.roomAction,
-        active: dto.active ?? true,
+        roomAction,
+        active: dto.active ?? undefined,
       },
     });
   }
 
   async deleteShop(id: string) {
-    await this.prisma.shopItem.delete({ where: { id } });
+    if (SHOP_CATALOG.some(item => item.id === id)) throw new BadRequestException('内置商品请改为下架，保留已兑换的物品。');
+    const deleted = await this.prisma.shopItem.deleteMany({ where: { id, inventory: { none: {} } } });
+    if (!deleted.count) throw new BadRequestException('商品已被兑换或已移除。已兑换的商品请改为下架。');
     return { ok: true };
   }
 
@@ -538,34 +574,26 @@ export class AdminService {
   }
 
   async upsertTask(dto: UpsertTaskDto) {
-    return this.prisma.dailyTaskDef.upsert({
-      where: { id: dto.id },
-      create: {
-        id: dto.id,
-        key: dto.key,
-        title: dto.title,
-        desc: dto.desc,
-        metric: dto.metric,
-        target: dto.target,
-        reward: dto.reward,
-        sort: dto.sort,
-        active: dto.active ?? true,
-      },
-      update: {
-        key: dto.key,
-        title: dto.title,
-        desc: dto.desc,
-        metric: dto.metric,
-        target: dto.target,
-        reward: dto.reward,
-        sort: dto.sort,
-        active: dto.active ?? true,
-      },
-    });
+    const { id, key, title, desc, metric, target, reward, sort } = dto;
+    const fields = { key, title, desc, metric, target, reward, sort };
+    try {
+      return await this.prisma.dailyTaskDef.upsert({
+        where: { id },
+        create: { id, ...fields, active: dto.active ?? true },
+        update: { ...fields, active: dto.active ?? undefined },
+      });
+    } catch (error) {
+      if (error instanceof Db.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new BadRequestException('任务标识已在其他任务使用，请更换标识。');
+      }
+      throw error;
+    }
   }
 
   async deleteTask(id: string) {
-    await this.prisma.dailyTaskDef.delete({ where: { id } });
+    if (DAILY_TASKS.some(item => item.id === id)) throw new BadRequestException('内置任务请改为停用，保留领奖历史。');
+    const deleted = await this.prisma.dailyTaskDef.deleteMany({ where: { id, claims: { none: {} } } });
+    if (!deleted.count) throw new BadRequestException('任务已有领奖记录或已移除。已领奖的任务请改为停用。');
     return { ok: true };
   }
 
@@ -579,20 +607,20 @@ export class AdminService {
 
   async createAdmin(dto: CreateAdminDto) {
     this.assertNewAdminPassword(dto.password);
-    const exists = await this.prisma.adminUser.findUnique({
-      where: { username: dto.username },
-    });
-    if (exists) throw new BadRequestException('用户名已存在');
-    const row = await this.prisma.adminUser.create({
-      data: {
-        id: randomUUID(),
-        username: dto.username.trim(),
-        passwordHash: hashPassword(dto.password),
-        role: dto.role,
-        enabled: true,
-      },
-    });
-    return this.adminAuth.toPublic(row);
+    const username = dto.username.trim();
+    if (username.length < 3) throw new BadRequestException('用户名至少要有 3 个字符。');
+    try {
+      // One atomic insert handles a double click and two operators saving at once.
+      const row = await this.prisma.adminUser.create({
+        data: { id: randomUUID(), username, passwordHash: hashPassword(dto.password), role: dto.role, enabled: true },
+      });
+      return this.adminAuth.toPublic(row);
+    } catch (error) {
+      if (error instanceof Db.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new BadRequestException('用户名已存在');
+      }
+      throw error;
+    }
   }
 
   async updateAdmin(
@@ -601,41 +629,46 @@ export class AdminService {
     actor: { id: string; role: string },
   ) {
     if (dto.password !== undefined) this.assertNewAdminPassword(dto.password);
-    const row = await this.prisma.adminUser.findUnique({ where: { id } });
-    if (!row) throw new NotFoundException('管理员不存在');
+    const passwordHash = dto.password ? hashPassword(dto.password) : undefined;
+    return this.prisma.$transaction(async db => {
+      const current = await db.adminUser.findUnique({ where: { id: actor.id } });
+      if (!current?.enabled || current.role !== 'SUPER_ADMIN') throw new ForbiddenException('管理员权限已变化');
+      const row = await db.adminUser.findUnique({ where: { id } });
+      if (!row) throw new NotFoundException('管理员不存在');
 
-    if (id === actor.id) {
-      if (dto.enabled === false) {
-        throw new BadRequestException('不能禁用自己的账号');
+      if (id === actor.id) {
+        if (dto.enabled === false) {
+          throw new BadRequestException('不能禁用自己的账号');
+        }
+        if (dto.role && dto.role !== row.role) {
+          throw new BadRequestException('不能修改自己的角色');
+        }
       }
-      if (dto.role && dto.role !== row.role) {
-        throw new BadRequestException('不能修改自己的角色');
-      }
-    }
 
-    const nextRole = dto.role ?? row.role;
-    const nextEnabled = dto.enabled ?? row.enabled;
-    const demotingSuper =
-      row.role === 'SUPER_ADMIN' &&
-      (nextRole !== 'SUPER_ADMIN' || nextEnabled === false);
-    if (demotingSuper) {
-      const supers = await this.prisma.adminUser.count({
-        where: { role: 'SUPER_ADMIN', enabled: true },
+      const nextRole = dto.role ?? row.role;
+      const nextEnabled = dto.enabled ?? row.enabled;
+      const demotingSuper =
+        row.enabled && row.role === 'SUPER_ADMIN' &&
+        (nextRole !== 'SUPER_ADMIN' || nextEnabled === false);
+      if (demotingSuper) {
+        const supers = await db.adminUser.count({
+          where: { role: 'SUPER_ADMIN', enabled: true },
+        });
+        if (supers <= 1) {
+          throw new BadRequestException('至少保留一名启用的超级管理员');
+        }
+      }
+
+      const updated = await db.adminUser.update({
+        where: { id },
+        data: {
+          role: nextRole,
+          enabled: nextEnabled,
+          passwordHash,
+        },
       });
-      if (supers <= 1) {
-        throw new BadRequestException('至少保留一名启用的超级管理员');
-      }
-    }
-
-    const updated = await this.prisma.adminUser.update({
-      where: { id },
-      data: {
-        role: nextRole,
-        enabled: nextEnabled,
-        passwordHash: dto.password ? hashPassword(dto.password) : undefined,
-      },
+      return this.adminAuth.toPublic(updated);
     });
-    return this.adminAuth.toPublic(updated);
   }
 
   private assertNewAdminPassword(password: string) {
@@ -647,8 +680,11 @@ export class AdminService {
   async creditWallet(childId: string, dto: WalletCreditDto) {
     const child = await this.store.findChild(childId);
     if (!child) throw new NotFoundException('孩子不存在');
-    const eventId =
-      dto.eventId?.trim() || `admin-credit:${childId}:${randomUUID()}`;
+    const eventId = dto.eventId?.trim() || `admin-credit:${childId}:${randomUUID()}`;
+    // Older manual receipts remain valid. Internal ledger prefixes are reserved.
+    if (/^(?:study|task|checkin|buy):/.test(eventId)) {
+      throw new BadRequestException('手动发放不能使用系统积分编号。');
+    }
     return this.wallet.credit({
       childId,
       eventId,

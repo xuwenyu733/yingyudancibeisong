@@ -2,7 +2,7 @@
   <view class="page login">
     <view class="top">
       <view class="brand-row">
-        <image class="brand-logo" src="/static/illustrations/fox.png?v=20261110w" mode="aspectFit" />
+        <image class="brand-logo" aria-hidden="true" src="/static/illustrations/fox.png?v=20261110w" mode="aspectFit" />
         <view>
           <text class="brand-title">单词闯关</text>
           <text class="brand-sub">小学 · 初中</text>
@@ -49,6 +49,11 @@
         </button>
       </view>
 
+      <view v-if="pendingEntry">
+        <button class="btn" :disabled="loading" @click="login(false)">{{ loading ? '正在读取…' : '重新读取档案' }}</button>
+        <button class="btn btn-line" :disabled="loading" @click="leavePending">返回登录</button>
+      </view>
+      <template v-else>
       <!-- #ifdef MP-WEIXIN -->
       <button class="btn" :disabled="loading" @click="login(false)">微信登录，开启学习</button>
       <!-- #endif -->
@@ -68,6 +73,7 @@
         <button v-if="browserEnabled && !recovering" class="btn btn-line trial" :disabled="loading" @click="login(false, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
       </view>
       <!-- #endif -->
+      </template>
       <view v-if="errorText" class="login-error" role="alert">{{ errorText }}</view>
       <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
 
@@ -79,7 +85,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
-import { captureLearningSession, requireLearningSession } from '../../utils/learning-session'
+import { captureLearningSession, learningSessionIsCurrent, requireLearningSession } from '../../utils/learning-session'
 import { ApiResponseError } from '../../api/http'
 import { errorMessage } from "../../utils/format";
 // #ifdef H5
@@ -96,7 +102,7 @@ const stage = ref<"primary" | "junior">(
 
 function chooseStage(next: "primary" | "junior") {
   stage.value = next;
-  uni.setStorageSync("wq_stage", next);
+  try { uni.setStorageSync("wq_stage", next); } catch { errorText.value = storageNotice; }
 }
 
 const username = ref("");
@@ -144,9 +150,15 @@ async function startPreview(check: () => void) {
   return enter()
 }
 
+const storageNotice = "这台设备暂时无法保存登录信息，请腾出空间并保留原有学习数据。";
+const pendingEntry = ref<{ session: ReturnType<typeof captureLearningSession>; parent: boolean } | null>(null);
+function leavePending() {
+  if (pendingEntry.value && learningSessionIsCurrent(pendingEntry.value.session)) session.logout();
+  pendingEntry.value = null;
+  errorText.value = "";
+}
 async function enter(parent: boolean) {
   const entered = captureLearningSession();
-  uni.setStorageSync("wq_stage", stage.value);
   const children = await fetchChildren();
   if (!active) return;
   requireLearningSession(entered);
@@ -168,7 +180,9 @@ async function login(parent = false, preview = false) {
     requireLearningSession(started)
   }
   try {
-    {
+    if (!pendingEntry.value) {
+      try { uni.setStorageSync("wq_stage", stage.value); }
+      catch { throw new Error(storageNotice); }
       // #ifdef MP-WEIXIN
       const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
         uni.login({
@@ -198,10 +212,15 @@ async function login(parent = false, preview = false) {
         password.value = "";
       }
       // #endif
+      creating.value = recovering.value = false;
+      pendingEntry.value = {session:captureLearningSession(),parent};
     }
-    await enter(parent);
+    requireLearningSession(pendingEntry.value.session);
+    await enter(pendingEntry.value.parent);
   } catch (error) {
-    if (active) errorText.value = errorMessage(error);
+    if (!active) return;
+    if (pendingEntry.value && !learningSessionIsCurrent(pendingEntry.value.session)) pendingEntry.value = null;
+    errorText.value = pendingEntry.value ? '登录成功，档案暂时没读到。请重新读取，无需再次登录。' : errorMessage(error);
   } finally {
     loading.value = false;
   }

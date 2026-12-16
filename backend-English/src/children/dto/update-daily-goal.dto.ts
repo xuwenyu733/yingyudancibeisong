@@ -15,13 +15,13 @@ export class UpdateDailyGoalDto {
 
   // Compare the two fields displayed when the editor was opened. Both are
   // optional for older clients, otherwise both must be present and typed.
-  @ValidateIf(dto => dto.expectedNewWordsPerDay !== undefined || dto.expectedPaceWithReviews !== undefined)
+  @ValidateIf((dto: UpdateDailyGoalDto) => dto.expectedNewWordsPerDay !== undefined || dto.expectedPaceWithReviews !== undefined)
   @IsInt()
   @Min(1)
   @Max(LIMITS.maxDaily)
   expectedNewWordsPerDay?: number;
 
-  @ValidateIf(dto => dto.expectedNewWordsPerDay !== undefined || dto.expectedPaceWithReviews !== undefined)
+  @ValidateIf((dto: UpdateDailyGoalDto) => dto.expectedNewWordsPerDay !== undefined || dto.expectedPaceWithReviews !== undefined)
   @IsBoolean()
   expectedPaceWithReviews?: boolean;
 }

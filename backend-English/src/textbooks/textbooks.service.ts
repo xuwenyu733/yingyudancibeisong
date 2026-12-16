@@ -25,7 +25,7 @@ export class TextbooksService {
     const [textbooks, units, counts, known, tests] = await Promise.all([
       this.store.listTextbooks(), this.store.listUnits(), countsFor(),
       id ? countsFor(id) : [],
-      id ? unitTestSummary(this.prisma, id) : new Map(),
+      id ? unitTestSummary(this.prisma, id) : new Map<string, never>(),
     ]);
     const totals = new Map(counts.map(row => [row.unitId, row._count._all]));
     const learned = new Map(known.map(row => [row.unitId, row._count._all]));

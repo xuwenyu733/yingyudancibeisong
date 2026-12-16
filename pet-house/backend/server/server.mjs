@@ -13,14 +13,28 @@ import {readFile,stat,realpath} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import mysql from 'mysql2/promise';
-import {loadConfig,connectionOptions,assertSafeExposure} from './config.mjs';
+import {loadConfig,connectionOptions,assertSafeExposure,learningHosts} from './config.mjs';
 import {createValidator,MAX_BODY,validNamespace} from './validation.mjs';
 import {createSaveRepository} from './repository.mjs';
 import {pathToFileURL} from 'node:url';
 import {createSocialService} from './social-service.mjs';
 import {socialRoute,localRequest,sessionToken} from './social-routes.mjs';
+
+export function viewerColumn(name) {
+  const quoted = mysql.escapeId(name,true);
+  // Mask before serialisation and before transferring large images to Node.
+  if (/^(?:password(?:_hash|_salt)?|(?:ticket|token|session)_hash|status_proof|avatar_data_url|image|value_text|照片内容|头像数据)$/i.test(name)) {
+    return "'[受保护]' AS " + quoted;
+  }
+  if (/^(?:snapshot_json|drawing_json|.*_json|storage_key)$/i.test(name)) {
+    return "CASE WHEN OCTET_LENGTH("+quoted+")>2048 THEN CONCAT('[内容共 ',OCTET_LENGTH("+quoted+"),' 字节]') ELSE CAST("+quoted+" AS CHAR) END AS "+quoted;
+  }
+  return quoted;
+}
 export async function createAppServer(config,{pool=mysql.createPool(connectionOptions(config)),roomClock,learningFetcher,admissionClock=Date.now}={}){
   assertSafeExposure(config);
+  const {origins:roomOrigins,external}=learningHosts(config);
+  const ancestors = ["'self'", ...[...roomOrigins].filter(value=>value!=='null')].join(' ');
   const publicRoot=await realpath(resolve(config.sourceRoot));
   const sourceRoot=await resolveRuleRoot();
   await pool.query('SELECT 1');
@@ -41,7 +55,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
     const [columns]=await pool.execute("SELECT CHARACTER_MAXIMUM_LENGTH AS size FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='social_room_designs' AND COLUMN_NAME='design_code'");
     designs=await createDesignService(pool,{repository,validate,sourceRoot,extendedCodes:Number(columns[0]?.size)>=25});
   }
-  const learningWeb=new URL(config.learningWebOrigin||'http://127.0.0.1:5174');
+  const learningWeb=new URL(config.learningWebOrigin || (external && config.publicOrigin) || 'http://127.0.0.1:5174');
   if(!/^https?:$/.test(learningWeb.protocol)||learningWeb.username||learningWeb.password||learningWeb.href!==learningWeb.origin+'/')throw new Error('学习网页地址须为 HTTP 或 HTTPS 源地址');
   if(config.roomAccessEnabled&&(!social||!['room_usage_days','room_usage_sessions','room_entry_tickets'].every(name=>tables.has(name)))){await pool.end();throw new Error('请先备份并安装仓鼠屋在线记录与身份桥接表，启动不会自动修改数据库');}
   const usage=config.roomAccessEnabled?createRoomUsageService(pool,{clock:roomClock}):null;
@@ -64,7 +78,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
       if(config.publicOrigin)origins.add(config.publicOrigin);
       const allowedHosts=new Set([...origins].map(origin=>new URL(origin).host));
       const apiCors=/^\/api\/v1\/(?:room-access(?:\/|$)|life(?:\/|$)|economy(?:\/|$)|social\/|designs\/|save(?:\?|$)|status(?:\?|$))/.test(req.url||'');
-      const roomOrigins=new Set(config.roomHostOrigins||['http://127.0.0.1:5173','http://localhost:5173','http://127.0.0.1:5174','http://localhost:5174','null']);
+      if(external)res.setHeader('Content-Security-Policy','frame-ancestors '+ancestors);
       const cors=apiCors&&roomOrigins.has(req.headers.origin);
       if(!allowedHosts.has(host)||req.headers.origin&&!origins.has(req.headers.origin)&&!cors)return json(res,403,{ok:false,message:'请求来源与本站不一致'});
       if(cors){res.setHeader('Access-Control-Allow-Origin',req.headers.origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');}
@@ -166,7 +180,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         }catch(error){if(error.status)return json(res,error.status,{ok:false,code:error.code,message:error.message});throw error;}
       }
       if(social&&await socialRoute({req,res,path,url,service:social,body,json,config:socialConfig,repository:socialRepository,validate,getIdentity}))return;
-      if(!localRequest(req)&&(path.startsWith('/database')||path==='/api/v1/schema'||path==='/api/v1/rows'))return json(res,403,{ok:false,message:'数据库管理只允许在服务器本机查看'});
+      if(!localRequest(req,config)&&(path.startsWith('/database')||path==='/api/v1/schema'||path==='/api/v1/rows'))return json(res,403,{ok:false,message:'数据库管理只允许在服务器本机查看'});
       if(path==='/api/v1/save'){
         const namespace=url.searchParams.get('namespace');if(!validNamespace(namespace))return json(res,400,{ok:false,message:'账户存档编号无效'});
         if(social){const me=await getIdentity();if(me.accountKey!==namespace)return json(res,403,{ok:false,message:'不能读取或修改其他账号的私人存档'});}
@@ -190,15 +204,15 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         if(roomId&&(!validNamespace(namespace)||!/^room-[1-6]$/.test(roomId)))return json(res,400,{ok:false,message:'按楼层查看时请选择有效的存档空间和楼层ID'});
         const [cols]=await pool.execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? ORDER BY ORDINAL_POSITION',[table]);const names=cols.map(c=>c.COLUMN_NAME),key=['account_key','namespace','账户键','账号编号'].find(name=>names.includes(name)),roomKey=['room_id','楼层编号'].find(name=>names.includes(name));
         // Large JSON and binary values remain recoverable in SQL, but are summarized in the browser.
-        const projection=names.map(name=>`\`${name}\``).join(',');
+        const projection=names.map(viewerColumn).join(',');
         if(roomId&&!roomKey)return json(res,400,{ok:false,message:'此表没有独立楼层字段，请清空楼层筛选'});
         const where=[],values=[];if(key&&namespace){where.push('`'+key+'`=?');values.push(namespace);}if(roomId){where.push('`'+roomKey+'`=?');values.push(roomId);}
-        const [rows]=await pool.execute(`SELECT ${projection} FROM \`${table}\`${where.length?' WHERE '+where.join(' AND '):''} LIMIT 100`,values);
+        const [rows]=await pool.execute(`SELECT ${projection} FROM ${mysql.escapeId(table,true)}${where.length?' WHERE '+where.join(' AND '):''} LIMIT 100`,values);
         return json(res,200,{ok:true,table,columns:names,rows,limit:100});
       }
       if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{ok:false,message:'不支持此操作'});
       if(path==='/database'||path==='/database/'){
-        res.writeHead(200,{'Content-Type':mime['.html'],'Cache-Control':'no-store'});res.end(await readFile(new URL('../database.html',import.meta.url)));return;
+        res.writeHead(200,{'Content-Type':mime['.html'],'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});res.end(await readFile(new URL('../database.html',import.meta.url)));return;
       }
       const requestedPath=decodeURIComponent(path);
       let file=resolve(publicRoot,'.'+requestedPath);

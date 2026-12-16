@@ -34,6 +34,8 @@ services:
       PET_ROOM_ALLOW_REMOTE_DB: "1"
       PET_ROOM_SOCIAL: "1"
       PET_ROOM_LEARNING_API: ${LEARNING_API_URL:?请填写容器可访问的学习API根地址}
+      PET_ROOM_LEARNING_WEB_ORIGIN: ${LEARNING_WEB_ORIGIN:?请填写电脑端学习站点 HTTPS 来源}
+      PET_ROOM_MOBILE_WEB_ORIGIN: ${MOBILE_WEB_ORIGIN:-}
       PET_ROOM_TRUST_PROXY: "1"
       PET_ROOM_PUBLIC_ORIGIN: https://${DOMAIN:?请填写域名}
     depends_on:

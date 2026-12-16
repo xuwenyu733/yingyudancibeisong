@@ -94,9 +94,31 @@ console.log('PASS offline answer uploaded after two failed reconnect attempts wi
 for(let i=4;i<8;i++){
  const item=await state(h5);
  assert.equal(item.cursor,i);
+ if (i===7) checkpointNetwork.blockFinal=true;
  await step(h5,item);
 }
+await label(h5,'重试保存').waitFor();
+const pendingSubmit=await state(h5);
+assert.ok(pendingSubmit.waitingForSync);
+const submission=r=>r.url().endsWith('/api/study/sessions')&&r.request().method()==='POST';
+const queued=h5.waitForResponse(submission);
+await h5.goto(mobileUrl);
+assert.equal((await queued).status(),503);
+const manual=h5.getByRole('button',{name:/^(同步进度|重试同步)$/}).first();
+await manual.waitFor();
+checkpointNetwork.blockFinal=false;
+const uploaded=h5.waitForResponse(r=>submission(r)&&r.ok(),{timeout:6500});
+await manual.click();
+const result=await (await uploaded).json();
+assert.equal(result.total,8);
+assert.equal(result.correct,8);
+await h5.getByText(/上次练习已完成|答对\s*8\s*\/\s*8/).filter({visible:true}).first().waitFor();
+assert.equal(checkpointNetwork.completions,1);
+console.log('PASS home sync completed the deferred final answers once without reopening the exercise');
+await h5.getByText(/^回看(成绩|上次练习)$/).filter({visible:true}).first().click();
 await h5.waitForURL(/result/,{timeout:12000});
+assert.ok(h5.url().includes(id));
+await h5.getByText(/答对\s*8\s*\/\s*8/).filter({visible:true}).first().waitFor();
 await pc.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
 await pc.waitForURL(/result/,{timeout:12000});
 console.log('PASS receipt at both devices');

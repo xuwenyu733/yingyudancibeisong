@@ -20,6 +20,7 @@ import {
 } from '../domain/types';
 import { WalletService } from '../economy/wallet.service';
 import { StudyQueries } from './study-queries';
+import { readStoredResult, readStudyQuestions } from './saved-practice';
 import { closeCheckpoint } from './checkpoint-state';
 import { chooseExercises } from './exercise-plan';
 import { DataStore } from '../store/data.store';
@@ -383,17 +384,17 @@ export class StudyService {
       const { child } = session;
       if (isUnitTest(session.mode)) {
         if (!reservation.count) {
-          if (session.result) return JSON.parse(session.result);
+          if (session.result) return readStoredResult(session.result);
           throw new ConflictException('测试正在交卷，请稍后重试。');
         }
         return gradeUnitTest(db, session, dto.answers, this.store.resolveDailyNewLimit(child), new Date());
       }
       if (!reservation.count) {
         if (!session.result || session.answerHash !== answerHash) throw new ConflictException('这组练习已用另一份答案提交');
-        return JSON.parse(session.result);
+        return readStoredResult(session.result);
       }
 
-      const questions = JSON.parse(session.questions) as PracticeWord[];
+      const questions = readStudyQuestions(session.questions) as PracticeWord[];
       if (dto.answers.length !== questions.length || dto.answers.length === 0) throw new BadRequestException('请完成本组全部题目');
       const now = new Date();
       const assessmentDays = session.mode === 'recall30' ? 30 : session.mode === 'recall' ? 7 : undefined;

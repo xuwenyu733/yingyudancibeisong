@@ -14,6 +14,19 @@
       </view>
     </view>
 
+    <!-- #ifdef H5 -->
+    <view v-if="sharedDesign && task?.child && !errorText" class="card shared-design">
+      <view>
+        <text class="last-practice-title">收到一份小屋布置</text>
+        <text class="muted last-practice-note">先看看摆设和需要的积分，预览不会改动你的小屋。</text>
+      </view>
+      <view class="design-actions">
+        <button class="btn btn-line" @click="hideDesign">暂不查看</button>
+        <button class="btn" :disabled="openingDesign" @click="previewDesign">预览装修</button>
+      </view>
+    </view>
+    <!-- #endif -->
+
     <view v-for="entry in homePractice.cards" :key="entry.sessionId" class="card last-practice" aria-label="继续未完成的练习">
       <view>
         <text class="last-practice-title">{{ entry.title }}</text>
@@ -157,6 +170,25 @@ import BrandBar from "../../components/BrandBar.vue";
 import { usePlayerStore } from "../../stores/player";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
+
+// #ifdef H5
+import { incomingDesign, dismissDesign } from '../../utils/shared-design';
+const sharedDesign = ref(incomingDesign());
+const openingDesign = ref(false);
+function hideDesign() {
+  sharedDesign.value = '';
+  dismissDesign();
+}
+function previewDesign() {
+  if (!sharedDesign.value || openingDesign.value || !stillShown(shownPlan)) return;
+  openingDesign.value = true;
+  uni.navigateTo({
+    url: '/pages/room/index?design=' + encodeURIComponent(sharedDesign.value),
+    success: hideDesign,
+    complete: () => { openingDesign.value = false; },
+  });
+}
+// #endif
 
 const player = usePlayerStore();
 const task = ref<TodayTask | null>(null);
@@ -355,12 +387,12 @@ async function readHome(keepCurrent: boolean) {
         }
       } catch (error) { if (latest()) errorText.value = errorMessage(error); }
     }
-    continuity.start(profile, settled => {
+    const monitoring = continuity.start(profile, settled => {
       if (!stillSelected()) return;
       refreshPractice();
       if (settled) { void player.refreshWallet().catch(() => undefined); void loadRoute(); void readPlan(); }
     });
-    void syncPendingPractice().then(submitted => {
+    if (!monitoring) void syncPendingPractice().then(submitted => {
       if (!stillSelected()) return;
       refreshPractice();
       if (submitted) {
@@ -477,6 +509,9 @@ onHide(() => {
 </script>
 
 <style scoped>
+.shared-design { margin: 20rpx 0; border-color: #9ed7c9; }
+.design-actions { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 20rpx; }
+.design-actions .btn { flex: 1 0 210rpx; margin: 0; min-height: 44px; }
 .last-practice {
   display: flex;
   flex-wrap: wrap;

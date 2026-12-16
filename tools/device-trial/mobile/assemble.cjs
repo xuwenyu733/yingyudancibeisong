@@ -20,21 +20,14 @@ fs.copyFileSync(local('mobile/phone-client.ts'),file('src/api/phone-client.ts'))
 edit('src/api/http.ts',s=>"import {studyOnDevice} from './phone-client';\n"+s
  .replace(/function resolveApiBase\(\)[\s\S]*?export const BASE_URL = resolveApiBase\(\);/,"export const BASE_URL = location.origin + '/api';")
  .replace('uni.request({','studyOnDevice({').replace('网络连接失败，请检查网络后重试。','本机存储暂时无法使用，请稍后重试。'));
-edit('src/main.ts',s=>s.replace('startLearningShell();','').replace('import { startLearningShell } from "./utils/learning-shell";','')+String.raw`
-// Android Back always follows the currently visible task.
-Object.assign(window,{wordQuestGoBack:()=>{
- const page=getCurrentPages().slice(-1)[0]?.route||'';
- const hit=(selector:string)=>{const el=Array.from(document.querySelectorAll<HTMLElement>(selector)).find(n=>n.getClientRects().length);if(el)el.click();return !!el};
- if(hit('uni-modal .uni-modal__btn_default'))return true;
- if(page==='pages/room/index' && hit('.room-page .page-back'))return true;
- if(page==='pages/study/play' && hit('[aria-label="返回学习页"],[aria-label="返回"],.study .exit,.study-back,.page-back'))return true;
- if(!page||page==='pages/home/index'||page==='pages/auth/login')return false;
- if(['pages/pet/index','pages/parent/index'].includes(page)){uni.switchTab({url:'/pages/home/index'});return true}
- if(getCurrentPages().length>1){uni.navigateBack();return true}
- if(page==='pages/child/create')return false;
- uni.switchTab({url:'/pages/home/index'});return true;
-}});
-`);
+// The two Android editions must use the same guarded room and study Back action.
+edit('src/main.ts',s=>{
+ const marker="if (import.meta.env.VITE_PAIRED_LAN === '1') {";
+ if(!s.includes(marker) || !s.includes('wordQuestGoBack'))throw Error('Android navigation hook missing');
+ return s.replace('startLearningShell();','')
+   .replace('import { startLearningShell } from "./utils/learning-shell";','')
+   .replace(marker,'{');
+});
 edit('src/pages/auth/login.vue',s=>s.replace(/<view ref="familyForm" class="family-form">[\s\S]*?<\/view>\n      <!-- #endif -->/,`<view ref="familyForm" class="family-form">
         <button class="btn full" :disabled="loading" @click="login(false,true)">{{loading ? '正在打开学习档案…' : '开始本机体验'}}</button>
         <text class="muted" style="display:block;grid-column:1/-1;text-align:center;font-size:14px;line-height:1.65">无需账号，学习进度保存在当前设备。</text>

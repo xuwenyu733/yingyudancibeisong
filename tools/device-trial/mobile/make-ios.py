@@ -9,7 +9,7 @@ out.mkdir(parents=True,exist_ok=True)
 subprocess.run(['node','mobile/apple-icons.cjs'],check=True)
 plist=dict(CFBundleDisplayName="单词闯关",CFBundleName='WordQuest',CFBundleDevelopmentRegion="zh_CN",
            CFBundleLocalizations=['zh_CN','en'],CFBundlePackageType="APPL",CFBundleExecutable="WordQuest",
-           CFBundleInfoDictionaryVersion="6.0",CFBundleShortVersionString="1.0.0",CFBundleVersion="10011",
+           CFBundleInfoDictionaryVersion="6.0",CFBundleShortVersionString="1.0.0",CFBundleVersion="10012",
            CFBundleIdentifier="$(PRODUCT_BUNDLE_IDENTIFIER)",LSRequiresIPhoneOS=True,
            UILaunchScreen={},UIRequiresFullScreen=True,UIStatusBarStyle='UIStatusBarStyleDefault',
            UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"],

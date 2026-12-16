@@ -13,7 +13,7 @@ const form = ref<TaskDef>({
   key: '',
   title: '',
   desc: '',
-  metric: 'study_count',
+  metric: 'attempts',
   target: 1,
   reward: 10,
   sort: 0,
@@ -36,7 +36,7 @@ const editorInput = ref<HTMLInputElement | null>(null)
 
 function edit(row: TaskDef) {
   editorInput.value?.focus()
-  form.value = { ...row }
+  form.value = { ...row, metric: row.metric === 'study_count' ? 'attempts' : row.metric }
 }
 
 const savePending = ref(false)
@@ -89,12 +89,18 @@ async function remove(id: string) {
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
       <form class="form-grid" id="editor-form" @submit.prevent="save">
         <label>ID<input v-model.trim="form.id" required /></label>
-        <label>Key<input v-model.trim="form.key" required /></label>
+        <label>任务标识<input v-model.trim="form.key" required /></label>
         <label>标题<input ref="editorInput" v-model.trim="form.title" required /></label>
-        <label>指标<input v-model.trim="form.metric" required /></label>
-        <label>目标<input v-model.number="form.target" required min="1" step="1" type="number" /></label>
-        <label>奖励<input v-model.number="form.reward" required min="0" step="1" type="number" /></label>
-        <label>排序<input v-model.number="form.sort" type="number" /></label>
+        <label>进度按什么计算
+          <select v-model="form.metric" required>
+            <option value="attempts">完成练习题数</option>
+            <option value="correct">答对题数</option>
+            <option value="review_correct">复习答对题数</option>
+          </select>
+        </label>
+        <label>目标<input v-model.number="form.target" required min="1" max="2147483647" step="1" type="number" /></label>
+        <label>奖励<input v-model.number="form.reward" required min="0" max="2147483647" step="1" type="number" /></label>
+        <label>排序<input v-model.number="form.sort" type="number" min="-2147483648" max="2147483647" step="1" /></label>
         <label>
           启用
           <select v-model="form.active">
@@ -123,7 +129,7 @@ async function remove(id: string) {
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td>{{ row.title }}</td>
-              <td>{{ row.metric }}</td>
+              <td>{{ row.metric === 'review_correct' ? '复习答对题数' : row.metric === 'correct' ? '答对题数' : ['attempts','study_count'].includes(row.metric) ? '完成练习题数' : '请重新选择指标' }}</td>
               <td>{{ row.target }}</td>
               <td>{{ row.reward }}</td>
               <td>

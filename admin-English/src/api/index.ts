@@ -58,7 +58,7 @@ export function upsertTextbook(data: Omit<Textbook, '_count'>) {
 }
 
 export function deleteTextbook(id: string) {
-  return request<{ ok: boolean }>(`/admin/textbooks/${id}`, { method: 'DELETE' })
+  return request<{ ok: boolean }>(`/admin/textbooks/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function fetchUnits(textbookId?: string) {
@@ -71,7 +71,7 @@ export function upsertUnit(data: Omit<Unit, '_count'>) {
 }
 
 export function deleteUnit(id: string) {
-  return request<{ ok: boolean }>(`/admin/units/${id}`, { method: 'DELETE' })
+  return request<{ ok: boolean }>(`/admin/units/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function fetchWords(params: {
@@ -103,7 +103,7 @@ export function publishWordImport(unitId: string, rows: string, previewId: strin
 }
 
 export function deleteWord(id: string) {
-  return request<{ ok: boolean }>(`/admin/words/${id}`, { method: 'DELETE' })
+  return request<{ ok: boolean }>(`/admin/words/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function fetchParents(params: {
@@ -140,7 +140,7 @@ export function upsertShop(data: ShopItem) {
 }
 
 export function deleteShop(id: string) {
-  return request<{ ok: boolean }>(`/admin/shop/${id}`, { method: 'DELETE' })
+  return request<{ ok: boolean }>(`/admin/shop/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function fetchTasks() {
@@ -152,7 +152,7 @@ export function upsertTask(data: TaskDef) {
 }
 
 export function deleteTask(id: string) {
-  return request<{ ok: boolean }>(`/admin/tasks/${id}`, { method: 'DELETE' })
+  return request<{ ok: boolean }>(`/admin/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function fetchAdmins() {
@@ -178,5 +178,5 @@ export function creditWallet(
   childId: string,
   data: { amount: number; reason: string; eventId?: string },
 ) {
-  return request(`/admin/wallets/${childId}/credit`, { method: 'POST', data })
+  return request<{ applied: boolean; balance: number; delta: number }>(`/admin/wallets/${encodeURIComponent(childId)}/credit`, { method: 'POST', data })
 }

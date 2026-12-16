@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rm,readFile,readdir} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -12,3 +12,14 @@ function run(command,{dir,env}){return spawnSync('powershell.exe',['-NoProfile',
 test('launcher resolves a relative config before changing directory and restores its environment', {skip:process.platform!=='win32'},async t=>{const f=await fixture(t),result=run('& '+quote(launcher)+" -CheckOnly -NonInteractive; Write-Output ('RESTORED_CONFIG=' + $env:PET_ROOM_MYSQL_CONFIG)",f);assert.equal(result.status,0,result.stderr);assert(result.stdout.includes('NODE_CONFIG='+f.file));assert(result.stdout.includes('NODE_SCRIPT=server/check-connection.mjs'));assert(result.stdout.includes('RESTORED_CONFIG=relative/test.json'));});
 test('launcher links follow configured ports and PORT overrides', {skip:process.platform!=='win32'},async t=>{const f=await fixture(t);for(const port of [null,'9922']){if(port)f.env.PORT=port;const result=run('& '+quote(launcher)+' -NonInteractive',f);assert.equal(result.status,0,result.stderr);assert(result.stdout.includes('http://127.0.0.1:'+(port||'9911')+'/?storage=mysql'));}});
 test('missing background credentials fail without waiting on an invisible prompt', {skip:process.platform!=='win32'},async t=>{const f=await fixture(t);delete f.env.PET_ROOM_MYSQL_PASSWORD;const started=Date.now(),result=run('& '+quote(launcher)+' -NonInteractive',f);assert.notEqual(result.status,0);assert.equal(result.error,undefined);assert(Date.now()-started<10000);assert.match(result.stderr,/非交互启动没有可用的数据库口令/);assert(!result.stdout.includes('NODE_SCRIPT='));});
+
+test('Windows launchers use a language-neutral filename and Windows PowerShell can read Chinese source',async()=>{
+  const files=(await readdir(root)).filter(file=>file.endsWith('.ps1'));
+  assert.ok(files.includes('启动小屋.ps1'));
+  for (const file of files) {
+    const bytes=await readFile(path.join(root,file));
+    assert.equal(bytes.subarray(0,3).toString('hex'),'efbbbf',file);
+    const command=await readFile(path.join(root,file.replace(/\.ps1$/,'.cmd')),'utf8');
+    assert.match(command,/"%~dpn0\.ps1"/,file);
+  }
+});

@@ -22,7 +22,7 @@ const apiPort = Number(process.env.QA_LEARNING_PORT || 3023);
 const apiBase = 'http://127.0.0.1:' + apiPort + '/api';
 const onlyFamily = process.env.QA_FAMILY_ONLY === '1';
 const proxyLearning = useWebKit || onlyFamily;
-const checkpointNetwork = { reachable: true, failuresLeft: 0 };
+const checkpointNetwork = { reachable: true, failuresLeft: 0, blockFinal: false, completions: 0 };
 const learningPort = proxyLearning ? Number(process.env.QA_LEARNING_BACKEND_PORT || apiPort + 1) : apiPort;
 const directApi = 'http://127.0.0.1:' + learningPort + '/api';
 let pcUrl, mobileUrl;
@@ -430,11 +430,22 @@ async function checkEvidenceBreakdown(browser, includePc) {
       },{origin,token,account,childId:child.id});
       const page=await openJourneyPage(context);
       page.setDefaultTimeout(12000);
-      await page.route(apiBase+'/study/practice',route=>route.request().method()==='POST'
-        ? route.fulfill({status:201,headers:{'Access-Control-Allow-Origin':origin},json:{...practice,words}})
+      // Only the three-question input is fixed. Submission, persistence and
+      // reporting go to the real test service. On WebKit use its loopback
+      // proxy because the first XHR can bypass Playwright after offline tests.
+      const packet = { ...practice, words };
+      if (proxyLearning) evidenceFixture = { origin, token, packet };
+      else await page.route(apiBase+'/study/practice',route=>route.request().method()==='POST'
+        ? route.fulfill({status:201,headers:{'Access-Control-Allow-Origin':origin},json:packet})
         : route.continue());
       const exact=label=>page.getByText(label,{exact:true});
-      await page.goto(origin+(mobile ? '/#/pages/study/play' : '/study'),{waitUntil:'domcontentloaded',timeout:30000});
+      const [issued] = await Promise.all([
+        page.waitForResponse(r=>r.url()===apiBase+'/study/practice' && r.request().method()==='POST'),
+        page.goto(origin+(mobile ? '/#/pages/study/play' : '/study'),{waitUntil:'domcontentloaded',timeout:30000}),
+      ]);
+      const delivered = await issued.json();
+      assert.equal(delivered.sessionId, practice.sessionId, 'Wrong practice session in the evidence check');
+      assert.deepEqual(delivered.words.map(w=>w.exercise),['spell','write','spell']);
       for (const [i,word] of words.entries()) {
         if(i===1&&mobile&&!useWebKit)await checkNativeInputName(page,'#study-spelling input','英文拼写');
         if(i===2)await exact('看首字母提示').click();
@@ -462,7 +473,10 @@ async function checkEvidenceBreakdown(browser, includePc) {
       } finally {observed.close();}
       console.log((mobile?'H5':'PC')+' receipt agreed with the backend and reporting records: independent 1, choice 1, hint 1.');
       if(mobile&&!useWebKit)console.log('H5 spelling native input is focused and named in the browser accessibility tree.');
-    } finally {await closeContext(context);}
+    } finally {
+      evidenceFixture = undefined;
+      await closeContext(context);
+    }
   }
 }
 
@@ -839,6 +853,7 @@ async function checkFirstProfileAfterLostResponse(browser) {
 }
 
 let learning, room, browser, browserServer, learningProxy;
+let evidenceFixture;
 
 async function startWebKit() {
   browserServer = await webkit.launchServer({ host: '127.0.0.1' });
@@ -889,6 +904,25 @@ try {
   if (proxyLearning) {
     learningProxy = createServer((incoming,outgoing) => {
       if (blockedPreviewOrigin) { incoming.socket.destroy(); return; }
+      if (evidenceFixture && incoming.method === 'POST' && incoming.url === '/api/study/practice'
+        && incoming.headers.origin === evidenceFixture.origin
+        && incoming.headers.authorization === 'Bearer ' + evidenceFixture.token) {
+        const { origin, packet } = evidenceFixture;
+        evidenceFixture = undefined;
+        incoming.resume();
+        outgoing.writeHead(201, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': origin });
+        outgoing.end(JSON.stringify(packet));
+        return;
+      }
+      if (onlyFamily && incoming.method === 'POST' && incoming.url === '/api/study/sessions') {
+        if (checkpointNetwork.blockFinal) {
+          incoming.resume();
+          outgoing.writeHead(503,{'Content-Type':'application/json','Access-Control-Allow-Origin':incoming.headers.origin});
+          outgoing.end('{"message":"暂时无法提交。"}');
+          return;
+        }
+        checkpointNetwork.completions++;
+      }
       // Windows WebKit can bypass route interception on the first request
       // after setOffline(false). Count real uploads at the isolated API edge.
       if (onlyFamily && incoming.method === 'POST' && incoming.url === '/api/study/continuity' &&

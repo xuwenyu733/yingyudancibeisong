@@ -1,4 +1,4 @@
-export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
+export async function buildAuthenticatedRoomUrl(activity?: RoomActivity, _design = "") {
   const profile = capturePracticeProfile();
   if (!profile.childId || !profile.session.token) throw new Error('请先选择小屋的主人。');
   const home = await request<any>('/study/today');

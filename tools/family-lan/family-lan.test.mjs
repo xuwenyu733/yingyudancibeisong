@@ -121,6 +121,8 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   let requests=0, trusted=true;
   const upstream=createServer((req,res)=>{
     requests++;
+    if(req.url==='/api/v1/designs/publish')return res.end(JSON.stringify({ok:true,code:'0089',revision:3,name:'草屋',
+      shareUrl:'http://127.0.0.1:5213/partner?design=0089',qrImage:'stale-desktop-qr'}));
     if(req.url==='/api/v1/status')return res.end(JSON.stringify({ok:true,roomAccess:true,localOnly:trusted,life:true,database:'not public',learningWeb:'localhost'}));
     res.setHeader('set-cookie','not-from-the-gateway=1');
     res.setHeader('content-type','application/json');
@@ -169,6 +171,16 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   assert.equal((await get('/api/v1/schema',{cookie})).status,404);
   assert.equal((await get('/api/v1/social/enter',{cookie})).status,401);
   assert.equal(requests,0);
+  const shared=await get('/api/v1/designs/publish',{
+    method:'POST',cookie,headers:{origin,authorization:'Bearer '+'c'.repeat(64)},data:'{}',
+  });
+  assert.equal(shared.status,200);
+  const published=JSON.parse(shared.body);
+  assert.equal(published.shareUrl,origin+'/?design=0089');
+  assert.match(published.qrImage,/^data:image\/png;base64,/);
+  assert.equal(published.revision,3);
+  assert.equal((await get('/?design=0089',{cookie})).body,'FAMILY');
+  assert.match((await get('/?design=0089')).body,/一次性配对码/);
   const sound=await get('/assets/sound.mp3',{cookie,headers:{range:'bytes=1-3'}});
   assert.equal(sound.status,206);
   assert.equal(sound.body,'123');

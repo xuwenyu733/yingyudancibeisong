@@ -41,7 +41,7 @@ plist = dict(
     CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh_CN','en'],
     CFBundlePackageType='APPL', CFBundleExecutable='WordQuest',
     CFBundleInfoDictionaryVersion='6.0', CFBundleShortVersionString='1.1.0',
-    CFBundleVersion='11003', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
+    CFBundleVersion='11004', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
     LSRequiresIPhoneOS=True, UILaunchScreen={}, UIRequiresFullScreen=True,
     UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait',
         'UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],

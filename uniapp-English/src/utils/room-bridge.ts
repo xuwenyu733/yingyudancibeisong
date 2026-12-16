@@ -98,7 +98,7 @@ export function changeRoomChat(data: { username: string; password: string; child
 }
 
 /** Only the room uses this handoff. Learning tokens never enter an iframe URL. */
-export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
+export async function buildAuthenticatedRoomUrl(activity?: RoomActivity, design = '') {
   const profile = capturePracticeProfile();
   const { token } = profile.session;
   if (!token) throw new Error("请先登录学习账号，再进入仓鼠屋");
@@ -130,7 +130,7 @@ export async function buildAuthenticatedRoomUrl(activity?: RoomActivity) {
   // #ifdef MP-WEIXIN
   platform = "&mobileHost=wechat";
   // #endif
-  const url = handoff.url + platform + "&roomHostId=" + hostId + (activity ? "&activity=" + encodeURIComponent(activity) : "") + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + entry.ticket + "&roomChild=" + encodeURIComponent(entry.childId) + (entry.rewardPending ? "&roomPending=1" : "");
+  const url = handoff.url + platform + "&roomHostId=" + hostId + (activity ? "&activity=" + encodeURIComponent(activity) : "") + (design ? "&design=" + encodeURIComponent(design) : "") + "&roomApi=" + encodeURIComponent(roomApi) + "#roomTicket=" + entry.ticket + "&roomChild=" + encodeURIComponent(entry.childId) + (entry.rewardPending ? "&roomPending=1" : "");
   return { url, childId: entry.childId, profile, hostId, pendingIds: handoff.pendingIds };
 }
 

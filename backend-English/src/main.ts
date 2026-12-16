@@ -24,7 +24,9 @@ async function bootstrap() {
     response.once('finish', () => {
       const elapsedMs = Math.round(performance.now() - started);
       if (response.statusCode >= 500 || elapsedMs >= 1000) {
-        const route = typeof request.route?.path === 'string' ? request.route.path : 'unmatched';
+        const matched: unknown = request.route;
+        const route = matched && typeof matched === 'object' && 'path' in matched && typeof matched.path === 'string'
+          ? matched.path : 'unmatched';
         accessLog.warn(JSON.stringify({ requestId, method: request.method, route, status: response.statusCode, elapsedMs }));
       }
     });

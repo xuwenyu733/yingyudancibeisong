@@ -4,6 +4,8 @@ import { createReadStream } from 'node:fs';
 import { stat, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { isIP } from 'node:net';
+import { createRequire } from 'node:module';
+const QRCode = createRequire(new URL('../../pet-house/backend/package.json', import.meta.url))('qrcode');
 import { privateAddress } from './certificate.mjs';
 import { pairPage } from './pages.mjs';
 
@@ -64,7 +66,30 @@ async function body(req,limit) {
   return Buffer.concat(parts);
 }
 
-async function proxy(req,res,service,port) {
+// The PC service knows only its loopback web origin. Bind a successful
+// publication to this gateway, without exposing a ticket or a pairing code.
+async function mobileDesign(response,res,origin) {
+  try {
+    const parts=[];
+    let size=0;
+    for await (const part of response) {
+      if ((size+=part.length)>262144) throw Error('design reply too large');
+      parts.push(part);
+    }
+    const result=JSON.parse(Buffer.concat(parts).toString('utf8'));
+    if (result.ok !== true || typeof result.code !== 'string' ||
+        !/^(?:\d{4}|s[0-9a-f]{24})$/.test(result.code)) throw Error('invalid receipt');
+    const url=new URL('/',origin);
+    url.searchParams.set('design',result.code);
+    const qrImage=await QRCode.toDataURL(url.href,{width:192,margin:2,errorCorrectionLevel:'M'});
+    const data=JSON.stringify({...result,shareUrl:url.href,qrImage});
+    res.writeHead(response.statusCode,{'Content-Type':'application/json; charset=utf-8'}).end(data);
+  } catch {
+    fail(res,502,'暂时无法读取装修码，请重新查看。');
+  }
+}
+
+async function proxy(req,res,service,port,origin) {
   const write=req.method==='POST' || req.method==='PUT';
   if (req.method==='PUT' && !req.url.startsWith('/api/v1/save?')) return fail(res,405);
   const headers={host:'127.0.0.1:'+port};
@@ -80,6 +105,11 @@ async function proxy(req,res,service,port) {
     headers['content-length']=String(payload.length);
   }
   const target=upstream({hostname:'127.0.0.1',port,method:req.method,path:req.url,headers,timeout:12500},response=>{
+    if (service==='room' && req.method==='POST' && req.url.split('?')[0]==='/api/v1/designs/publish' &&
+        response.statusCode>=200 && response.statusCode<300) {
+      void mobileDesign(response,res,origin);
+      return;
+    }
     const allowed={};
     for (const k of ['content-type','content-length','accept-ranges','content-range','etag','retry-after','x-request-id']) {
       if (response.headers[k]) allowed[k]=response.headers[k];
@@ -198,7 +228,7 @@ export async function createGateway({host,port,tls,ports,directory,pair}) {
           !/^Bearer [0-9a-f]{64}$/.test(req.headers.authorization||'')) {
         return fail(res,401,'请从家庭学习页重新进入小屋。');
       }
-      if (service) return await proxy(req,res,service,ports[service]);
+      if (service) return await proxy(req,res,service,ports[service],'https://'+host+':'+port);
       if (req.method!=='GET' && req.method!=='HEAD') return fail(res,404);
       return await staticFile(req,res,root,path);
     } catch { fail(res,404); }

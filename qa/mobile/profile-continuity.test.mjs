@@ -31,9 +31,13 @@ async function launch(t,mobile,api,withProfile = true) {
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     if (url.pathname.startsWith('/api/')) {
       const json = await api(req,url.pathname.slice(4));
+      if(json?.fixtureHttpStatus)return route.fulfill({headers,status:json.fixtureHttpStatus,json:{message:json.message}});
       return route.fulfill({headers,json:json ?? {}});
     }
     if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/room/' && url.searchParams.has('host')) {
+      return route.fulfill({contentType:'text/html',body:'<!doctype html><p>小屋预览</p><button class="room-profile-close" aria-label="关闭个人主页" onclick="this.hidden=true">关闭</button>'});
+    }
     if (url.pathname === '/blank') return route.fulfill({contentType:'text/html',body:'<title>switch</title>'});
     const path = resolve(root,'.' + (req.isNavigationRequest() ? '/index.html' : url.pathname));
     if (relative(root,path).startsWith('..') || isAbsolute(relative(root,path))) return route.abort();
@@ -44,6 +48,70 @@ async function launch(t,mobile,api,withProfile = true) {
 
 for (const mobile of [false,true]) {
   const label = mobile ? 'H5' : 'PC';
+  test(label+' can reload the first family profile without resubmitting a successful registration',async t=>{
+    let ok=false;
+    const submitted=[];
+    const ctx=await launch(t,mobile,async(req,path)=>{
+      if(path==='/auth/options')return {browserEnabled:true};
+      if(path==='/auth/family/register'||path==='/auth/family/login'){
+        submitted.push(path);
+        return {token:token('alpha'),user:{id:'alpha'}};
+      }
+      if(path==='/children')return ok?{items:[],currentChildId:null}:{fixtureHttpStatus:503,message:'档案服务暂时不可用'};
+      if(path==='/textbooks')return {items:[]};
+    },false);
+    const page=await ctx.newPage();
+    await page.goto(origin+(mobile?'/#/pages/auth/login':'/login'));
+    await page.getByText(mobile?'创建家庭账号':'首次使用，创建家庭账号',{exact:true}).click();
+    await page.locator('.family-form input').first().fill('fixture_test');
+    await page.locator('.family-form input[type=password]').first().fill('qa-only-password');
+    await page.getByText('创建家庭并开始',{exact:true}).click();
+    const retry=page.getByText('重新读取档案',{exact:true});
+    await retry.waitFor();
+    ok=true;
+    await retry.click();
+    await page.getByText('创建档案，开始冒险',{exact:true}).waitFor();
+    assert.deepEqual(submitted,['/auth/family/register']);
+  });
+
+  test(label+' recovers from storage blocked by browser policy without writing profiles',async t=>{
+    const ctx=await launch(t,mobile,(_req,path)=>path==='/auth/options'?{browserEnabled:true}:undefined,false);
+    await ctx.addInitScript(()=>{
+      if(location.protocol!=='http:'||sessionStorage.getItem('qa-second-visit'))return;
+      sessionStorage.setItem('qa-second-visit','true');
+      Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage disabled','SecurityError')}});
+    });
+    const page=await ctx.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(origin+(mobile?'/#/pages/auth/login':'/login'));
+    await page.getByText('暂时无法读取学习进度',{exact:true}).waitFor();
+    await page.getByText('重新打开',{exact:true}).click();
+    await page.locator('.family-form input').first().waitFor();
+    assert.deepEqual(errors,[]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('wq_token')),null);
+  });
+
+  test(label+' distinguishes a textbook request failure from an empty grade and keeps the typed name',async t=>{
+    let ready=false;
+    const ctx=await launch(t,mobile,(_req,path)=>{
+      if(path==='/textbooks')return ready?{items:[{id:'pep-g3a-v1',grade:3,name:'三年级英语',volume:'上册',publisher:'人教版',units:[]}]}:
+        {fixtureHttpStatus:503,message:'请稍候'};
+      if(path==='/children')return {currentChildId:'first',items:[{id:'first',nickname:'甲',grade:3}]};
+    });
+    const p=await ctx.newPage();
+    await p.goto(origin+(mobile?'/#/pages/child/create':'/child'));
+    const field=p.locator('#child-nickname input,input#child-nickname').first();
+    await field.fill('果果');
+    const retry=p.getByText('重试',{exact:true});
+    await retry.waitFor();
+    const submit=p.getByText('创建档案，开始冒险',{exact:true});
+    assert.equal(await submit.evaluate(node=>node.matches(':disabled,[disabled],[aria-disabled=true]')),true);
+    ready=true;await retry.click();
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await field.inputValue(),'果果');
+    await p.waitForFunction(()=>!!document.querySelector('select option, .picker'));
+  });
+
   for (const failure of ['pending','invalid']) {
     test(label + ' recovers from weekly report failure (' + failure + ') without changing the child',async t => {
       const profile = {id:'first',nickname:'学生甲',grade:3};
@@ -78,6 +146,128 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  if(mobile)test('short portrait viewport shows the entire continuation action after a long example',async t=>{
+    const ctx=await launch(t,true,(_req,path)=>path==='/study/practice'?{
+      sessionId:randomUUID(), childId:'first',grade:3,title:'三年级 · 交朋友',
+      words:[
+        {id:'nice',meaning:'友好的；令人愉快的',spelling:'nice',phonetic:'/naɪs/',exercise:'read',
+          example:'It is nice to sit here and listen to the little birds in the sunshine.',exampleZh:'坐在这里，听小鸟在阳光下唱歌，真令人愉快。'},
+        {id:'sun',meaning:'太阳',spelling:'sun',exercise:'read'},
+      ],
+    }:undefined);
+    for(const [width,height] of [[360,644],[320,568]]){
+      const page=await ctx.newPage();
+      await page.goto(origin+'/blank');
+      await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wq-practice-v1:')).forEach(k=>localStorage.removeItem(k)));
+      await page.setViewportSize({width,height});
+      await page.goto(study);
+      await page.locator('.choice').filter({hasText:'友好的'}).first().tap();
+      await page.getByRole('group',{name:'答题反馈'}).getByRole('button',{name:'下一题',exact:true}).waitFor();
+      await page.waitForFunction(()=>{
+        const rect=document.querySelector('.rate-card .btn')?.getBoundingClientRect();
+        return rect && rect.top>=0 && rect.bottom<=innerHeight && rect.height>=43;
+      });
+      await page.locator('.rate-card .btn').tap();
+      await page.waitForFunction(()=>{
+        const rect=document.querySelector('.bar .exit')?.getBoundingClientRect();
+        return rect&&rect.top>=-1;
+      });
+      await page.close();
+    }
+  });
+
+  test(label + ' restores the unfinished unit test on a transient server error, not a permission denial',async t=>{
+    const sessionId=randomUUID();
+    let status=200;
+    const ctx=await launch(t,mobile,(_req,path)=>{
+      if(path==='/study/practice'){
+        if(status!==200)return {fixtureHttpStatus:status,message:'请核对当前档案'};
+        return {unitTest:true,childId:'first',sessionId,title:'本单元小测',grade:3,
+          words:['红色','蓝色'].map((meaning,index)=>({meaning,id:'w-'+index,unitId:'u1',spelling:'',exercise:'write'}))};
+      }
+    });
+    const page=await ctx.newPage();
+    await page.goto(study+'?focus=unitTest&unitId=u1');
+    const field=page.locator('.write-box input');
+    await field.fill('red');
+    await page.getByText('提交',{exact:true}).click();
+    await page.getByText('下一题',{exact:true}).click();
+    await page.getByText('蓝色',{exact:true}).waitFor();
+    await field.fill('blu');
+    status=503;
+    await page.reload();
+    await page.getByText('蓝色',{exact:true}).waitFor();
+    assert.equal(await field.inputValue(),'blu');
+    await page.getByText(/本机试卷|本机.*单元测试/).first().waitFor();
+    status=403;
+    await page.reload();
+    await page.getByText('重试',{exact:true}).waitFor();
+    assert.equal(await field.count(),0);
+    status=200;
+    await page.getByText('重试',{exact:true}).click();
+    await field.waitFor();
+    assert.equal(await field.inputValue(),'blu');
+  });
+
+  if(mobile && process.env.QA_PAIRED_ONLY==='1')test('paired design QR preserves leading zeroes, requires a tap and never applies the design', async t=>{
+    const tickets=[];
+    const child={id:'first',nickname:'学生甲',grade:3};
+    const ctx=await launch(t,true,async(req,path)=>{
+      if(path==='/children')return {currentChildId:'first',items:[child]};
+      if(path==='/study/today')return {child,words:[],courseWords:[],needChild:false,streak:0};
+      if(path==='/wrong-words'||path==='/textbooks')return {items:[]};
+      if(path==='/economy/wallet')return {childId:child.id,balance:20};
+      if(path==='/v1/room-access/ticket'){
+        tickets.push(req.postDataJSON().childId);
+        return {ticket:'f'.repeat(64),childId:child.id};
+      }
+    });
+    const p=await ctx.newPage();
+    const posts=[];
+    p.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname)});
+    const launchPage=origin+'/?design=0089#/pages/home/index';
+    await p.goto(launchPage);
+    const open=p.getByText('预览装修',{exact:true});
+    await open.waitFor();
+    await p.getByText('暂不查看',{exact:true}).tap();
+    assert.equal(tickets.length,0);
+    await p.goto(origin+'/blank');
+    await p.goto(launchPage);
+    await open.waitFor();
+    assert.equal(tickets.length,0);
+    await open.tap();
+    const frame=p.locator('iframe[src*="design=0089"]').first();
+    await frame.waitFor();
+    const target=new URL(await frame.getAttribute('src'));
+    assert.equal(target.origin,origin);
+    assert.equal(target.searchParams.get('design'),'0089');
+    assert.deepEqual(tickets,['first']);
+    assert.equal(posts.some(path=>/designs|economy\/action|save$/.test(path)),false);
+    const close=p.frameLocator('iframe[src*="design=0089"]').getByRole('button',{name:'关闭个人主页'});
+    await close.waitFor();
+    assert.equal(await p.evaluate(()=>window.wordQuestGoBack()),true);
+    await close.waitFor({state:'hidden'});
+    assert.match(p.url(),/pages\/room\/index/);
+    assert.equal(await p.evaluate(()=>window.wordQuestGoBack()),true);
+    await p.waitForURL(/pages\/home\/index/);
+    await open.waitFor({state:'hidden'});
+  });
+
+  if(mobile && process.env.QA_PAIRED_ONLY==='1')test('paired Android system back matches the study button at a task deep link',async t=>{
+    const ctx=await launch(t,true,(_req,path)=>{
+      if(path==='/study/practice')return {sessionId:randomUUID(),childId:'first',grade:3,title:'单词',words:[{id:'r',spelling:'red',meaning:'红色',exercise:'write'}]};
+      if(path==='/study/today')return {child:{id:'first',nickname:'一',grade:3},words:[]};
+      if(path==='/children')return {currentChildId:'first',items:[{id:'first',nickname:'一',grade:3}]};
+      if(path==='/economy/missions')return {tasks:[],checkIn:{},balance:0};
+      if(path==='/textbooks')return {items:[]};
+    });
+    const page=await ctx.newPage();
+    await page.goto(study+'?from=tasks');
+    await page.locator('.study .exit').waitFor();
+    assert.equal(await page.evaluate(()=>window.wordQuestGoBack()),true);
+    await page.waitForURL(/pages\/pet\/tasks/);
+  });
+
   for (const preview of [true,false]) {
     test(label + ' ignores a late ' + (preview ? 'trial' : 'family') + ' login after a different sign-in',async t => {
       const held = Promise.withResolvers();

@@ -35,10 +35,8 @@ export class OfflineImportService {
       return true;
     };
     if(await already())return result(true);
-    const textbookId=currentCatalogId(f.textbookId!);
+    const textbookId=currentCatalogId(f.textbookId);
     if(!textbookId)throw new BadRequestException('当前词书不可用，请先检查教材版本。');
-    const book=await this.db.textbook.findFirst({where:{id:textbookId,grade:f.grade}});
-    if(!book)throw new BadRequestException('教材版本或年级不匹配，未导入。');
     const library=f.count?await this.db.word.findMany({where:{retired:false},select:{id:true,spelling:true,meaning:true}}):[];
     const rows=offlineRows(f,library);
     // No existing child, selection, award, self-test result or room is edited.
@@ -48,6 +46,8 @@ export class OfflineImportService {
         const device=await tx.familyDevice.findFirst({where:{id:parent.deviceId,revokedAt:null,
           parentId:parent.id,revision:parent.authRevision,expiresAt:{gt:new Date()},parent:{authRevision:parent.authRevision}}});
         if(!device)throw new ForbiddenException('登录已变化，请重新登录。');
+        const book=await tx.textbook.findFirst({where:{id:textbookId,grade:f.grade}});
+        if(!book)throw new BadRequestException('教材版本或年级不匹配，未导入。');
         await tx.child.create({data:{id,parentId:parent.id,nickname:f.nickname.trim(),grade:f.grade,textbookId,
           newWordsPerDay:f.newWordsPerDay,paceWithReviews:f.paceWithReviews,creationRequestFingerprint:f.checksum}});
         // A new family can start from its old device. A different child

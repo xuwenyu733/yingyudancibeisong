@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Ip,
   Param,
   Patch,
   Post,
@@ -40,8 +41,8 @@ export class AdminController {
 
   @Public()
   @Post('auth/login')
-  login(@Body() dto: AdminLoginDto) {
-    return this.auth.login(dto.username, dto.password);
+  login(@Body() dto: AdminLoginDto, @Ip() address: string) {
+    return this.auth.login(dto.username, dto.password, address);
   }
 
   @Get('me')
@@ -50,8 +51,8 @@ export class AdminController {
   }
 
   @Get('dashboard')
-  dashboard() {
-    return this.admin.dashboard();
+  dashboard(@CurrentAdmin() actor: AdminUserRecord) {
+    return this.admin.dashboard(actor);
   }
 
   @Get('audits')

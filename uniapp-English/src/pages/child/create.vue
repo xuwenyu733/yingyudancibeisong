@@ -33,7 +33,8 @@
           :key="item.id"
           class="avatar"
           :class="{ active: avatarId === item.id }"
-          :aria-label="item.label"
+          :aria-label="nickname.trim() ? avatarLetter(nickname) + '，' + item.label : item.label.slice(0,2)"
+          :aria-description="item.label"
           :aria-pressed="avatarId === item.id"
           :style="{ background: item.bg, borderColor: item.color }"
           @click="avatarId = item.id"
@@ -71,7 +72,12 @@
       </view>
 
       <text class="label">学习词书</text>
-      <OptionPicker label="学习教材" :range="volumeLabels" :value="volumeIndex" @change="onVolume">
+      <view v-if="loadingBooks" class="field picker" role="status">正在读取教材…</view>
+      <view v-else-if="bookError" class="form-error" role="alert">
+        <text>{{ bookError }}</text>
+        <button class="btn btn-line" @click="loadBooks">重试</button>
+      </view>
+      <OptionPicker v-else label="学习教材" :range="volumeLabels" :value="volumeIndex" @change="onVolume">
         <view class="field picker">{{ volumeLabels[volumeIndex] || "当前年级暂无教材" }}</view>
       </OptionPicker>
 
@@ -91,7 +97,7 @@
       <text class="hint">建档后，家长可以把每天的新词目标调整为 1–30 个。复习另算。</text>
       <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
 
-      <button class="btn submit" :disabled="loading" @click="submit">
+      <button class="btn submit" :disabled="loading || loadingBooks || !!bookError" @click="submit">
         {{ loading ? "保存中..." : "创建档案，开始冒险" }}
       </button>
       </template>
@@ -99,7 +105,7 @@
 
     <view v-if="!transfer" class="card pass">
       <image
-        class="mascot"
+        class="mascot" aria-hidden="true"
         src="/static/illustrations/child-create.png?v=20261110w"
         mode="aspectFit"
       />
@@ -162,6 +168,10 @@ const avatarId = ref(uni.getStorageSync("wq_avatar_id") || AVATAR_OPTIONS[0].id)
 const dailyGoal = ref(Number(uni.getStorageSync("wq_daily_goal") || 10));
 const loading = ref(false);
 const submitError = ref("");
+let bookRequest = 0;
+const loadingBooks = ref(true);
+const bookError = ref("");
+onUnmounted(() => { bookRequest++; });
 const books = ref<Textbook[]>([]);
 
 const selectedAvatar = computed(
@@ -190,7 +200,7 @@ watch(gradeIndex, () => {
 
 function setStage(next: "primary" | "junior") {
   stage.value = next;
-  uni.setStorageSync("wq_stage", next);
+  try { uni.setStorageSync("wq_stage", next); } catch { /* The form remains usable. */ }
 }
 
 function onVolume(event: { detail: { value: string | number } }) {
@@ -198,7 +208,7 @@ function onVolume(event: { detail: { value: string | number } }) {
 }
 
 async function submit() {
-  if (loading.value || importing.value || transfer.value) return;
+  if (loading.value || importing.value || transfer.value || loadingBooks.value || bookError.value) return;
   submitError.value = "";
   const name = nickname.value.trim();
   if (!name) {
@@ -233,16 +243,24 @@ async function submit() {
   }
 }
 
+async function loadBooks() {
+  const serial = ++bookRequest;
+  loadingBooks.value = true;
+  bookError.value = "";
+  try {
+    const result = await fetchTextbooks();
+    if (serial !== bookRequest) return;
+    const selected = gradeBooks.value[volumeIndex.value]?.id;
+    books.value = result.items;
+    volumeIndex.value = Math.max(0, gradeBooks.value.findIndex(item => item.id === selected));
+  } catch (error) {
+    if (serial === bookRequest) bookError.value = "教材暂时没读到。" + errorMessage(error);
+  } finally {
+    if (serial === bookRequest) loadingBooks.value = false;
+  }
+}
 onShow(() => {
-  if (choosingArchive() || transfer.value) return;
-  fetchTextbooks()
-    .then((result) => {
-      books.value = result.items;
-      volumeIndex.value = 0;
-    })
-    .catch((error: unknown) => {
-      uni.showToast({ title: errorMessage(error), icon: "none" });
-    });
+  if (!choosingArchive() && !transfer.value) void loadBooks();
 });
 </script>
 

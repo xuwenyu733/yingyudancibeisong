@@ -28,6 +28,7 @@ const wordQ = ref('')
 const textbookId = ref('')
 const unitId = ref('')
 const importText = ref('')
+const importDrafts = new Map<string, string>()
 const importBusy = ref(false)
 const importStatus = ref('')
 const wordPreview = ref<Awaited<ReturnType<typeof previewWordImport>> | null>(null)
@@ -39,19 +40,23 @@ async function previewImport() {
   try {
     const result = await previewWordImport(unit, content)
     if (unitId.value === unit && importText.value === content) { wordPreview.value = result; importStatus.value = '请核对下方新增与更正内容。' }
-  } catch (e) { importStatus.value = e instanceof Error ? e.message : '预览失败' }
+  } catch (e) { if (unitId.value === unit && importText.value === content) importStatus.value = e instanceof Error ? e.message : '预览失败' }
   finally { importBusy.value = false }
 }
 async function publishImport() {
   const preview = wordPreview.value
+  const content = importText.value
   if (!preview || importBusy.value || preview.unitId !== unitId.value) return
   importBusy.value = true
   try {
-    const result = await publishWordImport(preview.unitId, importText.value, preview.previewId)
+    const result = await publishWordImport(preview.unitId, content, preview.previewId)
+    if (unitId.value !== preview.unitId || importText.value !== content) return
     wordPreview.value = null
-    await loadWords()
-    importStatus.value = '已发布 ' + result.count + ' 条单词。'
-  } catch (e) { importStatus.value = e instanceof Error ? e.message : '发布失败' }
+    await Promise.all([loadWords(), loadUnits()])
+    if (unitId.value === preview.unitId && importText.value === content) {
+      importStatus.value = '已发布 ' + result.count + ' 条单词。'
+    }
+  } catch (e) { if (unitId.value === preview.unitId && importText.value === content) importStatus.value = e instanceof Error ? e.message : '发布失败' }
   finally { importBusy.value = false }
 }
 async function rollbackImport() {
@@ -62,10 +67,10 @@ async function rollbackImport() {
     const result = await rollbackWordImport(selected)
     if (unitId.value === selected) {
       wordPreview.value = null
-      await loadWords()
-      importStatus.value = '已撤销批次 ' + result.revision + '，共 ' + result.count + ' 个词。'
+      await Promise.all([loadWords(), loadUnits()])
+      if (unitId.value === selected) importStatus.value = '已撤销批次 ' + result.revision + '，共 ' + result.count + ' 个词。'
     }
-  } catch (error) { importStatus.value = error instanceof Error ? error.message : '撤销失败' }
+  } catch (error) { if (unitId.value === selected) importStatus.value = error instanceof Error ? error.message : '撤销失败' }
   finally { importBusy.value = false }
 }
 
@@ -99,10 +104,13 @@ const wordForm = ref({
   example: '',
 })
 
+let editRevision = 0
+watch(wordForm, () => { editRevision++ }, { deep: true, flush: 'sync' })
+
 async function loadTextbooks() {
   textbooks.value = await fetchTextbooks()
-  if (!textbookId.value && textbooks.value[0]) {
-    textbookId.value = textbooks.value[0].id
+  if (!textbooks.value.some(book => book.id === textbookId.value)) {
+    textbookId.value = textbooks.value[0]?.id || ''
   }
 }
 
@@ -113,7 +121,10 @@ async function loadUnits() {
     unitId.value = ''
     return
   }
-  const next = await fetchUnits(textbookId.value)
+  const next = await fetchUnits(textbookId.value).catch(reason => {
+    if (request === unitRequest) throw reason
+    return []
+  })
   if (request !== unitRequest) return
   units.value = next
   if (!units.value.find((u) => u.id === unitId.value)) {
@@ -133,8 +144,11 @@ async function loadWords() {
     q: wordQ.value.trim() || undefined,
     page: wordPage.value,
     pageSize: wordPageSize,
+  }).catch(reason => {
+    if (request === wordRequest) throw reason
+    return null
   })
-  if (request !== wordRequest) return
+  if (request !== wordRequest || !res) return
   words.value = res.items
   wordTotal.value = res.total
 }
@@ -143,9 +157,14 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
+    const selected = textbookId.value
     await loadTextbooks()
-    await loadUnits()
-    await loadWords()
+    // A change of selection starts its own load through the watchers below.
+    if (selected === textbookId.value) {
+      const unit = unitId.value
+      await loadUnits()
+      if (unit === unitId.value) await loadWords()
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -153,26 +172,39 @@ async function refresh() {
   }
 }
 
-watch(textbookId, async () => {
-  unitForm.value = { id: '', textbookId: textbookId.value, title: '', order: 1, free: true }
-  wordPage.value = 1
+watch(textbookId, async (selected) => {
+  // Close the old editor before the new list request can yield.
+  units.value = []
+  unitId.value = ''
+  tbForm.value = { id: '', name: '', publisher: '', grade: 3, volume: '上册' }
+  unitForm.value = { id: '', textbookId: selected, title: '', order: 1, free: true }
+  error.value = ''
   try {
     await loadUnits()
-    await loadWords()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    if (selected === textbookId.value) error.value = e instanceof Error ? e.message : '加载失败'
   }
-})
+}, { flush: 'sync' })
 
-watch(unitId, async () => {
-  resetWordForm()
+watch(unitId, async (selected, previous) => {
+  if (previous && importText.value) importDrafts.set(previous, importText.value)
+  else if (previous) importDrafts.delete(previous)
+  importText.value = importDrafts.get(selected) || ''
+  wordPreview.value = null
+  importStatus.value = ''
+  words.value = []
+  wordTotal.value = 0
   wordPage.value = 1
+  wordQ.value = ''
+  unitForm.value = { id: '', textbookId: textbookId.value, title: '', order: 1, free: true }
+  resetWordForm()
+  error.value = ''
   try {
     await loadWords()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    if (selected === unitId.value) error.value = e instanceof Error ? e.message : '加载失败'
   }
-})
+}, { flush: 'sync' })
 
 onMounted(refresh)
 
@@ -260,7 +292,7 @@ async function removeTextbook(id: string) {
 const saveUnitPending = ref(false)
 
 async function saveUnit() {
-  if (saveUnitPending.value) return
+  if (saveUnitPending.value || !textbookId.value || unitForm.value.textbookId !== textbookId.value) return
   message.value = ''
   error.value = ''
   saveUnitPending.value = true
@@ -307,27 +339,37 @@ async function removeUnit(id: string) {
 const saveWordPending = ref(false)
 
 async function saveWord() {
-  if (saveWordPending.value) return
+  const selected = unitId.value
+  if (saveWordPending.value || !selected || wordForm.value.unitId !== selected) return
+  const revision = editRevision
+  const editor = wordForm.value
+  const submitted = { ...editor, id: editor.id || undefined }
   message.value = ''
   error.value = ''
   saveWordPending.value = true
   try {
-    await upsertWord({
-      ...wordForm.value,
-      unitId: wordForm.value.unitId || unitId.value,
-      id: wordForm.value.id || undefined,
-    })
-    message.value = '单词已保存'
-    resetWordForm()
-    await loadWords()
+    const saved = await upsertWord(submitted)
+    if (selected !== unitId.value) return
+    if (revision === editRevision) {
+      resetWordForm()
+      message.value = '单词已保存'
+    } else if (wordForm.value === editor) {
+      // Edits made while saving a new word are a newer draft of that item.
+      if (!submitted.id && !editor.id && saved.id) {
+        wordForm.value.id = saved.id
+      }
+      message.value = '上一次修改已保存，当前编辑的内容还没有保存。'
+    }
+    await Promise.all([loadWords(),loadUnits()])
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存失败'
+    if (selected === unitId.value) error.value = e instanceof Error ? e.message : '保存失败'
   } finally {
     saveWordPending.value = false
   }
 }
 
 async function removeWord(id: string) {
+  const selected = unitId.value
   if (
     !confirm(`确认删除单词「${id}」？若已有学习记录将被后端拒绝，避免误删。`)
   ) {
@@ -336,10 +378,13 @@ async function removeWord(id: string) {
   error.value = ''
   try {
     await deleteWord(id)
+    if (selected !== unitId.value) return
+    if (wordForm.value.id === id) resetWordForm()
     message.value = '单词已删除'
-    await loadWords()
+    if (words.value.length === 1 && wordPage.value > 1) wordPage.value--
+    await Promise.all([loadWords(),loadUnits()])
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '删除失败'
+    if (selected === unitId.value) error.value = e instanceof Error ? e.message : '删除失败'
   }
 }
 
@@ -354,8 +399,16 @@ async function searchWords() {
 }
 
 async function changeWordPage(delta: number) {
-  wordPage.value = Math.max(1, wordPage.value + delta)
-  await loadWords()
+  const current = wordPage.value
+  const selected = unitId.value
+  wordPage.value = Math.max(1, current + delta)
+  try {
+    await loadWords()
+  } catch (e) {
+    if (selected !== unitId.value) return
+    wordPage.value = current
+    error.value = e instanceof Error ? e.message : '翻页失败，请重试'
+  }
 }
 </script>
 
@@ -382,10 +435,10 @@ async function changeWordPage(delta: number) {
         </select>
       </div>
       <form class="form-grid" id="editor-tbForm" @submit.prevent="saveTextbook">
-        <label>ID<input v-model.trim="tbForm.id" required /></label>
+        <label>ID<input v-model.trim="tbForm.id" maxlength="128" required /></label>
         <label>名称<input ref="tbFormInput" v-model.trim="tbForm.name" required /></label>
         <label>出版社<input v-model="tbForm.publisher" /></label>
-        <label>年级<input v-model.number="tbForm.grade" required min="1" step="1" type="number" /></label>
+        <label>年级<input v-model.number="tbForm.grade" required min="1" max="9" step="1" type="number" /></label>
         <label>册别<input v-model="tbForm.volume" /></label>
       </form>
       <button class="btn" type="submit" form="editor-tbForm" :disabled="saveTextbookPending">保存教材</button>
@@ -441,11 +494,11 @@ async function changeWordPage(delta: number) {
         </select>
       </div>
       <form class="form-grid" id="editor-unitForm" @submit.prevent="saveUnit">
-        <label>ID<input v-model.trim="unitForm.id" required /></label>
+        <label>ID<input v-model.trim="unitForm.id" maxlength="128" required /></label>
         <label>标题<input ref="unitFormInput" v-model.trim="unitForm.title" required /></label>
         <label>顺序<input v-model.number="unitForm.order" required min="1" step="1" type="number" /></label>
       </form>
-      <button class="btn" type="submit" form="editor-unitForm" :disabled="saveUnitPending">保存单元</button>
+      <button class="btn" type="submit" form="editor-unitForm" :disabled="saveUnitPending || !textbookId">保存单元</button>
       <div class="table-wrap" tabindex="0" style="margin-top: 12px">
         <table>
           <thead>
@@ -521,14 +574,14 @@ async function changeWordPage(delta: number) {
       </details>
 
       <form class="form-grid" id="editor-wordForm" @submit.prevent="saveWord">
-        <label>ID（可空）<input v-model="wordForm.id" placeholder="留空自动生成" /></label>
-        <label>拼写<input ref="wordFormInput" v-model.trim="wordForm.spelling" required /></label>
-        <label>音标<input v-model="wordForm.phonetic" /></label>
-        <label>释义<input v-model.trim="wordForm.meaning" required /></label>
-        <label class="full">例句<input v-model="wordForm.example" /></label>
+        <label>ID（可空）<input :disabled="!unitId" v-model.trim="wordForm.id" maxlength="128" placeholder="留空自动生成" /></label>
+        <label>拼写<input :disabled="!unitId" ref="wordFormInput" v-model.trim="wordForm.spelling" required /></label>
+        <label>音标<input :disabled="!unitId" v-model="wordForm.phonetic" /></label>
+        <label>释义<input :disabled="!unitId" v-model.trim="wordForm.meaning" required /></label>
+        <label class="full">例句<input :disabled="!unitId" v-model="wordForm.example" /></label>
       </form>
       <div class="toolbar">
-        <button class="btn" type="submit" form="editor-wordForm" :disabled="saveWordPending">保存单词</button>
+        <button class="btn" type="submit" form="editor-wordForm" :disabled="saveWordPending || !unitId">保存单词</button>
         <button class="btn ghost" type="button" @click="resetWordForm">清空表单</button>
       </div>
       <div class="table-wrap" tabindex="0" style="margin-top: 12px">

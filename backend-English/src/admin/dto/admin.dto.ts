@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -7,11 +7,15 @@ import {
   IsString,
   Min,
   MinLength,
+  Max,
+  MaxLength,
+  Matches,
 } from 'class-validator';
 
 export class AdminLoginDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(128)
   username!: string;
 
   @IsString()
@@ -19,11 +23,17 @@ export class AdminLoginDto {
   password!: string;
 }
 
+// Unit and word IDs travel through URLs and the saved practice route.
+const practiceId = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,128}$/;
+const practiceIdHint = { message: '编号请使用 1 至 128 个英文字母、数字、点、短横线或下划线。' };
+
 export class UpsertTextbookDto {
   @IsString()
+  @Matches(/^(?!\.{1,2}$)[^\s?#/\\]{1,128}$/, { message: '教材编号需为 1 至 128 个字符，不能含空格或网址分隔符。' })
   id!: string;
 
   @IsString()
+  @Matches(/\S/)
   name!: string;
 
   @IsString()
@@ -32,6 +42,7 @@ export class UpsertTextbookDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(9)
   grade!: number;
 
   @IsString()
@@ -40,17 +51,20 @@ export class UpsertTextbookDto {
 
 export class UpsertUnitDto {
   @IsString()
+  @Matches(practiceId, practiceIdHint)
   id!: string;
 
   @IsString()
   textbookId!: string;
 
   @IsString()
+  @Matches(/\S/)
   title!: string;
 
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   order!: number;
 
   @IsBoolean()
@@ -60,18 +74,23 @@ export class UpsertUnitDto {
 export class UpsertWordDto {
   @IsOptional()
   @IsString()
+  @Matches(practiceId, practiceIdHint)
   id?: string;
 
   @IsString()
   unitId!: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   spelling!: string;
 
   @IsString()
   phonetic!: string;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   meaning!: string;
 
   @IsString()
@@ -80,9 +99,11 @@ export class UpsertWordDto {
 
 export class UpsertShopItemDto {
   @IsString()
+  @Matches(/^(?!\.{1,2}$)\S+$/, { message: '商品编号不能为空或含有空白字符。' })
   id!: string;
 
   @IsString()
+  @Matches(/\S/)
   name!: string;
 
   @IsString()
@@ -91,6 +112,7 @@ export class UpsertShopItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2147483647, { message: '价格超出可用积分范围。' })
   price!: number;
 
   @IsString()
@@ -106,32 +128,39 @@ export class UpsertShopItemDto {
 
 export class UpsertTaskDto {
   @IsString()
+  @Matches(/^(?!\.{1,2}$)\S+$/, { message: '任务编号不能为空或含有空白字符。' })
   id!: string;
 
   @IsString()
+  @Matches(/\S/)
   key!: string;
 
   @IsString()
+  @Matches(/\S/)
   title!: string;
 
   @IsString()
   desc!: string;
 
-  @IsString()
+  @IsIn(['attempts','correct','review_correct'], { message: '请选择答题次数、答对次数或复习答对次数。' })
   metric!: string;
 
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(2147483647, { message: '任务目标过大。' })
   target!: number;
 
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2147483647, { message: '任务奖励超出可用积分范围。' })
   reward!: number;
 
   @Type(() => Number)
   @IsInt()
+  @Min(-2147483648)
+  @Max(2147483647)
   sort!: number;
 
   @IsOptional()
@@ -149,6 +178,7 @@ export class UpsertPlanDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(2147483647, { message: '价格超出可用积分范围。' })
   price!: number;
 
   @Type(() => Number)
@@ -164,8 +194,10 @@ export class UpsertPlanDto {
 }
 
 export class CreateAdminDto {
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @MinLength(3)
+  @MaxLength(128)
   username!: string;
 
   @IsString()
@@ -195,12 +227,17 @@ export class WalletCreditDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   amount!: number;
 
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   reason!: string;
 
   @IsOptional()
   @IsString()
+  @Matches(/\S/)
+  @MaxLength(200)
   eventId?: string;
 }

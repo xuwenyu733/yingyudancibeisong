@@ -17,7 +17,7 @@ if not 1024 < port < 65536:
     raise ValueError('Invalid local port')
 out = Path(os.environ['WQ_PAIRED_OUTPUT']).resolve()
 out.mkdir(parents=True, exist_ok=True)
-apk = out/'WordQuest-family-lan-3.apk'
+apk = out/'WordQuest-family-lan-4.apk'
 if apk.exists():
     raise SystemExit('Choose a fresh output directory to preserve the previous APK.')
 if not ca.read_text('ascii').startswith('-----BEGIN CERTIFICATE-----') or 'PRIVATE' in ca.read_text('ascii'):

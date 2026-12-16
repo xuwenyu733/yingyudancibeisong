@@ -3,3 +3,7 @@ uniapp-English/hybrid/html/room/** text=auto eol=lf
 uniapp-English/hybrid/html/room/**/*.glb -text
 uniapp-English/hybrid/html/room/**/*.mp3 -text
 uniapp-English/hybrid/html/room/**/*.png -text
+
+# Windows launchers resolve the paired PowerShell file by their own basename.
+pet-house/*.cmd text eol=crlf
+pet-house/*.ps1 text eol=crlf

@@ -8,6 +8,7 @@ import {
   fetchWallet,
 } from "../api";
 import type { ShopGoods } from "../types/api";
+import { ApiResponseError } from "../api/http";
 import { errorMessage } from "../utils/format";
 import { capturePracticeProfile, practiceAccountScope, practiceProfileIsCurrent, selectedPracticeChild } from "../utils/practice-storage";
 
@@ -189,19 +190,29 @@ export const usePlayerStore = defineStore("player", () => {
   async function redeem(item: { id: string; name: string; price: number }) {
     const current = profileRequest();
     try {
-      const result = await buyShopItem(item.id);
+      const result = await buyShopItem(item.id, item.price);
       if (!current()) return { ok:true, message:"原档案的兑换已完成" };
       setBalance(result.balance);
-      await refreshInventory();
-      if (current()) await refreshShop();
+      // A confirmed receipt is final even when a subsequent list refresh fails.
+      shopItems.value = shopItems.value.map(row => row.id === item.id ? { ...row, owned: true } : row);
+      try {
+        await refreshInventory();
+        if (current()) await refreshShop();
+      } catch {
+        return { ok: true, message: "物品已在背包，列表暂未刷新，请稍后查看。" };
+      }
       if (result.alreadyOwned) {
         return { ok: true, message: "已经拥有啦" };
       }
       return {
         ok: true,
-        message: item.price > 0 ? `兑换成功 · 剩余 ${result.balance}` : "已装备",
+        message: item.price > 0 ? `兑换成功 · 剩余 ${result.balance}` :
+          result.item?.category === "outfit" ? "已装备" : "已放入背包",
       };
     } catch (error) {
+      if (current() && error instanceof ApiResponseError && [404,409].includes(error.status)) {
+        try { await refreshShop(); } catch { /* Keep the original rejection visible. */ }
+      }
       return { ok: false, message: errorMessage(error) };
     }
   }
