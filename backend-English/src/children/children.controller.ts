@@ -48,6 +48,6 @@ export class ChildrenController {
     @Param('id') id: string,
     @Body() dto: UpdateChildTextbookDto,
   ) {
-    return this.childrenService.updateTextbook(parent, id, dto.textbookId);
+    return this.childrenService.updateTextbook(parent, id, dto.textbookId, dto);
   }
 }

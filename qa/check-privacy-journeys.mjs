@@ -64,9 +64,25 @@ export async function checkPrivacyJourneys(browser,{pcUrl,mobileUrl,mobileDevice
       await click('确认并继续');
       await page.getByText(/每日目标已更新/).first().waitFor();
       await click('结束家长验证');
+      // Inject two displaced answer copies into this disposable browser only.
+      const displaced=await page.evaluate(()=>{
+        const key=Object.keys(localStorage).find(k=>k.startsWith('wq-practice-child:'));
+        if(!key)throw Error('Missing current child selection');
+        const id=localStorage.getItem(key), account=key.split(':')[1];
+        const store=(which,title)=>{
+          const item='wq-practice-conflict:'+account+':'+which+':demo';
+          localStorage.setItem(item,JSON.stringify({sessionId:'demo',childId:which,answers:[{answer:'apple'}],title,writtenAt:Date.now()}));
+          return item;
+        };
+        return [store(id,'本次练习副本'),store('sibling','其他档案副本')];
+      });
       await click('隐私与数据管理');
       await page.getByText(/确认时间/).first().waitFor();
       await snap('privacy');
+      await page.getByText(/本次练习副本/).first().click();
+      await page.getByText(/原回答.*apple/).first().waitFor();
+      assert.equal(await page.getByText(/其他档案副本/).count(),0);
+      await click('收起原回答');
       await click('删除孩子档案 · 测试小禾');
       await field('.erase-phrase').fill('删除孩子档案');
       await details();
@@ -74,11 +90,14 @@ export async function checkPrivacyJourneys(browser,{pcUrl,mobileUrl,mobileDevice
       await click('隐私与数据管理');
       await page.getByText(/确认时间/).first().waitFor();
       await click('删除孩子档案 · 测试小禾');
+      await page.getByText(/清除范围包含.*进度冲突副本/).first().waitFor();
       assert.equal(await field('.guardian-password').inputValue(),'');
       await field('.erase-phrase').fill('删除孩子档案');
       await details();
       await page.locator('.privacy-body .privacy-danger:visible').click();
       await text('进入学习').waitFor();
+      assert.deepEqual(await page.evaluate(keys=>keys.map(k=>!!localStorage.getItem(k)),displaced),[false,true]);
+      console.log(mark,'archived answers visible only for the active child, deletion scoped to this child');
       await page.locator('.family-form input:visible').nth(0).fill(account);
       await page.locator('.family-form input:visible').nth(1).fill(password);
       await click('进入学习');

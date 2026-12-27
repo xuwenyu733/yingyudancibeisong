@@ -85,11 +85,27 @@ export class GuardianService {
     }
   }
 
+  async requestReview(parent:ParentUser,grant?:string) {
+    if(!parent.deviceId)throw new ForbiddenException('请登录家庭账号。');
+    this.require(parent,grant);
+    if(!await this.db.order.count({where:{parentId:parent.id}}))throw new BadRequestException('本家庭没有需要核对的订单。');
+    await this.db.familyCredential.updateMany({where:{parentId:parent.id,reviewTicket:null},
+      data:{reviewTicket:randomBytes(16).toString('hex'),reviewOpenedAt:new Date()}});
+    return this.status(parent);
+  }
+
   async status(parent: ParentUser) {
     const state = await this.db.familyCredential.findUnique({
-      where:{parentId:parent.id},select:{ consentVersion:true, consentedAt:true,erasureScope:true },
+      where:{parentId:parent.id},select:{ consentVersion:true, consentedAt:true,erasureScope:true, roomClearedIds:true,reviewTicket:true,reviewSeenAt:true },
     });
-    return { version: state?.consentVersion, acceptedAt: state?.consentedAt, pending: state?.erasureScope || null };
+    const pending=state?.erasureScope || null;
+    const childId=pending?.startsWith('child:')?pending.slice(6):undefined;
+    const subject=childId?await this.db.child.findFirst({where:{parentId:parent.id,id:childId},select:{nickname:true,grade:true}}):null;
+    const hasOrders=!!await this.db.order.count({where:{parentId:parent.id}});
+    return {version:state?.consentVersion,acceptedAt:state?.consentedAt,pending,
+      subject, hasOrders, ticket:state?.reviewTicket,seen:!!state?.reviewSeenAt,
+      roomsDone:pending?(JSON.parse(state?.roomClearedIds || '[]') as string[]).length:0};
+
   }
 
   // Capability for a single operation and child, resolved once through the

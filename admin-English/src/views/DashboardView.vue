@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { beijingTime as shortTime } from '../beijing-time'
 import { statusLabel } from '../order-status'
 import { computed, onMounted, ref } from 'vue'
-import { fetchDashboard, fetchOrders } from '../api'
+import { fetchDashboard, fetchOrders, reviews, acknowledge, type ReviewTicket } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { DashboardStats, OrderRow } from '../types'
 
@@ -27,22 +28,37 @@ function statusClass(status: string) {
   return 'info'
 }
 
-function shortTime(iso: string) {
-  return iso.replace('T', ' ').slice(0, 16)
-}
+
 
 function shortDay(day: string) {
   return day.slice(5)
 }
 
+const tickets = ref<ReviewTicket[]>([])
+const reviewError = ref('')
+const orderError = ref('')
+const busy = ref(false)
+const modes:Record<string,string>={learn:'新词',review:'复习',test:'测验',unit_test:'单元测试'}
+async function refreshReviews(ticket?:string) {
+  if(!session.isSuper || busy.value)return
+  busy.value=true
+  reviewError.value=''
+  try{
+    if(ticket)await acknowledge(ticket)
+    tickets.value=await reviews()
+  } catch { reviewError.value='暂时无法读取核对申请，请重新读取。' }
+  finally {busy.value=false}
+}
+async function pastOrders(event:Event) {
+  if(!(event.currentTarget as HTMLDetailsElement).open)return
+  orderError.value=''
+  try { orders.value=(await fetchOrders({page:1,pageSize:8})).items }
+  catch {orderError.value='暂时无法读取历史订单，请重新展开。'}
+}
 onMounted(async () => {
   try {
-    const [dash, orderPage] = await Promise.all([
-      fetchDashboard(),
-      fetchOrders({ page: 1, pageSize: 8 }),
-    ])
-    stats.value = dash
-    orders.value = orderPage.items
+    stats.value = await fetchDashboard()
+    if(session.isSuper) void refreshReviews()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   }
@@ -54,13 +70,32 @@ onMounted(async () => {
     <div class="page-head">
       <div>
         <h1>数据看板</h1>
-        <p>家长、孩子、词库与订单概览</p>
+        <p>学习进度与待处理事项 · 北京时间</p>
       </div>
     </div>
 
     <p v-if="error" class="err" role="alert">{{ error }}</p>
 
     <template v-else-if="stats">
+      <template v-if="stats.learning">
+        <h2 class="panel-title">近七天学习情况</h2>
+        <div class="stats">
+          <div class="stat"><span>本期开课完成率</span><b>{{stats.learning.opened?Math.round(100*stats.learning.finished/stats.learning.opened)+'%':'—'}}</b><em>已结算 {{stats.learning.finished}} / 开始 {{stats.learning.opened}} 组</em></div>
+          <div class="stat"><span>正式作答</span><b>{{stats.learning.formal}}</b><em>词次 · 不含诊断题</em></div>
+          <div class="stat"><span>单独诊断</span><b>{{stats.learning.diagnostic}}</b><em>题次</em></div>
+          <div class="stat"><span>当前到期复习</span><b>{{stats.learning.due}}</b><em>各孩子到期的在用词合计</em></div>
+        </div>
+        <p class="hint">本期开课尚未结算（含进行中）　<span v-for="row in stats.learning.unsettled" :key="row.mode">{{ modes[row.mode] || '其他练习' }} {{row.count}} 组　</span><span v-if="!stats.learning.unsettled.length">暂无</span></p>
+      </template>
+      <section class="panel" v-if="session.isSuper && (reviewError || tickets.length)">
+        <h2 class="panel-title">家庭注销前的历史订单核对</h2>
+        <p class="hint">受理仅更新处理进度，不删除档案或订单。请在订单管理核实保留要求。</p>
+        <button v-if="reviewError" :disabled="busy" class="btn" @click="refreshReviews()">{{reviewError}}</button>
+        <div v-for="t in tickets" :key="t.reviewTicket" class="toolbar">
+          <span>申请 {{ t.reviewTicket.slice(-8) }} · {{shortTime(t.reviewOpenedAt)}} · 家庭 {{t.parentId}}</span>
+          <span v-if="t.reviewSeenAt">已受理</span><button v-else class="btn" :disabled="busy" @click="refreshReviews(t.reviewTicket)">开始核对</button>
+        </div>
+      </section>
       <div class="stats">
         <div class="stat">
           <span>注册家长</span>
@@ -84,6 +119,9 @@ onMounted(async () => {
         </div>
       </div>
 
+      <details class="panel" @toggle="pastOrders">
+        <summary>查看历史订单趋势和明细</summary>
+        <p v-if="orderError" role="alert">{{orderError}}</p>
       <div class="charts">
         <div class="panel">
           <h2 class="panel-title">近 7 日订单</h2>
@@ -160,6 +198,9 @@ onMounted(async () => {
           </div>
         </div>
 
+      </div>
+      </details>
+      <div>
         <div class="panel">
           <h2 class="panel-title">
             {{ session.isSuper ? '最近操作' : '我的最近操作' }}

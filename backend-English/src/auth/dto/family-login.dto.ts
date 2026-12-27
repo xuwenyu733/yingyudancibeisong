@@ -8,16 +8,16 @@ export class FamilyLoginDto {
   guardianConsent?: string;
 
   @IsString()
-  @Matches(/^[a-z0-9][a-z0-9_.-]{3,31}$/i, { message: '账号需为 4 到 32 位字母、数字或 . _ -' })
+  @Matches(/^[a-z0-9][a-z0-9_.-]{3,31}$/i, { message: '家庭账号需为 4–32 位，首位为英文字母或数字，其余可用英文字母、数字或 . _ -。' })
   username!: string;
 
   @IsString()
-  @Length(10, 128)
+  @Length(10, 128, { message: '密码长度应为 10–128 个字符。' })
   password!: string;
 }
 
 export class FamilyResetDto extends FamilyLoginDto {
   @IsString()
-  @Matches(/^[0-9a-f]{32}$/i)
+  @Matches(/^[0-9a-f]{32}$/i, { message: '恢复码为 32 位，只含数字和字母 A–F，不分大小写。' })
   recoveryCode!: string;
 }

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {roomWordFocus} from '../pet-house/source-connected/room-word-focus.mjs';
 import {courseRoomActivity} from '../packages/learning-core/course-samples.ts';
 import {ROOM_LESSONS, ROOM_READ_ALONGS} from '../pet-house/source-connected/room-language-lesson.mjs';
 
@@ -29,10 +30,18 @@ test('actual school words only point to real recorded tasks with an optional bil
   const books=JSON.parse(readFileSync(new URL('../backend-English/src/data/pep-v1.json',import.meta.url),'utf8'));
   const activities=new Set();
   let n=0;
-  for(const book of books)for(const u of book.units)for(const [spelling,meaning] of u.words){
+  for(const book of books)for(const [ix,u] of book.units.entries())for(const [index,[spelling,meaning]] of u.words.entries()){
     const id=find(spelling,meaning,book.grade);
     if(!id)continue;
     n++;
+    const targetId=book.id+'-u'+String(ix+1).padStart(2,'0')+'-w'+String(index+1).padStart(3,'0');
+    const target=roomWordFocus(targetId,id,'new-attempt');
+    assert(target, targetId);
+    assert.equal(target.spelling,spelling);
+    assert.equal(target.meaning,meaning);
+    assert.equal(new Set(target.choices).size,3);
+    assert(target.choices.includes(spelling));
+    assert.equal(roomWordFocus(targetId,'unknown','other'),null);
     assert(ROOM_LESSONS[id]?.steps.length,spelling);
     const story=ROOM_READ_ALONGS[id];
     assert.equal(story?.length,3);

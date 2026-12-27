@@ -59,20 +59,23 @@
       <button class="btn" :disabled="loading || !consent" @click="login(false,false,true)">微信登录，开启学习</button>
       <!-- #endif -->
       <view ref="familyForm" class="family-form">
+        <text v-if="uncertain" role="status" class="muted full">{{ uncertain === 'reset' ? '密码重置结果未确认，恢复码可能已使用。' : '创建结果未确认，账号可能已创建。' }}请先登录核对，未成功再返回原操作。</text>
+        <text class="muted full">{{ accountHint }}</text>
+        <text v-if="recovering" class="muted full">{{ codeHint }}</text>
         <text v-if="pairedPreview" class="muted full">已连接家庭电脑。使用和电脑相同的家庭账号，选同一个孩子继续学习。</text>
         <label for="family-username" data-native-input-label="family-username">家庭账号</label>
         <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" aria-description="字母、数字或 . _ -" maxlength="32" placeholder="字母、数字或 . _ -" />
         <label v-if="recovering" for="family-recovery" data-native-input-label="family-recovery">一次性恢复码</label>
         <input v-if="recovering" id="family-recovery" class="field" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
         <label for="family-password" data-native-input-label="family-password">{{ recovering ? '新密码' : '密码' }}</label>
-        <input id="family-password" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" />
+        <input id="family-password" :key="passwordVersion" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" confirm-type="done" @confirm="onConfirm" />
         <!-- #ifndef MP-WEIXIN -->
         <PrivacyNotice v-if="creating || needsConsent" v-model="consent" />
         <!-- #endif -->
-        <button class="btn" :class="{ full: creating || recovering }" :disabled="loading || ((creating || needsConsent) && !consent) || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+        <button class="btn" :class="{ full: creating || recovering || !!uncertain }" :disabled="loading || ((creating || needsConsent) && !consent) || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : uncertain === 'reset' ? '用新密码登录核对' : uncertain ? '用刚设置的密码登录核对' : "进入学习" }}</button>
         <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
-        <button v-if="!recovering" class="account-link" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
-        <button v-if="!creating" class="account-link" :disabled="loading" @click="recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
+        <button v-if="!recovering" class="account-link" :disabled="loading" @click="dismissAttempt(); creating = !creating; consent = false">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
+        <button v-if="!creating" class="account-link" :disabled="loading" @click="dismissAttempt(); recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
         <button v-if="browserEnabled && !recovering" class="btn btn-line trial" :disabled="loading" @click="login(false, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
       </view>
       </template>
@@ -91,10 +94,22 @@ import { useSessionStore } from "../../stores/session";
 import { captureLearningSession, learningSessionIsCurrent, requireLearningSession } from '../../utils/learning-session'
 import { ApiResponseError } from '../../api/http'
 import { errorMessage } from "../../utils/format";
+import { accountHint, codeHint, familyFormError, useFamilyEntry } from '../../utils/family-entry'
 // #ifdef H5
 import { useH5InputLabels } from "../../utils/h5-input-labels";
 const familyForm = ref<unknown>(null);
 useH5InputLabels(familyForm,['family-username','family-password','family-recovery']);
+// A browser's fill/blur and Enter events may arrive in the same frame.
+// Confirm what is visible in this form even if the uni-input model is late.
+function commitFamilyInputs() {
+  const wrapper = familyForm.value as { $el?: unknown } | HTMLElement | null;
+  const form = wrapper instanceof HTMLElement ? wrapper : wrapper?.$el;
+  if (!(form instanceof HTMLElement)) return;
+  const read = (id:string) => form.querySelector<HTMLInputElement>('#' + id + ' input')?.value;
+  username.value = read('family-username')?.trim() ?? username.value;
+  password.value = read('family-password') ?? password.value;
+  if (recovering.value) recoveryCode.value = read('family-recovery')?.trim() ?? recoveryCode.value;
+}
 // #endif
 
 const loading = ref(false);
@@ -115,6 +130,15 @@ const needsConsent = ref(false)
 const creating = ref(false);
 const recovering = ref(false);
 const recoveryCode = ref("");
+const passwordVersion = ref(0);
+const entry = useFamilyEntry()
+const { uncertain } = entry
+function dismissAttempt() { entry.clear(); errorText.value=''; }
+function onConfirm(event: { isComposing?:boolean; detail?: { value?:string } }) {
+  if (loading.value || event.isComposing) return
+  if (typeof event.detail?.value === 'string') password.value = event.detail.value
+  void login(false)
+}
 const pairedPreview = import.meta.env.VITE_PAIRED_LAN === '1';
 const browserEnabled = ref(false);
 function enterWechatParent() {
@@ -185,6 +209,18 @@ async function enter(parent: boolean) {
 
 async function login(parent = false, preview = false, wechat = false) {
   if (loading.value) return;
+  if (!pendingEntry.value && !preview && !wechat) {
+    // #ifdef H5
+    commitFamilyInputs()
+    // #endif
+    errorText.value=familyFormError(username.value,password.value,recovering.value ? recoveryCode.value : undefined)
+    if (errorText.value) return
+    if ((creating.value || needsConsent.value) && !consent.value) {
+      errorText.value='请家长先阅读并确认儿童个人信息保护规则。'
+      return
+    }
+  }
+  let attempt: ReturnType<typeof entry.begin> | undefined
   loading.value = true;
   errorText.value = '';
   const started = captureLearningSession()
@@ -218,6 +254,7 @@ async function login(parent = false, preview = false, wechat = false) {
         check();
         session.setToken(result.token);
       } else {
+        if (recovering.value || creating.value) attempt = entry.begin(recovering.value ? 'reset' : 'create')
         const result = recovering.value
           ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value, consent.value)
           : await familyLogin(username.value.trim(), password.value, creating.value, consent.value);
@@ -226,6 +263,8 @@ async function login(parent = false, preview = false, wechat = false) {
         session.setToken(result.token);
         password.value = "";
       }
+      entry.clear(attempt)
+      attempt = undefined
       consent.value = needsConsent.value = false;
       creating.value = recovering.value = false;
       pendingEntry.value = {session:captureLearningSession(),parent};
@@ -235,6 +274,13 @@ async function login(parent = false, preview = false, wechat = false) {
   } catch (error) {
     if (!active) return;
     if (pendingEntry.value && !learningSessionIsCurrent(pendingEntry.value.session)) pendingEntry.value = null;
+    if (learningSessionIsCurrent(started) && entry.failed(attempt,error)) {
+      password.value = recoveryCode.value = ''
+      passwordVersion.value++
+      creating.value = recovering.value = false
+      errorText.value = '请重新输入刚才设置的密码，确认是否已经生效。'
+      return
+    }
     if (errorMessage(error).includes('儿童个人信息保护规则')) needsConsent.value = true
     errorText.value = pendingEntry.value ? '登录成功，档案暂时没读到。请重新读取，无需再次登录。' : errorMessage(error);
   } finally {

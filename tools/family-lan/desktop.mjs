@@ -3,6 +3,7 @@ import { readFile, open } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify, stopGateway } from './control.mjs';
+import { inventoryBackups } from './sealed-backup.mjs';
 import { backupPreview } from './backup.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
@@ -61,6 +62,9 @@ try {
     console.log('请将密钥文件另存到安全位置，切勿和备份一起转发。',result.keyFile);
     if(result.cleanup.preserved)console.log('部分旧备份无法安全清理，已保留。');
   } else if(command==='start') {
+    const health=await inventoryBackups(config.state,Date.now(),false).catch(()=>null);
+    if(!health || health.overdue)console.warn('没有近 30 天的有效备份清单，请及时备份并核验。');
+    if(health && (health.older || health.uncertain))console.warn('备份清单检查 · 超龄',health.older,'其中保底',health.protectedOld,'待核对',health.uncertain,'请运行完整盘点。');
     await startComputer(config);
     await startMobile(config);
     const url='http://127.0.0.1:'+config.ports.pair+'/';

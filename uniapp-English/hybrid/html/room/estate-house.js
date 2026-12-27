@@ -134,7 +134,10 @@ export function mountPetEstate(options={}){
     if(!designService?.revoke)return {ok:false,message:'请连接共享服务器后再撤回。'};
     return designService.revoke(roomId);
   }
-  const designPanel=createDesignPanel({doc,api:{publishDesign,findDesign,previewDesign,applyDesign,sharingInfo,revokeDesign}});
+  const designPanel=createDesignPanel({doc,api:{publishDesign,findDesign,previewDesign,applyDesign,sharingInfo,revokeDesign,
+    currentDesign:designService?.current,
+    localLayout:()=>estate.exportRoomWorld(estate.getState().activeRoomId)?.archive?.snapshot
+  }});
   async function openDesignPanel(mode='share'){
     if(hasDrawingDraft()||disposed||busy)return unavailable();
     if(current?.api.getState().decoration){const saved=await current.api.setDecorationMode(false);if(saved?.ok===false)return saved;}

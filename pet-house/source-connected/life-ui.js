@@ -6,7 +6,7 @@ import {createCraftView} from './craft-ui.js';
 import {createLifeStage} from './life-stage.js';
 import {createRoomLanguageView} from './room-language-ui.js';
 import {isRoomLesson,ROOM_LESSONS} from './room-language-lesson.mjs';
-import {LIFE_CATALOG as C,lifeItemName,careerLevel,careerGoalHint,currentLifeOrder} from './life-catalog.mjs';
+import {LIFE_CATALOG as C,lifeItemName,careerLevel,careerGoalHint,currentLifeOrder,storyStep} from './life-catalog.mjs';
 import {drawLifePhoto,photoJpeg,exportLifePhoto,LIFE_PHOTO_PHRASES,lifePhotoPhrase} from './life-photo.mjs';
 const TABS=[['home','今天'],['lesson','英语情境'],['pet','我的伙伴'],['memories','成长纪念'],['quests','创作挑战'],['sets','家具图册'],['craft','蓝图制作'],['photo','摄影室'],['garden','种植园'],['gallery','好友展厅'],['kitchen','厨房订单'],['story','邻里故事'],['career','职业']];
 const GROUPS=[['home','小屋生活',['home']],['lesson','英语情境',['lesson']],['quests','创作工坊',['quests','sets','craft','career']],['garden','小花园',['garden']],['kitchen','小厨房',['kitchen']],['pet','我的伙伴',['pet']],['photo','作品与纪念',['photo','memories','gallery']],['story','邻里故事',['story']]];
@@ -39,7 +39,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   }catch(error){if(!disposed){await open('craft');say(error.message,true);}}
   finally{craftHandoff=false;}
  }
- function navigate(id,options={}){if(busy||!TABS.some(x=>x[0]===id))return;if(id==='lesson')return openLesson(options.activity);if(!data&&(active==='lesson'||id==='photo'))return open(id);active=id;body.scrollTop=0;sub=options.sub||(id==='garden'?'plots':id==='kitchen'?'recipes':sub);if(options.filter)craftFilter=options.filter;if(options.recipe)stageSelection.recipe=options.recipe;if(options.crop)stageSelection.crop=options.crop;if(Number.isInteger(options.slot))stageSelection.slot=options.slot;render();}
+ function navigate(id,options={}){if(busy||!TABS.some(x=>x[0]===id))return;if(id==='lesson')return openLesson(options.activity);if(!data&&(active==='lesson'||id==='photo')||id==='photo'&&data?.albumLoaded===false)return open(id);active=id;body.scrollTop=0;sub=options.sub||(id==='garden'?'plots':id==='kitchen'?'recipes':sub);if(options.filter)craftFilter=options.filter;if(options.recipe)stageSelection.recipe=options.recipe;if(options.crop)stageSelection.crop=options.crop;if(Number.isInteger(options.slot))stageSelection.slot=options.slot;render();}
  const say=(text,error=false)=>{status.textContent=text;status.dataset.error=String(error);};
  function button(parent,text,action,{disabled=false,label}={}){const b=el('button',text,parent);b.disabled=disabled||busy;b.dataset.unavailable=String(disabled);if(label)b.setAttribute('aria-label',label);b.addEventListener('click',()=>void action(),{signal:renderEvents.signal});return b;}
  function field(parent,label,value='',max=40){const wrap=el('label',null,parent);el('span',label,wrap);const input=el('input',null,wrap);input.value=value;input.maxLength=max;input.setAttribute('aria-label',label);return input;}
@@ -95,7 +95,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
       : undefined;
     const onPostcard=allowHouseholdPractice&&lesson.photoPhrase?()=>openLessonPostcard(lesson.photoPhrase):undefined;
     lessonView=createRoomLanguageView({container:body,activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard,
-      onProgress:phase=>say(phase==='complete'?'遮住英文，试着把这句话说给伙伴听。':phase==='answered'?'做到了！可以再听一次。':phase==='continue'?'接着选，也可以再听一次。':'听指令，在场景里完成动作。')});
+      onProgress:phase=>say(phase==='expired'?'旧练习仅供回顾，重新练习可以记录新进度。':phase==='complete'?'遮住英文，试着把这句话说给伙伴听。':phase==='answered'?'做到了！可以再听一次。':phase==='continue'?'接着选，也可以再听一次。':'听指令，在场景里完成动作。')});
     body.scrollTop=scrollTop;
     setBusy();
     return;
@@ -150,8 +150,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    else if(sub==='inventory'){body.classList.add('life-one');const n=card('食材和料理'),grid=el('div',null,n,'life-inventory');for(const id of ['carrot','berry','mint','flour','water','cookies','juice','tea'])el('span',lifeItemName(id)+' × '+s.inventory[id],grid);button(n,'前往材料铺',()=>{active='garden';sub='market';body.scrollTop=0;render();});}
    else stage=createLifeStage({container:body,kind:'kitchen',data,perform,isBusy:()=>busy,recentCook,selection:stageSelection,navigate,art:getApi()?.getCompanion?.().companion?.roomArt,onPreparation:savePreparation});
   }else if(active==='story'){
-   body.classList.add('life-one');const chapter=C.chapters[s.story.chapter],step=chapter?.steps[s.story.step];if(!step){card('我们的故事，已经写满三章','三份章节纪念摆件都保留在仓库里，可以继续装修和制作。');}
-   else{const n=card(chapter.npc+' · 第'+(s.story.chapter+1)+'章 '+chapter.name,step.text);el('small','本章进度 '+(s.story.step+1)+' / '+chapter.steps.length+' · 已完成的选择和进度自动保存',n);if(step.choices){const choices=el('div',null,n,'life-actions');for(const choice of step.choices)button(choices,choice,()=>perform({type:'story-next',choice}));}else{button(n,'完成目标，继续故事',()=>perform({type:'story-next'}));const destination=step.require==='quest'?'quests':step.require==='photo'?'photo':({harvested:'garden',delivered:'kitchen',crafted:'craft',sets:'sets',published:'photo'})[step.stat];if(destination)button(n,'去完成这个小目标',()=>{navigate(destination,step.stat==='delivered'?{sub:'orders'}:{});if(step.require==='quest'){const detail=body.querySelector('.life-neighbor-quests');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}}});}}
+   body.classList.add('life-one');const chapter=C.chapters[s.story.chapter],step=storyStep(s.story);if(!step){card('我们的故事，已经写满三章','三份章节纪念摆件都保留在仓库里，可以继续装修和制作。');}
+   else{const n=card(chapter.npc+' · 第'+(s.story.chapter+1)+'章 '+chapter.name,step.text);el('small','本章进度 '+(s.story.step+1)+' / '+chapter.steps.length+' · 已完成的选择和进度自动保存',n);if(step.choices){const choices=el('div',null,n,'life-actions');for(const choice of step.choices)button(choices,choice,()=>perform({type:'story-next',choice}));}else{button(n,'完成目标，继续故事',()=>perform({type:'story-next'}));const destination=step.require==='quest'?'quests':step.require==='photo'?'photo':({harvested:'garden',delivered:'kitchen',crafted:'craft',sets:'sets',published:'photo'})[step.stat];if(destination)button(n,'去完成这个小目标',()=>{navigate(destination,step.stat==='delivered'?{sub:'orders'}:step.crop?{crop:step.crop}:{});if(step.require==='quest'){const detail=body.querySelector('.life-neighbor-quests');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}}});}}
   }else if(active==='career'){
    navButtons('当前职业',[["",'选择一个职业'],...C.jobs.map(x=>[x.id,x.emoji+x.name])],s.job||'',v=>{if(v)void perform({type:'choose-job',id:v});});const job=C.jobs.find(x=>x.id===s.job);
    if(!job){body.classList.add('life-one');card('每一种喜欢，都能成为小职业','选择小设计师、小园艺师或小厨师；可以随时切换，各职业进度不会丢。');}
@@ -347,7 +347,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   syncPhotoContext();const photos=data?.photos;
   navButtons('摄影室页面',[['capture','拍摄与编辑'],['album',photos?'我的相册（'+photos.length+'/8）':'我的相册']],photoMode==='album'?'album':'capture',v=>{photoMode=v;render();});
   if(photoMode==='album'){
-   if(!photos){card('暂时连不上相册','恢复连接后即可查看相册作品。');button(body,'重新连接',()=>open('photo'));return;}
+   if(!photos||data?.albumLoaded===false){card('暂时连不上相册','恢复连接后即可查看相册作品。');button(body,'重新连接',()=>open('photo'));return;}
    el('span','相册作品默认只有自己可查看。',toolbar);
    const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');
    if(!photos.length){body.classList.add('life-one');card('相册还没有作品','拍摄、加上标题和边框，然后保存到相册。');return;}

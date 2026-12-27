@@ -1,7 +1,7 @@
 import type { PracticeExercise, PracticeFocus } from '../contracts/api';
 import type { PracticeDraft } from './practice-storage';
 
-const formats: readonly PracticeFocus[] = ['today','recall','recall30','mistakes','learned','dictation','tiles','unitTest','units','rewrite','listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
+const formats: readonly PracticeFocus[] = ['today','recall','recall30','mistakes','learned','dictation','tiles','unitTest','unitExtra','units','rewrite','listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
 export function practiceFocus(value: unknown): PracticeFocus | undefined {
   return formats.find(item => item === value);
 }
@@ -93,14 +93,24 @@ export function caseMismatch(answer: string, expected: string): boolean {
   const tokens = answer.trim().split(/\s+/);
   return required.split(/\s+/).some((word, i) => /^[A-Z]/.test(word) && !/^[A-Z]/.test(tokens[i] || ''));
 }
-export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false) {
+export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false, contextPrompt?: string) {
   // 'practice' is also a US verb. 'practise' is never the noun.
-  const plain = value.normalize('NFKC').trim();
+  const typed = value.normalize('NFKC').trim();
+  // Sentence-initial Who is a correct inflection of who. WHO is still
+  // a different answer. Never apply this exception to a vocabulary card.
+  const plain = contextPrompt && /^[\s"'“‘(]*_____/.test(contextPrompt) &&
+    /^[a-z]/.test(expected) && /^[A-Z]/.test(typed)
+    ? typed[0].toLowerCase() + typed.slice(1) : typed;
   if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
     /^practise\.*$/i.test(plain)) return false;
   const input = normalizeSpelling(value);
   if (!input || !/[a-z0-9]/.test(input)) return false;
   return expected.split('/').some(form => {
+    if (/(?:英式|美式|简写|完整拼写)/.test(meaning)) {
+      // Only a prompt explicitly requesting a variant is variant-specific.
+      const exact = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/\.$/,'').replace(/\s+/g,' ');
+      if (exact(plain) !== exact(form)) return false;
+    }
     const target = spellingForm(form, form);
     const attempt = spellingForm(plain, form);
     return (!checkCase || !caseMismatch(plain, form)) &&

@@ -11,6 +11,7 @@ import { currentCatalogId } from '../data/pep-catalog';
 import { DataStore } from '../store/data.store';
 import { CreateChildDto } from './dto/create-child.dto';
 import type { UpdateDailyGoalDto } from './dto/update-daily-goal.dto';
+import type { UpdateChildTextbookDto } from './dto/update-child-textbook.dto';
 
 function childIdForRequest(parentId: string, requestId: string) {
   const bytes = createHash('sha256')
@@ -102,6 +103,7 @@ export class ChildrenService {
     parent: ParentUser,
     childId: string,
     textbookId: string,
+    options: Omit<UpdateChildTextbookDto,'textbookId'> = {},
   ) {
     const child = await this.store.findChild(childId);
     if (!child || child.parentId !== parent.id) {
@@ -109,6 +111,19 @@ export class ChildrenService {
     }
     const book = await this.store.findTextbook(currentCatalogId(textbookId) ?? textbookId);
     if (!book) throw new NotFoundException('教材不存在');
+    const { promoteFromGrade, expectedTextbookId } = options;
+    if (promoteFromGrade !== undefined || expectedTextbookId !== undefined) {
+      if (!Number.isInteger(promoteFromGrade) || promoteFromGrade === undefined || promoteFromGrade < 1 ||
+          promoteFromGrade >= 9 || typeof expectedTextbookId !== 'string' ||
+          book.grade !== promoteFromGrade + 1 || /^(demo|original)-/.test(book.id)) {
+        throw new BadRequestException('请确认当前年级和下一年级的正式词书。');
+      }
+      if (child.grade === book.grade && child.textbookId === book.id) return toPublicChild(child);
+      if (child.grade !== promoteFromGrade || (child.textbookId ?? '') !== expectedTextbookId) {
+        throw new ConflictException('孩子的年级或教材已变化，请刷新后重新确认。');
+      }
+      return toPublicChild(await this.store.promoteChild(parent.id, childId, promoteFromGrade, expectedTextbookId, book.id));
+    }
     if (book.grade !== child.grade) {
       throw new BadRequestException('教材年级与孩子档案不一致');
     }

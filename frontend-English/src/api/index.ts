@@ -77,10 +77,10 @@ export async function createChild(data: {
   return child
 }
 
-export function updateChildTextbook(childId: string, textbookId: string) {
+export function updateChildTextbook(childId: string, textbookId: string, promotion?: {promoteFromGrade:number;expectedTextbookId:string}) {
   return request<Child>(`/children/${childId}/textbook`, {
     method: 'POST',
-    data: { textbookId },
+    data: { textbookId, ...promotion },
   })
 }
 
@@ -96,8 +96,8 @@ export function startPractice(data: { mode: 'normal' | 'review'; unitId?: string
   return request<PracticePacket>('/study/practice', { method: 'POST', data });
 }
 
-export function submitSession(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number, syncVersion?: number) {
-  return request<SessionResult>('/study/sessions', { method: 'POST', data: { sessionId, answers, activeSeconds, syncVersion } });
+export function submitSession(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number, syncVersion?: number, finishedAt?: number) {
+  return request<SessionResult>('/study/sessions', { method: 'POST', data: { sessionId, answers, activeSeconds, syncVersion, finishedAt } });
 }
 
 export function fetchReview() {

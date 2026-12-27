@@ -5,7 +5,7 @@ import type { ChildProfile } from '../domain/types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { shanghaiDate } from '../common/day';
 import { gradedUsage, schoolUsage } from '../common/word';
-import { readUnitPaper, readStoredResult, type StoredResult } from './saved-practice';
+import { readStudyQuestions, readUnitPaper, readStoredResult, type StoredResult } from './saved-practice';
 import { judgeZhToEn } from './answer-judge';
 import type { AnswerDto } from './dto/submit-session.dto';
 
@@ -45,7 +45,44 @@ export async function unitTestSummary(db: PrismaService, childId: string) {
   return items;
 }
 
-function packet(row: PracticeSession, child: ChildProfile, unitId: string) {
+export const EXTRA_PREFIX = 'unit-extra:';
+
+// Supplementary practice is separate from the single, immutable formal score.
+// Count different active learned words, even after simultaneous retries, and
+// never include the key of a remaining item in the completed-test response.
+export async function unitCoverage(db: Prisma.TransactionClient, childId: string, unitId: string,
+  tested?: readonly TestWord[], submitted: readonly TestWord[] = []) {
+  if (!tested) {
+    const prior = await db.practiceSession.findUnique({ where: { id:sessionKey(childId,unitId) } });
+    if (!prior?.result || prior.childId !== childId || prior.mode !== PREFIX + unitId) {
+      throw new BadRequestException('请先完成本单元测试。');
+    }
+    tested = readUnitPaper(prior.questions).questions;
+  }
+  const [current, supplements] = await Promise.all([
+    db.word.findMany({
+      where:{ unitId, retired:false, reviewStates:{ some:{childId} } },
+      orderBy:[{sortOrder:'asc'},{id:'asc'}],
+    }),
+    db.practiceSession.findMany({
+      where:{childId,mode:EXTRA_PREFIX+unitId,result:{not:null}}, select:{questions:true},
+    }),
+  ]);
+  const identity = (word: TestWord) => JSON.stringify([word.id,word.spelling,word.meaning]);
+  const paper = new Set(tested.map(identity));
+  const extra = new Set(submitted.map(identity));
+  for (const row of supplements) {
+    for (const w of readStudyQuestions(row.questions)) extra.add(identity(w));
+  }
+  const outside = current.filter(w => !paper.has(identity(w)));
+  const waiting = outside.filter(w => !extra.has(identity(w)));
+  return { waiting, coverage: {
+    unitId, total:current.length, tested:current.length - outside.length,
+    extra:outside.length - waiting.length, remaining:waiting.length,
+  } };
+}
+
+async function packet(db: PrismaService, row: PracticeSession, child: ChildProfile, unitId: string) {
   if (row.childId !== child.id || row.mode !== PREFIX + unitId) throw new NotFoundException('没有找到这份单元测试');
   const { title, questions } = readUnitPaper(row.questions);
   return {
@@ -54,20 +91,21 @@ function packet(row: PracticeSession, child: ChildProfile, unitId: string) {
     words: row.result ? [] : questions.map(({ id, meaning, usageCue }) => ({
       id, unitId, meaning, usageCue, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
     })),
-    ...(row.result ? { completedTest: readStoredResult(row.result) } : {}),
+    ...(row.result ? { completedTest: { ...readStoredResult(row.result),
+      coverage:(await unitCoverage(db,child.id,unitId,questions)).coverage } } : {}),
   };
 }
 
 export async function openUnitTest(db: PrismaService, child: ChildProfile, unitId: string) {
   const id = sessionKey(child.id, unitId);
   const prior = await db.practiceSession.findUnique({ where: { id } });
-  if (prior) return packet(prior, child, unitId);
+  if (prior) return packet(db, prior, child, unitId);
   const unit = await db.unit.findUnique({
     where: { id: unitId },
     select: {
       title: true,
       words: {
-        where: { retired: false }, orderBy: { id: 'asc' },
+        where: { retired: false }, orderBy: [{sortOrder:'asc'}, { id: 'asc' }],
         select: { id: true, spelling: true, meaning: true, example: true,
           reviewStates: { where: { childId: child.id }, select: { wordId: true } } },
       },
@@ -93,7 +131,7 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
     where: { id }, update: {},
     create: { id, childId: child.id, mode: PREFIX + unitId, questions: JSON.stringify(paper) },
   });
-  return packet(row, child, unitId);
+  return packet(db, row, child, unitId);
 }
 
 export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeSession, answers: AnswerDto[], dailyLimit: number, now: Date) {
@@ -116,6 +154,7 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
   const result = {
     day, total, correct, accuracy: Math.round(100 * correct / total), mode: 'review' as const,
     unitSubmittedAt: now.toISOString(),
+    coverage: (await unitCoverage(db,row.childId,unitId,questions)).coverage,
     unitTest: { unitId, title, wrongs }, independentCorrect: correct, earnedPoints: 0, retryWords: wrongs.length,
     dailyLimit, studiedToday: await db.studyAttempt.count({ where: { childId: row.childId, day, diagnosticOnly: false, recallAssessment: false } }),
   };

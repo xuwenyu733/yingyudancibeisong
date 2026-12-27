@@ -131,7 +131,7 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report, familyOnly
       const y = 656 + i * 63;
       if (i) box(54, y - 31, 492, 1, '#E3EFE7');
       label(word.spelling, 54, y, 22, ink, 345, 'left', true);
-      label(word.meaning, 54, y + 23, 18, muted, 345);
+      label((word.retired ? '已下架 · ' : '') + word.meaning, 54, y + 23, 18, muted, 345);
       label('答错 ' + word.wrongCount + ' 次', 546, y + 10, 19, '#974512', 134, 'right', true);
     });
   }

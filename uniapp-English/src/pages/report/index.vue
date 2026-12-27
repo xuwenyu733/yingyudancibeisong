@@ -14,6 +14,10 @@
     <view v-else-if="report" class="card weekly">
       <text class="kicker">近 7 天</text>
       <view class="heading">{{ title }}</view>
+      <view class="snapshot-note muted" role="status">
+        <text>{{ checking ? '正在核对最新周报…' : stale ? '暂时无法更新，已暂停生成海报。以下记录截至 ' + checkedAt : '最后核对 ' + checkedAt }}</text>
+        <button class="btn btn-line" :disabled="checking || making" @click="refreshReport">刷新周报</button>
+      </view>
       <view class="stats">
         <view>
           <view class="num">{{ report?.studiedCount || 0 }}</view>
@@ -47,7 +51,7 @@
     <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
       <view class="preview-head">
         <view class="heading">海报预览</view>
-        <button class="btn" @click="savePoster">保存海报</button>
+        <button class="btn" :disabled="checking || stale" @click="savePoster">保存海报</button>
       </view>
       <text class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}保存后不会自动分享。</text>
       <image class="poster" :src="posterPath" :alt="familyPoster ? title : '单词成长周记'" mode="widthFix" @click="preview" />
@@ -61,10 +65,10 @@
       <view class="heading">近 7 天答错的词</view>
       <text v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</text>
       <view v-for="(word, index) in report.wrongTop" :key="index" class="weak">
-        <text>{{ word.spelling }} · {{ word.meaning }}</text>
+        <text>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</text>
         <text class="count">答错 {{ word.wrongCount }} 次</text>
       </view>
-      <text class="muted">在「今日冒险」里点「复习学过的单词」，就能再练以前的错词。</text>
+      <text class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</text>
     </view>
 
     <canvas
@@ -81,7 +85,7 @@ import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { computed, nextTick, ref } from "vue";
 import { onHide, onShareAppMessage, onShow, onUnload } from "@dcloudio/uni-app";
-import { fetchWeekly } from "../../api";
+import { useWeeklySnapshot } from "../../utils/weekly-snapshot";
 import type { WeeklyReport } from "../../types/api";
 import { ensureLogin } from "../../utils/auth";
 import { drawWeeklyPoster } from "../../utils/poster";
@@ -93,6 +97,8 @@ const familyPoster = ref(false);
 const posterVersion = ref(0);
 const making = ref(false);
 const posterError = ref("");
+const snapshot = useWeeklySnapshot(report, () => { posterPath.value = ""; });
+const { checkedAt, stale, checking } = snapshot;
 let exportTimer: ReturnType<typeof setTimeout> | undefined;
 let exportNumber = 0;
 
@@ -122,13 +128,17 @@ function goBack() {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-function makePoster(familyOnly = false) {
+async function makePoster(familyOnly = false) {
   const profile = scope.start();
   if (!profile || !report.value || making.value) return;
   posterError.value = "";
   posterPath.value = "";
   familyPoster.value = familyOnly;
   making.value = true;
+  if (!await snapshot.refresh(profile.childId, () => scope.current(profile)) || !scope.current(profile)) {
+    if (scope.current(profile)) making.value = false;
+    return;
+  }
   const generation = ++exportNumber;
   const live = () => scope.current(profile) && generation === exportNumber;
   function fail() {
@@ -181,7 +191,7 @@ function preview() {
 }
 
 function savePoster() {
-  if (!scope.start() || !posterPath.value) return;
+  if (!scope.start() || !posterPath.value || stale.value || checking.value) return;
   // #ifdef H5
   const link = document.createElement("a");
   link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png';
@@ -217,23 +227,26 @@ const scope = useGuardianPage(() => {
   if (posterPath.value) uni.closePreviewImage({ fail: () => { /* Already closed. */ } });
   // #endif
   posterVersion.value++;
-  report.value = null;
+  snapshot.clear();
   stopExport();
   posterPath.value = "";
   posterError.value = "";
 }, async (_, profile) => {
-  const result = await fetchWeekly();
-  if (!scope.current(profile)) return;
-  if ((result.child?.id || "") !== profile.childId) throw new Error("周报与当前孩子不一致，请重新加载。");
-  report.value = result;
-});
+  await snapshot.refresh(profile.childId, () => scope.current(profile), true);
+}, profile => { if (!making.value) void snapshot.refresh(profile.childId, () => scope.current(profile)); });
 const { loading, loadError, load } = scope;
+function refreshReport() {
+  const profile=scope.start();
+  if (profile && !making.value) void snapshot.refresh(profile.childId, () => scope.current(profile));
+}
 onShow(() => { if (ensureLogin()) scope.show(); });
 onHide(scope.hide);
 onUnload(scope.hide);
 </script>
 
 <style scoped>
+.snapshot-note {display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:8px 0;font-size:13px}
+.snapshot-note .btn {width:auto;margin:0;min-height:44px;padding:7px 12px;height:auto;font-size:14px}
 .poster-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:10px; }
 .poster-options .btn { margin:0; width:100%; min-height:46px; font-size:16px; }
 .poster-note { margin:20px 0 12px; font-size:14px; line-height:1.6; }

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, link } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { inspectLearning, sealBackup, verifyBackup, restoreBackup, pruneExpiredBackups } from './sealed-backup.mjs';
+import { compareRecovery, inventoryBackups, inspectLearning, sealBackup, verifyBackup, restoreBackup, pruneExpiredBackups } from './sealed-backup.mjs';
 
 async function fixture(t) {
   const root=await mkdtemp(join(tmpdir(),'wordquest-synthetic-'));
@@ -80,4 +80,40 @@ test('expire only authenticated v2 archives, preserving three valid copies, unex
   const newer=await make(now-1000);
   assert.equal((await pruneExpiredBackups(root,now)).removed,1);
   await verifyBackup(newer.dir,newer.keyFile);
+});
+
+test('read-only expiry alert preserves the last safe copies and warns without a new backup',async t=>{
+  const {root,make}=await fixture(t);
+  const now=Date.now();
+  const old=await make(now-45*86400000);
+  const report=await inventoryBackups(root,now);
+  assert.equal(report.overdue,true);
+  assert.equal(report.protectedOld,1);
+  assert.equal(report.older,1);
+  await verifyBackup(old.dir,old.keyFile);
+  await make(now-100);
+  assert.equal((await inventoryBackups(root,now,false)).overdue,false);
+});
+
+test('recovery comparison does not reactivate deleted families or reveal family identifiers',async t=>{
+  const {root}=await fixture(t);
+  const paths=['old.db','live.db'].map(f=>join(root,f));
+  for(const file of paths){
+    const db=new DatabaseSync(file);
+    try{
+      db.exec(`CREATE TABLE Parent(id TEXT,authRevision INT);CREATE TABLE Child(id TEXT);
+        CREATE TABLE FamilyDevice(id TEXT,revokedAt INT,revision INT);
+        CREATE TABLE WechatConsent(parentId TEXT,version TEXT,acceptedAt INT);
+        CREATE TABLE FamilyCredential(parentId TEXT,consentVersion TEXT,consentedAt INT,erasureScope TEXT);
+        INSERT INTO Parent VALUES ('hidden',1);INSERT INTO Child VALUES ('sibling');
+        INSERT INTO FamilyDevice VALUES ('dev',NULL,1);
+        INSERT INTO FamilyCredential VALUES('hidden','v1',1,NULL);`);
+      if(file===paths[0])db.exec("INSERT INTO Parent VALUES ('erased',1);INSERT INTO Child VALUES ('removed');");
+      else db.exec("UPDATE Parent SET authRevision=2;UPDATE FamilyDevice SET revokedAt=10;UPDATE FamilyCredential SET erasureScope='family';");
+    }finally{db.close()}
+  }
+  const diff=await compareRecovery(...paths);
+  for(const field of ['removedFamilies','removedChildren','changedAccounts','revokedDevices','changedConsent'])assert.equal(diff[field],1);
+  assert.equal(diff.canPromote,false);
+  assert(!/sibling|hidden|erased/.test(JSON.stringify(diff)));
 });

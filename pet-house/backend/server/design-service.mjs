@@ -38,8 +38,18 @@ export async function createDesignService(pool,{repository,validate,sourceRoot,m
     for(const value of candidates){try{await connection.execute('INSERT INTO social_room_designs(design_code,owner_key,room_id,snapshot_json,revision,created_at,updated_at) VALUES(?,?,?,?,1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))',[value,me.accountKey,roomId,raw]);code=value;revision=1;break;}catch(error){if(error.code!=='ER_DUP_ENTRY')throw error;}}
     if(!code)throw fail(409,'DESIGN_CODES_FULL','4位装修码已全部分配，请联系管理员扩充分享方式');
    }
-   await connection.commit();return {ok:true,code,revision,name:snapshot.name};
+   const [stamp]=managedSharing?await connection.execute('SELECT DATE_ADD(updated_at,INTERVAL 7 DAY) expiresAt FROM social_room_designs WHERE design_code=?',[code]):[[]];
+   await connection.commit();return {ok:true,code,revision,name:snapshot.name,expiresAt:stamp[0]?.expiresAt};
   }catch(error){await connection.rollback();throw error;}finally{connection.release();}
+ }
+ async function current(me,roomId){
+  if(typeof roomId!=='string'||!/^room-[1-6]$/.test(roomId))throw fail(400,'INVALID_ROOM','请选择自己的楼层');
+  limit('current:'+me.accountKey,60);
+  const allowed=managedSharing?"(d.owner_key NOT LIKE 'learner-%' OR EXISTS (SELECT 1 FROM room_share_policy p WHERE p.account_key=d.owner_key AND p.enabled=1))":"d.owner_key NOT LIKE 'learner-%'";
+  const [rows]=await pool.execute(`SELECT d.design_code code, d.revision, DATE_ADD(d.updated_at,INTERVAL 7 DAY) expiresAt,
+   JSON_UNQUOTE(JSON_EXTRACT(d.snapshot_json,'$.name')) name FROM social_room_designs d
+   WHERE d.owner_key=? AND d.room_id=? AND d.updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) AND ${allowed}`,[me.accountKey,roomId]);
+  return rows.length?{ok:true,...rows[0]}:{ok:true,code:null};
  }
  async function find(me,code){
   limit('read:'+me.accountKey,60);
@@ -57,5 +67,5 @@ export async function createDesignService(pool,{repository,validate,sourceRoot,m
    return {ok:true,revoked:count>0};
   });
  }
- return {publish,find,revoke};
+ return {publish,find,revoke,current};
 }

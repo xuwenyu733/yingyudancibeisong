@@ -107,8 +107,15 @@ export async function registerSwipeChecks(check, {desktop, child, unit, useWebKi
     assert.equal(await scrollY(page),top);
     await page.keyboard.press('Escape');
     await sheet.waitFor({state:'hidden'});
-    await drag(page,130,460,-120);
-    await page.waitForFunction(start=>scrollY>start+100,top);
+    // A native select opens its own picker on mouse-down. Drag on a visible
+    // action in the parent card, and assert we scroll without opening it.
+    const route = page.url();
+    const [fromX,fromY] = await center(page.locator('.child-card .add-chip').first());
+    const afterClose = await scrollY(page);
+    await drag(page,fromX,fromY,-120);
+    await page.waitForFunction(start=>scrollY>start+100,afterClose);
+    assert.equal(page.url(),route);
+    assert.equal(await sheet.isVisible(),false);
   },family);
   if (!useWebKit) {
     await check('native-touch-on-cta-scrolls-without-starting-class',async(page,go)=>{

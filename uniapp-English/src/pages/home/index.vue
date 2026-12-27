@@ -35,6 +35,17 @@
       <button class="btn btn-line" @click="continuePractice(entry)">{{ entry.waiting ? '查看提交状态' : entry.fresh ? '从第一题开始' : '继续上次练习' }}</button>
     </view>
 
+    <view v-if="homePractice.more.length" class="card extra-drafts">
+      <button class="btn btn-line" :aria-expanded="showMoreDrafts" @click="showMoreDrafts = !showMoreDrafts">
+        {{ showMoreDrafts ? '收起其他练习' : '其他未完成练习' }}（{{ homePractice.more.length }}）
+      </button>
+      <template v-if="showMoreDrafts">
+        <view class="last-practice" v-for="entry in homePractice.more" :key="entry.sessionId">
+          <view><text class="last-practice-title">{{ entry.title }}</text><text class="muted last-practice-note">{{ practiceReturnLabel(entry) }}</text></view>
+          <button class="btn btn-line" :aria-label="entry.title + '，' + practiceReturnLabel(entry)" @click="continuePractice(entry)">{{entry.fresh ? '从第一题开始' : '继续练习'}}</button>
+        </view>
+      </template>
+    </view>
     <view v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
       <view>
         <text v-if="lastRecap?.evidenceVersion === 2 && lastRecap.corrected.length" class="last-practice-title">上次自己改对了 {{ lastRecap.corrected.length }} 个词 · {{ lastRecap.corrected.slice(0, 3).join('、') }}</text>
@@ -76,8 +87,8 @@
         </view>
         <view v-if="task?.recallReady || task?.recall30Ready" class="recall-row">
             <text class="muted recall-note">想看还记得多少？可以在复习前先试试，不计分。</text>
-          <button v-if="task?.recallReady" class="btn btn-line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
-          <button v-if="task?.recall30Ready" class="btn btn-line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
+          <button v-if="task?.recallReady" class="btn btn-line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词{{ (task.recallTotal || 0) > task.recallReady ? '（共 ' + task.recallTotal + ' 词待测）' : '' }}</button>
+          <button v-if="task?.recall30Ready" class="btn btn-line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词{{ (task.recall30Total || 0) > task.recall30Ready ? '（共 ' + task.recall30Total + ' 词待测）' : '' }}</button>
         </view>
       </view>
 
@@ -296,6 +307,8 @@ function isInForeground() {
 }
 
 const syncLabel = ref('');
+const showMoreDrafts = ref(false);
+watch(() => task.value?.child?.id, () => { showMoreDrafts.value = false; });
 const continuity = createContinuityMonitor(isInForeground, value => { syncLabel.value = value; });
 
 function scheduleDayCheck() {
@@ -512,6 +525,11 @@ onHide(() => {
 </script>
 
 <style scoped>
+.extra-drafts{display:grid;gap:12px;margin:12px 0;}
+.extra-drafts .last-practice{margin:0;border-top:1px solid #dce9e1;padding-top:12px}
+.extra-drafts .btn{white-space:normal;min-height:44px;height:auto}
+.recall-row button.btn{height:auto;white-space:normal;line-height:1.45;min-width:0;overflow-wrap:anywhere}
+
 .shared-design { margin: 20rpx 0; border-color: #9ed7c9; }
 .design-actions { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 20rpx; }
 .design-actions .btn { flex: 1 0 210rpx; margin: 0; min-height: 44px; }

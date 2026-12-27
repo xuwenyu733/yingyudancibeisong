@@ -1,7 +1,8 @@
+import {roomWordFocus} from './room-word-focus.mjs';
 import { createRequestId } from './request-id.mjs';
 import {
   ROOM_LESSONS, ROOM_LESSON_STEPS, ROOM_READ_ALONGS, advanceRoomLesson, answerRoomLesson, createRoomLessonState, currentRoomLessonStep,
-  isRoomLesson, markRoomLessonHint, parseRoomLessonState, roomLessonEvidence, roomLessonKey,
+  roomLessonExpired, isRoomLesson, markRoomLessonHint, parseRoomLessonState, roomLessonEvidence, roomLessonKey,
 } from './room-language-lesson.mjs';
 
 const AREAS = { garden: '示范花园', kitchen: '小屋厨房', lab: '科学观察台', balcony: '新场景 · 小阳台' };
@@ -42,6 +43,7 @@ export function createRoomLanguageView({
     return createRoomLessonState(activity, createRequestId(win.crypto), Date.now());
   }
   let state = loadState() || newState();
+  let old = roomLessonExpired(state),storyControl=null;
   let audio = null, utterance = null, audioTimer = 0, audioSerial = 0, playingReview = null;
   let ready = false, disposed = false, showTranscript = false, showCue = false, flash = null;
   let view = lightOnly ? 'light' : '3d', scene = null, viewGeneration = 0, sceneUnavailable = false, saveFailed = false;
@@ -91,6 +93,43 @@ export function createRoomLanguageView({
   const resultTitle = node('h4', '任务完成', done);
   resultTitle.tabIndex = -1;
   const resultIntro = node('p', '', done);
+  const brought = node('section',null,done,'room-word-focus');
+  const focusId = new URLSearchParams(win.location?.hash?.slice(1)||'').get('roomWord');
+  function showFocus(){
+    brought.replaceChildren();
+    const task = !old && roomWordFocus(focusId,activity,state.attemptId);
+    brought.hidden=!task;
+    if(!task)return;
+    node('h5','刚学的词 · '+task.meaning,brought);
+    node('p','再认一次，选出对应的英文。只在本机记录，不加分。',brought);
+    const row=node('div',null,brought,'room-language-review-actions');
+    const status=node('p','',brought,'room-story-feedback');
+    status.setAttribute('role','status');
+    const paint=()=>{
+      const recall = state.wordRecall;
+      const same = recall?.id===task.id;
+      for(const option of row.querySelectorAll('button')){
+        option.disabled=!!(same&&recall.done);
+        option.dataset.unavailable=String(option.disabled);
+        option.dataset.correct=String(option.disabled&&option.textContent===task.spelling);
+      }
+      if(!same)return;
+      status.textContent=recall.done?(recall.first?'第一遍就认出了 ':'改对了，读一遍 ')+task.spelling+'。':'再想想“'+task.meaning+'”怎么说。';
+      if(saveFailed)status.textContent+=' 设备空间不足，这次只在当前页面保留。';
+    };
+    for(const option of task.choices){
+      const choice=button(option,()=>{
+        if(disposed||!ended()||old||syncFromOtherTab())return;
+        const same=state.wordRecall?.id===task.id;
+        if(same&&state.wordRecall.done)return;
+        const done=task.spelling===option;
+        state={...state,wordRecall:{id:task.id,first:!same&&done,done}};
+        persist();updateSaveNote();paint();
+      },row);
+      choice.lang='en';
+    }
+    paint();
+  }
   const resultList = node('ul', null, done);
   resultList.setAttribute('aria-label', '听一听，再试着自己说');
   resultList.addEventListener('click', (event) => {
@@ -108,7 +147,8 @@ export function createRoomLanguageView({
   button(closeLabel, () => onClose?.(), finishActions, 'room-language-listen');
   if (household) button(household.label, household.run, finishActions);
   if (onPostcard) button('做一张双语明信片', onPostcard, finishActions);
-  button('再练一次', () => {
+  const restart = button('再练一次', () => {
+    old=false;
     state = newState();
     persist();
     resetStep();
@@ -117,6 +157,32 @@ export function createRoomLanguageView({
   }, finishActions);
 
   const reading = node('details', null, done, 'room-language-reading');
+  function playStory(text,control,status) {
+    if(disposed||doc.hidden||!ended())return;
+    stopAudio();
+    const serial=audioSerial;
+    const finish=ok=>{
+      if(disposed||audioSerial!==serial)return;
+      stopAudio();
+      status.textContent=ok?'':'暂时没有可用的本机英语朗读，可以读英文或点开中文。';
+    };
+    try{
+      const synth=win.speechSynthesis;
+      const voice=synth?.getVoices().find(v=>v.localService===true&&/^en(?:[-_][a-z0-9]{1,8})*$/i.test(v.lang));
+      if(!voice||!win.SpeechSynthesisUtterance)return finish(false);
+      status.textContent='';storyControl=control;
+      control.textContent='朗读中…';control.setAttribute('aria-busy','true');
+      utterance=new win.SpeechSynthesisUtterance(text);
+      utterance.voice=voice;utterance.lang=voice.lang;utterance.rate=.88;
+      let started=false;
+      utterance.onstart=()=>{started=true;};
+      utterance.onend=()=>finish(started);
+      utterance.onerror=()=>finish(false);
+      audioTimer=win.setTimeout(()=>finish(false),16000);
+      synth.speak(utterance);
+    }catch{finish(false);}
+  }
+  reading.addEventListener('toggle',()=>{if(!reading.open&&storyControl)stopAudio();},listen);
   function showReading() {
     reading.replaceChildren();
     reading.open = false;
@@ -125,11 +191,17 @@ export function createRoomLanguageView({
     if (!lines) return;
     node('summary', '和伙伴读个小故事', reading);
     node('p', '试着读给伙伴听，点英文可看中文。自由练习，不计成绩。', reading);
-    for (const [text, meaning] of lines) {
-      const hint = node('details', null, reading);
+    const status=node('p','',null,'room-story-feedback');
+    status.setAttribute('role','status');
+    for (const [index,[text, meaning]] of lines.entries()) {
+      const row=node('div',null,reading,'room-story-line');
+      const hint = node('details', null, row);
       node('summary', text, hint).lang = 'en';
       node('p', meaning, hint);
+      const listenLine=button('听故事',()=>playStory(text,listenLine,status),row);
+      listenLine.setAttribute('aria-label','听故事第 '+(index+1)+' 句');
     }
+    reading.append(status);
   }
   function persist() {
     if (!storageKey) { saveFailed = true; return; }
@@ -143,7 +215,7 @@ export function createRoomLanguageView({
   }
   function emitEvidence() {
     const evidence = roomLessonEvidence(state, childId);
-    if (!evidence) return;
+    if (!evidence||old||roomLessonExpired(state)) return;
     try { onEvidence?.(evidence); } catch { /* Reopening the completed attempt can send the same receipt again. */ }
   }
   function setView(nextView) {
@@ -169,7 +241,8 @@ export function createRoomLanguageView({
     const current = currentRoomLessonStep(state);
     if (!scene || !current) return;
     const { choices } = current.stages[state.actionIndex];
-    scene.setChoices(choices, lesson.area ? activity : current.scene);
+    scene.setChoices(choices, lesson.area ? activity : current.scene,
+      [state.attemptId,state.stepIndex,state.actionIndex].join(':'));
     if (state.steps.length > state.stepIndex) scene.confirm(current.stages[state.actionIndex].correct, current.stepId);
   }
   function showScene() {
@@ -185,7 +258,7 @@ export function createRoomLanguageView({
       return;
     }
     viewport.hidden = false;
-    if (scene) { scene.draw(); return; }
+    if (scene) return;
     const generation = ++viewGeneration;
     const canvas = node('canvas', null, viewport);
     canvas.setAttribute('role', 'img');
@@ -198,7 +271,7 @@ export function createRoomLanguageView({
     }).catch(() => { if (!disposed && generation === viewGeneration) fallBack(); });
   }
 
-  function ended() { return state.stepIndex >= lesson.steps.length; }
+  function ended() { return old || state.stepIndex >= lesson.steps.length; }
   function answered() { return state.steps.length > state.stepIndex; }
   function revealControl(control) {
     control.focus({ preventScroll: true });
@@ -241,6 +314,7 @@ export function createRoomLanguageView({
 
   function stopAudio() {
     ++audioSerial;
+    if(storyControl){storyControl.textContent='听故事';storyControl.removeAttribute('aria-busy');storyControl=null;}
     if (playingReview) {
       const control = playingReview.querySelector('[data-review-listen]');
       control.textContent = '听这句';
@@ -378,13 +452,15 @@ export function createRoomLanguageView({
   }
 
   function render() {
-    const current = currentRoomLessonStep(state);
+    const current = old ? null : currentRoomLessonStep(state);
     stage.hidden = tasks.hidden = !current;
     done.hidden = !!current;
     updateSaveNote();
     if (!current) {
       context.textContent = '学习成果';
-      progress.textContent = lesson.steps.length + ' / ' + lesson.steps.length;
+      progress.textContent = state.steps.length + ' / ' + lesson.steps.length;
+      restart.textContent=old?'开始新练习':'再练一次';
+      resultTitle.textContent=old?'旧练习回顾':'任务完成';
       disposeScene();
       const independent = state.steps.filter(entry => entry.firstCorrect && !entry.assisted).length;
       const hints = state.steps.filter(entry => entry.assisted).length;
@@ -417,8 +493,13 @@ export function createRoomLanguageView({
         recall.setAttribute('aria-expanded','true');
         node('p', '', item, 'room-language-review-status').setAttribute('role','status');
       });
+      if(old){
+        resultIntro.textContent='这组练习开始已超过 90 天，仅供回顾，不会重复记入周报。请开始新练习。';
+        saveNote.textContent='已做过的句子可以继续听读。';
+      }
+      showFocus();
       showReading();
-      onProgress?.('complete');
+      onProgress?.(old?'expired':'complete');
       return;
     }
     onProgress?.(answered() ? 'answered' : ready ? 'continue' : 'active');
@@ -455,10 +536,12 @@ export function createRoomLanguageView({
   }
 
   function syncFromOtherTab() {
+    if(!old&&roomLessonExpired(state)){old=true;resetStep();render();return true;}
     if (saveFailed) return false;
     const latest = loadState();
     if (!latest || JSON.stringify(latest) === JSON.stringify(state)) return false;
     state = latest;
+    old=roomLessonExpired(state);
     resetStep();
     render();
     if (!ended()) feedback.textContent = '已读取这个设备上更新的练习进度。';

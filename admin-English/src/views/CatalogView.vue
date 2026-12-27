@@ -9,13 +9,17 @@ import {
   fetchWords,
   previewWordImport,
   publishWordImport,
+  latestImport,
   rollbackWordImport,
   upsertTextbook,
   upsertUnit,
   upsertWord,
 } from '../api'
+import { useSessionStore } from '../stores/session'
+import { AdminRequestError } from '../api/http'
 import type { Textbook, Unit, Word } from '../types'
 
+const session = useSessionStore()
 const textbooks = ref<Textbook[]>([])
 const units = ref<Unit[]>([])
 let unitRequest = 0
@@ -46,13 +50,16 @@ async function previewImport() {
 async function publishImport() {
   const preview = wordPreview.value
   const content = importText.value
-  if (!preview || importBusy.value || preview.unitId !== unitId.value) return
+  if (!preview || importBusy.value || saveWordPending.value || preview.unitId !== unitId.value) return
+  if (preview.rows.some(r=>r.before && r.before.meaning!==r.after.meaning) &&
+      !confirm('本次会更正旧词释义并沿用原学习记录。请确认含义未变。不同词义请用新编号单独新增。')) return
   importBusy.value = true
   try {
     const result = await publishWordImport(preview.unitId, content, preview.previewId)
     if (unitId.value !== preview.unitId || importText.value !== content) return
     wordPreview.value = null
-    await Promise.all([loadWords(), loadUnits()])
+    try { await Promise.all([loadWords(), loadUnits()]) }
+    catch { if(unitId.value===preview.unitId)importStatus.value='已发布，列表没有刷新。请重新读取词库，不要重复提交。'; return }
     if (unitId.value === preview.unitId && importText.value === content) {
       importStatus.value = '已发布 ' + result.count + ' 条单词。'
     }
@@ -60,14 +67,27 @@ async function publishImport() {
   finally { importBusy.value = false }
 }
 async function rollbackImport() {
-  if (!unitId.value || importBusy.value || !window.confirm('撤销这个单元最近一次未撤销的批量发布？学习记录将保留。')) return
+  if (!unitId.value || importBusy.value || saveWordPending.value) return
   importBusy.value = true
   const selected = unitId.value
   try {
-    const result = await rollbackWordImport(selected)
+    const key='wq-rollback:'+session.user?.id+':'+selected
+    const unresolved = sessionStorage.getItem(key)
+    const batch:Awaited<ReturnType<typeof latestImport>>=unresolved ? JSON.parse(unresolved) : await latestImport(selected)
+    if (unitId.value!==selected) return
+    if (!batch.revision) { importStatus.value='当前单元没有可撤销的批次。';return }
+    const stamp=batch.publishedAt ? new Date(batch.publishedAt).toLocaleString('zh-CN') : ''
+    if (!confirm((unresolved?'上次结果待确认。仅核对并重试批次 ':'撤销批次 ')+batch.revision+'（'+stamp+'，共 '+batch.count+' 个词）？学习记录将保留。')) return
+    sessionStorage.setItem(key,JSON.stringify(batch))
+    const result = await rollbackWordImport(selected, batch.revision).catch(reason=>{
+      if(reason instanceof AdminRequestError && [400,404].includes(reason.status)) sessionStorage.removeItem(key)
+      throw reason
+    })
+    sessionStorage.removeItem(key)
     if (unitId.value === selected) {
       wordPreview.value = null
-      await Promise.all([loadWords(), loadUnits()])
+      try { await Promise.all([loadWords(), loadUnits()]) }
+      catch {if (unitId.value===selected) importStatus.value='该批次已撤销，列表没有刷新，请重新读取。';return}
       if (unitId.value === selected) importStatus.value = '已撤销批次 ' + result.revision + '，共 ' + result.count + ' 个词。'
     }
   } catch (error) { if (unitId.value === selected) importStatus.value = error instanceof Error ? error.message : '撤销失败' }
@@ -95,7 +115,8 @@ const unitForm = ref({
   free: true,
 })
 const wordFormInput = ref<HTMLInputElement | null>(null)
-const wordForm = ref({
+const original = ref<Word>()
+const wordForm = ref<Word>({
   id: '',
   unitId: '',
   spelling: '',
@@ -150,6 +171,7 @@ async function loadWords() {
   })
   if (request !== wordRequest || !res) return
   words.value = res.items
+  rebaseEditor()
   wordTotal.value = res.total
 }
 
@@ -232,12 +254,34 @@ function editUnit(u: Unit) {
   }
 }
 
+function rebaseEditor() {
+  const old = original.value
+  if (!old) return
+  const latest=words.value.find(w=>w.id===old.id)
+  if (!latest) return
+  const fields=['spelling','meaning','phonetic','example'] as const
+  if(fields.every(k=>latest[k]===old[k]))return
+  const draft=wordForm.value
+  const collision=fields.some(k=>old[k]!==latest[k] && draft[k]!==old[k] && draft[k]!==latest[k])
+  if(collision) {
+    error.value='该词已被改动。已保留你的草稿，请在列表核对并重新选中最新版本后再修改。'
+    return
+  }
+  for(const key of fields) if(draft[key]===old[key]) draft[key]=latest[key]
+  draft.expectedVersion=latest.expectedVersion
+  original.value={...latest}
+  message.value='已读取最新词条，保留了不冲突的编辑。请核对后再保存。'
+}
+
 function editWord(w: Word) {
+  error.value=''
+  original.value={...w}
   wordForm.value = { ...w }
   wordFormInput.value?.focus()
 }
 
 function resetWordForm() {
+  original.value=undefined
   wordForm.value = {
     id: '',
     unitId: unitId.value,
@@ -340,7 +384,9 @@ const saveWordPending = ref(false)
 
 async function saveWord() {
   const selected = unitId.value
-  if (saveWordPending.value || !selected || wordForm.value.unitId !== selected) return
+  if (importBusy.value || saveWordPending.value || !selected || wordForm.value.unitId !== selected) return
+  if (original.value && original.value.meaning!==wordForm.value.meaning &&
+      !confirm('这是同一含义的校对吗？旧记录会保留。新含义请取消并另建词条。')) return
   const revision = editRevision
   const editor = wordForm.value
   const submitted = { ...editor, id: editor.id || undefined }
@@ -358,6 +404,8 @@ async function saveWord() {
       if (!submitted.id && !editor.id && saved.id) {
         wordForm.value.id = saved.id
       }
+      original.value={...saved}
+      wordForm.value.expectedVersion=saved.expectedVersion
       message.value = '上一次修改已保存，当前编辑的内容还没有保存。'
     }
     await Promise.all([loadWords(),loadUnits()])
@@ -555,7 +603,7 @@ async function changeWordPage(delta: number) {
       </div>
       <details v-if="unitId" class="word-import">
         <summary>批量导入与发布预览</summary>
-        <p>从表格粘贴最多 100 行，列顺序为单词、中文释义、音标、例句。相同拼写会预览为更正。</p>
+        <p>从表格粘贴最多 100 行，列顺序为单词、中文释义、音标、例句。拼写和大小写相同才视为更正。换词请另建新编号。</p>
         <textarea v-model="importText" :disabled="importBusy" rows="5" aria-label="批量词表" placeholder="从表格复制单元格后粘贴到这里"></textarea>
         <button class="btn line" type="button" :disabled="importBusy || !importText.trim()" @click="previewImport">预览</button>
         <button class="btn line" type="button" :disabled="importBusy || !unitId" @click="rollbackImport">撤销上一次批量发布</button>
@@ -574,14 +622,14 @@ async function changeWordPage(delta: number) {
       </details>
 
       <form class="form-grid" id="editor-wordForm" @submit.prevent="saveWord">
-        <label>ID（可空）<input :disabled="!unitId" v-model.trim="wordForm.id" maxlength="128" placeholder="留空自动生成" /></label>
+        <label>ID（可空）<input :disabled="!unitId || !!original" v-model.trim="wordForm.id" maxlength="128" placeholder="留空自动生成" /></label>
         <label>拼写<input :disabled="!unitId" ref="wordFormInput" v-model.trim="wordForm.spelling" required /></label>
         <label>音标<input :disabled="!unitId" v-model="wordForm.phonetic" /></label>
         <label>释义<input :disabled="!unitId" v-model.trim="wordForm.meaning" required /></label>
         <label class="full">例句<input :disabled="!unitId" v-model="wordForm.example" /></label>
       </form>
       <div class="toolbar">
-        <button class="btn" type="submit" form="editor-wordForm" :disabled="saveWordPending || !unitId">保存单词</button>
+        <button class="btn" type="submit" form="editor-wordForm" :disabled="saveWordPending || importBusy || !unitId">保存单词</button>
         <button class="btn ghost" type="button" @click="resetWordForm">清空表单</button>
       </div>
       <div class="table-wrap" tabindex="0" style="margin-top: 12px">

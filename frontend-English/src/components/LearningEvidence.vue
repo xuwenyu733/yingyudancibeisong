@@ -6,7 +6,7 @@ const props = defineProps<{ report: WeeklyReport | null }>();
 const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
 watch(() => props.report?.child?.id, reset);
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
-const timeWindows = computed(() => (props.report?.recallWindows || []).filter(item => item.assigned > 0 || item.tested > 0 || (item.late ?? 0) > 0));
+const timeWindows = computed(() => (props.report?.recallWindows || []).filter(item => item.assigned > 0 || item.tested > 0 || (item.late ?? 0) > 0 || !!item.lateSyncPending));
 const practicedSkills = computed(() => (props.report?.skills || []).filter(skill => skill.attempted > 0));
 import { homeActivityLabels } from '../utils/room-lesson';
 const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-junior': '花园科学任务', 'garden-transfer': '新情境任务', 'garden-junior-transfer': '新情境科学任务', 'room-water': '给小苗浇水', 'room-share': '和伙伴分享草莓' };
@@ -48,7 +48,7 @@ function train(focus: SkillFocus) {
           <span v-if="window.pending" class="recall-state">{{ window.pending }} 词待测</span>
         </div>
         <p v-if="window.tested" class="recall-result">独立答对 {{ window.independentCorrect }} / {{ window.tested }} 词</p>
-        <p v-else>{{ window.pending ? '可先做小测，再复习' : window.missed || window.late ? '本次未按时完成' : '到期后再测' }}</p>
+        <p v-else>{{ window.pending ? '可先做小测，再复习' : window.lateSyncPending ? '已补交，完成时间待核实' : window.missed || window.late ? '本次未按时完成' : '到期后再测' }}</p>
         <p class="muted">应测 {{ window.assigned }} 个词，按时测了 {{ window.tested }} 个<span v-if="window.late"> · {{ window.late }} 个词在小测结束后补测</span></p>
         <p v-for="(note,i) in checkDetails(window)" :key="note" class="muted" :class="{ 'recall-due': i === 0 && !!window.pending }">{{ note }}</p>
       </article>
@@ -68,6 +68,9 @@ function train(focus: SkillFocus) {
           <span class="training-go">去练习 ›</span>
         </button>
       </div>
+      <span v-if="plan.breakdown?.silentReading" class="path-caption">另有 {{ plan.breakdown.silentReading }} 次听辨改为看词，已计入总词次，未计入听辨。</span>
+      <span v-if="plan.breakdown?.other" class="path-caption">另有 {{ plan.breakdown.other }} 次旧版练习未记录题型。</span>
+      <span v-if="plan.breakdown?.freshAttempted" class="path-caption">首次出示的补充例句中，无提示答对 {{ plan.breakdown.freshCorrect }} / {{ plan.breakdown.freshAttempted }} 次。补充例句仍待教师校对，仅供练习。</span>
       <span class="path-caption">拼块和选择单独统计。听力改看文字后不计入听辨。句子填词不能代表口语能力。</span>
       <span v-if="issue" class="path-caption" role="status">{{ issue }}</span>
       <span class="practice-path-title">未来 7 天 · 已排复习词数</span>

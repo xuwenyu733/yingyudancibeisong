@@ -1615,11 +1615,13 @@ describe('AppController (e2e)', () => {
     expect((await db.word.findUniqueOrThrow({ where: { id: word.id } })).meaning).toBe('你好，见面打招呼');
     expect(await db.word.count({ where: { spelling: 'lantern', unitId: word.unitId } })).toBe(1);
     await publish('publish').send({ ...data, previewId: view.previewId }).expect(400);
-    await publish('rollback/' + word.unitId).expect(201);
+    const revision=(await app.get(AdminService).latestImport(word.unitId)).revision;
+    await publish('rollback/' + word.unitId).expect(400);
+    await publish('rollback/' + word.unitId).send({revision}).expect(201);
     expect((await db.word.findUniqueOrThrow({ where: { id: word.id } })).meaning).toBe(word.meaning);
     expect(await db.word.count({ where: { spelling: 'lantern', unitId: word.unitId, retired: true } })).toBe(1);
     expect(await db.wordImportRevision.count({ where: { unitId: word.unitId, revertedAt: { not: null } } })).toBe(1);
-    await publish('rollback/' + word.unitId).expect(404);
+    await publish('rollback/' + word.unitId).send({revision}).expect(201).expect(res=>{expect(res.body).toMatchObject({alreadyReverted:true,revision})});
   });
 
   it('does not remove owned items or erase previously granted task rewards from the admin view',async()=>{
@@ -1635,6 +1637,11 @@ describe('AppController (e2e)', () => {
       expect(await db.inventoryItem.count({where:{childId,itemId,equipped:true}})).toBe(1);
       expect(await db.dailyTaskClaim.count({where:{childId,taskId}})).toBe(1);
       expect(results.every(r=>r.status==='rejected')).toBe(true);
+      const row={id:randomUUID(),name:'草稿',category:'decor',price:10,desc:'测试',roomAction:'{}',active:false};
+      await admin.upsertShop({...row,mode:'create'});
+      await admin.deleteShop(row.id);
+      await expect(admin.upsertShop({...row,mode:'edit'})).rejects.toHaveProperty('status',400);
+      expect(await db.shopItem.count({where:{id:row.id}})).toBe(0);
     }finally{
       await db.parent.delete({where:{id:parentId}});
       await db.shopItem.deleteMany({where:{id:itemId}});
@@ -1682,6 +1689,10 @@ describe('AppController (e2e)', () => {
       await expect(admin.creditWallet(one,{...data,eventId:'study:'+one+':'+randomUUID()})).rejects.toHaveProperty('status',400);
       await expect(admin.creditWallet(one,{...data,eventId:randomUUID(),amount:2147483640})).rejects.toHaveProperty('status',400);
       expect(await db.walletLedger.count({where:{childId:one}})).toBe(2);
+      const manual=await admin.manualCredits(one,data.eventId);
+      expect(manual.items).toHaveLength(1);
+      expect(manual.items[0].delta).toBe(17);
+      expect((await admin.manualCredits(two,data.eventId)).items).toEqual([]);
       expect(await db.roomLearningCredit.count({where:{childId:one}})).toBe(0);
       expect(await db.wallet.findUnique({where:{childId:two}})).toBeNull();
     } finally { await db.parent.delete({where:{id:owner.id}}); }
@@ -1702,6 +1713,10 @@ describe('AppController (e2e)', () => {
         }});
       }
       const view=await admin.dashboard({id,role:'ADMIN'},now);
+      const family=(await admin.listParents({q:id})).items.find(row=>row.id===id);
+      expect(family?.openid).toBe('••••'+id.slice(-4));
+      expect((await admin.listOrders({q:id})).total).toBe(2);
+      expect(view.learning).toMatchObject({opened:0,finished:0,formal:0,diagnostic:0});
       expect(view.last7Days.slice(-2)).toEqual([
         {day:'2033-12-31',total:1,paid:1},{day:'2034-01-01',total:1,paid:1},
       ]);
@@ -1883,12 +1898,34 @@ describe('AppController (e2e)', () => {
     it('does not move a unit or a word through reuse of another catalogue id', async () => {
       await admin('units').send({ ...unit, textbookId: altBook }).expect(400);
       await admin('words').send({ ...word, unitId: otherUnit }).expect(400);
-      await admin('words').send({ ...word, meaning: '树木' }).expect(201);
+      const current=(await app.get(AdminService).listWords({unitId})).items[0];
+      await admin('words').send({ ...word, meaning: '树木' }).expect(400);
+      await admin('words').send({ ...current, meaning: '树木' }).expect(201);
+      await admin('words').send({ ...current, example:'old' }).expect(400);
       const words = reply.unit(await get('units/' + unitId + '/words').expect(200));
       expect(words.unit).toMatchObject({ id: unitId, wordCount: 1 });
       expect(words.words).toMatchObject([{ id: word.id, meaning: '树木' }]);
       await get('units/no-unit-' + randomUUID() + '/words').expect(404);
     });
+    it('keeps case-sensitive meanings and import order, scopes retries to a single batch',async()=>{
+      const service = app.get(AdminService);
+      async function publish(rows:string){
+        const preview=await service.importPreview({unitId,rows});
+        return service.publishImport({unitId,rows,previewId:preview.previewId});
+      }
+      const original=(await service.listWords({unitId})).items[0];
+      await expect(service.upsertWord({...original,spelling:'window'})).rejects.toMatchObject({status:400});
+      const a=await publish('WHO\t世界卫生组织\nwho\t谁\napple\t苹果\npeach\t桃');
+      const b=await publish('pear\t梨');
+      const lesson=reply.unit(await get('units/'+unitId+'/words').expect(200));
+      expect(lesson.words.map(w=>w.spelling)).toEqual([original.spelling,'WHO','who','apple','peach','pear']);
+      await expect(service.rollbackImport(unitId,a.revision)).rejects.toMatchObject({status:400});
+      await service.rollbackImport(unitId,b.revision);
+      await expect(service.rollbackImport(unitId,b.revision)).resolves.toMatchObject({alreadyReverted:true});
+      expect((await service.latestImport(unitId)).revision).toBe(a.revision);
+      expect((await service.listWords({unitId})).total).toBe(5);
+    });
+
     it('preserves spelling as a vocabulary word and skips only a real TSV header', async () => {
       const preview = (rows: string) => admin('words/import/preview').send({ unitId, rows }).expect(201);
       const lines = 'spelling\t拼写\nletter\t字母';
@@ -1943,12 +1980,13 @@ describe('AppController (e2e)', () => {
     });
 
     it('rejects duplicate and out-of-range task settings without breaking the student task list', async () => {
-      const task = { id: 'view-' + randomUUID(), key: randomUUID(), title: '答题检查', desc: '练习', metric: 'attempts', target: 1, reward: 12, sort: 3 };
+      const task = { mode:'edit', id: 'view-' + randomUUID(), key: randomUUID(), title: '答题检查', desc: '练习', metric: 'attempts', target: 1, reward: 12, sort: 3 };
       const other = 'second-' + randomUUID();
       try {
-        await post('tasks').send(task).expect(201);
+        await post('tasks').send(task).expect(400);
+        await post('tasks').send({...task,mode:'create'}).expect(201);
         await post('tasks').send({ ...task, title: '完成练习' }).expect(201);
-        const duplicate = await post('tasks').send({ ...task, id: other });
+        const duplicate = await post('tasks').send({ ...task, mode:'create', id: other });
         const invalid = await post('tasks').send({ ...task, id: other, key: randomUUID(), reward: 2 ** 31 });
         expect([duplicate.status, invalid.status]).toEqual([400, 400]);
         for (const values of [{ sort: -(2 ** 31) - 1 }, { sort: 2 ** 31 }, { target: 2 ** 31 }, { key: '   ' }]) {
@@ -1957,7 +1995,7 @@ describe('AppController (e2e)', () => {
         await post('tasks').send({ ...task, active: false }).expect(201);
         await post('tasks').send({ ...task, title: '保留停用状态' }).expect(201);
         expect((await app.get(PrismaService).dailyTaskDef.findUniqueOrThrow({ where: { id: task.id } })).active).toBe(false);
-        await post('shop').send({ id: 'example', name: '测试', category: 'outfit',
+        await post('shop').send({ mode:'create', id: 'example', name: '测试', category: 'outfit',
           price: 2 ** 31, desc: '', roomAction: '{}', active: false }).expect(400);
         await get('tasks').expect(200);
         expect(await app.get(PrismaService).dailyTaskDef.findUnique({ where: { id: other } })).toBeNull();
@@ -1971,7 +2009,7 @@ describe('AppController (e2e)', () => {
       const db = app.get(PrismaService);
       const item = await db.shopItem.findUniqueOrThrow({ where: { id: 'outfit-mint' } });
       const { id, category, price, name, desc, roomAction } = item;
-      const input = { id, category, price, name, desc, roomAction };
+      const input = { mode:'edit', id, category, price, name, desc, roomAction };
       try {
         await post('shop').send({ ...input, active: false }).expect(201);
         await post('shop').send({ ...input, price: price + 1 }).expect(201);

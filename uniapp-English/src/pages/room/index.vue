@@ -50,7 +50,7 @@ import { onHide, onLoad, onReady, onShow } from "@dcloudio/uni-app";
 import { usePlayerStore } from "../../stores/player";
 import { roomActivity, takeCourseActivity, recordRoomReport, syncRoomEvidence, type RoomActivity } from "../../utils/room-lesson";
 import { buildAuthenticatedRoomUrl, createNativeRoomOrientation } from "../../utils/room-bridge";
-import { capturePracticeProfile, practiceProfileIsCurrent, type PracticeProfile } from "../../utils/practice-storage";
+import { capturePracticeProfile, practiceProfileIsCurrent, readPracticeRecap, type PracticeProfile } from "../../utils/practice-storage";
 import { acknowledgedRoomRewards, readRoomHostMessage } from "../../utils/room-entry-contract";
 import { chromePadStyle, hydrateSafeArea, statusBarPx } from "../../utils/safe-area";
 
@@ -76,6 +76,7 @@ const tipFading = ref(false);
 import { designReference } from '../../utils/shared-design';
 let sharedDesign = '';
 let activity: RoomActivity | undefined;
+let lessonReceipt = '';
 let handoff: Awaited<ReturnType<typeof buildAuthenticatedRoomUrl>> | undefined;
 const fromPracticeResult = ref(false);
 const fromTaskList = ref(false);
@@ -93,6 +94,7 @@ onLoad(query => {
     uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/pet/index' }) });
   }
   fromPracticeResult.value = !!activity && pages[pages.length - 2]?.route === 'pages/study/result';
+  lessonReceipt = activity && !fromTaskList.value && typeof query?.returnReceipt === 'string' ? query.returnReceipt : '';
 });
 let roomGeneration = 0;
 let stopReport: (() => void) | undefined;
@@ -225,7 +227,10 @@ async function refresh() {
     if (serial !== roomGeneration) return;
     if (!practiceProfileIsCurrent(entry.profile)) throw new Error("档案刚发生切换，请重新打开小屋。");
     handoff = entry;
-    roomSrc.value = entry.url;
+    const recap = lessonReceipt ? readPracticeRecap(lessonReceipt) : null;
+    const wordId = activity && recap && recap.childId === entry.childId && recap.roomActivity === activity ? recap.roomWordId : undefined;
+    const term = wordId && /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(wordId) ? wordId : '';
+    roomSrc.value = entry.url + (term ? (entry.url.includes('#') ? '&' : '#') + 'roomWord=' + term : '');
     // #ifdef H5
     // Unreachable iframes can still fire load. Never reload a slow or lightweight room automatically.
     entryTimer = setTimeout(() => { slowEntry.value = true; }, 12000);

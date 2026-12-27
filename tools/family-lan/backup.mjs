@@ -3,7 +3,7 @@ import { DatabaseSync,backup } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { readFile,writeFile,realpath,mkdtemp,unlink,rmdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { inspectLearning, pruneExpiredBackups, restoreBackup, sealBackup, verifyBackup } from './sealed-backup.mjs';
+import { compareRecovery, inventoryBackups, inspectLearning, pruneExpiredBackups, restoreBackup, sealBackup, verifyBackup } from './sealed-backup.mjs';
 import { pathToFileURL } from 'node:url';
 import { resolve,join,dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -79,11 +79,18 @@ async function capture(plan,app,mysql,dir) {
 
 if(process.argv[1]&&new URL(import.meta.url).href===pathToFileURL(resolve(process.argv[1])).href) {
   try{
-    const [, , action, dir, key, target]=process.argv;
+    const [, , action, dir, key, target, current]=process.argv;
+    if(action==='inventory' && dir){
+      const report=await inventoryBackups(dir);
+      console.log(JSON.stringify(report,null,2));
+      if(report.overdue || report.uncertain || report.older) console.warn('请检查超期、缺失或未核验的备份，未自动删除。');
+    }else if(action==='compare' && dir && key){
+      console.log(JSON.stringify(await compareRecovery(join(dir,'learning.db'),key),null,2));
+    }else
     if(action==='verify'||action==='restore'){
       if(!dir||!key||(action==='restore'&&!target))throw Error('请提供备份目录、密钥和全新还原目录。');
-      const data=action==='restore'?await restoreBackup(dir,key,target):await verifyBackup(dir,key);
-      console.log(action==='restore'?'已还原到新目录，未导入或覆盖运行库。请妥善保存解密后的文件。':'备份完整性校验通过。',data.sqliteTables,data.mysqlTables);
+      const data=action==='restore'?await restoreBackup(dir,key,target,current):await verifyBackup(dir,key);
+      console.log(action==='restore'?'已还原到新目录，未导入或覆盖运行库。请先按 restore.json 核对删除、授权与小屋分享状态，不可直接用于上线。':'备份完整性校验通过。',data.sqliteTables,data.mysqlTables);
     }else{
       const result=await backupPreview(await json(resolve(action)));
       console.log('学习资料及小屋数据已加密备份并验证。',result.sqliteTables,result.mysqlTables);

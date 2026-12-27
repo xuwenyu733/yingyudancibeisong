@@ -10,9 +10,19 @@
         </view>
         <text class="muted slogan">每一点进步，都值得被看见</text>
       </view>
-      <view class="home-pill" @click="goHome">‹ 返回孩子的学习页</view>
+      <button class="home-pill" @click="goHome">‹ 返回孩子的学习页</button>
     </view>
 
+    <view v-if="askingLeave" class="goal-shade">
+      <view class="goal-confirm" role="dialog" aria-modal="true" aria-label="目标尚未保存">
+        <text class="section-title">目标尚未保存</text>
+        <text>当前选择每天 {{goal}} 个新词，{{ pacing ? '已开启' : '已关闭' }}复习预留。</text>
+        <text v-if="goalConflict">目标已在别处更新，请继续编辑并核对。</text>
+        <button class="btn" :disabled="goalSaving || goalConflict" @click="decideLeave('save')">保存后离开</button>
+        <button class="btn btn-line" :disabled="goalSaving" @click="decideLeave('discard')">放弃修改</button>
+        <button class="btn btn-line" :disabled="goalSaving" @click="decideLeave('stay')">继续编辑</button>
+      </view>
+    </view>
     <view v-if="notice" class="card" role="status">{{ notice }}</view>
     <view v-if="loading" class="card" role="status">正在读取孩子的档案…</view>
     <view v-else-if="loadError" class="card" role="alert">
@@ -24,13 +34,14 @@
     <template v-else>
     <view class="card child-card">
       <view class="profile-name">{{ current ? current.nickname : "孩子档案" }}</view>
+      <text v-if="current && hasDuplicate(current)" class="muted">{{subtitle(current)}}</text>
       <text class="muted">{{ current ? gradeLabel(current.grade) + " · 当前学习档案" : "添加孩子后就能查看学习记录" }}</text>
       <view class="child-grid">
         <view class="book-picker">
           <OptionPicker
             v-if="volumeLabels.length"
             label="学习教材"
-            :range="volumeLabels" :disabled="updating"
+            :range="volumeLabels" :disabled="updating || promoting"
             :value="volumeIndex"
             @change="onTextbook"
           >
@@ -39,11 +50,11 @@
               <text class="chevron">▾</text>
             </view>
           </OptionPicker>
-          <view v-else class="select-field muted-field">暂无可用教材</view>
+          <view v-else class="select-field muted-field">{{bookError ? '教材暂不可用' : '暂无可用教材'}}</view>
         </view>
 
         <view class="switch-picker">
-          <button id="switch-child-trigger" class="action-chip" :disabled="switching" aria-haspopup="dialog"
+          <button id="switch-child-trigger" class="action-chip" :disabled="switching || promoting" aria-haspopup="dialog"
             :aria-expanded="childSheetOpen" @click="openChildSheet">切换孩子</button>
         </view>
 
@@ -53,6 +64,21 @@
     </view>
 
 
+    <view v-if="current" class="card promotion">
+      <view v-if="bookError" role="alert">教材暂不可用。{{bookError}}<button class="btn btn-line" @click="panels.reloadBooks()">重试教材</button></view>
+      <button class="btn btn-line" :disabled="updating || promoting" @click="panels.revisit()">刷新档案</button>
+      <button class="btn btn-line" v-if="nextBooks.length" :disabled="updating || promoting" :aria-expanded="!!promotion" @click="panels.togglePromotion()">
+        {{promotion ? '取消升年级' : '升至' + gradeLabel(current.grade + 1)}}
+      </button>
+      <template v-if="promotion">
+        <text>{{ subtitle(current) }} 将升至{{ gradeLabel(current.grade + 1) }}。原来的成绩、待复习词和积分都会保留。确认后不能在这里降级。</text>
+        <OptionPicker label="下一年级教材" :range="promotionLabels" :value="promotionIndex" :disabled="promoting" @change="pickPromotion">
+          <view class="select-field"><text class="select-text">{{promotionLabels[promotionIndex]}}</text><text class="chevron">▾</text></view>
+        </OptionPicker>
+        <button class="btn" :disabled="updating || goalSaving || promoting" @click="panels.promote()">确认升年级</button>
+      </template>
+      <text role="status" v-if="promotionNotice || planError">{{planError || promotionNotice}}</text>
+    </view>
     <view v-if="current" class="card daily-target" aria-label="每日新词目标">
       <view class="goal-copy">
         <text>每日新词目标</text>
@@ -83,8 +109,8 @@
         </view>
       </view>
       <view v-if="goalConflict" class="goal-result goal-conflict" role="status">
-        <text>目标已在别处更新。重新读取后，再调整这里的设置。</text>
-        <button class="goal-reload" @click="refreshGoal(true)">重新读取目标</button>
+        <text>目标已在别处更新。{{changedElsewhere}}重新读取后，再调整这里的设置。</text>
+        <button class="goal-reload" @click="panels.revisit(undefined,true)">重新读取目标</button>
         <text v-if="goalMessage">{{ goalMessage }}</text>
       </view>
       <view v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</view>
@@ -102,12 +128,12 @@
           :disabled="switching"
           v-for="child in children"
           :key="child.id"
-          class="child-option"
+          class="child-option" :aria-label="subtitle(child) + (child.id === currentId ? '，当前' : '，选择')"
           @click="pickChild(child.id)"
         >
           <view class="child-option-main">
             <text class="child-option-name">{{ child.nickname }}</text>
-            <text class="muted">{{ gradeLabel(child.grade) }}</text>
+            <text class="muted">{{ hasDuplicate(child) ? subtitle(child) : gradeLabel(child.grade) }}</text>
           </view>
           <text v-if="child.id === currentId" class="child-current">当前</text>
           <text v-else class="child-pick">选择</text>
@@ -117,6 +143,9 @@
       </view>
     </view>
 
+    <view v-if="weeklyError" class="card" role="alert">周报暂不可用。{{weeklyError}} <button class="btn btn-line" @click="panels.reloadWeekly()">重新加载</button></view>
+    <view v-else-if="!report" class="card" role="status">正在读取周报…</view>
+    <template v-if="report">
     <view class="section-head">
       <text class="section-title">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
     </view>
@@ -170,8 +199,12 @@
     </view>
 
     <LearningEvidence class="week-evidence" :report="report" />
+    </template>
     <view class="card remind">
       <text class="section-title">学习提醒</text>
+      <view v-if="reminderError" role="alert">提醒暂不可用。{{ reminderError }}<button class="btn btn-line" @click="panels.reloadReminder()">重试提醒</button></view>
+      <view v-else-if="!reminder" role="status">正在读取提醒…</view>
+      <template v-else>
       <view class="switch-row">
         <text class="switch-label">每日提醒</text>
         <switch :key="reminderReset" color="#2eb086" :checked="reminder?.enabled" :disabled="updating || !reminder" @change="onToggle" />
@@ -200,6 +233,7 @@
           {{ testing ? "正在预览…" : "测试提醒" }}
         </button>
       </view>
+      </template>
     </view>
 
     <view v-if="report?.studiedCount" class="tip">
@@ -301,14 +335,13 @@ import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { changeRoomChat } from '../../utils/room-bridge';
 import { computed, nextTick, ref } from "vue";
-import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
+import { useFamilyPanels } from '../../utils/family-panels';
+import { onShow, onHide, onUnload, onBackPress } from "@dcloudio/uni-app";
 import {
   acceptReminder,
   bindFamily,
   issueFamilyRecoveryCode,
   fetchReminder,
-  fetchTextbooks,
-  fetchWeekly,
   previewReminder,
   selectChild,
   setReminderEnabled,
@@ -449,6 +482,7 @@ const { choosingArchive, lockedFile, filePassword, unlockArchive, chooseArchive,
 
 const scope = useGuardianPage(() => {
   closeDevices();
+  panels.reset();
   resetGoal();
   hideChildSheet(false);
   switching.value = binding.value = testing.value = updating.value = false;
@@ -462,24 +496,25 @@ const scope = useGuardianPage(() => {
 }, async (family, profile) => {
   children.value = family.items;
   currentId.value = family.currentChildId;
-  const [weekly, reminderStatus, textbookResult] = await Promise.all([
-    fetchWeekly(), fetchReminder(), fetchTextbooks(),
-  ]);
-  if (!scope.current(profile)) return;
-  if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。');
-  report.value = weekly;
   resetGoal(current.value);
-  reminder.value = reminderStatus;
   legacyTime.value = readTime(profile.account);
-  books.value = textbookResult.items;
-});
+  panels.start(profile);
+}, profile => { void panels.revisit(profile); });
 const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
-  goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, refreshGoal,
+  goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, changedElsewhere, applyRemoteGoal, confirmLeave, askingLeave, decideLeave,
   watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
+const panels = useFamilyPanels(scope, children, () => current.value, books, reminder, report, applyRemoteGoal, () => updating.value || switching.value || goalSaving.value);
+const { subtitle, hasDuplicate, bookError, reminderError, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels;
+const promotionLabels = computed(() => nextBooks.value.map(b=>bookLabel(b)));
+const promotionIndex = computed(() => Math.max(0,nextBooks.value.findIndex(b=>b.id===promotion.value)));
+function pickPromotion(e:{detail:{value:number|string}}) {
+  const book=nextBooks.value[Number(e.detail.value)];
+  if(book && !promoting.value) promotion.value=book.id;
+}
 const { loading, loadError, load } = scope;
 
-function openChildSheet() {
-  if (!scope.start()) return;
+async function openChildSheet() {
+  if (!scope.start() || !await confirmLeave() || !scope.start()) return;
   selectionError.value = '';
   childSheetOpen.value = true;
   uni.hideTabBar({ animation:false });
@@ -554,6 +589,8 @@ async function onTextbook(event: { detail: { value: string | number } }) {
   const child = current.value;
   const book = gradeBooks.value[Number(event.detail.value)];
   if (!profile || !child || !book || updating.value) return;
+  if (promoting.value) return;
+  panels.invalidate();
   updating.value = true;
   try {
     const saved = await updateChildTextbook(child.id, book.id);
@@ -571,6 +608,8 @@ async function onToggle(event: Event | {detail:{value:boolean}}) {
   const detail = (event as {detail?:{value?:boolean}}).detail;
   const profile = scope.start();
   if (!profile || updating.value || typeof detail?.value !== "boolean") return;
+  if (promoting.value) return;
+  panels.invalidate(true);
   updating.value = true;
   try {
     const result = await setReminderEnabled(detail.value);
@@ -589,6 +628,8 @@ async function onTime(event: { detail: { value: string | number } }) {
   const index = Number(event.detail.value);
   if (!profile || updating.value || !reminder.value || !timeOptions[index]) return;
   const time = index ? timeOptions[index] : '';
+  if (promoting.value) return;
+  panels.invalidate(true);
   updating.value = true;
   try {
     const saved = await setReminderTime(time);
@@ -657,17 +698,37 @@ async function testSend() {
   }
 }
 
-function goCreate() {
+async function goCreate() {
+  if (!await confirmLeave()) return;
   hideChildSheet(false);
   uni.navigateTo({ url: "/pages/child/create?from=parent" });
 }
-function goReport() {
-  if (scope.start()) uni.navigateTo({ url: "/pages/report/index" });
+async function goReport() {
+  if (await confirmLeave() && scope.start()) uni.navigateTo({ url: "/pages/report/index" });
 }
-function goHome() {
+async function goHome() {
+  if (!await confirmLeave()) return;
   uni.switchTab({ url: "/pages/home/index" });
 }
-function logout() { privacyPanel.value?.logout() }
+async function logout() { if (await confirmLeave()) privacyPanel.value?.logout() }
+onBackPress(() => {
+  if (!goalChanged.value || !scope.start()) return false;
+  if (askingLeave.value) void decideLeave('stay');
+  else void goHome();
+  return true;
+});
+// #ifdef H5
+function guardTab(event:MouseEvent) {
+  const tab=(event.target as HTMLElement)?.closest<HTMLElement>('.uni-tabbar__item');
+  if(!tab || !goalChanged.value || !scope.start() || tab.textContent?.includes('家长中心')) return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  void Promise.resolve(confirmLeave()).then(ok=>{ if(ok && tab.isConnected) tab.click(); });
+}
+function protectDraft(event:BeforeUnloadEvent) {
+  if (goalChanged.value && scope.start()) { event.preventDefault(); event.returnValue=true; }
+}
+// #endif
 function finishLogout() {
   session.endLocal();
 }
@@ -681,10 +742,18 @@ onShow(() => {
     selectingFile = false;
     if (scope.start()) return;
   }
+  // #ifdef H5
+  document.addEventListener('click',guardTab,true);
+  window.addEventListener('beforeunload',protectDraft);
+  // #endif
   scope.show();
   watchGoal();
 });
 function leaveParent() {
+  // #ifdef H5
+  document.removeEventListener('click',guardTab,true);
+  window.removeEventListener('beforeunload',protectDraft);
+  // #endif
   privacyPanel.value?.leave(); bindingConsent.value=false;
   selectingFile = false;
   unwatchGoal();
@@ -1185,7 +1254,8 @@ onUnload(leaveParent);
 }
 .family-practice { display: flex; flex-direction: column; gap: 12rpx; }
 .hero-row {flex-wrap:wrap;gap:8px;}
-.home-pill {min-height:38px;display:flex;align-items:center;font-size:13px;color:#075e4e;}
+.home-pill:focus-visible {outline:3px solid #06745b; outline-offset:3px;}
+.home-pill {margin:0;line-height:1.4;height:auto;border:none;min-height:44px;display:flex;align-items:center;font-size:13px;color:#075e4e;}
 .child-card {background:linear-gradient(118deg,#dcf8ec,#fffdf4);border-color:#bddfd3;}
 .child-card .profile-name {overflow-wrap:anywhere;line-height:1.35;font-size:clamp(22px,5.8vw,31px);color:#124a42;}
 .child-grid .action-chip,.child-grid .select-field {border-radius:13px;min-height:44px;color:#164b45;background:#fff;}

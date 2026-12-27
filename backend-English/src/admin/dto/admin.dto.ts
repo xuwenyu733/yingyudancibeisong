@@ -73,6 +73,10 @@ export class UpsertUnitDto {
 
 export class UpsertWordDto {
   @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedVersion?: string;
+
+  @IsOptional()
   @IsString()
   @Matches(practiceId, practiceIdHint)
   id?: string;
@@ -98,6 +102,9 @@ export class UpsertWordDto {
 }
 
 export class UpsertShopItemDto {
+  @IsIn(['edit', 'create'], { message: '请刷新页面并明确选择新增或编辑。' })
+  mode!: 'edit' | 'create';
+
   @IsString()
   @Matches(/^(?!\.{1,2}$)\S+$/, { message: '商品编号不能为空或含有空白字符。' })
   id!: string;
@@ -127,6 +134,9 @@ export class UpsertShopItemDto {
 }
 
 export class UpsertTaskDto {
+  @IsIn(['edit', 'create'], { message: '请刷新页面并明确选择新增或编辑。' })
+  mode!: 'edit' | 'create';
+
   @IsString()
   @Matches(/^(?!\.{1,2}$)\S+$/, { message: '任务编号不能为空或含有空白字符。' })
   id!: string;

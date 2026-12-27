@@ -67,7 +67,7 @@ test('只转发需要的学习与小屋操作，管理功能和本机体验始�
   for(const ip of ['10.2.3.4','192.168.1.3','172.16.2.8','172.31.8.9'])assert.ok(privateAddress(ip));
   for(const ip of ['172.32.0.2','127.0.0.1','0.0.0.0','localhost','::1','192.168.1.333']) assert.ok(!privateAddress(ip));
   for(const path of ['/api/auth/family/login','/api/children/offline-import','/api/study/continuity','/api/auth/devices','/api/reports/weekly'])assert.equal(serviceFor(path),'learning');
-  for(const path of ['/api/v1/save','/api/v1/room-access/redeem','/api/v1/social/updates-ticket'])assert.equal(serviceFor(path),'room');
+  for(const path of ['/api/v1/save','/api/v1/room-access/redeem','/api/v1/social/updates-ticket','/api/v1/social/messages-read','/api/v1/designs/current'])assert.equal(serviceFor(path),'room');
   for(const path of ['/api/auth/browser','/api/auth/room-status','/api/admin','/api/v1/rows','/api/v1/schema','/api//study/today','/api/../children','/api/v1/social/updates','/api/auth/family/bind']) assert.equal(serviceFor(path),undefined);
 });
 
@@ -121,7 +121,8 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   let requests=0, trusted=true;
   const upstream=createServer((req,res)=>{
     requests++;
-    if(req.url==='/api/v1/designs/publish')return res.end(JSON.stringify({ok:true,code:'0089',revision:3,name:'草屋',
+    if(req.url==='/api/v1/designs/current?roomId=room-2')return res.end(JSON.stringify({ok:true,code:null}));
+    if(req.url==='/api/v1/designs/publish'||req.url==='/api/v1/designs/current?roomId=room-1')return res.end(JSON.stringify({ok:true,code:'0089',revision:3,name:'草屋',
       shareUrl:'http://127.0.0.1:5213/partner?design=0089',qrImage:'stale-desktop-qr'}));
     if(req.url==='/api/v1/status')return res.end(JSON.stringify({ok:true,roomAccess:true,localOnly:trusted,life:true,database:'not public',learningWeb:'localhost'}));
     res.setHeader('set-cookie','not-from-the-gateway=1');
@@ -179,6 +180,9 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   assert.equal(published.shareUrl,origin+'/?design=0089');
   assert.match(published.qrImage,/^data:image\/png;base64,/);
   assert.equal(published.revision,3);
+  const current=async floor=>JSON.parse((await get('/api/v1/designs/current?roomId=room-'+floor,{cookie,headers:{authorization:'Bearer '+'c'.repeat(64)}})).body);
+  assert.deepEqual(await current(1),published);
+  assert.deepEqual(await current(2),{ok:true,code:null});
   assert.equal((await get('/?design=0089',{cookie})).body,'FAMILY');
   assert.match((await get('/?design=0089')).body,/一次性配对码/);
   const sound=await get('/assets/sound.mp3',{cookie,headers:{range:'bytes=1-3'}});

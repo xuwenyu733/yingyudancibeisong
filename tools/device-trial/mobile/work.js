@@ -145,7 +145,7 @@ async function run({path,method='GET',data={},header={}}){
  if(a[1]==='children'&&post){
   if(a[3]==='current')return children.select(parent,a[2]);
   if(a[3]==='daily-goal')return children.updateGoal(parent,a[2],data);
-  if(a[3]==='textbook')return children.updateTextbook(parent,a[2],data.textbookId);
+  if(a[3]==='textbook')return children.updateTextbook(parent,a[2],data.textbookId,data);
  }
  if(path==='/textbooks')return books.list(parent);
  if(a[1]==='units'&&a[3]==='words')return books.wordsOfUnit(parent,a[2]);

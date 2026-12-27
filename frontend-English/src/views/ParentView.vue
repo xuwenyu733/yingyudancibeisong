@@ -12,13 +12,11 @@ import { bookLabel, isStudyBook } from '../utils/learning-copy'
 import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, onBeforeRouteLeave } from 'vue-router'
+import { useFamilyPanels } from '../utils/family-panels'
 import {
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchReminder,
-  fetchTextbooks,
-  fetchWeekly,
   previewReminder,
   selectChild,
   setReminderEnabled,
@@ -133,6 +131,7 @@ const { lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, 
 
 const scope = useGuardianPage(() => {
   closeDevices();
+  panels.reset();
   resetGoal();
   children.value = []
   currentId.value = textbookId.value = ''
@@ -143,24 +142,29 @@ const scope = useGuardianPage(() => {
   testing.value = busy.value = binding.value = false
   errorText.value = notice.value = ''
 }, async (family, profile) => {
-  const [weekly, reminderStatus, textbookResult] = await Promise.all([
-    fetchWeekly(), fetchReminder(), fetchTextbooks(),
-  ])
-  if (!scope.current(profile)) return
-  if ((weekly.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。')
   children.value = family.items
   currentId.value = profile.childId
-  report.value = weekly
   resetGoal(current.value);
-  reminder.value = reminderStatus
-  books.value = textbookResult.items
+  panels.start(profile)
   textbookId.value = current.value?.textbookId || ''
   avatar.value = resolveAvatar(current.value?.nickname, current.value?.id)
-})
+}, profile => { void panels.revisit(profile) })
 const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
-  goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, refreshGoal,
+  goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, changedElsewhere, applyRemoteGoal, confirmLeave, askingLeave, decideLeave,
   watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
+const panels = useFamilyPanels(scope, children, () => current.value, books, reminder, report,
+  applyRemoteGoal, () => busy.value || goalSaving.value, updated => {
+    textbookId.value = updated.textbookId || ''
+    session.profileChanged()
+  })
+const { subtitle, bookError, reminderError, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels
 const { loading, loadError, load } = scope
+function protectDraft(event: BeforeUnloadEvent) {
+  if (goalChanged.value && scope.start()) { event.preventDefault(); event.returnValue = true }
+}
+onMounted(() => window.addEventListener('beforeunload', protectDraft))
+onUnmounted(() => window.removeEventListener('beforeunload',protectDraft))
+onBeforeRouteLeave(to => to.path === '/login' ? true : confirmLeave())
 onMounted(() => { scope.show(); watchGoal() })
 onUnmounted(() => { unwatchGoal(); scope.hide() })
 
@@ -169,7 +173,8 @@ async function onSwitch(event: Event) {
   const select = event.target as HTMLSelectElement
   const requested = select.value
   select.value = currentId.value
-  if (!profile || busy.value || !requested || requested === currentId.value) return
+  if (!profile || busy.value || promoting.value || !requested || requested === currentId.value) return
+  if (!await confirmLeave() || !scope.current(profile)) return
   busy.value = true
   errorText.value = ''
   notice.value = ''
@@ -190,6 +195,8 @@ async function onTextbookChange(event: Event) {
   const select = event.target as HTMLSelectElement
   const id = select.value
   if (!profile || !currentId.value || !id || busy.value) return
+  if (promoting.value) return
+  panels.invalidate()
   busy.value = true
   errorText.value = ''
   notice.value = ''
@@ -212,6 +219,8 @@ async function onToggle(event: Event) {
   const profile = scope.start()
   const target = event.target as HTMLInputElement
   if (!profile || busy.value || !reminder.value) return
+  if (promoting.value) return
+  panels.invalidate(true)
   busy.value = true
   errorText.value = ''
   try {
@@ -231,6 +240,8 @@ async function onTime(event: Event) {
   const picker = event.target as HTMLSelectElement
   const time = picker.value
   if (!profile || busy.value || !reminder.value) return
+  if (promoting.value) return
+  panels.invalidate(true)
   busy.value = true
   reminderPreview.value = ''
   errorText.value = ''
@@ -264,7 +275,7 @@ async function testSend() {
   }
 }
 
-function logout() { privacyPanel.value?.logout() }
+async function logout() { if (await confirmLeave()) privacyPanel.value?.logout() }
 function finishLogout() {
   session.endLocal()
   void router.push('/login')
@@ -281,6 +292,16 @@ function finishLogout() {
       <button class="btn line" type="button" @click="router.push('/home')">返回孩子的学习页</button>
     </header>
 
+    <div v-if="askingLeave" class="goal-shade" @keydown.esc="decideLeave('stay')">
+      <section class="goal-confirm" role="dialog" aria-modal="true" aria-label="目标尚未保存">
+        <h3>目标尚未保存</h3>
+        <p>当前选择每天 {{goal}} 个新词，{{ pacing ? '已开启' : '已关闭' }}复习预留。</p>
+        <p v-if="goalConflict">目标已在别处更新，请继续编辑并核对。</p>
+        <button type="button" class="btn" :disabled="goalSaving || goalConflict" @click="decideLeave('save')">保存后离开</button>
+        <button type="button" class="btn line" :disabled="goalSaving" @click="decideLeave('discard')">放弃修改</button>
+        <button type="button" class="btn line" :disabled="goalSaving" @click="decideLeave('stay')">继续编辑</button>
+      </section>
+    </div>
     <p v-if="notice && !errorText" role="status" class="profile-notice">{{ notice }}</p>
     <p v-if="errorText" role="alert" class="card">{{ errorText }}</p>
 
@@ -296,12 +317,12 @@ function finishLogout() {
         <img :src="avatar" alt="" />
         <div>
           <div class="name-row">
-            <h2>{{ childText }}</h2>
+            <h2>{{ current ? subtitle(current) : childText }}</h2>
             <span v-if="current" class="tag green">当前孩子</span>
           </div>
           <select
             v-if="gradeBooks.length"
-            :value="textbookId" :disabled="busy" aria-label="当前教材"
+            :value="textbookId" :disabled="busy || promoting" aria-label="当前教材"
             class="field compact"
             @change="onTextbookChange"
           >
@@ -309,26 +330,41 @@ function finishLogout() {
               {{ bookLabel(book) }}
             </option>
           </select>
-          <p class="muted">切换词书后，已学记录会保留</p>
+          <p v-if="bookError" role="alert">教材暂不可用。{{bookError}} <button class="pill" @click="panels.reloadBooks()">重试教材</button></p>
+          <p v-else class="muted">切换词书后，已学记录会保留</p>
         </div>
       </div>
       <div class="child-actions">
         <strong v-if="children.length">切换孩子</strong>
         <select
           v-if="children.length"
-          :value="currentId" :disabled="busy || children.length < 2" aria-label="切换孩子"
+          :value="currentId" :disabled="busy || promoting || children.length < 2" aria-label="切换孩子"
           class="field compact"
           @change="onSwitch"
         >
           <option v-for="child in children" :key="child.id" :value="child.id">
-            {{ child.nickname }} · {{ gradeLabel(child.grade) }}
+            {{ subtitle(child) }}
           </option>
         </select>
-        <button class="btn line" type="button" @click="router.push('/child')">添加孩子</button>
+        <button class="btn line" type="button" @click="router.push({path:'/child',query:{from:'parent'}})">添加孩子</button>
       </div>
     </div>
 
 
+    <section v-if="current" class="card promotion">
+      <button class="pill" :disabled="busy || promoting" @click="panels.revisit()">刷新档案</button>
+      <button class="pill" v-if="nextBooks.length" :disabled="busy || promoting" :aria-expanded="!!promotion" @click="panels.togglePromotion()">
+        {{ promotion ? '取消升年级' : '升至' + gradeLabel(current.grade + 1) }}
+      </button>
+      <template v-if="promotion">
+        <p>{{ subtitle(current) }} 将升至{{ gradeLabel(current.grade + 1) }}。原来的成绩、待复习词和积分都会保留。确认后不能在这里降级。</p>
+        <select class="field compact" v-model="promotion" aria-label="下一年级教材" :disabled="promoting">
+          <option v-for="item in nextBooks" :key="item.id" :value="item.id">{{bookLabel(item)}}</option>
+        </select>
+        <button class="btn" :disabled="busy || goalSaving || promoting" @click="panels.promote()">确认升年级</button>
+      </template>
+      <p role="status" v-if="promotionNotice || planError">{{planError || promotionNotice}}</p>
+    </section>
     <section v-if="current" class="card daily-target" aria-label="每日新词目标">
       <div class="goal-copy">
         <strong>每日新词目标</strong>
@@ -359,14 +395,16 @@ function finishLogout() {
         </div>
       </div>
       <div v-if="goalConflict" class="goal-result goal-conflict" role="status">
-        <span>目标已在别处更新。重新读取后，再调整这里的设置。</span>
-        <button type="button" class="goal-reload" @click="refreshGoal(true)">重新读取目标</button>
+        <span>目标已在别处更新。{{changedElsewhere}}重新读取后，再调整这里的设置。</span>
+        <button type="button" class="goal-reload" @click="panels.revisit(undefined,true)">重新读取目标</button>
         <span v-if="goalMessage">{{ goalMessage }}</span>
       </div>
       <div v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</div>
     </section>
 
-    <div class="stats-row">
+    <div v-if="weeklyError" class="card" role="alert">周报暂不可用。{{ weeklyError }} <button class="pill" @click="panels.reloadWeekly()">重新加载</button></div>
+    <div v-else-if="!report" class="card" role="status">正在读取周报…</div>
+    <div v-if="report" class="stats-row">
       <div class="card stat">
         <div class="icon">📖</div>
         <div class="muted">学习词次</div>
@@ -383,9 +421,9 @@ function finishLogout() {
         <div class="num">{{ report?.activeDays || 0 }} 天</div>
       </div>
     </div>
-    <p class="muted sample">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
+    <p v-if="report" class="muted sample">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</p>
     <div class="split">
-      <div class="card chart">
+      <div v-if="report" class="card chart">
         <div class="row">
           <h3>这一周的学习足迹</h3>
           <button class="btn line small" type="button" @click="scope.start() && router.push('/report')">
@@ -405,6 +443,9 @@ function finishLogout() {
 
       <div class="card remind">
         <h3>学习提醒</h3>
+        <p v-if="reminderError" role="alert">提醒暂不可用。{{ reminderError }} <button class="pill" @click="panels.reloadReminder()">重试提醒</button></p>
+        <p v-else-if="!reminder" role="status">正在读取提醒…</p>
+        <template v-else>
         <label class="toggle">
           <span>每日提醒</span>
           <input type="checkbox" :checked="reminder?.enabled" :disabled="busy || !reminder" @change="onToggle" />
@@ -425,10 +466,11 @@ function finishLogout() {
           </button>
         </div>
         <p v-if="reminderPreview" class="profile-notice" role="status">{{ reminderPreview }}</p>
+        </template>
       </div>
     </div>
 
-    <LearningEvidence class="family-practice" :report="report" />
+    <LearningEvidence v-if="report" class="family-practice" :report="report" />
     <div v-if="report?.studiedCount" class="card tip">
       <img src="/illustrations/parent-tip.webp" alt="" />
       <div>

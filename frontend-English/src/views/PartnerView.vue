@@ -95,13 +95,16 @@ async function openRoom() {
     }
     base.searchParams.set('host', '1')
     // Skip the cached entry from the previous cache-first room worker.
-    base.searchParams.set('roomShell', '18')
+    base.searchParams.set('roomShell', '19')
     base.searchParams.set('roomApi', base.origin)
     if (sharedDesign.value) base.searchParams.set('design', sharedDesign.value)
     else if (activity) base.searchParams.set('activity', activity)
     if (selected && selected !== data.childId) throw new Error('档案刚发生切换，请重新打开小屋。')
     boundChild = data.childId
-    base.hash = new URLSearchParams({ roomTicket: data.ticket, roomChild: boundChild, ...(data.rewardPending === true ? { roomPending: "1" } : {}) }).toString()
+    const recap = returnReceipt.value ? readPracticeRecap(returnReceipt.value) : null
+    const wordId = activity && recap?.childId === boundChild && recap.roomActivity === activity ? recap.roomWordId : undefined
+    const roomWord = wordId && /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(wordId) ? wordId : ''
+    base.hash = new URLSearchParams({ roomTicket: data.ticket, roomChild: boundChild, ...(roomWord ? {roomWord} : {}), ...(data.rewardPending === true ? { roomPending: "1" } : {}) }).toString()
     roomUrl.value = base.href
     // An iframe load event also fires for network errors. Wait for the room's own startup message.
     entryTimer = window.setTimeout(() => { slowEntry.value = true }, 12000)

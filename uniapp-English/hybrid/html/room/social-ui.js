@@ -6,7 +6,7 @@ import {openFriendVisit} from './social-visit.js';
 export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{},beforeOpen=()=>true,onVisiting=()=>{}}){
  const win=doc.defaultView,el=(tag,text,parent)=>{const node=doc.createElement(tag);if(tag==='button')node.type='button';if(text!==undefined)node.textContent=text;parent?.append(node);return node;};
  const trigger=el('button','朋友',doc.body);trigger.className='social-trigger';trigger.setAttribute('aria-label','打开朋友');
- const panel=el('section',undefined,doc.body);panel.className='social-panel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','朋友和聊天');
+ const panel=el('section',undefined,doc.body);panel.className='social-panel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','朋友和聊天');
  const header=el('header',undefined,panel);el('strong','我的朋友',header);const closeButton=el('button','关闭',header);
  const identity=el('div',undefined,panel);identity.className='social-id';const idLabel=el('span','我的ID：',identity),idValue=el('strong',client.identity.publicId,idLabel);const copy=el('button','复制ID',identity);
  const tabs=el('nav',undefined,panel),friendTab=el('button','好友',tabs),chatTab=el('button','聊天',tabs),inviteTab=el('button','参观邀请',tabs);
@@ -36,22 +36,30 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   inviteToast.hidden=false;
  }
  const action=async fn=>{try{return await fn();}catch(error){notice(error.message);return null;}};
- function tab(next){view=next;friendView.hidden=next!=='friends';chatView.hidden=next!=='chat';inviteView.hidden=next!=='invites';for(const [button,name]of [[friendTab,'friends'],[chatTab,'chat'],[inviteTab,'invites']])button.setAttribute('aria-pressed',String(next===name));}
+ function tab(next){if(view==='chat'&&next!=='chat')hideConversation();view=next;friendView.hidden=next!=='friends';chatView.hidden=next!=='chat';inviteView.hidden=next!=='invites';for(const [button,name]of [[friendTab,'friends'],[chatTab,'chat'],[inviteTab,'invites']])button.setAttribute('aria-pressed',String(next===name));}
  function button(parent,label,callback){const button=el('button',label,parent);button.onclick=()=>void action(callback);return button;}
  function row(parent,title){const row=el('div',undefined,parent);row.className='social-person';el('strong',title,row);return row;}
- function paintMessages(){history.replaceChildren();for(const message of messageRows){const bubble=el('div',undefined,history);bubble.className=message.mine?'social-bubble mine':'social-bubble';el('p',message.text,bubble);el('small',new Date(message.sentAt).toLocaleString('zh-CN'),bubble);
+ function paintMessages(older=false){const anchor=history.scrollHeight-history.scrollTop;history.replaceChildren();if(hasOlder)history.append(previousPage);for(const message of messageRows){const bubble=el('div',undefined,history);bubble.className=message.mine?'social-bubble mine':'social-bubble';el('p',message.text,bubble);el('small',new Date(message.sentAt).toLocaleString('zh-CN'),bubble);
   if(!message.mine){
    const choices=el('details',undefined,bubble);el('summary','举报消息',choices);
    for(const [reason,label] of [['harassment','不友善内容'],['privacy','索要个人信息'],['other','其他不适当内容']]){
     button(choices,label,async()=>{await client.post('report',{messageId:message.id,reason});choices.open=false;notice('举报已提交，可以在「查看我的举报」中查看处理结果。');});
    }
   }
- }history.scrollTop=history.scrollHeight;}
+ }history.scrollTop=older?Math.max(0,history.scrollHeight-anchor):history.scrollHeight;}
+ let hasOlder=false,reading=false;
+ const previousPage=el('button','查看更早的消息');previousPage.onclick=()=>void loadMessages(false,true);
+ function hideConversation(){
+  if(peerId&&!chatLocked&&!chatChecking)drafts.set(peerId,text.value);
+  ++chatGeneration;
+  latest='0';messageRows=[];history.replaceChildren();text.value='';hasOlder=false;
+  chatChecking=!!peerId;chatControls();
+ }
  let chatLocked=false,chatChecking=false,selectedPeer=null,clearing=false;
  function forgetChat(id){
   drafts.delete(id);pendingSends.delete(id);
   if(peerId!==id)return;
-  ++chatGeneration;latest='0';messageRows=[];history.replaceChildren();text.value='';chatChecking=false;chatControls();
+  ++chatGeneration;latest='0';hasOlder=false;messageRows=[];history.replaceChildren();text.value='';chatChecking=false;chatControls();
  }
  clearChat.onclick=()=>void action(async()=>{
   const selected=peerId;
@@ -64,8 +72,8 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  });
  const deniedPeers=new Set();
  function chatControls(){
-  text.disabled=!peerId||chatLocked||deniedPeers.has(peerId);
-  clearChat.disabled=!peerId||clearing||sending;
+  text.disabled=!peerId||chatLocked||chatChecking||deniedPeers.has(peerId);
+  clearChat.disabled=!peerId||chatChecking||clearing||sending;
   text.disabled=text.disabled||clearing;
   send.disabled=text.disabled||sending;
  }
@@ -84,37 +92,91 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    if(view==='chat')notice((error.message||'现在不能私聊。')+' 设置恢复后，点「聊天」再试。');
   }else if(view==='chat')notice(error.message||'聊天暂时没有连上，请再试一次。');
  }
- async function loadMessages(initial=false){
-  if(!peerId||chatLocked||(!initial&&chatChecking))return;
-  const selected=peerId,serial=chatGeneration;
+ async function confirmRendered(selected,serial){
+  if(!client.markRead||reading||!opened||doc.hidden||view!=='chat'||!currentChat(selected,serial))return;
+  const ids=messageRows.filter(m=>!m.mine&&m.unread).slice(0,100).map(m=>m.id);
+  if(!ids.length)return;
+  reading=true;
+  try{
+   await client.markRead(selected,ids);
+   if(currentChat(selected,serial)){
+    const read=new Set(ids);
+    for(const m of messageRows)if(read.has(m.id))m.unread=false;
+   }
+  }catch(error){if(error.status===403)chatError(error,selected,serial);}
+  finally{reading=false;}
+ }
+ async function loadMessages(initial=false,older=false){
+  if(!opened||view!=='chat'||!peerId||chatLocked||(!initial&&chatChecking))return;
+  const selected=peerId,serial=chatGeneration,first=messageRows[0]?.id;
+  if(older&&(!first||!hasOlder||previousPage.disabled))return;
+  if(older)previousPage.disabled=true;
   let result;
-  try{result=await client.messages(selected,initial||latest==='0'?undefined:latest);}
-  catch(error){chatError(error,selected,serial);return;}
-  if(!currentChat(selected,serial))return;
-  if(result.reset){messageRows=[];latest='0';history.replaceChildren();}
-  if(initial){deniedPeers.delete(selected);chatChecking=false;chatControls();notice('对话最多保留 30 天。别发姓名和电话，遇到问题请举报。');}
-  const seen=new Set(messageRows.map(message=>message.id));for(const message of result.messages)if(!seen.has(message.id)){seen.add(message.id);messageRows.push(message);}messageRows.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);messageRows=messageRows.slice(-300);const cursor=result.messages.at(-1)?.id;if(cursor&&BigInt(cursor)>BigInt(latest))latest=cursor;if(initial||result.messages.length)paintMessages();
+  try{result=await client.messages(selected,initial||older||latest==='0'?undefined:latest,older?first:undefined);}
+  catch(error){
+   chatError(error,selected,serial);
+   if(initial&&currentChat(selected,serial)){chatLocked=true;chatChecking=false;chatControls();notice('暂时无法确认聊天权限，请点「聊天」重试。');}
+   return;
+  }finally{if(older)previousPage.disabled=false;}
+  if(!currentChat(selected,serial)||!opened||view!=='chat'||(older&&first!==messageRows[0]?.id))return;
+  if(result.reset){messageRows=[];latest='0';history.replaceChildren();hasOlder=false;}
+  if(initial){
+   deniedPeers.delete(selected);chatChecking=false;text.value=drafts.get(selected)||'';chatControls();
+   notice('对话最多保留 30 天。别发姓名和电话，遇到问题请举报。');
+  }
+  if(typeof result.hasOlder==='boolean')hasOlder=result.hasOlder;
+  const seen=new Set(messageRows.map(m=>m.id));
+  for(const message of result.messages)if(!seen.has(message.id)){seen.add(message.id);messageRows.push(message);}
+  messageRows.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);
+  // Keep a bounded history for long chats. Older pages may be fetched
+  // again without marking skipped rows read.
+  if(!older&&messageRows.length>300){messageRows=messageRows.slice(-300);hasOlder=true;}
+  const cursor=result.messages.at(-1)?.id;if(cursor&&BigInt(cursor)>BigInt(latest))latest=cursor;
+  if(initial||older||result.messages.length||result.reset)paintMessages(older);
+  await confirmRendered(selected,serial);
  }
  async function chat(user){
-  if(peerId)drafts.set(peerId,text.value);
-  selectedPeer={publicId:user.publicId,name:user.name};peerId=user.publicId;const serial=++chatGeneration;
-  latest='0';messageRows=[];history.replaceChildren();text.value=drafts.get(peerId)||'';
+  if(!user)return;
+  hideConversation();
+  selectedPeer={publicId:user.publicId,name:user.name};peerId=user.publicId;
   chatTitle.textContent=user.name+' · '+user.publicId;
   tab('chat');chatLocked=false;chatChecking=true;chatControls();
+  notice('正在确认聊天权限…');
   await loadMessages(true);
-  if(serial===chatGeneration&&chatChecking){chatChecking=false;chatLocked=deniedPeers.has(peerId);chatControls();}
  }
  function retryChat(){
-  if(!peerId||!chatLocked||chatChecking)return;
+  if(!peerId||(!chatLocked&&!chatChecking))return;
   void chat(selectedPeer);
  }
+ el('h3','我的好友',friends);
+ const friendRows=new Map(),emptyFriends=el('p','还没有好友，先搜索对方的ID吧。',friends);
+ function syncFriends(users){
+  emptyFriends.hidden=users.length>0;
+  const ids=new Set(users.map(x=>x.publicId));
+  for(const [id,record] of friendRows)if(!ids.has(id)){
+   if(record.item.contains(doc.activeElement))friendTab.focus({preventScroll:true});
+   record.item.remove();friendRows.delete(id);forgetChat(id);
+  }
+  for(const user of users){
+   const id=user.publicId;let record=friendRows.get(id);
+   if(!record){
+    const item=row(friends,'');
+    record={item,user};friendRows.set(id,record);el('small',id,item);
+    button(item,'聊天',()=>chat(record.user));button(item,'邀请参观',async()=>{await beforeInvite();await client.post('invite',{peerId:id});signature='';tab('invites');notice('邀请已送达，在这里可以查看对方是否同意。');});const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{if(!win.confirm('移除这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('remove',{peerId:id});forgetChat(id);signature='';notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{if(!win.confirm('屏蔽这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('block',{peerId:id,block:true});forgetChat(id);signature='';notice('已屏蔽该账号');});
+   }
+   record.user=user;
+   const label=user.name+(user.unread?' · '+user.unread+'条新消息':'');
+   const strong=record.item.querySelector('strong');
+   if(strong.textContent!==label)strong.textContent=label;
+  }
+ }
  async function refresh(){if(disposed||busy||doc.hidden)return;if(!opened&&win.performance.now()-lastBackgroundPoll<10000)return;lastBackgroundPoll=win.performance.now();busy=true;try{const state=await client.overview();if(disposed)return;const pendingInvites=state.invitations.filter(x=>x.direction==='received'&&x.state==='pending'),freshInvites=pendingInvites.filter(x=>!notifiedInvites.has(x.id));if(freshInvites.length){const message=freshInvites[0].name+'邀请你去家里参观，接受后即可进入。';if(opened)notice(message);else showVisitNotice(message,true);try{win.navigator.vibrate?.([60,40,60]);}catch{/* Text remains available when vibration is unsupported or disabled. */}}for(const item of pendingInvites)notifiedInvites.add(item.id);if(!pendingInvites.length&&!inviteToastOpen.hidden)inviteToast.hidden=true;const unread=state.friends.reduce((n,user)=>n+user.unread,0)+state.incoming.length+state.invitations.filter(item=>item.direction==='received'&&item.state==='pending').length;trigger.textContent=unread?'朋友 · '+unread:'朋友';
-  const next=JSON.stringify(state);if(next!==signature){signature=next;friends.replaceChildren();requests.replaceChildren();blockList.replaceChildren();inviteView.replaceChildren();
+  const next=JSON.stringify(state);if(next!==signature){signature=next;syncFriends(state.friends);requests.replaceChildren();blockList.replaceChildren();inviteView.replaceChildren();
    el('h3','好友申请',requests);if(!state.incoming.length)el('p','暂无新申请',requests);
    for(const user of state.incoming){const item=row(requests,user.name+' · '+user.publicId);button(item,'同意',async()=>{await client.post('respond',{peerId:user.publicId,accept:true});signature='';notice('已经成为好友');});button(item,'拒绝',async()=>{await client.post('respond',{peerId:user.publicId,accept:false});signature='';});}
    for(const user of state.outgoing)el('p','等待 '+user.name+' 同意好友申请',requests);
-   el('h3','我的好友',friends);if(!state.friends.length)el('p','还没有好友，先搜索对方的ID吧。',friends);
-   for(const user of state.friends){const item=row(friends,user.name+(user.unread?' · '+user.unread+'条新消息':''));el('small',user.publicId,item);button(item,'聊天',()=>chat(user));button(item,'邀请参观',async()=>{await beforeInvite();await client.post('invite',{peerId:user.publicId});signature='';tab('invites');notice('邀请已送达，在这里可以查看对方是否同意。');});const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{if(!win.confirm('移除这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('remove',{peerId:user.publicId});forgetChat(user.publicId);signature='';notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{if(!win.confirm('屏蔽这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('block',{peerId:user.publicId,block:true});forgetChat(user.publicId);signature='';notice('已屏蔽该账号');});}
+
+
    for(const user of state.blocks){const item=row(blockList,user.name+' · '+user.publicId);button(item,'解除屏蔽',async()=>{await client.post('block',{peerId:user.publicId,block:false});signature='';});}
    el('h3','来访和参观',inviteView);if(!state.invitations.length)el('p','暂无有效邀请。好友发来邀请后，可在这里确认参观。',inviteView);
    for(const invitation of state.invitations){const item=row(inviteView,(invitation.direction==='sent'?'邀请 '+invitation.name+' 来我家':invitation.name+' 邀请我参观'));const active=['pending','accepted'].includes(invitation.state);
@@ -126,10 +188,36 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   }
   if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId)){forgetChat(peerId);peerId=null;selectedPeer=null;chatLocked=false;chatChecking=false;text.value='';messageRows=[];history.replaceChildren();chatControls();notice('好友关系已变化，暂时不能继续聊天。');}else await loadMessages();}
  }catch(error){if(opened)notice(error.message);}finally{busy=false;}}
- searchForm.onsubmit=event=>{event.preventDefault();void action(async()=>{searchButton.disabled=true;try{const result=await client.search(search.value);searchResult.replaceChildren();const user=result.user,item=row(searchResult,user.name+' · '+user.publicId);if(user.self)el('p','这是你自己的账号',item);else if(user.relation==='accepted')button(item,'聊天',()=>chat(user));else button(item,'添加朋友',async()=>{await client.post('request',{peerId:user.publicId});notice('申请已发送，等待对方同意。');signature='';});}finally{searchButton.disabled=false;}});};
+ let searchSerial=0;
+ function resetSearch(){++searchSerial;searchResult.replaceChildren();searchButton.disabled=false;}
+ search.addEventListener('input',resetSearch);
+ searchForm.onsubmit=event=>{
+  event.preventDefault();resetSearch();
+  const selected=search.value.trim().toUpperCase(),serial=searchSerial;
+  const valid=()=>!disposed&&opened&&serial===searchSerial&&selected===search.value.trim().toUpperCase();
+  searchButton.disabled=true;
+  void (async()=>{
+   try{
+    const {user}=await client.search(selected);
+    if(!valid()||user?.publicId!==selected)return;
+    const item=row(searchResult,user.name+' · '+user.publicId);
+    if(user.self)el('p','这是你自己的账号',item);
+    else if(user.relation==='accepted')button(item,'聊天',()=>{if(valid())return chat(user);});
+    else{
+     const add=button(item,'添加朋友',async()=>{
+      if(!valid()||add.disabled)return;
+      add.disabled=true;
+      try{await client.post('request',{peerId:selected});if(valid())notice('申请已发送，等待对方同意。');signature='';}
+      catch(error){if(valid()){add.disabled=false;notice(error.message);}}
+     });
+    }
+   }catch(error){if(valid())notice(error.message||'未找到这位朋友。');}
+   finally{if(valid())searchButton.disabled=false;}
+  })();
+ };
  form.onsubmit=event=>{
   event.preventDefault();
-  if(sending||chatLocked||deniedPeers.has(peerId)||!peerId||!text.value.trim())return;
+  if(sending||chatChecking||chatLocked||!opened||view!=='chat'||deniedPeers.has(peerId)||!peerId||!text.value.trim())return;
   sending=true;chatControls();
   const selected=peerId,serial=chatGeneration,content=text.value;
   let pendingSend=pendingSends.get(selected);
@@ -142,7 +230,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     if(pendingSends.get(selected)?.id!==clientId)return;
     pendingSends.delete(selected);
     if(drafts.get(selected)===content)drafts.delete(selected);
-    if(disposed||peerId!==selected||chatLocked||deniedPeers.has(selected))return;
+    if(disposed||!opened||view!=='chat'||peerId!==selected||chatChecking||chatLocked||deniedPeers.has(selected))return;
     if(text.value===content)text.value='';
     if(!messageRows.some(message=>message.id===result.message.id))messageRows.push(result.message);
     paintMessages();notice('消息已发送');
@@ -159,9 +247,18 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   if(selection){const range=doc.createRange();range.selectNodeContents(idValue);selection.removeAllRanges();selection.addRange(range);}
   notice('长按或右键上面的 ID，选择“复制”。');});
  function open(next){if(disposed||beforeOpen()===false)return;lastBackgroundPoll=-Infinity;if(!opened)returnFocus=doc.activeElement;opened=true;panel.hidden=false;inviteToast.hidden=true;closeButton.focus({preventScroll:true});if(next)tab(['friends','chat','invites'].includes(next)?next:'friends');if(view==='chat')retryChat();void refresh();}
- function close(){opened=false;panel.hidden=true;const back=returnFocus?.isConnected&&returnFocus.getClientRects().length?returnFocus:(doc.querySelector('[data-room-action="friends"]')||trigger);returnFocus=null;back.focus?.({preventScroll:true});}
+ function close(){hideConversation();resetSearch();opened=false;panel.hidden=true;const back=returnFocus?.isConnected&&returnFocus.getClientRects().length?returnFocus:(doc.querySelector('[data-room-action="friends"]')||trigger);returnFocus=null;back.focus?.({preventScroll:true});}
  trigger.onclick=()=>opened?close():open();closeButton.onclick=close;friendTab.onclick=()=>tab('friends');chatTab.onclick=()=>{tab('chat');retryChat();};inviteTab.onclick=()=>tab('invites');
- const escape=event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!typingCandidate(event)&&opened)close();};doc.addEventListener('keydown',escape);tab('friends');
+ const escape=event=>{
+  if(event.defaultPrevented||!opened||typingCandidate(event))return;
+  if(event.key==='Escape'){event.preventDefault();close();return;}
+  if(event.key!=='Tab')return;
+  const controls=[...panel.querySelectorAll('button,input,textarea,summary,select,[tabindex="0"]')].filter(x=>!x.disabled&&x.getClientRects().length&&!x.closest('[hidden]'));
+  const first=controls[0]||closeButton,last=controls.at(-1)||closeButton;
+  if(!panel.contains(doc.activeElement)||!controls.includes(doc.activeElement)||doc.activeElement===(event.shiftKey?first:last)){
+   event.preventDefault();(event.shiftKey?last:first).focus();
+  }
+ };doc.addEventListener('keydown',escape);tab('friends');
  const ticker=createVisibleTicker({doc,interval:2500,onTick:()=>void refresh(),onVisible:()=>{lastBackgroundPoll=-Infinity;void refresh();}});void refresh();
  return {open,close,dispose(){disposed=true;visitAbort?.abort();++visitGeneration;++chatGeneration;ticker.dispose();doc.removeEventListener('keydown',escape);void visit?.close();panel.remove();trigger.remove();inviteToast.remove();}};
 }

@@ -6,7 +6,7 @@ import { recentUnitTest, unitExposures } from './unit-exposure';
 
 export type WordHistory = {
   wordId: string; createdAt: Date; lastStudiedAt: Date | null; nextReviewAt: Date;
-  intervalDays: number; lapses: number; lastExerciseCorrect: boolean | null;
+  intervalDays: number; lapses: number; lastExerciseCorrect: boolean | null; recoveredDays?:number;
 };
 type Probe = { correct: boolean; at: Date; gapSeconds: number };
 
@@ -22,7 +22,11 @@ export function forgettingRisk(row: WordHistory, at: Date, probe?: Probe) {
   const days = Math.max(0, (+at - +last) / DAY_MS);
   const interval = Math.max(1, row.intervalDays);
   const elapsed = 6 * Math.min(2, days / interval);
-  const mistakes = 2 * Math.min(4, Math.max(0, row.lapses)) + (row.lastExerciseCorrect === false ? 3 : 0);
+  // Fade OLD lapses only after two or more days of successful unaided
+  // production since the latest error. Never erase a fresh miss. Each
+  // additional successful day halves the remaining penalty, up to 4 steps.
+  const recovery = row.lastExerciseCorrect === true ? Math.min(4,Math.max(0,(row.recoveredDays ?? 0)-1)) : 0;
+  const mistakes = 2 * Math.min(4, Math.max(0, row.lapses)) / (2 ** recovery) + (row.lastExerciseCorrect === false ? 3 : 0);
   let recall = 0;
   if (probe && probe.at <= at && probe.gapSeconds >= 86400) {
     const age = (+at - +probe.at) / DAY_MS;

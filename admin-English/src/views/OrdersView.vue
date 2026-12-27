@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingTime as shortTime } from '../beijing-time'
 import { statusLabel } from '../order-status'
 import { onMounted, ref } from 'vue'
 import { fetchOrders } from '../api'
@@ -14,7 +15,7 @@ const loading = ref(false)
 const error = ref('')
 
 let requestId = 0
-async function load() {
+async function load(target = page.value) {
   const id = ++requestId
   loading.value = true
   error.value = ''
@@ -22,10 +23,11 @@ async function load() {
     const res = await fetchOrders({
       q: q.value.trim() || undefined,
       status: status.value || undefined,
-      page: page.value,
+      page: target,
       pageSize,
     })
     if (id !== requestId) return
+    page.value = target
     rows.value = res.items
     total.value = res.total
   } catch (e) {
@@ -37,16 +39,14 @@ async function load() {
 }
 
 function search() {
-  page.value = 1
-  void load()
+  void load(1)
 }
 
 function changePage(delta: number) {
-  page.value = Math.max(1, page.value + delta)
-  void load()
+  if (!loading.value) void load(Math.max(1, page.value + delta))
 }
 
-onMounted(load)
+onMounted(() => load())
 </script>
 
 <template>
@@ -54,13 +54,13 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h1>历史订单</h1>
-        <p>搜索家长 / 套餐 / 单号，按状态筛选</p>
+        <p>搜索家庭编号 / 家长 / 套餐 / 单号，按状态筛选</p>
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
     <div class="panel">
       <div class="toolbar">
-        <input v-model="q" placeholder="搜索家长 / 套餐 / 单号" @keyup.enter="search" />
+        <input v-model="q" placeholder="搜索家庭编号 / 家长 / 套餐 / 单号" @keyup.enter="search" />
         <select v-model="status" @change="search">
           <option value="">全部状态</option>
           <option value="paid">已支付</option>
@@ -101,8 +101,8 @@ onMounted(load)
                 </span>
               </td>
               <td>{{ o.channel }}</td>
-              <td>{{ o.paidAt || '—' }}</td>
-              <td>{{ o.createdAt }}</td>
+              <td>{{ o.paidAt ? shortTime(o.paidAt) : '—' }}</td>
+              <td>{{ shortTime(o.createdAt) }}</td>
             </tr>
             <tr v-if="!rows.length">
               <td colspan="7" class="hint">暂无订单</td>

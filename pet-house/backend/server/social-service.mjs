@@ -106,24 +106,44 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
    return {ok:true};
   });
  }
- async function messages(me,id,after){
-  if(after!==undefined&&after!==null&&(!/^\d{1,20}$/.test(String(after))||BigInt(after)>18446744073709551615n))throw fail(400,'INVALID_CURSOR','消息位置无效');
+ function validCursor(value){
+  return typeof value==='string'&&/^\d{1,20}$/.test(value)&&BigInt(value)>0n&&BigInt(value)<=18446744073709551615n;
+ }
+ async function messages(me,id,after,before){
+  if((after!=null&&after!=='0'&&!validCursor(after))||(before!=null&&(!validCursor(before)||after!=null)))throw fail(400,'INVALID_CURSOR','消息位置无效');
   const target=await account(id),peer=target.account_key;
   const link=await friends(me.accountKey,peer);
   await checkChat(me.accountKey,peer);
-  // Include the cursor itself, so an external clear is reflected in an open
-  // conversation even when no new message has been sent.
   const args=[me.accountKey,peer,peer,me.accountKey,link.updated_at];
-  const query='SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?)) AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)';
-  let rows,reset=false;
-  if(after && String(after)!=='0'){
-    [rows]=await pool.execute(query+' AND message_id>=? ORDER BY social_messages.message_id ASC LIMIT 101',[...args,String(after)]);
-    if(String(rows[0]?.message_id)===String(after))rows.shift();
+  const query='SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at,read_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?)) AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)';
+  let rows,reset=false,hasOlder;
+  if(after&&after!=='0'){
+    [rows]=await pool.execute(query+' AND message_id>=? ORDER BY social_messages.message_id ASC LIMIT 101',[...args,after]);
+    if(rows[0]?.message_id===after)rows.shift();
     else{reset=true;rows=null;}
   }
-  if(!rows){[rows]=await pool.execute(query+' ORDER BY social_messages.message_id DESC LIMIT 100',args);rows.reverse();}
-  if(rows.length)await pool.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND message_id<=?',[peer,me.accountKey,rows.at(-1).message_id]);
-  return {ok:true,...(reset?{reset:true}:{}),messages:rows.map(row=>({id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey}))};
+  if(!rows){
+    [rows]=await pool.execute(query+(before?' AND message_id<?':'')+' ORDER BY social_messages.message_id DESC LIMIT 101',before?[...args,before]:args);
+    hasOlder=rows.length>100;
+    if(hasOlder)rows.pop();
+    rows.reverse();
+  }
+  return {ok:true,hasOlder,...(reset?{reset:true}:{}),messages:rows.map(row=>({
+    id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey,
+    unread:row.sender_key===peer&&row.read_at==null,
+  }))};
+ }
+ async function markRead(me,id,ids){
+  if(!Array.isArray(ids)||!ids.length||ids.length>100||!ids.every(validCursor))throw fail(400,'INVALID_RECEIPT','已读消息编号无效');
+  const target=await account(id),peer=target.account_key;
+  return pairTransaction(me.accountKey,peer,async(c,link)=>{
+   await friends(me.accountKey,peer,c,link);
+   await checkChat(me.accountKey,peer,c);
+   // A read receipt covers only the rendered messages. Never consume the
+   // earlier unread portion of a long thread or a concurrent incoming message.
+   await c.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY) AND message_id IN ('+ids.map(()=>'?').join(',')+')',[peer,me.accountKey,link.updated_at,...ids]);
+   return {ok:true};
+  });
  }
  async function checkVisits(a,b,connection=pool){
   if(!managedVisits){
@@ -236,5 +256,5 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
  async function visitors(me){return visitSnapshot(me.accountKey);}
 
  function forgetRoom(key){publicHome.forget(key);presence.forgetActor(key);onVisitChange?.(key);}
- return {forgetRoom,authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,clearChat,report,reports,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
+ return {forgetRoom,authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,markRead,clearChat,report,reports,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
 }

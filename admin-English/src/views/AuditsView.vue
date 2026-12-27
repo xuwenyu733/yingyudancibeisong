@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingTime as shortTime } from '../beijing-time'
 import { onMounted, ref } from 'vue'
 import { fetchAudits } from '../api'
 import type { AuditRow } from '../types'
@@ -12,17 +13,18 @@ const loading = ref(false)
 const error = ref('')
 
 let requestId = 0
-async function load() {
+async function load(target = page.value) {
   const id = ++requestId
   loading.value = true
   error.value = ''
   try {
     const res = await fetchAudits({
       q: q.value.trim() || undefined,
-      page: page.value,
+      page: target,
       pageSize,
     })
     if (id !== requestId) return
+    page.value = target
     rows.value = res.items
     total.value = res.total
   } catch (e) {
@@ -34,20 +36,16 @@ async function load() {
 }
 
 function search() {
-  page.value = 1
-  void load()
+  void load(1)
 }
 
 function changePage(delta: number) {
-  page.value = Math.max(1, page.value + delta)
-  void load()
+  if (!loading.value) void load(Math.max(1, page.value + delta))
 }
 
-function shortTime(iso: string) {
-  return iso.replace('T', ' ').slice(0, 19)
-}
 
-onMounted(load)
+
+onMounted(() => load())
 </script>
 
 <template>

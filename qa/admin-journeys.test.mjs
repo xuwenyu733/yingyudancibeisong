@@ -191,3 +191,77 @@ test('批量导入草稿只跟随所属单元，返回时可继续编辑', async
   await summary.click();
   assert.equal(await draft.inputValue(),'spelling\t拼写');
 });
+
+const go=(p,r)=>p.goto(url+'/'+r)
+const click=(p,text)=>p.getByRole('button',{name:text,exact:true}).first().click();
+test('orders pager on failed load',async t=>{
+ const {p}=await fixture(t,async({path,send,request})=>{
+  if(path!=='orders')return false;
+  if(new URL(request.url()).searchParams.get('page')==='2')await send({message:'第二页加载失败'},503)
+  else await send({items:[{id:'order-one',parentNickname:'甲家庭',planName:'历史记录',planId:'old',amount:2600,createdAt:'2026-12-23T19:00:00.000Z',status:'paid',channel:'history',outTradeNo:'one'}],page:1,pageSize:20,total:22});return true
+ });
+ await go(p,'orders');await click(p,'下一页');await p.getByText('第二页加载失败').waitFor();
+ assert.match(await p.locator('.pager').innerText(),/第 1 页/);
+ assert.match(await p.locator('tbody').innerText(),/甲家庭/);
+});
+test('user search error clearing and old target',async t=>{
+ const {p}=await fixture(t,async({path,q,send})=>{
+  if(path!=='children')return false; if(q==='失联')await send({message:'加载失败'},503);else await send({...empty,items:[{...child(q==='乙'?'小乙':'小甲'),id:q==='乙'?'child-B':'child-A'}],total:1});return true
+ });
+ await click(p,'选中加分');
+ const input=p.getByPlaceholder('搜索昵称 / 家长 / ID');
+ await input.fill('失联'); await input.press('Enter'); await p.getByRole('alert').waitFor();
+ await input.fill('乙'); await input.press('Enter'); await p.getByRole('cell',{name:'小乙',exact:true}).waitFor();
+ assert.equal(await p.locator('input[list]').inputValue(),'');
+ assert.equal(await p.getByRole('alert').count(),0);
+ assert.equal(await p.getByRole('button',{name:'发放积分'}).isEnabled(),false);
+});
+test('shop edit save after deletion', async t=>{
+ let items=[{id:'item-X',name:'试用椅',price:120,category:'furniture',roomAction:'{}',desc:'测试',active:false}],posts=0;
+ const {p}=await fixture(t,async({path,send,request})=>{
+ if(!path.startsWith('shop'))return false;
+ if(request.method()==='DELETE'){items=[];await send({ok:true})}
+ else if(request.method()==='POST'){posts++;items=[request.postDataJSON()];await send(items[0],201)}else await send(items);return true
+ });
+ await go(p,'shop');await click(p,'编辑');p.once('dialog',d=>d.accept());await click(p,'删');await p.getByText('已删除',{exact:true}).waitFor();await p.getByText('试用椅',{exact:true}).waitFor({state:'hidden'});
+ assert.equal(await p.locator('#editor-form input').first().inputValue(),'');
+ assert.equal(await p.locator('#editor-form').evaluate(f=>f.checkValidity()),false);
+ assert.equal(posts,0);
+});
+test('slow creation locks only the submitted admin form',async t=>{
+ const gate=Promise.withResolvers();const {p}=await fixture(t,async({path,request,send})=>{
+ if(path!=='admins')return false;if(request.method()==='POST'){await gate.promise;await send({id:'opA',username:'alpha'},201)}else await send([who('qa-owner')]);return true});
+ await go(p,'admins');const fields=p.locator('#admin-create input');await fields.first().fill('alpha');await fields.last().fill('temporary-fixture');await click(p,'创建管理员');
+ try{assert.equal(await fields.first().isDisabled(),true)}finally{gate.resolve()}
+ await p.getByText('管理员已创建').waitFor();
+ assert.equal(await fields.first().isDisabled(),false);
+});
+test('audit timezone',async t=>{
+ const {p}=await fixture(t,async({path,send})=>{if(path!=='audits')return false;await send({...empty,total:1,items:[{id:'a',username:'operator',role:'ADMIN',action:'更新任务',method:'POST',path:'/tasks',ip:'',detail:'',createdAt:'2026-12-23T19:00:00.000Z'}]});return true});
+ await go(p,'audits');await p.getByText('更新任务').waitFor();assert.match(await p.locator('tbody').innerText(),/2026-12-24 03:00:00 北京时间/);
+});
+test('success then failed refresh',async t=>{
+ let posted=false;const {p}=await fixture(t,async({path,request,send})=>{
+ if(path!=='tasks')return false;
+ if(request.method()==='POST'){posted=true;await send(request.postDataJSON(),201)}
+ else if(posted)await send({message:'读取列表失败'},503);
+ else await send([{id:'x',title:'答三题',key:'qa_daily',desc:'今日',target:3,metric:'attempts',reward:4,sort:3,active:true}]); return true});
+ await go(p,'tasks');await click(p,'编辑');await p.getByLabel('标题').fill('完成三道题');await click(p,'保存');await p.getByText('重新读取列表').waitFor();
+ assert.equal(await p.getByRole('button',{name:'编辑'}).count(),0);
+ assert.equal(await p.getByRole('button',{name:'保存',exact:true}).isDisabled(),true);
+ posted=false;await click(p,'重新读取列表');await p.getByRole('button',{name:'编辑'}).waitFor();
+});
+
+test('stale import data after word changed within the same unit',async t=>{
+ const book={id:'b',name:'第三册',publisher:'样册',volume:'上',grade:3},unit={id:'u',textbookId:'b',title:'认识同学',order:1,free:true};let data={id:'w',unitId:'u',spelling:'tree',phonetic:'',meaning:'树',example:''},posted;
+ const {p}=await fixture(t,async({path,request,send})=>{
+ if(path==='textbooks')await send([book]);else if(path==='units')await send([unit]);else if(path==='words'){
+ if(request.method()==='POST'){posted=request.postDataJSON();data=posted;await send(data,201)}else{await send({...empty,total:1,items:[data]})}
+ }else if(path==='words/import/preview')await send({unitId:'u',title:'认识同学',rows:[{before:data,after:{...data,meaning:'树木'}}],previewId:'a'.repeat(64)});
+ else if(path==='words/import/publish'){data={...data,meaning:'树木'};await send({count:1},201)}
+ else return false;return true});
+ await go(p,'catalog');await p.getByRole('cell',{name:'tree',exact:true}).click();
+ await p.locator('summary').first().click();await p.locator('textarea').fill('tree\t树木'); await click(p,'预览'); p.once('dialog',d=>d.accept());await click(p,'确认发布到当前单元');await p.getByRole('cell',{name:'树木',exact:true}).waitFor();
+ assert.equal(await p.locator('#editor-wordForm input').nth(3).inputValue(),'树木');
+ await p.locator('#editor-wordForm input').last().fill('A green tree.');await click(p,'保存单词');await p.getByText('单词已保存',{exact:true}).waitFor();assert.deepEqual([posted.meaning,posted.example],['树木','A green tree.']);
+});

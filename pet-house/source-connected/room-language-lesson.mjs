@@ -195,14 +195,33 @@ export function createRoomLessonState(activity, attemptId, startedAt) {
   return { activity, version: ROOM_LESSON_VERSION, attemptId, startedAt, stepIndex: 0, actionIndex: 0, firstMiss: false, assisted: false, steps: [], completedAt: null };
 }
 
+export function roomLessonExpired(state,now=Date.now()) {
+  return state.startedAt < now - 90 * 86_400_000;
+}
+
+// An attempt owns its layout. A repeated load never moves an answer, but
+// practice on later attempts must not be solvable by its screen position.
+function orderChoices(stage, state, index) {
+  if (stage.correct === 'tall' || stage.correct === 'plant-tall') return stage;
+  let seed = (state.stepIndex + 1) * 37 + index;
+  for (const c of state.attemptId) seed = (Math.imul(seed, 33) + c.charCodeAt(0)) >>> 0;
+  const choices = [...stage.choices];
+  for (let i=choices.length-1; i>0; i--) {
+    const j=seed % (i+1);
+    [choices[i],choices[j]]=[choices[j],choices[i]];
+    seed=Math.floor(seed/(i+1));
+  }
+  return {...stage,choices};
+}
+
 export function currentRoomLessonStep(state) {
   const stepId = ROOM_LESSONS[state.activity]?.steps[state.stepIndex];
   if (!stepId) return null;
   const current = ROOM_LESSON_STEPS[stepId];
   if (state.activity === 'garden-junior-transfer' && stepId === 'record') {
-    return { stepId, ...current, scene: 'balcony', stages: [select([notebook, jar, ruler], 'notebook')] };
+    return { stepId, ...current, scene: 'balcony', stages: [orderChoices(select([notebook, jar, ruler], 'notebook'),state,0)] };
   }
-  return { stepId, ...current };
+  return { stepId, ...current, stages: current.stages.map((stage,index)=>orderChoices(stage,state,index)) };
 }
 
 export function parseRoomLessonState(raw, activity) {

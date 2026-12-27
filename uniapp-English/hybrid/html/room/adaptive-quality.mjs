@@ -18,15 +18,23 @@ export function createAdaptiveQuality({enabled=true,pixelRatio=1.5,devicePixelRa
  // Measure work in short windows. A single good frame should not erase
  // sustained stutter; a single missed refresh should not lower quality.
  const budget=1000/maxFPS;
- let elapsed=0,work=0,frames=0;
- function reset(){slow=fast=elapsed=work=frames=0;started=null;}
+ let elapsed=0,work=0,frames=0,stalled=false;
+ function reset(){slow=fast=elapsed=work=frames=0;started=null;stalled=false;}
  function sample({now,interval,cost=0,active=true}){
-  if(!enabled||!active||!Number.isFinite(now)||!Number.isFinite(interval)||interval<=0||interval>250){
+  // Browsers also throttle visible-but-occluded windows to one tick per
+  // second. Treat the long gap as a pause unless the renderer itself was
+  // busy for a substantial part of it.
+  const throttled=interval>=1000&&(!Number.isFinite(cost)||cost<interval/4);
+  if(!enabled||!active||!Number.isFinite(now)||!Number.isFinite(interval)||interval<=0||throttled){
    reset();return;
   }
+  // Ignore a single suspended frame, but do not continually reset when a
+  // genuinely overloaded foreground device cannot render even four fps.
+  if(interval>250&&!stalled){reset();stalled=true;started=now;return;}
+  stalled=interval>250;
   if(started===null)started=now;
   if(now-started<2000)return;
-  elapsed+=Math.min(interval,100);
+  elapsed+=Math.min(interval,stalled?500:100);
   work+=Math.min(Math.max(cost,0),100);
   frames++;
   if(elapsed<1000)return;

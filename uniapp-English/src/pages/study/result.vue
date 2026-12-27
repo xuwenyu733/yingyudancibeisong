@@ -26,7 +26,15 @@
         <view v-if="result?.unitTest" class="muted">每个单元只记录一次测试成绩。错词可以反复练习，不会改写这次分数。</view>
       <text v-if="isAssessment" class="muted">这次小测的结果已记到家长周报。</text>
         <text v-if="isAssessment && independent !== null" class="muted balance">首答独立答对 {{ independent }} 词</text>
-        <text v-if="isAssessment && outside" class="muted balance">其中 {{ outside }} 词在测验窗口结束后答完，周报单独记录。</text>
+      <text v-if="result?.lateSyncPending" class="muted balance">其中 {{ result.lateSyncPending }} 词在截止后收到。设备显示按时完成，时间待核实，暂不计入按时成绩。</text>
+      <text v-if="isAssessment && outside && (result?.outsideWindow || 0) > (result?.lateSyncPending || 0)" class="muted balance">另有 {{ (result?.outsideWindow || 0) - (result?.lateSyncPending || 0) }} 词在截止后提交，周报单独记录。</text>
+      <text v-if="result?.changedWords" class="muted balance">词库有更新，{{ result.changedWords }} 题按原题核对，不改变新词进度。</text>
+      <text v-if="result?.reducedRewards" class="muted balance">同一天重复认对同一个旧词或借提示答对，依次得 5、2、0 分。自己独立写对仍得 5 分。</text>
+      <view v-if="result?.coverage" class="unit-coverage">
+        <text>单元覆盖 {{ result.coverage.tested + result.coverage.extra }} / {{ result.coverage.total }} 词</text>
+        <text class="muted">正式测试 {{ result.coverage.tested }} 词，另外已练 {{ result.coverage.extra }} 词。补练不改原成绩。</text>
+        <button v-if="result.coverage.remaining" class="btn btn-line" @click="practiceUntested">补练未测词 · 还剩 {{ result.coverage.remaining }} 词</button>
+      </view>
         <text v-if="firstAnswerText(first)" class="muted balance">{{ firstAnswerText(first) }}</text>
         <text v-if="recap?.correctionCounts?.choice" class="muted balance">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</text>
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
@@ -141,6 +149,13 @@ function modeName(exercise: string) {
   return names[exercise] || exercise;
 }
 
+function practiceUntested() {
+  refreshReceipt();
+  const part = result.value?.coverage;
+  if (!part?.remaining || !recap.value) return;
+  uni.redirectTo({ url: '/pages/study/play?mode=review&focus=unitExtra&unitId=' + encodeURIComponent(part.unitId) });
+}
+
 function again() {
   const target = followUp.destination();
   if (target === 'home') home();
@@ -161,7 +176,8 @@ function home() {
 
 function goPet() {
   if (activity.value) {
-    uni.navigateTo({ url: '/pages/room/index?activity=' + activity.value });
+    const receipt = recap.value?.sessionId
+    uni.navigateTo({ url: '/pages/room/index?activity=' + activity.value + (receipt ? '&returnReceipt=' + encodeURIComponent(receipt) : '') });
     return;
   }
   uni.switchTab({ url: '/pages/pet/index' });
@@ -275,4 +291,7 @@ function goPet() {
 .result .muted {color:#445d63;}
 .page {max-width:650px;}
 .result .next-review {background:#ecf7f3;color:#075b4d;padding:8px;border-radius:12px;}
+.unit-coverage{display:grid;gap:6px;margin:14px 0;padding:14px;border:1px solid #b0d7c9;border-radius:16px;color:#154e42;background:#f3fbf8;text-align:left}
+.unit-coverage>*{margin:0;line-height:1.5}
+.unit-coverage .btn{min-height:44px;margin:2px 0 0}
 </style>

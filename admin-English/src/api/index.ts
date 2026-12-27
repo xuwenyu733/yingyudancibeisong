@@ -94,8 +94,12 @@ export function previewWordImport(unitId: string, rows: string) {
   return request<{ unitId: string; title: string; previewId: string; rows: { before: Word | null; after: Pick<Word, 'spelling' | 'meaning' | 'phonetic' | 'example'> }[] }>('/admin/words/import/preview', { method: 'POST', data: { unitId, rows } })
 }
 
-export function rollbackWordImport(unitId: string) {
-  return request<{ count: number; revision: number }>('/admin/words/import/rollback/' + encodeURIComponent(unitId), { method: 'POST' })
+export function latestImport(unitId: string) {
+  return request<{ count:number; revision?:number; publishedAt?:string }>('/admin/words/import/latest/' + encodeURIComponent(unitId))
+}
+
+export function rollbackWordImport(unitId: string, revision:number) {
+  return request<{ count: number; revision: number }>('/admin/words/import/rollback/' + encodeURIComponent(unitId), { method: 'POST', data:{revision} })
 }
 
 export function publishWordImport(unitId: string, rows: string, previewId: string) {
@@ -135,7 +139,7 @@ export function fetchShop() {
   return request<ShopItem[]>('/admin/shop')
 }
 
-export function upsertShop(data: ShopItem) {
+export function upsertShop(data: ShopItem & {mode:'edit'|'create'}) {
   return request<ShopItem>('/admin/shop', { method: 'POST', data })
 }
 
@@ -147,7 +151,7 @@ export function fetchTasks() {
   return request<TaskDef[]>('/admin/tasks')
 }
 
-export function upsertTask(data: TaskDef) {
+export function upsertTask(data: TaskDef & {mode:'edit'|'create'}) {
   return request<TaskDef>('/admin/tasks', { method: 'POST', data })
 }
 
@@ -174,6 +178,16 @@ export function updateAdmin(
   return request<AdminUser>(`/admin/admins/${id}`, { method: 'PATCH', data })
 }
 
+export interface ReviewTicket {parentId:string;reviewTicket:string;reviewOpenedAt:string;reviewSeenAt:string|null}
+export function reviews() {
+  return request<ReviewTicket[]>('/admin/privacy-reviews')
+}
+export function acknowledge(ticket:string) {
+  return request('/admin/privacy-reviews/'+encodeURIComponent(ticket)+'/acknowledge',{method:'POST'})
+}
+export function manualCredits(childId:string,eventId?:string) {
+  return request<{items:{eventId:string;delta:number;balanceAfter:number;createdAt:string}[]}>('/admin/wallets/'+encodeURIComponent(childId)+'/manual'+qs({eventId}))
+}
 export function creditWallet(
   childId: string,
   data: { amount: number; reason: string; eventId?: string },

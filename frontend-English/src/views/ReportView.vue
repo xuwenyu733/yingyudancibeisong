@@ -2,7 +2,7 @@
 import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { fetchWeekly } from '../api'
+import { useWeeklySnapshot } from '../utils/weekly-snapshot'
 import type { WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 import { createWeeklyPosterDataUrl } from '../utils/poster'
@@ -13,6 +13,8 @@ const errorText = ref('')
 const posterUrl = ref('')
 const familyPoster = ref(false)
 const making = ref(false)
+const snapshot = useWeeklySnapshot(report, () => { posterUrl.value = '' })
+const { checkedAt, stale, checking } = snapshot
 const previewPanel = ref<HTMLElement>()
 const title = computed(() =>
   report.value?.child ? `${report.value.child.nickname}的学习周报` : '学习周报',
@@ -30,6 +32,7 @@ async function makePoster(familyOnly = false) {
   errorText.value = ''
   try {
     posterUrl.value = ''
+    if (!await snapshot.refresh(profile.childId, () => scope.current(profile)) || !scope.current(profile)) return
     familyPoster.value = familyOnly
     posterUrl.value = createWeeklyPosterDataUrl({
       familyOnly,
@@ -43,12 +46,12 @@ async function makePoster(familyOnly = false) {
   } catch (error) {
     errorText.value = errorMessage(error)
   } finally {
-    making.value = false
+    if (scope.current(profile)) making.value = false
   }
 }
 
 function downloadPoster() {
-  if (!scope.start() || !posterUrl.value) return
+  if (!scope.start() || !posterUrl.value || stale.value || checking.value) return
   const link = document.createElement('a')
   link.href = posterUrl.value
   link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png'
@@ -56,16 +59,17 @@ function downloadPoster() {
 }
 
 const scope = useGuardianPage(() => {
-  report.value = null
-  posterUrl.value = ''
+  snapshot.clear()
+  making.value = false
   errorText.value = ''
 }, async (_, profile) => {
-  const result = await fetchWeekly()
-  if (!scope.current(profile)) return
-  if ((result.child?.id || '') !== profile.childId) throw new Error('周报与当前孩子不一致，请重新加载。')
-  report.value = result
-})
+  await snapshot.refresh(profile.childId, () => scope.current(profile), true)
+}, profile => { if (!making.value) void snapshot.refresh(profile.childId, () => scope.current(profile)) })
 const { loading, loadError, load } = scope
+function refreshReport() {
+  const profile=scope.start();
+  if (profile && !making.value) void snapshot.refresh(profile.childId, () => scope.current(profile));
+}
 onMounted(scope.show)
 onUnmounted(scope.hide)
 </script>
@@ -78,6 +82,10 @@ onUnmounted(scope.hide)
     <div v-if="report" class="card weekly">
       <div class="kicker">近 7 天</div>
       <h1>{{ title }}</h1>
+      <p class="muted" role="status">
+        {{ checking ? '正在核对最新周报…' : stale ? '暂时无法更新，已暂停生成海报。以下记录截至 ' + checkedAt : '最后核对 ' + checkedAt }}
+        <button class="pill" :disabled="checking || making" @click="refreshReport">刷新周报</button>
+      </p>
       <div class="stats">
         <div><div class="num">{{ report?.studiedCount || 0 }}</div><div class="muted">词次</div></div>
         <div><div class="num">{{ weeklyAccuracy(report) }}</div><div class="muted">正确率</div></div>
@@ -102,7 +110,7 @@ onUnmounted(scope.hide)
     <section v-if="posterUrl" ref="previewPanel" class="card preview" tabindex="-1" aria-label="海报预览">
       <div class="preview-head">
         <h2>海报预览</h2>
-        <button class="btn" @click="downloadPoster">下载 PNG</button>
+        <button class="btn" :disabled="checking || stale" @click="downloadPoster">下载 PNG</button>
       </div>
       <p class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}下载后不会自动分享。</p>
       <img class="poster" :src="posterUrl" :alt="familyPoster ? title : '单词成长周记'" width="600" height="900" />
@@ -112,10 +120,10 @@ onUnmounted(scope.hide)
       <h2>近 7 天答错的词</h2>
       <p v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</p>
       <div v-for="(word, index) in report.wrongTop" :key="index" class="row weak">
-        <span>{{ word.spelling }} · {{ word.meaning }}</span>
+        <span>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</span>
         <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
-      <p class="muted">在「今日冒险」里点「复习学过的单词」，就能再练以前的错词。</p>
+      <p class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</p>
     </div>
   </section>
 </template>

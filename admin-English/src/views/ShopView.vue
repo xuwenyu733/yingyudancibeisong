@@ -8,7 +8,7 @@ const session = useSessionStore()
 const rows = ref<ShopItem[]>([])
 const error = ref('')
 const message = ref('')
-const form = ref<ShopItem>({
+const empty = ():ShopItem=>({
   id: '',
   name: '',
   category: 'furniture',
@@ -18,21 +18,34 @@ const form = ref<ShopItem>({
   active: false,
 })
 
-async function load() {
-  rows.value = await fetchShop()
+const form=ref(empty())
+const editing=ref(false)
+const stale=ref(false)
+const loading=ref(false)
+function clear() {
+  editing.value=false
+  form.value=empty()
 }
-
-onMounted(async () => {
+async function load() {
+  if(loading.value)return
+  loading.value=true
+  error.value=''
   try {
-    await load()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
-  }
-})
+    rows.value = await fetchShop()
+    stale.value=false
+  } catch {
+    rows.value=[]
+    stale.value=true
+    error.value='列表暂时无法刷新，请只重试读取，无需重复保存。'
+  } finally { loading.value=false }
+}
+onMounted(load)
 
 const editorInput = ref<HTMLInputElement | null>(null)
 
 function edit(row: ShopItem) {
+  if(savePending.value||stale.value)return
+  editing.value=true
   editorInput.value?.focus()
   form.value = { ...row }
 }
@@ -40,14 +53,15 @@ function edit(row: ShopItem) {
 const savePending = ref(false)
 
 async function save() {
-  if (savePending.value) return
+  if (savePending.value || stale.value || loading.value) return
   if (!session.isSuper) return
   message.value = ''
   error.value = ''
   savePending.value = true
   try {
-    await upsertShop({ ...form.value, price: Number(form.value.price) })
+    await upsertShop({ mode:editing.value?'edit':'create',  ...form.value, price: Number(form.value.price) })
     message.value = '商品已保存'
+    clear()
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
@@ -60,12 +74,14 @@ async function remove(id: string) {
   if (!session.isSuper || !confirm('确认删除未兑换的商品？内置商品或已兑换的商品请改为下架。')) return
   error.value = ''
   try {
+    savePending.value=true
     await deleteShop(id)
+    if(editing.value && form.value.id===id) clear()
     message.value = '已删除'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '删除失败，请重试'
-  }
+  } finally {savePending.value=false}
 }
 </script>
 
@@ -78,11 +94,12 @@ async function remove(id: string) {
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <button class="btn line" v-if="stale" type="button" :disabled="loading" @click="load">重新读取列表</button>
     <p v-if="message" class="ok" role="status">{{ message }}</p>
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
-      <form class="form-grid" id="editor-form" @submit.prevent="save">
-        <label>ID<input v-model.trim="form.id" required /></label>
+      <form :inert="savePending || loading || stale" class="form-grid" id="editor-form" @submit.prevent="save">
+        <label>ID<input v-model.trim="form.id" :disabled="editing" required /></label>
         <label>名称<input ref="editorInput" v-model.trim="form.name" required /></label>
         <label>分类
           <select v-model="form.category" required>
@@ -102,7 +119,8 @@ async function remove(id: string) {
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
       </form>
-      <button class="btn" type="submit" form="editor-form" :disabled="savePending">保存</button>
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale">保存</button>
+      <button v-if="editing" type="button" class="btn ghost" :disabled="savePending" @click="clear">退出编辑</button>
     </div>
 
     <div class="panel">
@@ -130,8 +148,8 @@ async function remove(id: string) {
                 </span>
               </td>
               <td v-if="session.isSuper" style="white-space: nowrap">
-                <button class="btn ghost sm" type="button" @click="edit(row)">编辑</button>
-                <button class="btn danger sm" type="button" @click="remove(row.id)">
+                <button class="btn ghost sm" type="button" :disabled="savePending || loading || stale" @click="edit(row)">编辑</button>
+                <button class="btn danger sm" type="button" :disabled="savePending || loading || stale" @click="remove(row.id)">
                   删
                 </button>
               </td>

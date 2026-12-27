@@ -48,6 +48,80 @@ async function launch(t,mobile,api,withProfile = true) {
 
 for (const mobile of [false,true]) {
   const label = mobile ? 'H5' : 'PC';
+  test(label+' keeps active plan controls when only the reminder backend is unavailable',async t=>{
+    const children=['first','second'].map(id=>({id,grade:3,textbookId:'pep-g3a-v1',nickname:'小满',newWordsPerDay:10,paceWithReviews:true}));
+    let available=false;
+    const ctx=await launch(t,mobile,(_req,path)=>{
+      if(path==='/children')return {currentChildId:'first',items:children};
+      if(path==='/reports/weekly')return {child:children[0],daily:[],wrongTop:[],studiedCount:0,period:{start:'2026-12-05',end:'2026-12-11'}};
+      if(path==='/textbooks')return {items:[{id:'pep-g3a-v1',name:'三年级英语',grade:3,volume:'上册',units:[]}]};
+      if(path==='/reminders/status')return available?{enabled:false,accepted:false,mode:'mock'}:{fixtureHttpStatus:503};
+    });
+    const p=await ctx.newPage();
+    await p.goto(origin+(mobile?'/#/pages/parent/index':'/parent'));
+    await p.getByText('重试提醒',{exact:true}).waitFor();
+    const pick=p.locator('.goal-count select:visible');
+    assert(await pick.isEnabled());
+    assert(await p.locator('select[aria-label="当前教材"]:visible,select[aria-label="学习教材"]:visible').isEnabled());
+    if(mobile){
+      assert.equal(await p.getByRole('button',{name:/返回孩子的学习页/}).count(),1);
+      await p.locator('#switch-child-trigger').click();
+      await p.locator('.child-option').nth(1).waitFor();
+      const names=await p.locator('.child-option').evaluateAll(ns=>ns.map(n=>n.getAttribute('aria-label')));
+      assert.notEqual(names[0],names[1]);
+      await p.locator('.sheet-close').click();
+    }else{
+      const names=await p.locator('select[aria-label="切换孩子"] option').allTextContents();
+      assert.equal(names.length,2);assert.notEqual(names[0],names[1]);
+    }
+    await pick.selectOption({index:14});
+    available=true;
+    await p.getByText('重试提醒',{exact:true}).click();
+    await p.locator('select[aria-label="提醒时间"]').waitFor();
+    const back=p.getByRole('button',{name:/返回孩子的学习页/}).first();
+    await back.click();await p.getByText('继续编辑',{exact:true}).click();
+    assert.equal(await pick.evaluate(el=>el.selectedIndex),14);
+    await back.click();await p.getByText('放弃修改',{exact:true}).click();
+    await p.waitForURL(mobile?/#\/(?:pages\/home\/index)?$/:/\/home$/);
+    await p.getByText('家长入口',{exact:true}).first().waitFor();
+  });
+
+  test(label+' checks the family account after a lost creation reply without another registration',async t=>{
+    const sent=[];
+    const ctx=await launch(t,mobile,(req,path)=>{
+      if(path==='/auth/options')return {browserEnabled:true};
+      if(path==='/auth/family/register'||path==='/auth/family/login'){
+        sent.push(path);
+        return path.endsWith('register')?{fixtureHttpStatus:503}:{token:token('alpha'),user:{id:'alpha'}};
+      }
+      if(path==='/children')return {currentChildId:null,items:[]};
+      if(path==='/textbooks')return {items:[]};
+    },false);
+    const p=await ctx.newPage();
+    await p.goto(origin+(mobile?'/#/pages/auth/login':'/login'));
+    await p.getByText(mobile?'创建家庭账号':'首次使用，创建家庭账号',{exact:true}).click();
+    const account=p.locator('.family-form input:visible').first();
+    const password=p.locator('.family-form input[type=password]:visible').first();
+    await account.fill('_invalid');
+    await password.fill('qa-only-pass');
+    await p.locator('.guardian-consent:visible').first().click();
+    await p.getByText('创建家庭并开始',{exact:true}).click();
+    await p.getByText(/家庭账号需为.*首位/).first().waitFor();
+    assert.deepEqual(sent,[]);
+    await account.fill('fixture_test');
+    await password.focus();
+    await p.waitForFunction(() => document.activeElement?.matches('.family-form input[type=password]'));
+    await password.press('Enter');
+    const retry=p.getByText('用刚设置的密码登录核对',{exact:true});
+    await retry.waitFor();
+    await p.waitForFunction(()=>document.querySelector('.family-form input[type=password]')?.value.length===0);
+    await password.fill('qa-only-pass');
+    await retry.click();
+    await p.getByText('当前年级暂无可用教材',{exact:false}).first().waitFor({state:'attached'});
+    assert(await p.getByText('创建档案，开始冒险',{exact:true}).evaluate(n=>n.matches(':disabled,[disabled],[aria-disabled=true]')));
+    assert.deepEqual(sent,['/auth/family/register','/auth/family/login']);
+  });
+
   test(label+' can reload the first family profile without resubmitting a successful registration',async t=>{
     let ok=false;
     const submitted=[];

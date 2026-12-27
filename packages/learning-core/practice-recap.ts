@@ -13,6 +13,7 @@ export interface PracticeRecap {
   completedAt: number;
   result: SessionResult;
   roomActivity?: RoomActivity;
+  roomWordId?: string;
   dailyPractice?: boolean;
   evidenceVersion?: 2;
   first: { independent: number; choice?: number; hinted: number; reading: number };
@@ -67,7 +68,8 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
     const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
-      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles') : response.answer.trim() === word.meaning.trim();
+      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles',
+        word.exercise === 'context' ? word.contextPrompt : undefined) : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
       if (evidence === 'hint') first.hinted++;
@@ -101,8 +103,14 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
   }
   const courseId = draft.courseId ?? (isSampleCourseId(draft.preparedLesson) ? draft.preparedLesson : undefined);
   const assessmentDays = result.assessmentDays ?? (result.assessment ? 7 : undefined);
+  const roomActivity = courseRoomActivity(draft.words, assessmentDays, courseId, draft.grade);
+  // Restrict the optional room prompt to one textbook entry. No answer,
+  // learner name, sound URL or score is transferred to the room.
+  const roomWordId = roomActivity && !assessmentDays && !result.unitTest ? draft.words.find(word =>
+    /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(word.id) &&
+    courseRoomActivity([word], undefined, courseId, draft.grade) === roomActivity)?.id : undefined;
   return {sessionId:draft.sessionId,childId:draft.childId,completedAt:draft.finishedAt || Date.now(),
-    result,dailyPractice:draft.dailyPractice,roomActivity:courseRoomActivity(draft.words, assessmentDays, courseId, draft.grade),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
+    result,dailyPractice:draft.dailyPractice,roomActivity,...(roomWordId ? {roomWordId} : {}),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
 }
 
 export function checkedFirstEvidence(recap: PracticeRecap | null, correct: number) {

@@ -13,9 +13,73 @@ test('friend chat drafts and asynchronous view lifecycle',{skip:!playwright&&'Re
  await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
  try{browser=await playwright.chromium.launch({headless:true,...(process.env.PET_ROOM_CHROMIUM_EXECUTABLE?{executablePath:process.env.PET_ROOM_CHROMIUM_EXECUTABLE}:{})});const url='http://127.0.0.1:'+server.address().port;
  async function pageFor(run,{hold=false,delaySend=false}={}){const page=await browser.newPage();try{await page.goto(url);await page.evaluate(async({hold,delaySend})=>{
-  const {createFriendsPanel}=await import('/social-ui.js');window.histories=[];window.sent=[];const friends=[{publicId:'PET-AAAAAAAAAA',name:'甲',unread:0},{publicId:'PET-BBBBBBBBBB',name:'乙',unread:0}];window.client={identity:{publicId:'PET-CCCCCCCCCC'},overview:async()=>({friends,incoming:[],outgoing:[],invitations:[],blocks:[]}),messages:async id=>hold?new Promise(resolve=>histories.push({id,resolve})):({messages:[]}),send:async(id,text,clientId)=>{sent.push({id,text,clientId});const result={message:{id:'10',text,mine:true,sentAt:new Date().toISOString()}};return delaySend?new Promise(resolve=>window.finishSend=()=>resolve(result)):result;}};window.panel=createFriendsPanel({client});panel.open();
+  const {createFriendsPanel}=await import('/social-ui.js');window.histories=[];window.sent=[];let verified=false;const friends=[{publicId:'PET-AAAAAAAAAA',name:'甲',unread:0},{publicId:'PET-BBBBBBBBBB',name:'乙',unread:0}];window.client={identity:{publicId:'PET-CCCCCCCCCC'},overview:async()=>({friends,incoming:[],outgoing:[],invitations:[],blocks:[]}),messages:async id=>{if(hold&&verified)return new Promise(resolve=>histories.push({id,resolve}));verified=true;return {messages:[]};},send:async(id,text,clientId)=>{sent.push({id,text,clientId});const result={message:{id:'10',text,mine:true,sentAt:new Date().toISOString()}};return delaySend?new Promise(resolve=>window.finishSend=()=>resolve(result)):result;}};window.panel=createFriendsPanel({client});panel.open();
  },{hold,delaySend});await page.getByLabel('我的好友列表').getByRole('button',{name:'聊天',exact:true}).first().waitFor();await run(page);}finally{await page.close();}}
- async function chat(page,index=0){await page.locator('.social-panel nav').getByRole('button',{name:'好友',exact:true}).click();await page.getByLabel('我的好友列表').getByRole('button',{name:'聊天',exact:true}).nth(index).click();}
+ async function chat(page,index=0){await page.locator('.social-panel nav').getByRole('button',{name:'好友',exact:true}).click();await page.getByLabel('我的好友列表').getByRole('button',{name:'聊天',exact:true}).nth(index).click();
+  await page.waitForFunction(()=>!document.querySelector('.social-panel textarea').disabled);
+  await page.evaluate(()=>{panel.open('chat');});
+ }
+ await t.test('opening 105 unread messages acknowledges only rendered batches, including older pages',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+   window.seenIds=[];
+   const list=Array.from({length:105},(_,i)=>({id:String(i+1),text:'第'+(i+1)+'条',unread:true,mine:false,sentAt:new Date().toISOString()}));
+   client.markRead=async(_peer,ids)=>seenIds.push([...ids]);
+   client.messages=async(_peer,after,before)=>before?{messages:list.slice(0,5),hasOlder:false}:
+     after?{messages:[]}:{messages:list.slice(5),hasOlder:true};
+  });
+  await chat(page);
+  assert.equal(await page.getByRole('log').getByText('第1条',{exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>seenIds.map(batch=>[batch.length,batch[0],batch.at(-1)])),[[100,'6','105']]);
+  await page.getByText('查看更早的消息',{exact:true}).click();
+  await page.getByRole('log').getByText('第1条',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>seenIds.map(batch=>[batch.length,batch[0],batch.at(-1)])),[[100,'6','105'],[5,'1','5']]);
+ }));
+ await t.test('failed or stale searches cannot use the prior add action',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+   client.search=async id=>{
+    if(id.endsWith('2'))throw Error('没有找到这个ID');
+    if(id.endsWith('3'))await new Promise(resolve=>window.release=resolve);
+    return {user:{publicId:id,name:'目标'+id.slice(-1)}};
+   };
+  });
+  const input=page.getByLabel('朋友的账号ID'),button=page.getByRole('button',{name:'搜索ID'});
+  const add=page.getByRole('button',{name:'添加朋友',exact:true});
+  await input.fill('PET-1111111111');await button.click();await add.waitFor();
+  await input.fill('PET-2222222222');await button.click();await page.getByText('没有找到这个ID').waitFor();
+  assert.equal(await add.count(),0);
+  await input.fill('PET-3333333333');await button.click();
+  await input.fill('PET-4444444444');await button.click();await page.evaluate(()=>release());
+  await page.getByText(/目标4/).waitFor();assert.equal(await page.getByText(/目标3/).count(),0);
+ }));
+ await t.test('a friend update preserves open controls and keeps keyboard focus inside the panel',()=>pageFor(async page=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.keyboard.press('Shift+Tab');
+  assert(await page.evaluate(()=>document.querySelector('.social-panel').contains(document.activeElement)));
+  const more=page.locator('.social-person details').first();await more.locator('summary').click();
+  await more.getByText('移除好友').focus();
+  await page.evaluate(async()=>{const data=await client.overview();data.friends[1].unread=3;});
+  await page.getByText('乙 · 3条新消息').waitFor();
+  assert(await more.evaluate(x=>x.open));assert.equal(await page.evaluate(()=>document.activeElement.textContent),'移除好友');
+  for(let i=0;i<35;i++){
+   await page.keyboard.press(i<17?'Tab':'Shift+Tab');
+   assert(await page.evaluate(()=>document.querySelector('.social-panel').contains(document.activeElement)));
+  }
+ }));
+ await t.test('reopened chat remains hidden and disabled until the same pair is authorized',()=>pageFor(async page=>{
+  await page.evaluate(()=>{client.messages=async()=>({messages:[{id:'1',text:'仅可见于校验后',mine:false,sentAt:new Date()}]});});
+  await chat(page);
+  const draft=page.getByLabel('聊天消息');
+  await draft.fill('仅当前好友草稿');
+  for(const approve of [true,false]){
+   await page.evaluate(()=>{panel.close();client.messages=async()=>new Promise((resolve,reject)=>window.ack=ok=>ok?resolve({messages:[{id:'1',text:'仅可见于校验后',mine:false,sentAt:new Date()}]}):reject(Object.assign(Error('未允许私聊'),{status:403})));panel.open('chat');});
+   await page.waitForFunction(()=>!!window.ack);
+   await page.waitForTimeout(5000);
+   assert.equal(await page.getByRole('log').innerText(),'');assert.equal(await draft.inputValue(),'');assert(await draft.isDisabled());
+   await page.evaluate(ok=>{ack(ok);window.ack=null;},approve);
+   if(approve){await page.getByText('仅可见于校验后').waitFor();assert.equal(await draft.inputValue(),'仅当前好友草稿');}
+   else{await page.locator('.social-status').filter({hasText:'未允许私聊'}).waitFor();assert(await draft.isDisabled());assert.equal(await draft.inputValue(),'');}
+  }
+ }));
  await t.test('canceling a keyboard candidate keeps the current chat open',()=>pageFor(async page=>{
   await chat(page);
   const input=page.getByLabel('聊天消息');

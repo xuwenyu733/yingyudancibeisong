@@ -21,6 +21,31 @@ export function useDailyGoal(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const day = ref(studyDay());
   const goalConflict = ref(false);
+  const changedElsewhere = ref('');
+  const askingLeave = ref(false);
+  let resume: ((approved:boolean)=>void) | undefined;
+  function resolveLeave(approved:boolean) {
+    const callback = resume;
+    askingLeave.value = false;
+    resume = undefined;
+    callback?.(approved);
+  }
+  function confirmLeave(): boolean | Promise<boolean> {
+    if (!scope.start() || !goalChanged.value) return true;
+    if (goalSaving.value || resume) return false;
+    askingLeave.value = true;
+    return new Promise<boolean>(accept => { resume=accept; });
+  }
+  async function decideLeave(choice:'save'|'discard'|'stay') {
+    if (!resume || goalSaving.value) return;
+    if (choice==='save') {
+      await saveGoal();
+      resolveLeave(!goalChanged.value && !goalConflict.value);
+    } else {
+      if (choice==='discard') resetGoal(current());
+      resolveLeave(choice==='discard');
+    }
+  }
   const goal = ref(10);
   const pacing = ref(false);
   const goalSaving = ref(false);
@@ -53,10 +78,26 @@ export function useDailyGoal(
   function resetGoal(child?: Child) {
     revision++;
     goalConflict.value = false;
+    changedElsewhere.value = '';
     goalSaving.value = false;
     goalMessage.value = '';
     goal.value = child?.newWordsPerDay ?? 10;
     pacing.value = !!child?.paceWithReviews;
+  }
+  function applyRemoteGoal(source:Child,discard=false) {
+    const child=current();
+    if(!child || child.id!==source.id || goalSaving.value) return;
+    const changed = source.newWordsPerDay !== child.newWordsPerDay || source.paceWithReviews !== child.paceWithReviews;
+    if (!discard && !changed) return;
+    if (!discard && goalChanged.value) {
+      goalConflict.value = true;
+      changedElsewhere.value = '另一台设备已设为每天 ' + (source.newWordsPerDay ?? 10) + ' 词，' +
+        (source.paceWithReviews ? '已开启' : '未开启') + '复习预留。你当前选择的是 ' + goal.value + ' 词。';
+      return;
+    }
+    child.newWordsPerDay=source.newWordsPerDay;
+    child.paceWithReviews=source.paceWithReviews;
+    resetGoal(child);
   }
   // Only refresh this child's goal and report. Another tab must not erase a
   // parent's unsaved change, family credentials or reminder preferences.
@@ -69,13 +110,7 @@ export function useDailyGoal(
       if (revision !== request || !scope.current(owner) || child.id !== current()?.id) return;
       if (fresh.child?.id !== child.id) throw new Error('请确认当前学习档案。');
       weekly.value = fresh;
-      const changed = fresh.child.newWordsPerDay !== child.newWordsPerDay ||
-        fresh.child.paceWithReviews !== child.paceWithReviews;
-      if (!discard && (!changed || goalConflict.value)) return;
-      if (!discard && goalChanged.value) { goalConflict.value = true; return; }
-      child.newWordsPerDay = fresh.child.newWordsPerDay;
-      child.paceWithReviews = fresh.child.paceWithReviews;
-      resetGoal(child);
+      applyRemoteGoal(fresh.child, discard);
     } catch (error) {
       if (request === revision && scope.current(owner)) goalMessage.value = '未能读取最新目标。' + errorMessage(error);
     }
@@ -105,6 +140,7 @@ export function useDailyGoal(
     // #endif
   }
   function unwatchGoal() {
+    resolveLeave(false);
     revision++;
     clearTimeout(timer);
     // #ifdef H5
@@ -155,5 +191,6 @@ export function useDailyGoal(
     }
   }
   return { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary, goalPreview,
+    confirmLeave, askingLeave, decideLeave, applyRemoteGoal, changedElsewhere,
     goalConflict, refreshGoal, resetGoal, watchGoal, unwatchGoal, pickGoal, togglePacing, saveGoal };
 }

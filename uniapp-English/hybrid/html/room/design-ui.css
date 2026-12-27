@@ -8,3 +8,8 @@
 
 .design-share-link{width:100%;min-width:0;margin:8px 0}
 .design-share-qr{max-width:100%;height:auto;margin:8px auto;image-rendering:pixelated}
+.design-layout-compare{padding:10px;margin-block:12px;background:#fffdf7;border:1px solid #e3d8ba;border-radius:16px}
+.design-layout-compare svg{display:block;width:100%;height:min(180px,34dvh)}
+.design-layout-compare button{font-size:14px;padding-inline:9px;min-height:44px}
+.design-layout-compare small{color:#625137}
+.design-code{font-size:clamp(24px,8vw,44px);letter-spacing:.09em}

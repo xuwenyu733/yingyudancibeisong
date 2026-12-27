@@ -117,8 +117,13 @@ export class AdminController {
   @Post('words/import/preview')
   previewImport(@Body() dto: WordImportDto) { return this.admin.importPreview(dto); }
 
+  @Get('words/import/latest/:unitId')
+  latestImport(@Param('unitId') unitId: string) { return this.admin.latestImport(unitId); }
+
   @Post('words/import/rollback/:unitId')
-  rollbackImport(@Param('unitId') unitId: string) { return this.admin.rollbackImport(unitId); }
+  rollbackImport(@Param('unitId') unitId: string, @Body('revision') revision: number) {
+    return this.admin.rollbackImport(unitId, revision);
+  }
 
   @Post('words/import/publish')
   publishImport(@Body() dto: WordImportDto) { return this.admin.publishImport(dto); }
@@ -228,6 +233,22 @@ export class AdminController {
     @CurrentAdmin() actor: AdminUserRecord,
   ) {
     return this.admin.updateAdmin(id, dto, actor);
+  }
+
+  @Get('wallets/:childId/manual')
+  @Roles('SUPER_ADMIN')
+  manual(@Param('childId') child:string,@Query('eventId') event?:string) {
+    return this.admin.manualCredits(child,event);
+  }
+
+  @Get('privacy-reviews')
+  @Roles('SUPER_ADMIN')
+  reviews() { return this.admin.privacyTickets(); }
+
+  @Post('privacy-reviews/:ticket/acknowledge')
+  @Roles('SUPER_ADMIN')
+  acknowledge(@Param('ticket') ticket:string) {
+    return this.admin.acknowledgePrivacy(ticket);
   }
 
   @Post('wallets/:childId/credit')

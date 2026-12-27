@@ -175,12 +175,24 @@ test('moving or storing furniture invalidates navigation even when its list is r
   assert.equal(route(opts).length,1);
 });
 
+test('all older unit drafts are reachable exactly once in the additional list', () => {
+  const items=['a','b','c'].map((id,i)=>({ sessionId:id, query:{unitId:id}, title:'单元 '+(i+1), position:i+1, total:8, waiting:false }));
+  const result=practiceHome(items,undefined,false,false,null);
+  assert.deepEqual(result.cards.map(r=>r.sessionId),['a']);
+  assert.deepEqual(result.more.map(r=>r.sessionId),['b','c']);
+  const offline=practiceHome(items,undefined,false,true,null);
+  assert.equal(offline.cards.length,3);
+  assert.equal(offline.more.length,0);
+});
+
 test('study retries are bounded without changing unrelated write semantics', () => {
   assert.equal(requestDeadline('/study/today'), 12000);
   for (const path of ['/study/practice', '/study/sessions', '/study/context-evidence']) {
     assert.equal(requestDeadline(path, 'POST'), 12000);
   }
-  for (const path of ['/payments/orders', '/children', '/study/sessions/other']) {
+  assert.equal(requestDeadline('/children', 'POST'), 15000);
+  assert.equal(requestDeadline('/children/child-id/textbook', 'POST'), 15000);
+  for (const path of ['/payments/orders', '/study/sessions/other']) {
     assert.equal(requestDeadline(path, 'POST'), undefined);
   }
 });

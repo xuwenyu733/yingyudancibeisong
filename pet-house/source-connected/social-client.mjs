@@ -15,5 +15,5 @@ export function createSocialClient({fetcher=globalThis.fetch,apiBase=globalThis.
   stop??=watchVisitChanges({doc,base:apiBase,issue:()=>post('updates-ticket',{}),onUpdate(){for(const cb of listeners)cb();}});
   return ()=>{listeners.delete(callback);if(!listeners.size){stop?.();stop=null;}};
  }
- return {request,post,subscribe,get identity(){return identity;},enter:options=>request('enter',{...options,method:'POST',data:{}}),overview:()=>request('overview'),search:id=>request('search?'+new URLSearchParams({id})),messages:(peerId,after)=>request('messages?'+new URLSearchParams({peerId,...(after?{after}:{})})),send:(peerId,text,clientId)=>post('messages',{peerId,text,clientId}),visit:(id,options)=>request('visit?'+new URLSearchParams({id}),options)};
+ return {request,post,subscribe,get identity(){return identity;},enter:options=>request('enter',{...options,method:'POST',data:{}}),overview:()=>request('overview'),search:id=>request('search?'+new URLSearchParams({id})),messages:(peerId,after,before)=>request('messages?'+new URLSearchParams({peerId,...(after?{after}:{}),...(before?{before}:{})})),markRead:(peerId,ids)=>post('messages-read',{peerId,ids}),send:(peerId,text,clientId)=>post('messages',{peerId,text,clientId}),visit:(id,options)=>request('visit?'+new URLSearchParams({id}),options)};
 }

@@ -112,7 +112,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         if(!life)return json(res,503,{ok:false,message:'小屋生活还未安装，请先升级仓鼠屋数据库'});
         const me=await getIdentity();if(!me.accountKey.startsWith('learner-'))return json(res,403,{ok:false,message:'请从学习账号进入仓鼠屋'});
         guard('life:'+me.accountKey,{max:120,concurrency:2});
-        if(path==='/api/v1/life/state'&&req.method==='GET')return json(res,200,await life.state(me.accountKey));
+        if(path==='/api/v1/life/state'&&req.method==='GET')return json(res,200,await life.state(me.accountKey,{album:url.searchParams.get('album')==='1',receipt:url.searchParams.get('receipt')}));
         if(path==='/api/v1/life/gallery'&&req.method==='GET')return json(res,200,await life.gallery(me.accountKey,{page:Number(url.searchParams.get('page')||0),favorites:url.searchParams.get('favorites')==='1'}));
         if(path==='/api/v1/life/action'&&req.method==='POST'){
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
@@ -167,15 +167,21 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         if(!designs)return json(res,503,{ok:false,code:'DESIGNS_OFFLINE',message:'装修分享尚未连接，请连接数据库后刷新'});
         const me=await getIdentity();
         try{
+          const shareReceipt=async published=>{
+            if(!published.code)return json(res,200,published);
+            const link=new URL('/partner',learningWeb);
+            link.searchParams.set('design',published.code);
+            const qrImage=await QRCode.toDataURL(link.href,{width:192,margin:2,errorCorrectionLevel:'M'});
+            return json(res,200,{...published,shareUrl:link.href,qrImage});
+          };
+          if(path==='/api/v1/designs/current'&&req.method==='GET'){
+            return await shareReceipt(await designs.current(me,url.searchParams.get('roomId')));
+          }
           if((path==='/api/v1/designs/publish'||path==='/api/v1/designs/revoke')&&req.method==='POST'){
             if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
             const data=await body(req,2048);if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>key!=='roomId'))return json(res,400,{ok:false,message:'发布请求格式无效'});
             if(path==='/api/v1/designs/revoke')return json(res,200,await designs.revoke(me,data.roomId));
-            const published=await designs.publish(me,data.roomId);
-            const shareUrl=new URL('/partner',learningWeb);
-            shareUrl.searchParams.set('design',published.code);
-            const qrImage=await QRCode.toDataURL(shareUrl.href,{width:192,margin:2,errorCorrectionLevel:'M'});
-            return json(res,200,{...published,shareUrl:shareUrl.href,qrImage});
+            return await shareReceipt(await designs.publish(me,data.roomId));
           }
           if(req.method==='GET'&&/^\/api\/v1\/designs\/(?:\d{4}|s[0-9a-f]{24})$/.test(path))return json(res,200,await designs.find(me,path.slice('/api/v1/designs/'.length)));
           return json(res,400,{ok:false,message:'请输入装修码或有效的分享链接'});

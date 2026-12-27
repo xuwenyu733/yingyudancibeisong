@@ -18,6 +18,8 @@ import type { Textbook, TodayTask, WeeklyReport } from '../types/api'
 import { errorMessage } from '../utils/format'
 
 const task = ref<TodayTask | null>(null)
+const showMoreDrafts = ref(false)
+watch(() => task.value?.child?.id, () => { showMoreDrafts.value = false })
 const hub = ref<InstanceType<typeof LearningHub> | null>(null);
 function showHub(panel: HubPanel, id?: string) {
   if (!stillShown(shownPlan)) return;
@@ -295,6 +297,17 @@ function openRecap() {
       <button class="btn line" type="button" @click="continuePractice(entry)">{{ entry.waiting ? '查看提交状态' : entry.fresh ? '从第一题开始' : '继续上次练习' }}</button>
     </aside>
 
+    <aside v-if="homePractice.more.length" class="card extra-drafts">
+      <button type="button" class="btn line" :aria-expanded="showMoreDrafts" @click="showMoreDrafts = !showMoreDrafts">
+        {{ showMoreDrafts ? '收起其他练习' : '其他未完成练习' }}（{{ homePractice.more.length }}）
+      </button>
+      <template v-if="showMoreDrafts">
+        <div class="last-practice" v-for="entry in homePractice.more" :key="entry.sessionId">
+          <div><strong>{{ entry.title }}</strong><p class="muted">{{ practiceReturnLabel(entry) }}</p></div>
+          <button class="btn line" :aria-label="entry.title + '，' + practiceReturnLabel(entry)" @click="continuePractice(entry)">{{entry.fresh ? '从第一题开始' : '继续练习'}}</button>
+        </div>
+      </template>
+    </aside>
     <aside v-if="lastRecap || nextReview" class="card last-practice" aria-label="上次练习与下次复习">
       <div>
         <p v-if="lastRecap?.evidenceVersion === 2 && lastRecap.corrected.length"><strong>上次自己改对了 {{ lastRecap.corrected.length }} 个词</strong><span> · {{ lastRecap.corrected.slice(0, 3).join('、') }}</span></p>
@@ -339,8 +352,8 @@ function openRecap() {
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
           <div v-if="task?.recallReady || task?.recall30Ready" class="recall-row">
             <p class="muted recall-note">想看还记得多少？可以在复习前先试试，不计分。</p>
-              <button v-if="task?.recallReady" class="btn line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词</button>
-              <button v-if="task?.recall30Ready" class="btn line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词</button>
+              <button v-if="task?.recallReady" class="btn line" @click="startRecall(7)">七天记忆小测 · {{ task.recallReady }} 词{{ (task.recallTotal || 0) > task.recallReady ? '（共 ' + task.recallTotal + ' 词待测）' : '' }}</button>
+              <button v-if="task?.recall30Ready" class="btn line" @click="startRecall(30)">三十天记忆小测 · {{ task.recall30Ready }} 词{{ (task.recall30Total || 0) > task.recall30Ready ? '（共 ' + task.recall30Total + ' 词待测）' : '' }}</button>
           </div>
         </div>
 
@@ -421,6 +434,11 @@ function openRecap() {
 </template>
 
 <style scoped>
+.extra-drafts{display:grid;gap:12px;margin:12px 0;}
+.extra-drafts .last-practice{margin:0;border-top:1px solid #dce9e1;padding-top:12px}
+.extra-drafts .btn{white-space:normal;min-height:44px;height:auto}
+.recall-row button.btn{height:auto;white-space:normal;line-height:1.45;min-width:0;overflow-wrap:anywhere}
+
 .last-practice {
   display: flex;
   flex-wrap: wrap;

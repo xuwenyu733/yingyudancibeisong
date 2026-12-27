@@ -5,7 +5,7 @@
  */
 const ROOM_PATH = new URL(self.registration.scope).pathname;
 const ROOM_SCOPE = ROOM_PATH === '/' ? '' : '@' + ROOM_PATH;
-const CACHE = 'pet-room-v2420-quality-31' + ROOM_SCOPE;
+const CACHE = 'pet-room-v2420-quality-32' + ROOM_SCOPE;
 const ownRoomCache = name => name.startsWith('pet-room-v') &&
   (ROOM_SCOPE ? name.endsWith(ROOM_SCOPE) : !name.includes('@'));
 const ROOM_AUDIO = ['water','pick','put','share','dry','compare','record','explain','transfer-water','transfer-put']
@@ -54,6 +54,7 @@ const SHELL = [
   './life-ui.css?v=2.42.0-ui7',
   './life-ui.js',
   './room-language-lesson.mjs',
+  './room-word-focus.mjs',
   './room-language-ui.js',
   './assets/course-audio/room-sit-down.mp3',
   './assets/course-audio/room-light-up.mp3',
@@ -102,7 +103,7 @@ const SHELL = [
   './design-plan.mjs',
   './companion-tutorial.css',
   './moving-ceremony.css',
-  './bootstrap.js?v=2.42.0&bridge=2&gate=1&shell=31',
+  './bootstrap.js?v=2.42.0&bridge=2&gate=1&shell=32',
   './creative-ui.css',
   './social.css',
   './visitor.css',

@@ -27,13 +27,15 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
   const stored=new Set(room.scene.stored),owned=estate.bank.owned;
   return {archive:saved,room,owned,placed:[...BUILTIN_STORAGE.map(x=>x.id),...owned.filter(x=>movable.has(x))].filter(x=>!stored.has(x)),hasDrawing:!!room.companion.wallDrawing?.strokes?.length};
  }
- async function readState(account,{connection=pool}={}){
+ async function readState(account,{connection=pool,album=false,receipt}={}){
+  if(receipt!=null&&!key(receipt))throw fail(400,'请核对操作编号。');
   await initialize(connection,account);
   const [rows]=await connection.execute('SELECT revision,state FROM room_life_accounts WHERE account_key=?',[account]),state=validateLifeState(parse(rows[0].state));
-  const [photos]=await connection.execute('SELECT photo_id id,room_id roomId,title,image,created_at createdAt FROM room_life_photos WHERE owner_key=? ORDER BY created_at DESC,photo_id DESC',[account]);
+  const [photos]=await connection.execute('SELECT photo_id id,room_id roomId'+(album?',title,image,created_at createdAt':'')+' FROM room_life_photos WHERE owner_key=? ORDER BY created_at DESC,photo_id DESC',[account]);
+  const [receipts]=receipt?await connection.execute('SELECT 1 FROM room_life_requests WHERE account_key=? AND request_id=?',[account,receipt]):[[]];
   const home=await repository.load(account,{connection});let context=null;if(home.entries)context=homeContext(account,home);
   const roomPhotoCount=context?photos.filter(p=>p.roomId===context.room.id).length:0;const challenges=HOME_CHALLENGES.map(c=>evaluateHomeChallenge(c.id,{state,placed:context?.placed||[],roomArt:context?.room.companion.roomArt,hasDrawing:context?.hasDrawing,roomPhotoCount}));
-  return {ok:true,catalog,state,photos,challenges,roomName:context?.room.name||'',roomArt:context?.room.companion.roomArt||'original',lifeRevision:Number(rows[0].revision),homeRevision:home.revision,activeRoomId:context?.room.id||null,ownedFurniture:context?.owned||[],placedFurniture:context?.placed||[],serverNow:await now(connection)};
+  return {ok:true,catalog,state,photos,albumLoaded:album,...(receipt?{recorded:receipts.length>0}:{}),challenges,roomName:context?.room.name||'',roomArt:context?.room.companion.roomArt||'original',lifeRevision:Number(rows[0].revision),homeRevision:home.revision,activeRoomId:context?.room.id||null,ownedFurniture:context?.owned||[],placedFurniture:context?.placed||[],serverNow:await now(connection)};
  }
  const permittedOwner=managedSharing?"(p.owner_key NOT LIKE 'learner-%' OR EXISTS (SELECT 1 FROM room_share_policy ps WHERE ps.account_key=p.owner_key AND ps.enabled=1))":"p.owner_key NOT LIKE 'learner-%'";
  const visibleSql=`p.created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) AND ${permittedOwner} AND (p.owner_key=? OR (EXISTS(SELECT 1 FROM social_friendships f WHERE f.state='accepted' AND ((f.user_a=? AND f.user_b=p.owner_key) OR (f.user_b=? AND f.user_a=p.owner_key))) AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=? AND b.peer_key=p.owner_key) OR (b.peer_key=? AND b.owner_key=p.owner_key))))`;
@@ -63,7 +65,7 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
     if(durablePhotoId){
      const [saved]=await c.execute('SELECT title FROM room_life_photos WHERE photo_id=? AND owner_key=? AND room_id=?',[durablePhotoId,account,input.roomId]);
      if(saved.length){
-      const data=await readState(account,{connection:c});await c.commit();
+      const data=await readState(account,{connection:c,album:true});await c.commit();
       return {...data,photoId:durablePhotoId,photoTitle:saved[0].title,homeChanged:false,replayed:true,message:'作品已保存到摄影相册'};
      }
     }
@@ -115,7 +117,7 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
     response={ok:true,message:result.message,...(result.photoId?{photoId:result.photoId,photoTitle:result.photoTitle}:{}),homeChanged:!committed.unchanged,requestWindowUntil:input.issuedAt+5*60000};
     await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,input.requestId,digest,JSON.stringify(response)]);
    }
-   const data=await readState(account,{connection:c});if(response.homeChanged)response.home=await repository.load(account,{connection:c});
+   const data=await readState(account,{connection:c,album:['photo-save','photo-delete','publish'].includes(action.type)});if(response.homeChanged)response.home=await repository.load(account,{connection:c});
    await c.commit();return {...response,...data};
   }catch(error){await c.rollback();throw error;}finally{c.release();}
  }

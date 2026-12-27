@@ -116,11 +116,11 @@ async function resetPassword() {
 
     <div class="panel" style="margin-bottom: 14px">
       <form id="admin-create" class="form-grid" @submit.prevent="create">
-        <label>用户名<input v-model="form.username" required minlength="3" autocomplete="off" placeholder="至少 3 个字符" /></label>
-        <label>密码<input v-model="form.password" type="password" required minlength="6" autocomplete="new-password" placeholder="至少 6 个字符" /></label>
+        <label>用户名<input :disabled="creating" v-model="form.username" required minlength="3" autocomplete="off" placeholder="至少 3 个字符" /></label>
+        <label>密码<input :disabled="creating" v-model="form.password" type="password" required minlength="6" autocomplete="new-password" placeholder="至少 6 个字符" /></label>
         <label>
           角色
-          <select v-model="form.role">
+          <select :disabled="creating" v-model="form.role">
             <option value="ADMIN">运营管理员</option>
             <option value="SUPER_ADMIN">超级管理员</option>
           </select>

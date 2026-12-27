@@ -27,7 +27,7 @@ export async function socialRoute({req,res,path,url,service,body,json,config,rep
  if(path==='/api/v1/social/overview'&&req.method==='GET'){json(res,200,await service.overview(me));return true;}
  if(path==='/api/v1/social/visitors'&&req.method==='GET'){json(res,200,await service.visitors(me));return true;}
  if(path==='/api/v1/social/search'&&req.method==='GET'){json(res,200,{ok:true,user:await service.search(me,url.searchParams.get('id'))});return true;}
- if(path==='/api/v1/social/messages'&&req.method==='GET'){json(res,200,await service.messages(me,url.searchParams.get('peerId'),url.searchParams.get('after')));return true;}
+ if(path==='/api/v1/social/messages'&&req.method==='GET'){json(res,200,await service.messages(me,url.searchParams.get('peerId'),url.searchParams.get('after'),url.searchParams.get('before')));return true;}
  if(path==='/api/v1/social/reports'&&req.method==='GET'){json(res,200,await service.reports(me));return true;}
  if(path==='/api/v1/social/visit'&&req.method==='GET'){json(res,200,await service.visit(me,url.searchParams.get('id')));return true;}
  isPost();const data=await input();let result;
@@ -36,6 +36,7 @@ export async function socialRoute({req,res,path,url,service,body,json,config,rep
  else if(path==='/api/v1/social/remove')result=await service.remove(me,data.peerId);
  else if(path==='/api/v1/social/block'){if(typeof data.block!=='boolean')throw fail(400,'屏蔽选项无效');result=await service.block(me,data.peerId,data.block);}
  else if(path==='/api/v1/social/clear-chat')result=await service.clearChat(me,data.peerId);
+ else if(path==='/api/v1/social/messages-read')result=await service.markRead(me,data.peerId,data.ids);
  else if(path==='/api/v1/social/messages')result=await service.send(me,data);
  else if(path==='/api/v1/social/report')result=await service.report(me,data);
  else if(path==='/api/v1/social/invite')result=await service.invite(me,data.peerId);

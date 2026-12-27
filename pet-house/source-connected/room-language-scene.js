@@ -179,11 +179,15 @@ export function createRoomLessonScene({ canvas, onPick, onFallback }) {
     } else for (const [x, y, z] of [[0, 0.13, 0.2], [-0.31, 0.1, -0.17], [0.26, 0.14, -0.2]]) ball(0.2, color, x, y, z, group);
   }
 
+  let sizedWidth=0,sizedHeight=0,modelKey='',confirmed='';
   function draw() {
     if (!renderer || contextLost || disposed) return;
     const { clientWidth: width, clientHeight: height } = canvas;
     if (!width || !height) return;
-    renderer.setSize(width, height, false);
+    if(width!==sizedWidth||height!==sizedHeight){
+      renderer.setSize(width, height, false);
+      sizedWidth=width;sizedHeight=height;
+    }
     const ratio = width / height;
     const halfHeight = Math.max(2.2, 3.8 / ratio);
     camera.left = -halfHeight * ratio;
@@ -202,9 +206,12 @@ export function createRoomLessonScene({ canvas, onPick, onFallback }) {
     targets.clear();
   }
 
-  function setChoices(choices, theme) {
+  function setChoices(choices, theme, stageKey='') {
     if (!renderer || disposed) return;
+    const nextKey=JSON.stringify([theme,stageKey,choices.map(x=>x.id)]);
+    if(modelKey===nextKey)return;
     reset();
+    modelKey=nextKey;confirmed='';
     scene.background = new THREE.Color(backgrounds[theme] || backgrounds.garden);
     box(7.32, 0.25, 3.1, palettes[theme] || palettes.garden, 0, -0.27, 0);
     box(7.12, 0.13, 2.94, '#fcf0d5', 0, -0.08, 0);
@@ -228,7 +235,8 @@ export function createRoomLessonScene({ canvas, onPick, onFallback }) {
 
   function confirm(choiceId, stepId) {
     const group = targets.get(choiceId);
-    if (!group || disposed) return;
+    if (!group || disposed || confirmed===choiceId) return;
+    confirmed=choiceId;
     const marker = torus(0.79, 0.029, '#739c69', 0, 0.065, 0, group);
     marker.rotation.x = Math.PI / 2;
     if (stepId === 'water' || stepId === 'dry' || stepId === 'transfer-water') {

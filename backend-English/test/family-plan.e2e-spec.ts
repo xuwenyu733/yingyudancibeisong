@@ -67,7 +67,38 @@ describe('Family plans, pacing and shared reminders', () => {
     expect(await plan()).toEqual({ textbookId: 'pep-g3b-v1', newWordsPerDay: 1, paceWithReviews: true });
   });
 
+  it('promotes one grade without resetting old activity or duplicating the child on retry', async () => {
+    const original = reply.child(await post('children').send({
+      nickname:'小乔',grade:3,textbookId:'pep-g3a-v1',paceWithReviews:true,newWordsPerDay:12,
+    }).expect(201));
+    const endpoint = 'children/' + original.id + '/textbook';
+    const childId = original.id;
+    const db = app.get(PrismaService);
+    const word = await db.word.findFirstOrThrow({
+      where: { unit: { textbookId:'pep-g3a-v1' }, retired:false },
+    });
+    const oldReview = await db.reviewState.create({ data:{ childId,wordId:word.id,nextReviewAt:new Date(0),box:4 } });
+    await db.studyAttempt.create({data:{id:randomUUID(),childId,wordId:word.id,correct:true,day:shanghaiDate()}});
+    await db.wallet.create({data:{childId,balance:38}});
+    const next = { textbookId:'pep-g4a-v1', promoteFromGrade:3,expectedTextbookId:original.textbookId };
+    await post(endpoint).send({textbookId:next.textbookId}).expect(400);
+    await post(endpoint).send({...next, textbookId:'pep-g5a-v1'}).expect(400);
+    await post(endpoint).send({...next,expectedTextbookId:'pep-g3b-v1'}).expect(409);
+    await api().post('/api/'+endpoint).auth(token,{type:'bearer'}).send(next).expect(403);
+    const saved = reply.child(await post(endpoint).send(next).expect(201));
+    expect(saved).toEqual({...original, grade:4,textbookId:next.textbookId});
+    expect(reply.child(await post(endpoint).send(next).expect(201))).toEqual(saved);
+    const back = reply.review(await get('study/review').expect(200));
+    expect(back.words.map(w=>w.id)).toContain(word.id);
+    expect(await db.reviewState.findUniqueOrThrow({where:{childId_wordId:{childId,wordId:word.id}}})).toEqual(oldReview);
+    expect(await db.studyAttempt.count({where:{childId}})).toBe(1);
+    expect((await db.wallet.findUniqueOrThrow({where:{childId}})).balance).toBe(38);
+    expect(reply.report(await get('reports/weekly').expect(200)).studiedCount).toBe(1);
+    expect(reply.children(await get('children').expect(200)).items.filter(item=>item.id===childId)).toHaveLength(1);
+  });
+
   it('checks all siblings at the saved Shanghai time and does not consume consent during previews', async () => {
+    const pendingBefore = reply.reminder(await get('reminders/status').expect(200)).unstudiedCount;
     const childA = reply.child(await post('children').send({ nickname: '家长测试甲', grade: 1 }).expect(201));
     const childB = reply.child(await post('children').send({ nickname: '家长测试乙', grade: 3 }).expect(201));
     const first = reply.reminder(await get('reminders/status').expect(200));
@@ -77,7 +108,7 @@ describe('Family plans, pacing and shared reminders', () => {
     const family = reply.children(await get('children').expect(200));
     const study = (childId: string) => db.studyAttempt.create({ data: {id:randomUUID(),childId,wordId:word.id,correct:true,day} });
     for (const {id} of family.items) if(id !== childA.id) await study(id);
-    expect(first.unstudiedCount).toBe(family.items.length);
+    expect(first.unstudiedCount).toBe(pendingBefore + 2);
     expect(family.currentChildId).toBe(childB.id);
     await post('reminders/enabled').send({reminderTime:'22:72'}).expect(400);
     await post('reminders/enabled').send({}).expect(400);

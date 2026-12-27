@@ -25,7 +25,7 @@ export function trainingPlan(report: WeeklyReport | null) {
     ? (upcoming.adaptive ? '今天按复习量建议学 ' : '若给复习留时间，今天可先学 ') +
       upcoming.recommended + ' 个新词，原目标 ' + upcoming.target + ' 个不变。'
     : '今日新词目标 ' + upcoming.target + ' 个。';
-  return {rows,schedule,forecast:load+rhythm};
+  return {rows,schedule,forecast:load+rhythm, breakdown:report.trainingBreakdown};
 }
 
 // Use the server's time window, rendered in the same calendar as the planner.
@@ -37,6 +37,8 @@ export function checkDetails(item: CheckWindow) {
     notes.push('还有 ' + item.pending + ' 个词可在首页小测' +
       (local ? '，最早截止于 ' + local.slice(5,10) + ' ' + local.slice(11,16) + '（北京时间）' : '') + '。');
   }
+  if (item.lateSyncPending) notes.push(item.lateSyncPending + ' 个词在截止后收到，设备显示按时完成，时间待核实，不计入按时成绩。');
+  if (item.unknownExposure) notes.push(item.unknownExposure + ' 个词缺少上次练习时间，未计入前 24 小时未练的样本。');
   if (item.missed) notes.push(item.missed + ' 个词已过小测时间，仍可正常复习。');
   if (item.recentExposure) notes.push(item.recentExposure + ' 个词在小测前 24 小时内练过。');
   if (item.cleanSample) notes.push('前 24 小时没有练习记录的词，独立答对 ' + item.cleanCorrect + ' / ' + item.cleanSample + ' 词。');

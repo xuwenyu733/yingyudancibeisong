@@ -16,7 +16,14 @@ test('real MySQL four digit designs: authenticated publish, stable per-floor cod
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:'room-3'})).status,404);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:'room-1',owner_key:b.accountKey})).status,400);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:'room-1'},'POST',{Origin:'https://bad.example'})).status,403);
+  const myCode=who=>call(who,'/api/v1/designs/current?roomId=room-1').then(good);
+  assert.equal((await myCode(a)).code,null);
   const published=good(await call(a,'/api/v1/designs/publish',{roomId:'room-1'}));assert.match(published.code,/^\d{4}$/);
+  const current=await myCode(a);
+  assert.equal(current.code,published.code);assert.equal(current.revision,published.revision);
+  assert(Date.parse(current.expiresAt)>Date.now());assert(current.shareUrl.includes(published.code));
+  assert.equal((await myCode(b)).code,null);
+  assert.deepEqual(await myCode(a),current,'looking up a published code never extends publication');
   const second=good(await call(a,'/api/v1/designs/publish',{roomId:'room-2'}));assert.notEqual(second.code,published.code);
   const concurrent=await Promise.all([a,a,b].map(actor=>call(actor,'/api/v1/designs/publish',{roomId:'room-1'})));for(const res of concurrent)good(res);assert.equal(concurrent[0].body.code,published.code);assert.equal(concurrent[1].body.code,published.code);assert.notEqual(concurrent[2].body.code,published.code);
   assert.equal((await call(b,'/api/v1/designs/'+published.code)).status,404,'A code does not grant stranger access');

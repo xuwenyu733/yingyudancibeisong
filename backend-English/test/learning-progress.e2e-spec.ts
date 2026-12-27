@@ -13,6 +13,11 @@ import { pepBooks, pepUnits, pepWords } from '../src/data/pep-catalog';
 import { DAY_MS } from '../src/study/learning-evidence';
 import { recentUnitTest } from '../src/study/unit-exposure';
 import { judgeZhToEn } from '../src/study/answer-judge';
+import { applyRating } from '../src/study/srs';
+import { forgettingRisk } from '../src/study/forgetting-risk';
+import { makeContextPrompt } from '../src/study/learning-evidence';
+import { toPublicWord } from '../src/common/word';
+import { transferPrompt } from '../src/study/transfer-prompt';
 import { type SkillFocus } from '../src/study/skill-training';
 
 describe('child learning evidence across an isolated SQLite store', () => {
@@ -113,7 +118,136 @@ describe('child learning evidence across an isolated SQLite store', () => {
     expect(report.training?.map(v=>v.attempted)).toEqual([2,3,3,3,3]);
     expect(report.training?.find(v=>v.focus==='writeSkill')).toMatchObject({correct:3,supported:1});
     expect(report.studiedCount).toBe(15);
+    expect(report.trainingBreakdown).toMatchObject({silentReading:1,other:0,freshAttempted:3,freshCorrect:3});
+    const repeated=await study.start(parent,{mode:'review',focus:'useSkill'});
+    await study.submit(parent,{sessionId:repeated.sessionId,answers:repeated.words.map(w=>({wordId:w.id,answer:w.spelling}))});
+    expect((await reports.weekly(parent)).trainingBreakdown).toMatchObject({freshAttempted:3,freshCorrect:3});
     expect((await reports.weekly(await learner(2))).training?.every(v=>v.attempted===0)).toBe(true);
+  });
+  it('protects an edited word from a late old paper and preserves valid answers',async()=>{
+    const p=await learner(3);
+    const pack=await study.start(p,{mode:'review',focus:'writeSkill'});
+    const first=pack.words[0];
+    const previous=await db.reviewState.findFirstOrThrow({where:{childId:p.id,wordId:first.id}});
+    const change=(spelling:string,meaning:string)=>db.word.update({where:{id:first.id},data:{spelling,meaning}});
+    try {
+      await change('window','窗户');
+      const result=await study.submit(p,{sessionId:pack.sessionId,answers:pack.words.map(w=>({wordId:w.id,answer:w.spelling}))});
+      expect(result).toMatchObject({correct:3,changedWords:1,uncreditedAnswers:1,practicedReviews:2,earnedPoints:10});
+      expect(await db.reviewState.findFirstOrThrow({where:{childId:p.id,wordId:first.id}})).toEqual(previous);
+      expect(await db.studyAttempt.count({where:{childId:p.id,wordId:first.id}})).toBe(0);
+    } finally {await change(first.spelling,first.meaning)}
+  });
+  it('uses the case required by the sentence and distinguishes explicitly named variants',()=>{
+    for (const key of ['who','it','may']) {
+      const w=toPublicWord(pepWords.find(row=>row.spelling===key)!);
+      const cue=makeContextPrompt(w.spelling,w.example);
+      expect(cue).toMatch(/^_____/);
+      expect(judgeZhToEn(key[0].toUpperCase()+key.slice(1),key,[],w.meaning,false,true,cue)).toBe(true);
+      expect(judgeZhToEn(key.toUpperCase(),key,[],w.meaning,false,true,cue)).toBe(false);
+    }
+    const pairs=[['apologize','apologise'],['center','centre'],['license','licence'],['dialog','dialogue']];
+    for (const pair of pairs) {
+      for (const [index,s] of pair.entries()) {
+        const target=pepWords.find(w=>w.spelling===s&&/美式|英式|完整拼写|简写/.test(w.meaning))!;
+        expect(judgeZhToEn(pair[1-index],s,[],target.meaning)).toBe(false);
+        expect(judgeZhToEn(s,s,[],target.meaning)).toBe(true);
+      }
+    }
+    expect(judgeZhToEn('color','colour',[],'颜色')).toBe(true);
+  });
+  it('records independent context streaks for younger children doing an optional drill',async()=>{
+    const p=await learner(3);
+    const past=new Date(Date.now()-2*DAY_MS);
+    await db.wordSkillState.createMany({data:words.map(w=>({childId:p.id,wordId:w.id,skill:'context',attempts:1,independentStreak:1,lastAt:past,lastIndependentAt:past,dueAt:past}))});
+    const pack=await study.start(p,{mode:'review',focus:'useSkill'});
+    await study.submit(p,{sessionId:pack.sessionId,answers:pack.words.map(w=>({wordId:w.id,answer:w.spelling}))});
+    expect(await db.wordSkillState.count({where:{childId:p.id,skill:'context',independentStreak:2}})).toBe(3);
+  });
+  it('detects unverified late submissions and does not infer clean exposure from an import',async()=>{
+    const imported=await learner(7);
+    await db.reviewState.updateMany({where:{childId:imported.id},data:{lastStudiedAt:null,exposureUnknown:true}});
+    const packet=await study.start(imported,{focus:'recall',mode:'review'});
+    const answers=packet.words.map(w=>({wordId:w.id,answer:words.find(item=>item.id===w.id)!.spelling}));
+    await study.submit(imported,{sessionId:packet.sessionId,answers});
+    const before=await reports.weekly(imported);
+    expect(before.recallPace?.tested).toBe(0);
+    expect(before.recallWindows[0]).toMatchObject({unknownExposure:3,cleanSample:0,cleanCorrect:0});
+    const p=await learner(7);
+    const late=await study.start(p,{mode:'review',focus:'recall'});
+    const earlier=Date.now()-2*DAY_MS;
+    await db.practiceSession.update({where:{id:late.sessionId},data:{createdAt:new Date(earlier)}});
+    await db.reviewState.updateMany({where:{childId:p.id},data:{createdAt:new Date(earlier-7.2*DAY_MS)}});
+    expect(await study.submit(p,{sessionId:late.sessionId,answers,finishedAt:earlier+2000}))
+      .toMatchObject({outsideWindow:3,lateSyncPending:3,independentCorrect:0,earnedPoints:0});
+    expect((await reports.weekly(p)).recallWindows[0]).toMatchObject({late:0,lateSyncPending:3,cleanSample:0});
+  });
+  it('uses a separate supplementary exercise and keeps the original 40-word score',async()=>{
+    const p=await learner(7);
+    const unitId='new-unit-'+randomUUID();
+    await db.unit.create({data:{id:unitId,title:'Test unit',order:99,textbookId:book.id,free:true}});
+    const pack=Array.from({length:43},(_,i)=>({id:unitId+'-'+(43-i),unitId,spelling:'word'+i,meaning:'词'+i,example:'',phonetic:'',sortOrder:i}));
+    await db.word.createMany({data:pack});
+    const yesterday=new Date(Date.now()-7.2*DAY_MS);
+    await db.reviewState.createMany({data:pack.map(w=>({childId:p.id,wordId:w.id,createdAt:yesterday,lastStudiedAt:yesterday,nextReviewAt:yesterday}))});
+    const home=await study.today(p);
+    expect(home).toMatchObject({recallTotal:46,recallReady:5});
+    const request={mode:'normal' as const,focus:'unitTest' as const,unitId};
+    const test=await study.start(p,request);
+    const issued=new Set(test.words.map(w=>w.id));
+    expect(issued.size).toBe(40);
+    const original=await study.submit(p,{sessionId:test.sessionId,answers:test.words.map(w=>({wordId:w.id,answer:'—'}))});
+    expect(original).toMatchObject({total:40,correct:0,coverage:{tested:40,total:43,remaining:3}});
+    const rehearsal=await study.start(p,{mode:'review',unitId,focus:'unitExtra'});
+    expect(rehearsal.words.map(w=>w.id)).toEqual(pack.filter(x=>!issued.has(x.id)).map(x=>x.id));
+    const input={sessionId:rehearsal.sessionId,answers:rehearsal.words.map(w=>({wordId:w.id,answer:w.spelling}))};
+    const receipt=await study.submit(p,input);
+    expect(receipt).toMatchObject({coverage:{tested:40,total:43,remaining:0,extra:3}});
+    expect(await study.submit(p,input)).toEqual(receipt);
+    expect(await study.start(p,request)).toMatchObject({completedTest:{total:40,correct:0,coverage:{extra:3,remaining:0}}});
+  });
+  it('continues past sixty ineligible examples and avoids repetitive recognition payouts',async()=>{
+    const p=await learner(2);
+    const wordId=words[0].id;
+    for(const amount of [15,6,0]){
+      const a=await study.start(p,{mode:'review',focus:'readSkill'});
+      expect(await study.submit(p,{sessionId:a.sessionId,answers:a.words.map(w=>({wordId:w.id,answer:w.meaning}))})).toMatchObject({earnedPoints:amount});
+    }
+    const w=await study.start(p,{mode:'review',focus:'writeSkill'});
+    expect(await study.submit(p,{sessionId:w.sessionId,answers:w.words.map(x=>({wordId:x.id,answer:x.spelling}))})).toMatchObject({earnedPoints:15});
+    await db.child.update({where:{id:p.id},data:{reviewLimitPerDay:12}});
+    expect(await study.start(p,{mode:'review',focus:'useSkill'})).toMatchObject({creditableReviews:0});
+    const unitId='sample-'+randomUUID();
+    await db.unit.create({data:{id:unitId,title:'New',order:10,textbookId:book.id,free:true}});
+    const batch=Array.from({length:60},(_,i)=>({id:unitId+i,unitId,spelling:'phrase '+i,meaning:'短语',example:'',phonetic:''}));
+    await db.word.createMany({data:batch});
+    await db.reviewState.createMany({data:batch.map(row=>({wordId:row.id,childId:p.id,nextReviewAt:new Date(0)}))});
+    const eligible=await study.start(p,{mode:'review',focus:'useSkill'});
+    expect(eligible.words.map(x=>x.id)).toContain(wordId);
+  });
+  it('retains retired history and separates different case-sensitive meanings in family flashcards',async()=>{
+    const p=await learner(4);
+    const unitId='contrast-'+randomUUID();
+    await db.unit.create({data:{id:unitId,title:'Case',order:10,textbookId:book.id,free:true}});
+    const pair=['who','WHO'].map(k=>({...pepWords.find(w=>w.spelling===k)!,id:unitId+k,unitId}));
+    await db.word.createMany({data:pair});
+    const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    await db.studyAttempt.createMany({data:pair.map(w=>({id:randomUUID(),wordId:w.id,childId:p.id,day,exercise:'write',rating:1,correct:false}))});
+    expect((await reports.weekly(p)).familyPractice).toHaveLength(2);
+    await db.word.update({where:{id:pair[1].id},data:{retired:true}});
+    const report=await reports.weekly(p);
+    expect(report.wrongTop).toContainEqual(expect.objectContaining({spelling:'WHO',retired:true}));
+    expect(report.familyPractice).toHaveLength(1);
+  });
+  it('uses a light check for early hints and fades recovered lapse penalties',()=>{
+    const now=new Date();
+    const data={box:4,intervalDays:7,ease:2.5,lapses:4,nextReviewAt:new Date(+now+6*DAY_MS),lastRating:3 as const};
+    const state=applyRating(data,2,now,{productionStreak:3,unresolved:false,guidedFormat:false});
+    expect(state).toMatchObject({box:4,intervalDays:2,lapses:4});
+    const h={...data,wordId:'lesson',createdAt:new Date(+now-80*DAY_MS),lastStudiedAt:now,lastExerciseCorrect:true};
+    expect(forgettingRisk({...h,recoveredDays:5},now).mistakes).toBeLessThan(forgettingRisk(h,now).mistakes);
+    expect(forgettingRisk({...h,recoveredDays:5,lastExerciseCorrect:false},now).mistakes).toBeGreaterThan(forgettingRisk(h,now).mistakes);
+    expect(pepWords.filter(w=>transferPrompt(w)).length).toBeGreaterThan(200);
   });
   it.each([['who','WHO'],['US','us'],['it','IT'],['polish','Polish'],['may','May'],['china','China'],['i','I']])(
     'distinguishes %s from %s in writing but accepts the matching lower-case tiles',(answer,word)=>{

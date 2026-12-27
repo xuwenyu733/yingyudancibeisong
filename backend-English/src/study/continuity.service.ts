@@ -48,7 +48,7 @@ export class ContinuityService {
     const choicePool = paper.assessmentDays || paper.unitTest || session.result || paper.words.length>=8 ||
       new Set(paper.words.map(w=>w.unitId)).size>6 ? undefined : await this.db.word.findMany({
         where:{unitId:{in:[...new Set(paper.words.map(w=>w.unitId))]},retired:false},
-        orderBy:{id:'asc'},take:48,select:{unitId:true,spelling:true,meaning:true},
+        orderBy:[{sortOrder:'asc'},{id:'asc'}],take:48,select:{unitId:true,spelling:true,meaning:true},
       });
     return {
       childId:session.childId,sessionId:id,version:row.version,route:row.route,editId:row.editId,

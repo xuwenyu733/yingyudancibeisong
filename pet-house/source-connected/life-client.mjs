@@ -2,7 +2,11 @@ import {createRequestId} from './request-id.mjs';
 /** Server-owned progress. A reward snapshot is adopted only over a clean, matching local revision. */
 export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>globalThis.performance.now()}={}){
  let data=null,pending=null,busy=false,serverClock=null;
- async function readState(){const value=await request('state');if(!Number.isSafeInteger(value.serverNow)||value.serverNow<=0)throw new Error('生活进度的时间尚未同步，请重新连接');serverClock={epoch:value.serverNow,received:monotonicNow()};data=value;return value;}
+ async function readState(album=false,receipt){
+  const query=new URLSearchParams();
+  if(album)query.set('album','1');
+  if(receipt)query.set('receipt',receipt);
+  const value=await request('state'+(query.toString()?'?'+query:''));if(!Number.isSafeInteger(value.serverNow)||value.serverNow<=0)throw new Error('生活进度的时间尚未同步，请重新连接');serverClock={epoch:value.serverNow,received:monotonicNow()};data=value;return value;}
  async function request(path,body){const r=await fetcher('/api/v1/life/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});const value=await r.json();if(!r.ok||!value.ok)throw Object.assign(new Error(value.message||'小屋生活暂时未连接'),{code:value.code,status:r.status});return value;}
  async function clean({album=false,allowRoomConflict=album}={}){
   const room=getRoom(),transport=getTransport();
@@ -18,7 +22,7 @@ export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>
    throw Object.assign(new Error(message),{code:result.code});
   }
   // The private album uses the authorized server revision without adopting or uploading room data.
-  const current=await readState();
+  const current=await readState(album);
   if(!Number.isSafeInteger(current.homeRevision)||current.homeRevision<0||!current.activeRoomId)throw new Error('数据库里的小屋存档还未准备好');
   return {room,transport,baseRevision:current.homeRevision,state:current};
  }
@@ -52,14 +56,14 @@ export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>
 
    if(error.code==='LIFE_PHOTO_ALBUM_FULL'||(error.status===400&&error.message.startsWith('相册最多保存8张作品'))){
     draft.rememberReceipt(null);
-    try{error.recoveredState=await readState();}catch{}
+    try{error.recoveredState=await readState(true);}catch{}
     const count=error.recoveredState?.photos?.length;
     error.message=count!==undefined&&count<8
       ?'刚才没有存入相册。'+draftNotice+'现在可以再试一次。'
       :'相册已满（8/8）。'+draftNotice+'可以先下载，或整理相册后再保存。';
    }else if(error.code==='REQUEST_EXPIRED'||error.code==='LIFE_HOME_CONFLICT'){
     draft.rememberReceipt(null);serverClock=null;
-    try{error.recoveredState=await readState();}catch{}
+    try{error.recoveredState=await readState(true);}catch{}
     error.message=draftNotice+'请确认楼层后，再点一次保存到相册。';
    }else if(!error.status)error.message='暂时无法连接相册。'+draftNotice+'可以重试保存。';
    throw error;
@@ -67,13 +71,23 @@ export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>
  }
  return {
   get data(){return data;},
-  async refresh({album=false}={}){const current=await clean({album,allowRoomConflict:true});return current.state||readState();},
+  async refresh({album=false}={}){const current=await clean({album,allowRoomConflict:true});return current.state||readState(album);},
   gallery:options=>request('gallery?'+new URLSearchParams({page:String(options?.page||0),favorites:options?.favorites?'1':'0'})),
   async act(action,{photoDraft}={}){
    if(busy)throw new Error('上一项操作还在保存，请稍等');busy=true;
    try{
     if(photoDraft&&action.type==='photo-save')return await savePhoto(action,photoDraft);
-    const fingerprint=JSON.stringify(action),recovering=!!pending&&pending.fingerprint!==fingerprint;
+    const fingerprint=JSON.stringify(action);
+    if(pending&&pending.fingerprint!==fingerprint&&['publish','photo-delete','post-delete','reaction','favorite'].includes(pending.action.type)){
+     // A different intent is not permission to repeat a public or destructive
+     // action. The read-only lookup has no authority to publish a new post.
+     const uncertain=pending;pending=null;
+     const check=await readState(false,uncertain.id);
+     if(check.recorded===true&&uncertain.action.type==='photo-delete'&&action.type==='publish'&&action.photoId===uncertain.action.id){
+      throw Object.assign(new Error('这张照片已经删除，请重新选择作品。'),{recoveredState:await readState(true)});
+     }
+    }
+    const recovering=!!pending&&pending.fingerprint!==fingerprint;
     const album=!recovering&&['photo-save','photo-delete'].includes(action.type);
     const {room,transport,baseRevision,state}=await clean({album});
     if(!pending){
@@ -89,7 +103,7 @@ export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>
       const privatePhoto=['photo-save','photo-delete'].includes(pending.action.type);
       pending=null;serverClock=null;
       // Never silently resend an expired spending request: show fresh state for reconfirmation.
-      try{error.recoveredState=await readState();error.message=privatePhoto?'已重新连接相册，请检查作品后再点一次':'已同步最新种植和材料状态，请检查后再点一次；本次没有重复消耗材料';}catch{error.message=privatePhoto?'暂时无法确认相册操作，请重新打开相册':'操作时间需要重新同步，请重新打开生活面板后再确认';}
+      try{error.recoveredState=await readState(privatePhoto||action.type==='publish');error.message=privatePhoto?'已重新连接相册，请检查作品后再点一次':'已同步最新种植和材料状态，请检查后再点一次；本次没有重复消耗材料';}catch{error.message=privatePhoto?'暂时无法确认相册操作，请重新打开相册':'操作时间需要重新同步，请重新打开生活面板后再确认';}
      }else if(error.status>=400&&error.status<500){pending=null;}
      throw error;
     }

@@ -50,6 +50,10 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
   s=await act(a,{type:'claim-career',id:'designer-craft'});assert(s.state.outfits.includes('designer'));await act(a,{type:'wear-career',id:'designer'});
   assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'photo-save',title:'拒绝SVG',image:'data:image/svg+xml,<svg/>'}))).status,400);
   s=await act(a,{type:'photo-save',title:'新家照片',image:jpeg});const photo=s.photos[0];assert.equal((await state(b)).photos.length,0);
+  const ordinary=await state(a);
+  assert.equal(ordinary.albumLoaded,false);assert.equal(ordinary.photos.length,1);assert(!JSON.stringify(ordinary).includes(jpeg));
+  const album=good(await call(a,'/api/v1/life/state?album=1'));
+  assert.equal(album.photos[0].image,jpeg);
   const authorize=sharingEnabled=>call({accessToken:'a'.repeat(40)},'/api/v1/room-access/guardian',{username:'family-test',password:'fixture-only-password',childId:ids[0],sharingEnabled}).then(good);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:s.activeRoomId})).status,403);
   assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'}))).status,403);

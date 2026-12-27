@@ -34,11 +34,11 @@ export const LIFE_CATALOG=Object.freeze({
   {id:'chef-cook',job:'chef',name:'做好两份料理',stat:'cooked',need:2,xp:4},{id:'chef-order',job:'chef',name:'完成三份邻居订单',stat:'delivered',need:3,xp:8}],
  chapters:[
   {id:'new-neighbor',name:'新邻居搬家啦',npc:'📚 小鹿',steps:[
-   {text:'小鹿抱着一箱书站在门口：“你愿意先陪我做什么？”',choices:['先布置阅读角','先认识这间小屋']},
+   {text:'小鹿抱着一箱书站在门口：“你愿意先陪我做什么？”',choices:['先布置阅读角','先认识这间小屋'],responses:['先摆好桌子，再添一盏灯和一盆绿植。','那就来找一找，什么能照亮这间屋子？']},
    {text:'“有桌子、有灯、有植物，读书就舒服啦！”请验收“邻居的阅读角”委托。',require:'quest',id:'welcome'},
    {text:'“拍一张新家的照片，我们一起记住今天吧。”到摄影室保存一张作品。',require:'photo',need:1}],gift:'新邻居的欢迎星星',kind:'star'},
   {id:'garden-tea',name:'森林里的下午茶',npc:'🌿 小松鼠',steps:[
-   {text:'“下午茶想用自己种出来的食材，你想先种什么？”',choices:['甜甜的草莓','脆脆的胡萝卜','清新的薄荷']},
+   {text:'“下午茶想用自己种出来的食材，你想先种什么？”',choices:['甜甜的草莓','脆脆的胡萝卜','清新的薄荷'],responses:['来种草莓，为果汁做准备！','来种胡萝卜，一起烤饼干！','来种薄荷，泡一杯清香的茶。']},
    {text:'“小苗已经长大啦。”在种植区至少收获一次。',require:'stat',stat:'harvested',need:1},
    {text:'“把心意做成一份料理，再送给等候的邻居吧。”完成一份餐厅订单。',require:'stat',stat:'delivered',need:1}],gift:'森林茶会花环',kind:'flower'},
   {id:'design-show',name:'我的第一次作品展',npc:'🎨 画画熊',steps:[
@@ -60,4 +60,18 @@ export function careerGoalHint(task,progress,xp){
   cooked:'再做 '+left+' 份料理',delivered:'再送 '+left+' 份订单',
  }[task.stat];
  return [left&&(goal||'进度还差 '+left),xpLeft&&'还差 '+xpLeft+' 点经验'].filter(Boolean).join('，');
+}
+
+export function storyStep(story){
+ const chapter=LIFE_CATALOG.chapters[story.chapter],step=chapter?.steps[story.step];
+ if(!step||story.step!==1)return step;
+ if(chapter.id==='new-neighbor'&&story.detour==='look-around'){
+  return {text:'小鹿想在晚上读书。哪一件能照亮书页？',choices:['书架','台灯','地毯'],answer:'台灯'};
+ }
+ if(chapter.id==='garden-tea'){
+  const chosen=story.choices.find(c=>c.chapter===chapter.id&&c.step===0)?.choice;
+  const crop=['berry','carrot','mint'][chapter.steps[0].choices.indexOf(chosen)];
+  if(crop)return {...step,crop,text:'你选了'+chosen+'。到花园看看吧！收获一次作物就能继续。'};
+ }
+ return step;
 }

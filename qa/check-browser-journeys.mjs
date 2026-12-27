@@ -847,8 +847,8 @@ async function checkFirstProfileAfterLostResponse(browser) {
     await page.locator('#child-nickname input').fill('科学新档案');
     const create = page.getByRole('button',{name:/创建档案，开始冒险/});
     await create.click();
-    await page.getByRole('alert').filter({hasText:/^网络连接失败，请检查网络后重试。?$/}).waitFor();
-    await create.click();
+    await page.getByRole('alert').filter({hasText:/没收到保存结果.*原编号.*不会重复创建/}).waitFor();
+    await page.getByRole('button',{name:'查询保存结果',exact:true}).click();
     await page.getByText('学习路线',{exact:true}).waitFor();
     assert.equal(requests.length,2);
     assert.equal(requests[0].requestId,requests[1].requestId);

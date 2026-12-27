@@ -68,3 +68,18 @@ node tools/family-lan/backup.mjs restore $archive $key $newFolder
 苹果另设 WQ_APP_ICONS 指向本机构建的 Assets.xcassets。执行 `python tools/family-lan/ios/build.py` 获得 Xcode 工程，然后参照 [iOS 说明](ios/README.md) 编译签名。WebKit 自动化不能替代 iPhone 上的真机签名验收。
 
 运行 `node --test tools/family-lan/family-lan.test.mjs` 测试配对、证书、路由和停止权限。浏览器联测使用全新构建的普通 PC/H5（不设置 VITE_PAIRED_LAN），指向独立的 QA_LEARNING_PORT 和 QA_ROOM_PORT。另留出学习端口加一作为临时后端。设置 QA_FAMILY_ONLY=1 后执行 `node qa/check-browser-journeys.mjs`，加 QA_JOURNEY_ENGINE=webkit 再运行一次。脚本使用独立数据库，覆盖跨端续答、冲突、连续两次失败后恢复、回执、旧档导入和退出另一台设备。
+
+
+### 只读备份盘点与还原对照
+
+电脑家庭入口启动时会检查备份清单时间、过期和异常数量。此快速检查只核对清单。需要验证所有文件内容时，在受限的运维目录运行以下命令，`$state` 指配置中的私有数据目录。盘点不清理文件。没有有效备份时先检查密钥和旧目录，尤其不要删掉仅剩的可恢复副本。
+
+```powershell
+node tools/family-lan/backup.mjs inventory $state
+node tools/family-lan/backup.mjs restore $archive $key $newFolder $referenceLearningDb
+node tools/family-lan/backup.mjs compare $newFolder $referenceLearningDb
+```
+
+`$referenceLearningDb` 是同一环境较新、已核验的隔离学习库副本。带此参数还原时，`restore.json` 会记录旧家庭或孩子已移除、登录撤销和同意状态变化等差异数量，不写名单或回答。没有可用的较新库时还原仍会标明等待核对。单独的 compare 可在获得新参考副本后再执行。旧版缺少列时，先在隔离库完成迁移。备份工具不直接执行生产回切。
+
+即使学习库差异为零，还要单独核对小屋、好友关系、分享、聊天、删除申请和备份之后的撤回。复核完成前保持还原副本隔离，不将旧登录或旧权限直接带回运行环境。

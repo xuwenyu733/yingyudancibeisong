@@ -1,4 +1,4 @@
-import { capturePracticeProfile, readRoomEvidence } from './practice-storage';
+import { capturePracticeProfile } from './practice-storage';
 import { keys, read, remove, write } from '@client/utils/platform-storage';
 
 export const privacyNotice = [
@@ -9,15 +9,55 @@ export const privacyNotice = [
   '如不同意，请不要创建或绑定家庭账号。未满 14 周岁请由监护人操作。如需处理历史订单或删除未绑定资料，请联系提供本次服务的管理员。',
 ];
 
-export function hasLocalWork() {
+// Match the scope of the actual deletion, including the separate phone reward queue.
+export function localWorkKinds(only?:string, ids:string[] = []) {
+  const kinds=new Set<string>();
   try {
-    const { account } = capturePracticeProfile();
-    return readRoomEvidence().events.length > 0 || keys().some(k=>{
-      if (!k.startsWith('wq-practice-v1:'+account+':')) return false;
-      try { const d=JSON.parse(read(k)); return !!d && !d.syncedResult && (d.answers?.length || d.typed || d.waitingForSync); }
-      catch { return true; }
+    const { account,childId } = capturePracticeProfile();
+    if(!account)return ['待核对的本机记录'];
+    const allowed=only?[only]:ids.length?ids:[childId];
+    for (const key of keys()) {
+      try {
+        if(key==='word-quest-room-pending-v1') {
+          const queue=JSON.parse(read(key));
+          if(queue.events?.some((e:{eventId?:string})=>allowed.some(id=>id && e?.eventId?.startsWith('study:'+id+':')))) kinds.add('待同步的小屋积分');
+        } else if(key==='wq-context-outbox-v1:'+account || key==='wq-context-rejections-v1:'+account) {
+          if(JSON.parse(read(key)).some((e:{childId?:string})=>!only||e.childId===only)) kinds.add('小屋任务记录');
+        } else if(key.startsWith('wq-practice-conflict:'+account+':'+(only?only+':':''))) {
+          kinds.add('进度冲突副本');
+        } else if(key.startsWith('wq-practice-v1:'+account+':'+(only?only+':':''))) {
+          const d=JSON.parse(read(key));
+          if(d && !d.syncedResult && (d.answers?.length || d.typed || d.tileIds?.length || d.waitingForSync)) kinds.add('未完成或待同步的练习');
+        }
+      } catch {kinds.add('待核对的本机记录');}
+    }
+  } catch {kinds.add('待核对的本机记录');}
+  return [...kinds];
+}
+
+export function hasLocalWork(only?:string, ids?:string[]) { return localWorkKinds(only,ids).length>0; }
+
+export interface LocalCopy {key:string; label:string; time:string; answers:string[]}
+// Read-only answers. Never put an archived answer back in a live or settled session.
+export function listLocalCopies():LocalCopy[] {
+  try {
+    const {account,childId}=capturePracticeProfile();
+    const prefix='wq-practice-conflict:'+account+':'+childId+':';
+    if(!account || !childId)return [];
+    return keys().filter(k=>k.startsWith(prefix)).flatMap(key=>{
+      try {
+        const d=JSON.parse(read(key));
+        if(d?.childId!==childId || !Array.isArray(d.answers) || d.sessionId!==key.split(':')[3])return [];
+        const answers:string[]=d.answers.map((e:{answer?:string})=>String(e?.answer??'').slice(0,160));
+        if(d.typed)answers.push('未提交 · '+String(d.typed).slice(0,160));
+        return [{key, label:String(d.title||'练习副本'),time:d.writtenAt?new Date(d.writtenAt).toLocaleString():'时间未知',answers}];
+      }catch{return [];}
     });
-  } catch { return true; }
+  } catch {return [];}
+}
+export function removeLocalCopy(copy:LocalCopy) {
+  if(!listLocalCopies().some(row=>row.key===copy.key))throw Error('档案或副本已经变更，请重新核对。');
+  remove(copy.key);
 }
 
 // Never clear another family's drafts, or call clear() on the shared web origin.

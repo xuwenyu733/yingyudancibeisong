@@ -1,13 +1,18 @@
 import {blueprintProgress} from './blueprint-progress.mjs';
 import {HOME_CHALLENGES,HOME_STAMPS,defaultAdventures,validateAdventures,evaluateHomeChallenge,stampProgress} from './room-adventures.mjs';
-import {LIFE_CATALOG as C,currentLifeOrder} from './life-catalog.mjs';
+import {LIFE_CATALOG as C,currentLifeOrder,storyStep} from './life-catalog.mjs';
 const clone=value=>JSON.parse(JSON.stringify(value)),has=(list,id)=>list.find(x=>x.id===id);
 const fail=message=>{throw Object.assign(new Error(message),{status:400,code:'LIFE_ACTION_REJECTED'});};
-export function newLifeState(){return {version:1,stars:12,inventory:{wood:8,cloth:6,pigment:3,crystal:2,flour:4,water:8,carrot:0,berry:0,mint:0,cookies:0,juice:0,tea:0},seeds:{carrot:3,berry:3,mint:3},plots:[null,null,null],quests:{},sets:[],crafted:[],orderSerial:0,job:null,xp:{designer:0,gardener:0,chef:0},careerClaims:[],outfits:[],story:{chapter:0,step:0,choices:[],completed:[]},stats:{quests:0,sets:0,crafted:0,harvested:0,watered:0,cooked:0,delivered:0,photos:0,published:0},cookedRecipes:[],adventures:defaultAdventures()};}
+export function newLifeState(){return {version:1,stars:12,inventory:{wood:8,cloth:6,pigment:3,crystal:2,flour:4,water:8,carrot:0,berry:0,mint:0,cookies:0,juice:0,tea:0},seeds:{carrot:3,berry:3,mint:3},plots:[null,null,null],quests:{},sets:[],crafted:[],orderSerial:0,job:null,xp:{designer:0,gardener:0,chef:0},careerClaims:[],outfits:[],story:{chapter:0,step:0,choices:[],completed:[]},stats:{quests:0,sets:0,crafted:0,planted:0,harvestRounds:0,harvested:0,watered:0,cooked:0,delivered:0,photos:0,published:0},cookedRecipes:[],adventures:defaultAdventures()};}
 export function validateLifeState(input){
  const s=clone(input);s.adventures=validateAdventures(s.adventures);if(s.version!==1||!Number.isSafeInteger(s.stars)||s.stars<0||s.stars>1_000_000||!Array.isArray(s.plots)||s.plots.length!==3||!Array.isArray(s.careerClaims)||!Array.isArray(s.outfits)||!s.story||!s.quests)throw new Error('小屋生活记录无法读取，请保留备份');
  for(const key of ['inventory','seeds','stats','xp']){if(!s[key]||Array.isArray(s[key]))throw new Error('生活记录格式有误');for(const value of Object.values(s[key]))if(!Number.isSafeInteger(value)||value<0||value>1_000_000)throw new Error('生活物品数量有误');}
  for(const key of Object.keys(s.inventory))if(!Object.hasOwn(C.materials,key))throw new Error('生活物品编号有误');
+ // Every harvest yields two items plus one for watering. Rebuild the event
+ // counts in older saves without confusing stock units with planted plots.
+ const active=s.plots.filter(Boolean),completedWater=Math.max(0,s.stats.watered-active.filter(p=>p.watered).length);
+ s.stats.harvestRounds??=Math.max(0,Math.floor((s.stats.harvested-completedWater)/2));
+ s.stats.planted??=s.stats.harvestRounds+active.length;
  const defaults=newLifeState();for(const group of ['inventory','seeds','stats','xp'])for(const name of Object.keys(defaults[group]))if(!Number.isSafeInteger(s[group][name]))throw new Error('生活记录缺少必要的数量字段');
  for(const [name,catalog]of [['sets',C.sets],['crafted',C.blueprints],['careerClaims',C.careerTasks],['outfits',C.jobs]])if(!Array.isArray(s[name])||new Set(s[name]).size!==s[name].length||s[name].some(id=>!has(catalog,id)))throw new Error('生活解锁记录有误');
  if(s.job!==null&&!has(C.jobs,s.job)||!Number.isInteger(s.story.step)||s.story.step<0||s.story.step>(C.chapters[s.story.chapter]?.steps.length||0)||!Array.isArray(s.story.completed)||!Array.isArray(s.story.choices)||s.story.choices.length>20)throw new Error('职业或故事记录有误');
@@ -69,12 +74,12 @@ export function applyLifeAction(input,action,context){
    const product=has(C.market,action.id),quantity=action.quantity??1;if(!product||!Number.isInteger(quantity)||quantity<1||quantity>20)fail('购买数量需要是1到20份');const price=product.price*quantity;if(s.stars<price)fail('小屋星星不够，先完成委托或邻居订单吧');s.stars-=price;
    if(product.id.startsWith('seed-'))s.seeds[product.id.slice(5)]+=quantity;else s.inventory[product.id]+=quantity;result.message=product.name+'已放进材料包';break;
   }
-  case 'plant':{if(plot())fail('这一格已经种了作物');const crop=has(C.crops,action.crop);if(!crop||!s.seeds[crop.id])fail('先选择有种子的作物');s.seeds[crop.id]--;s.plots[action.slot]={crop:crop.id,plantedAt:context.now,readyAt:context.now+crop.growMs,watered:false};xp('gardener',1);result.message='种好啦，浇水后可以多收获一份；成熟后不会枯萎';break;}
+  case 'plant':{if(plot())fail('这一格已经种了作物');const crop=has(C.crops,action.crop);if(!crop||!s.seeds[crop.id])fail('先选择有种子的作物');s.seeds[crop.id]--;s.stats.planted++;s.plots[action.slot]={crop:crop.id,plantedAt:context.now,readyAt:context.now+crop.growMs,watered:false};xp('gardener',1);result.message='种好啦，浇水后可以多收获一份；成熟后不会枯萎';break;}
   case 'water':{const p=plot();if(!p)fail('先在这一格种下作物');if(p.watered){result.message='这株作物已经浇过水，不用重复浇';break;}p.watered=true;s.stats.watered++;xp('gardener',1);result.message='小苗喝饱水啦，收获时多一份';break;}
-  case 'harvest':{const p=plot();if(!p)fail('这一格还没有作物');if(context.now<p.readyAt)fail('作物还没成熟，稍后再来收获');const count=p.watered?3:2;s.inventory[p.crop]+=count;s.stats.harvested+=count;s.plots[action.slot]=null;xp('gardener',2);result.message='收获了'+count+'份'+C.materials[p.crop];break;}
+  case 'harvest':{const p=plot();if(!p)fail('这一格还没有作物');if(context.now<p.readyAt)fail('作物还没成熟，稍后再来收获');const count=p.watered?3:2;s.inventory[p.crop]+=count;s.stats.harvested+=count;s.stats.harvestRounds++;s.plots[action.slot]=null;xp('gardener',2);result.message='收获了'+count+'份'+C.materials[p.crop];break;}
   case 'cook':{const r=has(C.recipes,action.id);if(!r)fail('没有这份菜谱');cost(r.cost);s.inventory[r.id]++;s.stats.cooked++;if(!s.cookedRecipes.includes(r.id))s.cookedRecipes.push(r.id);xp('chef',2);result.message=r.name+'做好啦，可以完成邻居订单';break;}
   case 'deliver':{const order=currentLifeOrder(s);if(action.id!==order.id)fail('这份订单已更新，请查看新的订单');if(s.inventory[order.recipe]<1)fail('先在厨房做好订单需要的料理');s.inventory[order.recipe]--;s.orderSerial++;s.stats.delivered++;give(order.reward);xp('chef',3);result.message='邻居收到料理啦，小屋星星和材料已入账';break;}
-  case 'choose-job':{if(!has(C.jobs,action.id))fail('请选择小设计师、小园艺师或小厨师');s.job=action.id;const earned=action.id==='designer'?s.stats.crafted*2+s.stats.quests*3+s.stats.sets*4:action.id==='gardener'?s.stats.watered+Math.floor(s.stats.harvested/2)*2:s.stats.cooked*2+s.stats.delivered*3;s.xp[action.id]=Math.max(s.xp[action.id],earned);result.message='职业已切换，以前的经验和已经完成的相关活动都会保留';break;}
+  case 'choose-job':{if(!has(C.jobs,action.id))fail('请选择小设计师、小园艺师或小厨师');s.job=action.id;const earned=action.id==='designer'?s.stats.crafted*2+s.stats.quests*3+s.stats.sets*4:action.id==='gardener'?s.stats.planted+s.stats.watered+s.stats.harvestRounds*2:s.stats.cooked*2+s.stats.delivered*3;s.xp[action.id]=Math.max(s.xp[action.id],earned);result.message='职业已切换，以前的经验和已经完成的相关活动都会保留';break;}
   case 'claim-career':{
    const task=has(C.careerTasks,action.id);if(!task||s.job!==task.job)fail('先选择对应的职业');if(s.careerClaims.includes(task.id)){result.message='这份职业奖励已经领取';break;}
    if(s.stats[task.stat]<task.need||s.xp[task.job]<task.xp)fail('专属委托的目标或职业经验还不足');s.careerClaims.push(task.id);give({stars:3,wood:2,cloth:1});
@@ -83,10 +88,15 @@ export function applyLifeAction(input,action,context){
   }
   case 'wear-career':{if(!s.outfits.includes(action.id))fail('先完成这个职业的专属委托，解锁职业帽子');result.outfitHat=action.id;result.message='职业帽子戴好啦，关闭面板就能看到';break;}
   case 'story-next':{
-   const chapter=C.chapters[s.story.chapter],step=chapter?.steps[s.story.step];if(!step){result.message='三个故事章节都已完成';break;}
+   const chapter=C.chapters[s.story.chapter],step=storyStep(s.story);if(!step){result.message='三个故事章节都已完成';break;}
+   if(step.answer){
+    if(!step.choices.includes(action.choice)||step.answer!==action.choice)fail('再找找吧，哪件家具会发光？');
+    delete s.story.detour;result.message='找到了！现在和小鹿一起布置阅读角。';break;
+   }
    if(step.choices){if(!step.choices.includes(action.choice))fail('请选择一句想对邻居说的话');s.story.choices.push({chapter:chapter.id,step:s.story.step,choice:action.choice});}
    else if(step.require==='quest'&&!s.quests[step.id]?.completed||step.require==='photo'&&(context.photoCount||0)<step.need||step.require==='stat'&&s.stats[step.stat]<step.need)fail('先完成这一步的小目标，再回来继续故事');
-   s.story.step++;if(s.story.step===chapter.steps.length){s.story.completed.push(chapter.id);s.story.chapter++;s.story.step=0;give({stars:4,wood:2,cloth:2});gift('story-'+chapter.id,chapter.gift,chapter.kind);result.message=s.story.chapter===C.chapters.length?'全部故事都完成啦！去仓库看看纪念摆件吧。':'本章完成！新的故事和纪念摆件已解锁';}else result.message='故事进度已经保存';break;
+   if(chapter.id==='new-neighbor'&&s.story.step===0&&action.choice===step.choices[1])s.story.detour='look-around';
+   s.story.step++;if(s.story.step===chapter.steps.length){s.story.completed.push(chapter.id);s.story.chapter++;s.story.step=0;give({stars:4,wood:2,cloth:2});gift('story-'+chapter.id,chapter.gift,chapter.kind);result.message=s.story.chapter===C.chapters.length?'全部故事都完成啦！去仓库看看纪念摆件吧。':'本章完成！新的故事和纪念摆件已解锁';}else result.message=step.responses?.[step.choices?.indexOf(action.choice)]||'故事进度已经保存';break;
   }
   default:fail('不支持这项生活操作');
  }

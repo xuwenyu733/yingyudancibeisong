@@ -2,6 +2,7 @@ import {
   CallHandler,
   ExecutionContext,
   Injectable,
+  Logger,
   NestInterceptor,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -55,32 +56,36 @@ export class AdminAuditInterceptor implements NestInterceptor {
     method: string,
     path: string,
   ) {
-    try {
-      const admin = req.admin;
-      const action = this.guessAction(method, path);
-      const detail = this.safeDetail(req.body, req.params);
-      // Express resolves req.ip using its trusted proxy settings.
-      const ip = req.ip || '';
-      await this.prisma.adminAuditLog.create({
-        data: {
-          id: randomUUID(),
-          adminId: admin?.id ?? null,
-          username: admin?.username ?? 'unknown',
-          role: admin?.role ?? '',
-          method,
-          path: path.slice(0, 240),
-          action,
-          detail,
-          ip: ip.slice(0, 64),
-        },
-      });
-    } catch {
-      // 审计失败不影响主流程
+    const admin = req.admin;
+    const action = this.guessAction(method, path);
+    const detail = this.safeDetail(req.body, req.params);
+    const data = {
+      id: randomUUID(),
+      adminId: admin?.id ?? null,
+      username: admin?.username ?? 'unknown',
+      role: admin?.role ?? '',
+      method,
+      path: path.slice(0, 240),
+      action,
+      detail,
+      ip: (req.ip || '').slice(0, 64),
+    };
+    // Retry the record, never replay the business operation. No request body in logs.
+    for (let attempt=1;attempt<=4;attempt++) {
+      try {
+        await this.prisma.adminAuditLog.upsert({where:{id:data.id},create:data,update:{}});
+        return;
+      } catch {
+        Logger.warn({event:'audit_write_failed',id:data.id,attempt},'AdminAudit');
+        if(attempt<4)await new Promise(resolve=>setTimeout(resolve,attempt*150));
+      }
     }
+    Logger.error({event:'audit_reconciliation_required',id:data.id,action:data.action},'AdminAudit');
   }
 
   private guessAction(method: string, path: string): string {
     if (path.includes('/wallets/') && path.includes('/credit')) return '调积分';
+    if (path.includes('/privacy-reviews/')) return '受理历史订单核对';
     if (path.includes('/admins')) {
       if (method === 'POST') return '创建管理员';
       if (method === 'PATCH') return '更新管理员';
@@ -103,7 +108,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
     const clone: Record<string, unknown> = { ...(params || {}) };
     if (body) {
       for (const [key, value] of Object.entries(body)) {
-        if (/password/i.test(key)) {
+        if (/password|secret|grant|recovery|token|rows|example|reason|expectedVersion/i.test(key)) {
           clone[key] = '***';
           continue;
         }

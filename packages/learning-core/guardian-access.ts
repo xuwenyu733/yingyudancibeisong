@@ -13,7 +13,7 @@ export const guardianApproved = ref(false);
 let expiry: ReturnType<typeof setTimeout> | undefined;
 export function protectedSetting(path:string) {
   return /^\/children\/[\w-]+\/(current|daily-goal|textbook)$/.test(path) ||
-    path === '/reminders/enabled' || path === '/reminders/accept';
+    path === '/auth/guardian/review' || path === '/reminders/enabled' || path === '/reminders/accept';
 }
 
 export function guardianHeaders(path:string):Record<string,string> {
@@ -40,7 +40,7 @@ export function askGuardian(path:string, start:number, owner:ReturnType<typeof c
   clearTimeout(expiry);
   approval=undefined;
   guardianApproved.value=false;
-  guardianAction.value=path.endsWith('/current')?'切换孩子档案':path.endsWith('/textbook')?'更换词书':
+  guardianAction.value=path==='/auth/guardian/review'?'申请核对历史订单':path.endsWith('/current')?'切换孩子档案':path.endsWith('/textbook')?'更换词书':
     path.endsWith('/daily-goal')?'修改每日学习计划':'调整家庭提醒';
   return new Promise<string>(finish=>{
     continuation={finish, owner};

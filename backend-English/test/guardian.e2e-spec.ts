@@ -8,6 +8,7 @@ import request from 'supertest';
 import { reply } from './response';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 describe('Guardian privacy (e2e)', () => {
@@ -67,6 +68,26 @@ describe('Guardian privacy (e2e)', () => {
     const child=reply.child(await post('children').send({nickname:'小麦',grade:3}).expect(201));
     return {login,api,post,user,child};
   }
+
+  it('accepts one authenticated order review and tracks its status without deleting orders',async()=>{
+    const {post,login,api,user}=await family();
+    const db=app.get(PrismaService);
+    const {parentId}=await db.familyCredential.findUniqueOrThrow({where:{username:login.username}});
+    const id=randomUUID();
+    await db.order.create({data:{id,parentId,planId:'qa',amount:1,status:'paid',channel:'test',outTradeNo:id}});
+    await post('auth/guardian/review').expect(403);
+    const {grant}=reply.grant(await post('auth/guardian/unlock').send(login).expect(201));
+    const submit=()=>post('auth/guardian/review').set('X-Guardian-Grant',grant).expect(201);
+    const ticket=(await submit()).body.ticket as string;
+    expect(ticket).toMatch(/^[0-9a-f]{32}$/);
+    expect((await submit()).body.ticket).toBe(ticket);
+    const admin=app.get(AdminService);
+    expect((await admin.privacyTickets()).some(x=>x.reviewTicket===ticket)).toBe(true);
+    await admin.acknowledgePrivacy(ticket);
+    const state=await api.get('/api/auth/guardian/privacy').auth(user.token,{type:'bearer'}).expect(200);
+    expect(state.body).toMatchObject({ticket,seen:true,hasOrders:true});
+    expect(await db.order.count({where:{id}})).toBe(1);
+  });
 
   it('records opt-in instead of inferring it from signup, and asks an old family to confirm once',async()=>{
     const api=request(app.getHttpServer()), db=app.get(PrismaService), data=credentials();

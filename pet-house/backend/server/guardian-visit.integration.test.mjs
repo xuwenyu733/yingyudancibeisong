@@ -103,6 +103,21 @@ test('guardian visit pause revokes existing invitations and blocks only that chi
    assert.equal(await unread(),1,'Hidden messages are not marked read');
   }
   assert.equal((await history()).messages.length,1);
+  assert.equal(await unread(),1);
+  const markRead=ids=>call(guest.roomToken,'social/messages-read',{peerId:host.publicId,ids});
+  await markRead([first.id]);
+  assert.equal(await unread(),0);
+  const batch=Array.from({length:105},(_,index)=>[host.accountKey,guest.accountKey,'qa-hist-'+index,'hello '+index]);
+  await app.pool.query('INSERT INTO social_messages(sender_key,recipient_key,client_id,body) VALUES ?', [batch]);
+  assert.equal(await unread(),105);
+  const current=await history();
+  assert.equal(current.messages.length,100);assert(current.hasOlder);
+  await markRead(current.messages.map(m=>m.id));
+  assert.equal(await unread(),5);
+  const earlier=await call(guest.roomToken,'social/messages?peerId='+host.publicId+'&before='+current.messages[0].id);
+  assert.equal(earlier.messages.length,6);assert.equal(earlier.hasOlder,false);
+  assert.equal(earlier.messages.filter(m=>m.unread).length,5);
+  await markRead(earlier.messages.filter(m=>m.unread).map(m=>m.id));
   assert.equal(await unread(),0);
   await policy(guest,{clearChat:true});
   assert.equal((await history()).messages.length,0);

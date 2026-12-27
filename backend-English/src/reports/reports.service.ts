@@ -60,11 +60,18 @@ export class ReportsService {
     const weekly = await this.prisma.studyAttempt.findMany({
       where: { childId: child.id, day: { gte: period.start, lte: period.end }, diagnosticOnly: false },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: { day: true, exercise: true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
+      select: { day: true, exercise: true, freshContext:true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
     });
     // Assessments and room activities have their own denominators. Keep the
     // practice totals consistent with today's plan and the parent chart.
     const inRange = weekly.filter(attempt => !attempt.recallAssessment);
+    const training = weeklyTraining(inRange);
+    const silentReading = inRange.filter(row => row.exercise === 'listen' && row.answerSupport === 'reading').length;
+    const newPrompts = inRange.filter(row => row.exercise === 'context' && row.freshContext && !row.assisted);
+    const trainingBreakdown = {
+      silentReading, other:inRange.length - silentReading - training.reduce((sum,row)=>sum+row.attempted,0),
+      freshAttempted:newPrompts.length, freshCorrect:newPrompts.filter(row=>row.correct).length,
+    };
     const firstAttempts = { independent: 0, choice: 0, hint: 0, reading: 0, unknown: 0, missed: 0 };
     for (const item of inRange) {
       if (!item.correct) { firstAttempts.missed++; continue; }
@@ -110,7 +117,7 @@ export class ReportsService {
       this.prisma.studyAttempt.findMany({
         where: { ...scope, diagnosticOnly: false, recallAssessment: true, assessmentCohortDay: { gte: period.start, lte: period.end } },
         select: { wordId: true, createdAt: true, word: { select: { unitId: true } },
-          assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true, exposureGapSeconds:true, answerSupport:true },
+          assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true, lateSyncPending:true, exposureGapSeconds:true, answerSupport:true },
       }),
       this.prisma.wordSkillState.groupBy({ by: ['skill'], where: scope, _count: { _all: true } }),
       this.prisma.wordSkillState.groupBy({
@@ -154,7 +161,9 @@ export class ReportsService {
         independentCorrect: timely.filter(sample => sample.correct && !sample.assisted).length,
         recentExposure: timely.filter(sample => sample.recentExposure).length,
         cleanSample: clean.length, cleanCorrect: clean.filter(sample => sample.correct).length,
-        late: shots.length - timely.length,
+        late: shots.filter(sample => sample.outsideWindow && !sample.lateSyncPending).length,
+        lateSyncPending:shots.filter(sample => sample.outsideWindow && sample.lateSyncPending).length,
+        unknownExposure:timely.filter(sample => sample.exposureGapSeconds == null && !sample.recentExposure).length,
       };
     }));
     const skills = LEARNING_SKILLS.map(skill => ({
@@ -207,21 +216,24 @@ export class ReportsService {
     const wordById = new Map(words.map(word => [word.id, word]));
     const wrongTop = ranking.flatMap(([wordId, wrongCount]) => {
       const word = wordById.get(wordId);
-      return word ? [{ spelling: word.spelling, meaning: word.meaning, wrongCount }] : [];
+      return word ? [{ spelling: word.spelling, meaning: word.meaning, wrongCount,
+        ...(word.retired ? {retired:true} : {}) }] : [];
     });
     const suggestionWord = latestMiss && wordById.get(latestMiss.wordId);
     const names = new Set<string>();
     const familyPractice = candidates.flatMap(item => {
       const word = wordById.get(item.wordId);
-      if (!word || word.retired || names.has(word.spelling.toLowerCase())) return [];
-      names.add(word.spelling.toLowerCase());
+      if (!word || word.retired) return [];
+      const key = JSON.stringify([word.spelling.trim(),word.meaning.trim()]);
+      if (names.has(key)) return [];
+      names.add(key);
       return [{ id: word.id, spelling: word.spelling, meaning: word.meaning,
         reason: !item.correct ? '这周答错过' : item.answerSupport === 'choice' ? '上次从选项中认对' : '上次借提示答对' }];
     }).slice(0,3);
 
     return {
       child: toPublicChild(child),
-      period, reviewLoad, recallPace, training:weeklyTraining(inRange), upcoming,
+      period, reviewLoad, recallPace, training, trainingBreakdown, upcoming,
       delayedRecall: { total: recalls.length, correct: recalled, accuracy: recalls.length ? Math.round(recalled / recalls.length * 100) : null },
       recallCoverage: { assessed, eligible },
       recallWindows,

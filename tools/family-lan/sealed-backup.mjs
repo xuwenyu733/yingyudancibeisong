@@ -120,9 +120,68 @@ export async function verifyBackup(folder, keyFile) {
   } finally { bundle.key.fill(0); }
 }
 
+// Read-only inventory. An unreadable copy must never be counted as a safe spare.
+export async function inventoryBackups(state, now=Date.now(), full=true) {
+  const root=await directory(state);
+  const folder=join(root,'backups-v2');
+  let entries=[];
+  try { entries=await readdir(await directory(folder)); }
+  catch (e) { if(e.code!=='ENOENT')throw e; }
+  let lastGood=0, verified=0, older=0, protectedOld=0, uncertain=0;
+  for (const id of entries.filter(n=>archivePattern.test(n)).sort().reverse()) {
+    const dir=join(folder,id), key=join(root,'backup-keys-v2',id+'.key');
+    try {
+      const bundle=full ? null : await readArchive(dir,key);
+      const info=bundle ? bundle.metadata : await verifyBackup(dir,key);
+      bundle?.key.fill(0);
+      const stamp=Number(archivePattern.exec(id)[1]);
+      if(info.created!==stamp || stamp>now){uncertain++;continue;}
+      lastGood=Math.max(lastGood,stamp);
+      verified++;
+      if(now-stamp>30*86400000){older++;if(verified<=3)protectedOld++;}
+    } catch { uncertain++; }
+  }
+  return {full,verified,older,protectedOld,uncertain,lastGood:lastGood||null,
+    overdue:!lastGood || now-lastGood>30*86400000};
+}
+
+// Reports aggregate counts only. Never import the archive into a running service.
+// The SQL dump and changes made after the comparison still need manual review.
+export async function compareRecovery(snapshot,current) {
+  await plainFile(snapshot);
+  await plainFile(current);
+  if(await realpath(snapshot)===await realpath(current)) throw Error('请使用独立的核对数据库。');
+  const old=new DatabaseSync(snapshot,{readOnly:true,allowExtension:false});
+  let live;
+  try {
+    live=new DatabaseSync(current,{readOnly:true,allowExtension:false});
+    const plan={canPromote:false,roomReviewRequired:true,checkedAt:new Date().toISOString()};
+    for(const db of [old,live])db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN');
+    const compare=(query,key,changed)=>{
+      const active=new Map(live.prepare(query).all().map(r=>[r[key],r]));
+      let count=0;
+      for(const row of old.prepare(query).iterate()){
+        if(changed(row,active.get(row[key])))count++;
+      }
+      return count;
+    };
+    const absent=(_,r)=>!r;
+    plan.removedFamilies=compare('SELECT id FROM Parent','id',absent);
+    plan.removedChildren=compare('SELECT id FROM Child','id',absent);
+    plan.changedAccounts=compare('SELECT id,authRevision FROM Parent','id',(a,b)=>!!b && b.authRevision!==a.authRevision);
+    plan.revokedDevices=compare('SELECT id,revokedAt,revision FROM FamilyDevice','id',(a,b)=>
+      a.revokedAt==null && (!b || b.revokedAt!=null || a.revision!==b.revision));
+    plan.changedConsent=compare('SELECT parentId,consentVersion,consentedAt,erasureScope FROM FamilyCredential','parentId',
+      (a,b)=>!b || b.erasureScope!=null || a.consentVersion!==b.consentVersion || a.consentedAt!==b.consentedAt);
+    plan.wechatChanges=compare('SELECT parentId,version,acceptedAt FROM WechatConsent','parentId',
+      (a,b)=>!b || b.version!==a.version || b.acceptedAt!==a.acceptedAt);
+    return plan;
+  }finally{live?.close();old.close();}
+}
+
 // Verify the entire portable copy before releasing any plaintext. A restore
 // never starts a DB server, imports SQL or overwrites any existing location.
-export async function restoreBackup(folder, keyFile, destination) {
+export async function restoreBackup(folder, keyFile, destination, current) {
   const dest = resolve(destination);
   await directory(dirname(dest));
   if (dest.startsWith(resolve(folder) + sep) || dest.startsWith(dirname(resolve(keyFile)) + sep)) fail();
@@ -133,7 +192,9 @@ export async function restoreBackup(folder, keyFile, destination) {
     try {
       for (const name of names) await readFileContents(bundle, name, join(dest,name));
       if (inspectLearning(join(dest,names[0])) !== bundle.metadata.sqliteTables) fail();
-      await writeFile(join(dest,'restore.json'),JSON.stringify(bundle.metadata,null,2),options);
+      const recovery=current ? await compareRecovery(join(dest,names[0]),current)
+        : {canPromote:false,roomReviewRequired:true,learningComparisonRequired:true};
+      await writeFile(join(dest,'restore.json'),JSON.stringify({...bundle.metadata,recovery},null,2),options);
       return bundle.metadata;
     } catch (error) {
       await removeOwnedFiles(dest,[...names,'restore.json']);

@@ -61,7 +61,7 @@ export class OfflineImportService {
         for(let i=0;i<rows.length;i+=200){
           const block=rows.slice(i,i+200);
           await tx.reviewState.createMany({data:block.map(({wordId,box,createdAt,nextReviewAt})=>({
-            childId:id,wordId,box,createdAt,nextReviewAt,intervalDays:REVIEW_GAPS[box-1],
+            childId:id,wordId,box,createdAt,nextReviewAt,intervalDays:REVIEW_GAPS[box-1],exposureUnknown:true,
           }))});
           const errors=block.filter(row=>row.wrongCount).map(({wordId,wrongCount})=>({childId:id,wordId,wrongCount}));
           if(errors.length)await tx.wrongWord.createMany({data:errors});

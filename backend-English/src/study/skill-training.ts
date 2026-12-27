@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { toPublicWord } from '../common/word';
+import { transferPrompt } from './transfer-prompt';
 import { loadRecallProbes, orderTraining } from './forgetting-risk';
 import { makeContextPrompt, skillFor, type Exercise } from './learning-evidence';
 
@@ -76,18 +77,47 @@ export async function trainingPacket(db: Prisma.TransactionClient, childId: stri
     priority.length ? db.reviewState.findMany({ where:{...scope,wordId:{in:priority}}, include:{word:true}}) : [],
     db.reviewState.findMany({where:scope, orderBy:[{nextReviewAt:'asc'},{lastStudiedAt:'asc'},{wordId:'asc'}],include:{word:true},take:60}),
   ]);
-  const byId = new Map([...weak,...due].map(row=>[row.wordId,row]));
-  const candidates = [];
-  for (const row of byId.values()) {
+  function eligible(row:(typeof due)[number]) {
     const word = toPublicWord(row.word);
-    const prompt = exercise === 'context' ?
-      freshPrompts.get(word.spelling + '|' + word.meaning) ?? makeContextPrompt(word.spelling, word.example) : undefined;
-    if (exercise === 'context' && !prompt) continue;
-    if (exercise === 'tiles' && !/[a-z]/i.test(word.spelling)) continue;
-    candidates.push({ ...row, word, prompt });
+    const regular = exercise === 'context' ? makeContextPrompt(word.spelling, word.example) : undefined;
+    const alternate = exercise === 'context'
+      ? freshPrompts.get(word.spelling + '|' + word.meaning) ?? transferPrompt(word)
+      : undefined;
+    const prompt = alternate ?? regular;
+    if (exercise === 'context' && !prompt) return [];
+    if (exercise === 'tiles' && !/[a-z]/i.test(word.spelling)) return [];
+    return [{ ...row, word, prompt, alternate: !!alternate && alternate !== regular }];
   }
-  const probes = await loadRecallProbes(db,childId,candidates.map(r=>r.wordId),now);
-  const ordered = orderTraining(candidates, new Set(priority), probes, now);
+  const candidates = [...new Map([...weak,...due].map(row=>[row.wordId,row])).values()].flatMap(eligible);
+  const chosen = new Set(candidates.map(row=>row.wordId));
+  // A fixed sixty candidates can all lack a suitable example. Keep looking
+  // until three distinct eligible spellings, or the actual end of the queue.
+  for (let page=due, skip=60; page.length===60 &&
+      new Set(candidates.map(r=>r.word.spelling.toLowerCase().trim())).size<3; skip+=60) {
+    page=await db.reviewState.findMany({where:scope, orderBy:[{nextReviewAt:'asc'},{lastStudiedAt:'asc'},{wordId:'asc'}],include:{word:true},skip,take:60});
+    for (const row of page.flatMap(eligible)) {
+      if (!chosen.has(row.wordId)) candidates.push(row);
+      chosen.add(row.wordId);
+    }
+  }
+  const ids=candidates.map(row=>row.wordId);
+  const [probes, progress] = await Promise.all([
+    loadRecallProbes(db,childId,ids,now),
+    ids.length ? db.wordSkillState.findMany({
+      where:{childId,wordId:{in:ids}},select:{wordId:true,skill:true,lastError:true,lastAt:true,independentStreak:true},
+    }) : [],
+  ]);
+  const recovered = new Map<string,number>();
+  for(const row of progress){
+    if (row.lastError && row.lastError !== 'guided' && row.lastError !== 'audio-text') recovered.set(row.wordId,0);
+  }
+  for(const row of progress){
+    if ((row.skill==='spelling'||row.skill==='context') && row.lastError===null &&
+        recovered.get(row.wordId)!==0 && row.independentStreak>=2) {
+      recovered.set(row.wordId,Math.max(recovered.get(row.wordId)??0,row.independentStreak));
+    }
+  }
+  const ordered = orderTraining(candidates.map(r=>({...r,recoveredDays:recovered.get(r.wordId)})), new Set(priority), probes, now);
   const words = [];
   const included = new Set<string>();
   for (const row of ordered) {
@@ -95,7 +125,8 @@ export async function trainingPacket(db: Prisma.TransactionClient, childId: stri
     const label = word.spelling.toLowerCase().trim();
     if (included.has(label)) continue;
     words.push({ ...word, queueKind:'review' as const, box:row.box, nextReviewAt:row.nextReviewAt.toISOString(),
-      exercise, skill:skillFor(exercise), ...(prompt ? { contextPrompt:prompt } : {}) });
+      exercise, skill:skillFor(exercise), ...(prompt ? { contextPrompt:prompt } : {}),
+      ...(row.alternate ? { freshContext:true } : {}) });
     included.add(label);
     if (words.length === 3) break;
   }

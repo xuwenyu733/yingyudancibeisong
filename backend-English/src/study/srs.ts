@@ -40,6 +40,13 @@ export function applyRating(
     // Early letter-tile/choice practice is an optional game. A correct answer
     // there gives no evidence for shortening or lengthening an existing gap.
     if (rating === 2 && (proof?.guidedFormat || proof?.readInstead)) return { ...prev };
+    // A single hint in an early voluntary drill is weaker evidence than
+    // a missed due review. Bring back one short check without losing the
+    // child's stage or postponing an earlier date. No promotion or new lapse.
+    if (rating === 2 && prev.box >= 3 && proof && !proof.unresolved) {
+      const nextReviewAt = new Date(Math.min(+prev.nextReviewAt, +now + 2 * 86_400_000));
+      return { ...prev, nextReviewAt, intervalDays: Math.max(1, Math.ceil((+nextReviewAt - +now) / 86_400_000)), lastRating:rating };
+    }
   }
   const promote = !!prev && rating === 3;
   // Recognition alone can reach two days. For gaps beyond a week, require

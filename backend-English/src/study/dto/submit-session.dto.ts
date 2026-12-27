@@ -50,6 +50,10 @@ export class SubmitSessionDto {
   @IsOptional() @IsInt() @Min(0) @Max(2147483646)
   syncVersion?: number;
 
+  // A device clock cannot turn a late receipt into an on-time score.
+  @IsOptional() @IsInt() @Min(0) @Max(8640000000000000)
+  finishedAt?: number;
+
   // Optional on old drafts. Elapsed time is never an input to the score.
   @IsOptional()
   @IsInt()

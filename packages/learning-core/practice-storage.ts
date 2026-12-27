@@ -263,12 +263,23 @@ export function rememberPracticeRecap(recap: PracticeRecap) {
   try {
     const key = recapKey(recap.childId);
     if (!key || !validPracticeReceipt(recap.sessionId)) return false;
-    if (readChildPracticeRecap(recap.childId, recap.sessionId)) return true;
+    const prior = readChildPracticeRecap(recap.childId, recap.sessionId);
+    const coverage = recap.result.coverage;
+    // Only the coverage can advance independently. The original grade,
+    // timestamp, wallet and answer evidence must remain immutable.
+    if (prior && (!coverage || (prior.result.coverage &&
+      prior.result.coverage.extra >= coverage.extra && prior.result.coverage.total === coverage.total))) return true;
+    const mergeCoverage = (item: PracticeRecap) => {
+      const known = item.result?.coverage;
+      if (!coverage || (known?.unitId ?? item.result?.unitTest?.unitId) !== coverage.unitId ||
+          (known && known.extra > coverage.extra)) return item;
+      return { ...item, result: { ...item.result, coverage } };
+    };
     // A delayed offline receipt may be older than all eight recent scores.
     // Reserve its slot before sorting so the result we are about to open exists.
     const recent = recapHistory(key).filter(item => item?.childId === recap.childId &&
       validPracticeReceipt(item.sessionId) && item.sessionId !== recap.sessionId);
-    const entries = [recap, ...recent.slice(0, 7)];
+    const entries = [prior ? mergeCoverage(prior) : recap, ...recent.slice(0, 7).map(mergeCoverage)];
     entries.sort((a,b) => b.completedAt - a.completedAt);
     write(key, JSON.stringify(entries));
     return !!readChildPracticeRecap(recap.childId, recap.sessionId);

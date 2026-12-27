@@ -16,6 +16,7 @@ export interface AdminUser {
 }
 
 export interface DashboardStats {
+  learning?: {opened:number;finished:number;formal:number;diagnostic:number;due:number;unsettled:{mode:string;count:number}[]}
   parents: number
   children: number
   words: number
@@ -64,6 +65,7 @@ export interface Unit {
 }
 
 export interface Word {
+  expectedVersion?: string
   id: string
   unitId: string
   spelling: string
@@ -89,6 +91,8 @@ export interface ChildRow {
   parentNickname: string
   balance: number
   attempts: number
+  diagnostic?: number
+  sets?: number
   createdAt: string
 }
 

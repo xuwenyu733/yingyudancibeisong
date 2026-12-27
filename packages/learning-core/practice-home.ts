@@ -24,12 +24,13 @@ export function practiceHome(
   // Keep pending submissions accessible even if another practice was opened later.
   const cards = offlineList ? available : available.filter(entry =>
     entry !== current && (entry.waiting || entry === latest));
+  const more = offlineList ? [] : available.filter(entry => entry !== current && !cards.includes(entry));
   const distinct = !!recap && (!!current || cards.length > 0);
   const score = distinct ? '已完成 · 答对 ' + recap.result.correct + ' / ' + recap.result.total + ' 题' : '上次练习已完成';
   const action = current?.waiting ? '查看提交状态' : current?.fresh ? '从第一题开始'
     : current && (distinct || hasDue || cards.length) ? '继续这组练习' : '';
   return {
-    cards, current, score, action,
+    cards, more, current, score, action,
     tag: current?.waiting ? '待提交' : current?.fresh ? '已准备好' : current ? '进行中' : '',
     recapAction: distinct ? '回看成绩' : '回看上次练习',
   };

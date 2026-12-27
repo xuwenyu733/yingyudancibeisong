@@ -217,7 +217,7 @@ export class DataStore implements OnModuleInit {
   async listChildren(parentId: string): Promise<ChildProfile[]> {
     const children = await this.prisma.child.findMany({
       where: { parentId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return children.map((child) => this.toChild(child));
   }
@@ -262,6 +262,27 @@ export class DataStore implements OnModuleInit {
     }
     const updated = await this.prisma.child.updateMany({ where: { parentId, id, ...expected }, data });
     return updated.count ? this.findChild(id) : undefined;
+  }
+
+  async promoteChild(parentId:string, id:string, grade:number, expectedBook:string, nextBook:string): Promise<ChildProfile> {
+    return this.prisma.$transaction(async db => {
+      const child = await db.child.findFirst({ where: { id, parentId } });
+      if (child?.grade === grade + 1 && child.textbookId === nextBook) return this.toChild(child);
+      if (!child || child.grade !== grade || (currentCatalogId(child.textbookId) ?? '') !== expectedBook) {
+        throw new ConflictException('年级或教材已变化，请刷新后重新确认。');
+      }
+      const book = await db.textbook.findFirst({ where: {
+        id: nextBook, grade: grade + 1, units: { some: { words: { some: { retired: false } } } },
+      }, select: { id: true } });
+      if (!book) throw new ConflictException('下一年级暂时没有可用的教材内容。');
+      // The same child ID keeps all answer, review, test, wallet and room references.
+      const changed = await db.child.updateMany({
+        where: { id, parentId, grade, textbookId: child.textbookId },
+        data: { grade: grade + 1, textbookId: nextBook },
+      });
+      if (!changed.count) throw new ConflictException('档案已变化，请刷新后重试。');
+      return this.toChild(await db.child.findUniqueOrThrow({ where: { id } }));
+    });
   }
 
   async saveChild(child: ChildProfile): Promise<void> {
@@ -405,7 +426,7 @@ export class DataStore implements OnModuleInit {
   async listWords(unitId?: string): Promise<Word[]> {
     return this.prisma.word.findMany({
       where: { ...(unitId ? { unitId } : {}), retired: false },
-      orderBy: { id: 'asc' },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
   }
 
@@ -434,6 +455,8 @@ export class DataStore implements OnModuleInit {
         skill: record.skill,
         assisted: record.assisted ?? false,
         answerSupport: record.answerSupport,
+        lateSyncPending: record.lateSyncPending ?? false,
+        freshContext: record.freshContext ?? false,
         readingFallback: record.readingFallback ?? false,
         errorKind: record.errorKind,
         diagnosticOnly: record.diagnosticOnly ?? false,
@@ -518,7 +541,7 @@ export class DataStore implements OnModuleInit {
         : null,
       rating, now, packet?.proof,
     );
-    const progress = { ...next, ...last, lastStudiedAt: now };
+    const progress = { ...next, ...last, exposureUnknown: false, lastStudiedAt: now };
     const row = await db.reviewState.upsert({
       where: { childId_wordId: { childId, wordId } },
       create: { childId, wordId, createdAt: now, ...progress },

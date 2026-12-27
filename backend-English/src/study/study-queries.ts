@@ -50,7 +50,7 @@ export class StudyQueries {
     }
     const unit = await this.db.unit.findFirst({
       where, orderBy,
-      select: { id: true, words: { where: filter, orderBy: { id: 'asc' }, take } },
+      select: { id: true, words: { where: filter, orderBy: [{sortOrder:'asc'}, { id: 'asc' }], take } },
     });
     if (!unit) return null;
     return { id: unit.id, words: unit.words.map(word => ({
@@ -78,7 +78,7 @@ export class StudyQueries {
   async learned(childId: string, unitId: string) {
     const rows = await this.db.reviewState.findMany({
       where: { childId, word: { unitId, retired: false } },
-      orderBy: { wordId: 'asc' },
+      orderBy: [{word:{sortOrder:'asc'}},{wordId:'asc'}],
       select: { word: true, box: true, nextReviewAt: true },
     });
     return rows.map(({ word, box, nextReviewAt }) => ({

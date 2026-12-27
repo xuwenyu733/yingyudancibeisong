@@ -555,7 +555,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
     if (progressChanged.value || !state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
     const correct = assessment.value ? false : exercise.value === 'spell' || typedExercise.value
-      ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning, exercise.value === 'write', !isTiles.value)
+      ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning, exercise.value === 'write', !isTiles.value,
+        exercise.value === 'context' ? item.contextPrompt : undefined)
       : answer === expected.value!.trim();
     state.picked = answer;
     state.correct = correct;
@@ -590,7 +591,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       const version = !state.syncedResult && familyDeviceSession(started.session.token)
         ? await beforeSubmit(started, savedTrack, state) : undefined;
       if (!practiceProfileIsCurrent(started) || checkSettled()) return;
-      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state), version);
+      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state), version, state.assessmentDays ? state.finishedAt : undefined);
       if (!learningSessionIsCurrent(started.session)) return;
       if (serial === sequence && checkSettled()) return;
       const recap = practiceRecap(state, result);

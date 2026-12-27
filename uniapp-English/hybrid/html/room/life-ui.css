@@ -124,3 +124,12 @@
 .room-language-reading p{color:var(--ui-muted,#355b50);font-size:14px;padding:0 0 10px}
 .room-language-reading summary[lang=en]{font-size:16px}
 .room-language-reading summary:focus-visible{outline:3px solid var(--ui-accent,#247760);outline-offset:2px}
+.room-story-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.room-story-line button{min-height:44px;min-width:60px}
+.room-story-feedback:empty{display:none}
+.room-word-focus{padding:14px;border-radius:16px;background:var(--ui-soft,#eff7ed);border:1px solid #c5ddc9}
+.room-word-focus[hidden]{display:none!important}
+.room-word-focus h5{margin:0 0 6px;font-size:17px}
+.room-word-focus p{font-size:14px;line-height:1.55}
+.room-word-focus button[lang=en]{min-height:44px;overflow-wrap:anywhere;max-width:100%}
+.room-word-focus button[data-correct=true]{background:#156648;color:white;opacity:1}

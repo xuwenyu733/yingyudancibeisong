@@ -88,6 +88,8 @@ export interface AttemptRecord {
   exercise?: string;
   skill?: string;
   assisted?: boolean;
+  freshContext?: boolean;
+  lateSyncPending?: boolean;
   answerSupport?: 'independent' | 'choice' | 'hint' | 'reading';
   readingFallback?: boolean;
   errorKind?: string | null;

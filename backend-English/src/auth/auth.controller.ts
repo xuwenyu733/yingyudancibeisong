@@ -46,6 +46,12 @@ export class AuthController {
   @UseGuards(AuthGuard)
   lock(@CurrentUser() parent: ParentUser) { return this.guardian.lock(parent); }
 
+  @Post('guardian/review')
+  @UseGuards(AuthGuard)
+  review(@CurrentUser() parent:ParentUser,@Headers('x-guardian-grant') grant?:string) {
+    return this.guardian.requestReview(parent,grant);
+  }
+
   @Get('guardian/privacy')
   @UseGuards(AuthGuard)
   privacy(@CurrentUser() parent: ParentUser) { return this.guardian.status(parent); }

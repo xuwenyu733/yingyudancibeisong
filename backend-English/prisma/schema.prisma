@@ -32,6 +32,9 @@ model WechatConsent {
 }
 
 model FamilyCredential {
+  reviewTicket   String?
+  reviewOpenedAt DateTime?
+  reviewSeenAt   DateTime?
   username String @id
   secret   String
   recoveryDigest String?
@@ -191,6 +194,7 @@ model Unit {
 }
 
 model Word {
+  sortOrder    Int?
   id           String         @id
   unitId       String
   spelling     String
@@ -288,6 +292,8 @@ model StudyCheckpoint {
 }
 
 model StudyAttempt {
+  lateSyncPending Boolean @default(false)
+  freshContext Boolean @default(false)
   id        String   @id
   childId   String
   wordId    String
@@ -368,6 +374,7 @@ model WrongWord {
 
 /// 五格记忆 / SRS 调度状态
 model ReviewState {
+  exposureUnknown Boolean @default(false)
   childId       String
   wordId        String
   box           Int      @default(1)

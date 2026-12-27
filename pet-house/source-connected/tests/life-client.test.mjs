@@ -7,7 +7,7 @@ function fixture(){
  const calls=[],room={api:{getState:()=>({ready:true}),getEstate:()=>({estate:{activeRoomId:'room-1'}})}},transport={revision:7,flush:async()=>({ok:true})};
  const client=createLifeClient({monotonicNow:()=>tick,getRoom:()=>room,getTransport:()=>transport,fetcher:async(path,options)=>{
   const body=options.body?JSON.parse(options.body):null;calls.push({path,body});
-  if(path.endsWith('/state'))return Response.json({ok:true,serverNow,homeRevision:11,activeRoomId:'room-1',photos:Array(8).fill(null),state:{plants:[],materials:{seed:3}}});
+  if(path.split('?')[0].endsWith('/state'))return Response.json({ok:true,serverNow,homeRevision:11,activeRoomId:'room-1',photos:Array(8).fill(null),state:{plants:[],materials:{seed:3}}});
   const result=await reply(body);return Response.json(result,{status:result.ok?200:result.status||409});
  }});
  return {client,calls,room,transport,get actions(){return calls.filter(x=>x.body);},advance:n=>tick+=n,server:n=>serverNow=n,respond:fn=>reply=fn};
@@ -122,4 +122,24 @@ test('a new photo cannot use a server revision from a different floor',async()=>
  await assert.rejects(()=>f.client.act({type:'photo-save',title:'二楼明信片',image:'jpeg fixture',draftId:'a'.repeat(32)},{photoDraft:draft}),/返回拍摄这张明信片的楼层/);
  await assert.rejects(()=>f.client.act({type:'photo-delete',id:'own-photo'}),/楼层已切换/);
  assert.equal(f.actions.length,0);
+});
+
+for(const reached of [false,true])test('deleting a photo never republishes it after '+(reached?'a lost acknowledgement':'an undelivered publish'),async()=>{
+ const issued=[];let post=false,photo=true;
+ const room={api:{getState:()=>({ready:true}),getEstate:()=>({estate:{activeRoomId:'room-1'}})}};
+ const transport={revision:1,flush:async()=>({ok:true})};
+ const client=createLifeClient({getRoom:()=>room,getTransport:()=>transport,fetcher:async(path,options)=>{
+  if(!options.body){
+   if(path.includes('receipt='))issued.push('receipt');
+   return Response.json({ok:true,serverNow:Date.now(),recorded:post,photos:[]});
+  }
+  const {action}=JSON.parse(options.body);issued.push(action.type);
+  if(action.type==='publish'){post=reached;throw Error('offline');}
+  if(action.type==='photo-delete'){post=photo=false;}
+  return Response.json({ok:true,homeChanged:false,photos:[]});
+ }});
+ await assert.rejects(client.act({type:'publish',photoId:'sample'}),/offline/);
+ await client.act({type:'photo-delete',id:'sample'});
+ assert.deepEqual(issued,['publish','receipt','photo-delete']);
+ assert.equal(post,false);assert.equal(photo,false);
 });

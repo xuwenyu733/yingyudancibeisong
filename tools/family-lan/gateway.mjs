@@ -12,7 +12,7 @@ import { pairPage } from './pages.mjs';
 // These are application routes, never a general-purpose forwarder. In
 // particular a LAN request must not be treated like a local database admin.
 const learning = [
-  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/revoke)?|logout)$/,
+  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|review|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/revoke)?|logout)$/,
   /^\/api\/children\/offline-import$/,
   /^\/api\/children(?:\/[A-Za-z0-9_-]+\/(?:current|daily-goal|textbook))?$/,
   /^\/api\/(?:textbooks|units\/[\w.-]+\/words|wrong-words|reports\/weekly|reminders\/(?:status|enabled|accept|preview))$/,
@@ -22,8 +22,8 @@ const learning = [
 ];
 const rooms = [
   /^\/api\/v1\/room-access\/(?:ticket|redeem|status|revoke|heartbeat|guardian)$/,
-  /^\/api\/v1\/(?:save|economy\/action|life\/(?:state|gallery|action)|designs\/(?:publish|revoke|s[0-9a-f]{24}|\d{4}))$/,
-  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|clear-chat|visit|request|respond|remove|block|report|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
+  /^\/api\/v1\/(?:save|economy\/action|life\/(?:state|gallery|action)|designs\/(?:publish|revoke|current|s[0-9a-f]{24}|\d{4}))$/,
+  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|messages-read|clear-chat|visit|request|respond|remove|block|report|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
 ];
 const mime = { '.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript',
   '.webmanifest':'application/manifest+json','.json':'application/json','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml',
@@ -68,7 +68,7 @@ async function body(req,limit) {
 
 // The PC service knows only its loopback web origin. Bind a successful
 // publication to this gateway, without exposing a ticket or a pairing code.
-async function mobileDesign(response,res,origin) {
+async function mobileDesign(response,res,origin,allowEmpty) {
   try {
     const parts=[];
     let size=0;
@@ -77,6 +77,10 @@ async function mobileDesign(response,res,origin) {
       parts.push(part);
     }
     const result=JSON.parse(Buffer.concat(parts).toString('utf8'));
+    if (allowEmpty && result.ok === true && result.code === null) {
+      res.writeHead(response.statusCode,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify({ok:true,code:null}));
+      return;
+    }
     if (result.ok !== true || typeof result.code !== 'string' ||
         !/^(?:\d{4}|s[0-9a-f]{24})$/.test(result.code)) throw Error('invalid receipt');
     const url=new URL('/',origin);
@@ -105,9 +109,11 @@ async function proxy(req,res,service,port,origin) {
     headers['content-length']=String(payload.length);
   }
   const target=upstream({hostname:'127.0.0.1',port,method:req.method,path:req.url,headers,timeout:req.url === '/api/auth/guardian/erase' ? 90000 : 12500},response=>{
-    if (service==='room' && req.method==='POST' && req.url.split('?')[0]==='/api/v1/designs/publish' &&
+    const route=req.url.split('?')[0];
+    const current=req.method==='GET' && route==='/api/v1/designs/current';
+    if (service==='room' && (current || (req.method==='POST' && route==='/api/v1/designs/publish')) &&
         response.statusCode>=200 && response.statusCode<300) {
-      void mobileDesign(response,res,origin);
+      void mobileDesign(response,res,origin,current);
       return;
     }
     const allowed={};

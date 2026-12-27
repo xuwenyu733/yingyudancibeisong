@@ -7,6 +7,7 @@ import { createChild, fetchTextbooks } from '../api'
 import type { Textbook } from '../types/api'
 import { AVATAR_OPTIONS, avatarDataUrl } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
+import { captureLearningSession, learningSessionIsCurrent } from '../utils/learning-session'
 
 const goals = [10, 15, 20]
 const nickname = ref('')
@@ -22,6 +23,9 @@ const books = ref<Textbook[]>([])
 const loadingBooks = ref(true)
 const bookError = ref('')
 const loading = ref(false)
+const retry = ref(false)
+const locked = computed(() => loading.value || retry.value)
+const owner = captureLearningSession()
 const errorText = ref('')
 const router = useRouter()
 const route = useRoute()
@@ -60,16 +64,18 @@ watch(grade, () => {
 
 async function submit() {
   if (loading.value || importing.value || transfer.value || loadingBooks.value || bookError.value) return
+  if (!learningSessionIsCurrent(owner)) { errorText.value = '账号已切换，请重新进入建档页。'; return }
   const name = nickname.value.trim()
   if (!name) {
     errorText.value = '请填写孩子昵称'
     return
   }
-  if (!textbookId.value && gradeBooks.value.length) {
+  if (!textbookId.value || !gradeBooks.value.some(book=>book.id===textbookId.value)) {
     errorText.value = '请选择教材册别'
     return
   }
   loading.value = true
+  const selectedAvatar = avatarId.value, selectedStage = stage.value
   errorText.value = ''
   try {
     const child = await createChild({
@@ -80,12 +86,15 @@ async function submit() {
       paceWithReviews: paceWithReviews.value,
     })
     try {
-      localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
-      localStorage.setItem('wq_stage', stage.value)
+      localStorage.setItem('wq_avatar_id:' + child.id, selectedAvatar)
+      localStorage.setItem('wq_stage', selectedStage)
     } catch { /* Optional preferences must not trigger a second creation. */ }
-    await router.push(afterCreate())
+    retry.value = false
+    await router.replace(afterCreate())
   } catch (error) {
-    errorText.value = errorMessage(error)
+    const status = (error as {status?:number})?.status
+    retry.value = learningSessionIsCurrent(owner) && (!status || status >= 500 || status === 408)
+    errorText.value = retry.value ? '没收到保存结果。联网后用原编号核对，若还未保存将完成建档，不会重复创建。' : errorMessage(error)
   } finally {
     loading.value = false
   }
@@ -112,6 +121,7 @@ onMounted(() => {
 <template>
   <section class="page page-wide create">
     <div class="intro">
+      <router-link v-if="route.query.from === 'parent'" class="pill" to="/parent">‹ 返回家长中心</router-link>
       <h1>先认识一下，未来的单词探险家</h1>
       <p class="muted">选好年级和词书，今天就能开始练习。</p>
     </div>
@@ -124,7 +134,7 @@ onMounted(() => {
         </div>
 
         <div v-if="canRestore" class="first-transfer">
-          <button class="btn line" type="button" :disabled="loading || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
+          <button class="btn line" type="button" :disabled="locked || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
           <div v-if="lockedFile" class="device-fields">
             <input v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
             <button type="button" class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
@@ -141,6 +151,7 @@ onMounted(() => {
           <p v-if="transferMessage" class="error" role="status">{{ transferMessage }}</p>
         </div>
         <template v-if="!transfer">
+        <fieldset class="enrolment" :disabled="locked">
         <label class="label">选一个头像颜色</label>
         <div class="avatars">
           <button
@@ -193,12 +204,13 @@ onMounted(() => {
         <label class="label" for="child-book">学习词书</label>
         <select id="child-book" v-model="textbookId" class="field" :disabled="loadingBooks || !!bookError">
           <option v-if="loadingBooks || bookError" value="">{{ loadingBooks ? '正在读取教材…' : '教材暂时无法读取' }}</option>
-          <option v-else-if="!gradeBooks.length" value="">当前年级暂无教材，可先建档</option>
+          <option v-else-if="!gradeBooks.length" value="">当前年级暂无可用教材</option>
           <option v-for="book in gradeBooks" :key="book.id" :value="book.id">
             {{ bookLabel(book) }}
           </option>
         </select>
         <p v-if="bookError" role="alert">{{ bookError }} <button class="pill" @click="loadBooks">重试</button></p>
+        <p v-else-if="!loadingBooks && !gradeBooks.length" role="status" class="hint">请核对年级或稍后刷新教材，昵称会保留。 <button type="button" class="pill" @click="loadBooks">刷新教材</button></p>
 
         <label class="label">每天的新词目标</label>
         <div class="pills">
@@ -219,8 +231,9 @@ onMounted(() => {
         </button>
         <p class="hint">开启后，复习多时首页会少推荐新词。家长可随时调整开关和每日目标（1–30 词）。</p>
 
-        <button class="btn block" :disabled="loading || loadingBooks || !!bookError" @click="submit">
-          {{ loading ? '保存中...' : '创建档案，开始冒险' }}
+        </fieldset>
+        <button class="btn block" :disabled="loading || loadingBooks || !!bookError || !textbookId" @click="submit">
+          {{ loading ? '保存中...' : retry ? '查询保存结果' : '创建档案，开始冒险' }}
         </button>
         <p v-if="errorText" class="error">{{ errorText }}</p>
         </template>
@@ -249,6 +262,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.enrolment { border:none;margin:0;padding:0;min-width:0;display:grid;gap:12px; }
 .first-transfer, .first-transfer form {display:grid; gap:12px; min-width:0}
 .first-transfer {padding:4px 0 18px}
 .first-transfer label {display:grid; gap:6px; font-weight:700}

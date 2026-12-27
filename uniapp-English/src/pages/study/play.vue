@@ -29,6 +29,9 @@
     <view v-else-if="loading" class="card">正在加载本组练习…</view>
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
+      <view v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
+        预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
+      </view>
       <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
       <view class="card quiz" :class="{ auditory: audioSpelling, expanded: revealed || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
@@ -884,4 +887,5 @@ function back() {
 .say-step button:focus-visible{outline:3px solid #995e00;outline-offset:3px}
 .say-full{display:block;margin:10px 0 2px;color:#184d42;font-size:16px;overflow-wrap:anywhere;text-align:center}
 
+.review-notice{padding:8px 12px;background:#fff5d9;color:#765018;border:1px solid #e7d7a3;border-radius:12px;margin:8px 0;font-size:14px;line-height:1.5}
 </style>

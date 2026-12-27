@@ -5,7 +5,7 @@ import { errorMessage } from '../utils/format'
 import { guardianAction, guardianOpen, guardianApproved, lockGuardian, acceptGuardian, pendingGuardian } from '../utils/guardian-access'
 import { capturePracticeProfile } from '../utils/practice-storage'
 import { learningSessionIsCurrent } from '../utils/learning-session'
-import { clearPrivateCopies, privacyNotice, hasLocalWork } from '../utils/child-privacy'
+import { clearPrivateCopies, privacyNotice, localWorkKinds, listLocalCopies, removeLocalCopy, type LocalCopy } from '../utils/child-privacy'
 import { read, remove, write } from '../utils/platform-storage'
 
 const props=defineProps<{ connected: boolean; childId?: string|null; nickname?:string; ids: string[]; localOnly?:boolean }>()
@@ -15,6 +15,39 @@ const busy=ref(false), error=ref(''), account=ref(''), password=ref(''), confirm
 const erasePhrase=computed(()=>dialog.value==='family'?'注销家庭账号':'删除孩子档案')
 const showing=computed(()=>guardianOpen.value || dialog.value!=='none')
 const pending=ref(''), accepted=ref(''), dirty=ref(false)
+const affected=ref('')
+const copies=ref<LocalCopy[]>([])
+const viewing=ref<LocalCopy>()
+type PrivacyStatus={acceptedAt?:string;pending?:string;version?:string;hasOrders?:boolean;ticket?:string;seen?:boolean;subject?:{nickname:string;grade:number};roomsDone?:number}
+const privacy=ref<PrivacyStatus>({})
+const subjectMismatch=computed(()=>pending.value.startsWith('child:') && pending.value!=='child:'+props.childId)
+function inspectWork(only?:string) {
+  const kinds=localWorkKinds(only,props.ids)
+  dirty.value=kinds.length>0
+  affected.value=kinds.join('、')
+}
+function prepareErase(scope:'family'|'child') {
+  inspectWork(scope==='child'?props.childId||undefined:undefined)
+  dialog.value=scope
+}
+function forgetCopy() {
+  if (!viewing.value) return
+  try {removeLocalCopy(viewing.value);viewing.value=undefined;copies.value=listLocalCopies()}
+  catch (e){error.value=errorMessage(e)}
+}
+async function submitReview() {
+  if(busy.value || !privacy.value.hasOrders || privacy.value.ticket)return
+  const profile=capturePracticeProfile()
+  busy.value=true
+  try {
+    const status=await request<PrivacyStatus>('/auth/guardian/review',{method:'POST'})
+    if(!learningSessionIsCurrent(profile.session) || capturePracticeProfile().childId!==profile.childId)return
+    privacy.value=status
+    pending.value=status.pending||''
+    dialog.value='record'
+  } catch(e){if(learningSessionIsCurrent(profile.session)&&dialog.value==='record')error.value=errorMessage(e)}
+  finally{busy.value=false}
+}
 const title=computed(()=>guardianOpen.value?'请家长确认':dialog.value==='record'?'家庭隐私与数据管理':dialog.value==='leave'?'退出前核对资料':erasePhrase.value)
 const wipe=()=>{password.value=account.value=confirmText.value=error.value=''}
 let turn=0
@@ -32,7 +65,7 @@ function leave() {
 }
 function logout() {
   if (props.localOnly) { emit('end'); return }
-  dirty.value=hasLocalWork()
+  inspectWork()
   close()
   dialog.value='leave'
 }
@@ -77,14 +110,18 @@ async function manage() {
   close()
   dialog.value='record'
   const seq=turn
+  privacy.value={}
+  copies.value=listLocalCopies()
+  viewing.value=undefined
   accepted.value=pending.value=''
-  dirty.value=hasLocalWork()
+  inspectWork()
   if(!props.connected)return
   busy.value=true
   try {
-    const result=await request<{acceptedAt?:string;pending?:string;version?:string}>('/auth/guardian/privacy')
+    const result=await request<PrivacyStatus>('/auth/guardian/privacy')
     if (seq!==turn) return
     if(result.acceptedAt) accepted.value='确认时间 '+new Date(result.acceptedAt).toLocaleDateString()+' · '+result.version
+    privacy.value=result
     pending.value=result.pending || ''
   } catch(e){if(seq===turn)error.value=errorMessage(e)}
   finally{if(seq===turn)busy.value=false}
@@ -92,6 +129,7 @@ async function manage() {
 async function erase() {
   if(busy.value || confirmText.value!==erasePhrase.value || !props.connected)return
   const family=dialog.value==='family'
+  if(subjectMismatch.value || (pending.value && family!==(pending.value==='family')))return
   if(!family && (!props.childId || dialog.value!=='child')) return
   const profile=capturePracticeProfile()
   const child=props.childId
@@ -109,9 +147,10 @@ async function erase() {
     try{clearPrivateCopies(profile.account,props.ids,family?undefined:child||undefined)}
     catch {failed=true}
     if(seq===turn && learningSessionIsCurrent(profile.session)) {
-      if(!family) await request('/auth/logout',{method:'POST',learningChildId:''}).catch(()=>undefined)
+      let noLogout=false
+      if(!family) await request('/auth/logout',{method:'POST',learningChildId:''}).catch(()=>{noLogout=true})
       if(learningSessionIsCurrent(profile.session)) {
-        clearSessionNotice(failed?'服务器已删除，本机清理未完成。请家长检查设备上的残留文件。':family?'已注销家庭账号并撤回授权。':'已删除选中的孩子档案，请重新登录。')
+        clearSessionNotice((failed?'服务器已删除，本机清理未完成。请检查本机残留。':family?'已注销家庭账号并撤回授权。':'已删除选中的孩子档案，请重新登录。')+(noLogout?'本机退出尚未获服务器确认，请在另一台设备的家长中心撤销此登录。':''))
         emit('end')
       }
     }
@@ -173,15 +212,29 @@ defineExpose({ logout,leave })
         <template v-else-if="dialog==='record'">
           <view v-for="line in privacyNotice" :key="line">{{ line }}</view>
           <view v-if="accepted">{{accepted}}</view>
-          <view v-if="pending" role="alert">上次删除未完成，请核对后继续{{pending==='family'?'注销家庭':'删除对应的孩子档案'}}。</view>
+          <view v-if="pending" role="alert">上次删除未完成 · {{pending==='family'?'整个家庭':(privacy.subject?.nickname||'原档案')+' · '+(privacy.subject?.grade||'')+'年级'}}。已确认清理 {{privacy.roomsDone||0}} 个小屋。{{subjectMismatch?'请先切回这位孩子再继续。':'请继续原来的删除操作。'}}</view>
+          <template v-if="copies.length">
+            <view>{{nickname}}的本机冲突副本 · 只读找回，不会替换在学进度或再次发分。清除本机副本时一并删除。</view>
+            <button class="privacy-secondary" v-for="copy in copies" :key="copy.key" @click="viewing=copy">{{copy.label}} · {{copy.answers.length}} 项 · {{copy.time}}</button>
+            <template v-if="viewing">
+              <view>原回答　{{viewing.answers.join(' / ') || '没有已提交的答案'}}</view>
+              <button class="privacy-secondary" @click="viewing=undefined">收起原回答</button>
+              <button class="privacy-secondary" @click="forgetCopy">移除这份本机副本</button>
+            </template>
+          </template>
+          <template v-if="privacy.hasOrders && connected">
+            <view>家庭有历史订单，注销前需由管理员核对。申请只提交本家庭编号和时间，不会删除订单或学习记录。</view>
+            <view v-if="privacy.ticket" role="status">核对申请 {{privacy.ticket.slice(-8)}} · {{privacy.seen?'已受理，正在核对':'等待受理'}}，重新打开此页可更新进度。</view>
+            <button v-else class="privacy-secondary" :disabled="busy" @click="submitReview">申请核对历史订单</button>
+          </template>
           <template v-if="connected">
-            <button v-if="childId" class="privacy-secondary" :disabled="busy" @click="dialog='child'">删除孩子档案 · {{nickname}}</button>
-            <button class="privacy-secondary" :disabled="busy" @click="dialog='family'">撤回同意并注销家庭账号</button>
+            <button v-if="childId && !subjectMismatch && pending!=='family'" class="privacy-secondary" :disabled="busy" @click="prepareErase('child')">删除孩子档案 · {{nickname}}</button>
+            <button v-if="!pending || pending==='family'" class="privacy-secondary" :disabled="busy || !!privacy.hasOrders" @click="prepareErase('family')">撤回同意并注销家庭账号</button>
           </template>
           <view v-else>{{localOnly?'此为独立离线试用版，记录只在本机。导出后请妥善保管，清除应用数据会移除本机记录。':'当前尚未绑定家庭账号。请在家长中心绑定后管理云端资料。'}}</view>
         </template>
         <template v-else-if="dialog==='leave'">
-          <view v-if="dirty" class="alarm">这台设备还有未完成或待同步的学习记录。建议取消退出，先完成或同步，再清理。</view>
+          <view v-if="dirty" class="alarm">这台设备还有{{affected}}。建议取消退出，先完成或同步，再清理。</view>
           <view v-if="!connected">共用设备请清除本机体验身份。清除后无法通过本机体验找回未绑定的档案。想保留进度，请先取消并绑定家庭账号。</view>
           <button class="privacy-danger" :disabled="busy" @click="exit(true)">{{connected?'清除本机学习副本并退出':'清除本机体验身份并退出'}}</button>
           <button class="privacy-secondary" :disabled="busy" @click="exit(false)">仅限私人设备 · 保留本机记录退出</button>
@@ -189,7 +242,7 @@ defineExpose({ logout,leave })
         <template v-else>
           <view class="alarm">{{dialog==='family'?'将删除这个家庭的所有孩子档案、学习、积分、好友、小屋与作品，并结束全部登录。':'将永久删除“'+nickname+'”的学习记录、积分、小屋、好友和作品。其他孩子保留。'}}</view>
           <view class="copy">此操作不可撤销。请先关闭其他设备的小屋。若中断，部分数据可能已经移除，需再执行同一操作。备份和他人已有副本需单独处理。</view>
-          <view v-if="dirty" class="alarm">注意，本机还有未完成或未同步的进度。</view>
+          <view v-if="dirty" class="alarm">清除范围包含{{affected}}，请先核对。</view>
           <input class="privacy-input erase-phrase" v-model="confirmText" :placeholder="'请输入“'+erasePhrase+'”'" aria-label="确认删除文字" />
         </template>
         <template v-if="guardianOpen || dialog==='family' || dialog==='child'">

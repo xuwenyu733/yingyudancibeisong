@@ -9,12 +9,14 @@ type Family = Awaited<ReturnType<typeof fetchChildren>>;
 export function useGuardianPage(
   clear: () => void,
   render: (family: Family, profile: PracticeProfile) => Promise<void>,
+  revisit?: (profile: PracticeProfile) => void,
 ) {
   const loading = ref(true);
   const loadError = ref('');
   let active = false;
   let version = 0;
   let shown = capturePracticeProfile();
+  let revisitTimer: ReturnType<typeof setTimeout> | undefined;
 
   function current(profile: PracticeProfile) {
     return active && shown === profile && practiceProfileIsCurrent(profile);
@@ -41,8 +43,23 @@ export function useGuardianPage(
     }
   }
 
-  function refresh() {
-    if (active && !practiceProfileIsCurrent(shown)) void load();
+  function refresh(event?: Event) {
+    if (!active) return;
+    if (!practiceProfileIsCurrent(shown)) { void load(); return; }
+    if (!event || !revisit || loading.value || loadError.value) return;
+    // #ifdef H5
+    if (document.hidden) return;
+    if (event.type === 'storage') {
+      const key = (event as StorageEvent).key;
+      if (key && key !== 'wq-daily-goal-change' && key !== 'wq-reminder-change' &&
+          key !== 'wq-practice-recap-v1:' + shown.account + ':' + shown.childId) return;
+    }
+    const captured = shown;
+    clearTimeout(revisitTimer);
+    revisitTimer = setTimeout(() => {
+      if (current(captured) && !document.hidden && !loading.value) revisit(captured);
+    }, 80);
+    // #endif
   }
 
   function start() {
@@ -56,12 +73,14 @@ export function useGuardianPage(
     window.addEventListener('storage', refresh);
     window.addEventListener('focus', refresh);
     window.addEventListener('pageshow', refresh);
+    window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     // #endif
     void load();
   }
 
   function hide() {
+    clearTimeout(revisitTimer);
     active = false;
     version++;
     clear();
@@ -69,6 +88,7 @@ export function useGuardianPage(
     window.removeEventListener('storage', refresh);
     window.removeEventListener('focus', refresh);
     window.removeEventListener('pageshow', refresh);
+    window.removeEventListener('online', refresh);
     document.removeEventListener('visibilitychange', refresh);
     // #endif
   }

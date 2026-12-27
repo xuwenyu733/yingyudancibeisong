@@ -40,6 +40,17 @@ function newWordId(unitId: string) {
   return unitId.length + suffix.length + 2 <= 128 ? unitId + '-w' + suffix : 'w-' + suffix;
 }
 
+function versioned(row: {id:string;unitId:string;spelling:string;meaning:string;phonetic:string;example:string}) {
+  const {id,unitId,spelling,meaning,phonetic,example}=row;
+  const expectedVersion=createHash('sha256').update(JSON.stringify([id,unitId,spelling,meaning,phonetic,example])).digest('hex');
+  return { id, unitId, spelling, meaning, phonetic, example, expectedVersion };
+}
+
+async function lastPosition(db: Db.TransactionClient, unitId:string) {
+  const data=await db.word.aggregate({where:{unitId}, _max:{sortOrder:true}});
+  return data._max.sortOrder ?? 0;
+}
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -53,6 +64,15 @@ export class AdminService {
     const first = addDays(shanghaiDate(now), -6);
     const since = new Date(first + 'T00:00:00+08:00');
 
+    const period={createdAt:{gte:since,lte:now}};
+    const [opened,finished,due,formal,diagnostic,unsettled] = await Promise.all([
+      this.prisma.practiceSession.count({where:period}),
+      this.prisma.practiceSession.count({where:{...period,result:{not:null}}}),
+      this.prisma.reviewState.count({where:{nextReviewAt:{lte:now},word:{retired:false}}}),
+      this.prisma.studyAttempt.count({where:{day:{gte:first,lte:shanghaiDate(now)},diagnosticOnly:false}}),
+      this.prisma.studyAttempt.count({where:{day:{gte:first,lte:shanghaiDate(now)},diagnosticOnly:true}}),
+      this.prisma.practiceSession.groupBy({by:['mode'],where:{...period,result:null},_count:{_all:true}}),
+    ]);
     const [
       parents,
       children,
@@ -65,7 +85,7 @@ export class AdminService {
     ] = await Promise.all([
       this.prisma.parent.count(),
       this.prisma.child.count(),
-      this.prisma.word.count(),
+      this.prisma.word.count({where:{retired:false}}),
       this.prisma.order.count(),
       this.prisma.order.count({ where: { status: 'paid' } }),
       this.prisma.order.groupBy({
@@ -111,6 +131,7 @@ export class AdminService {
       parents,
       children,
       words,
+      learning:{opened, finished, due, formal, diagnostic, unsettled:unsettled.map(row=>({mode:row.mode,count:row._count._all}))},
       orders,
       paidOrders: paid,
       orderByStatus,
@@ -270,12 +291,12 @@ export class AdminService {
       this.prisma.word.count({ where }),
       this.prisma.word.findMany({
         where,
-        orderBy: { id: 'asc' },
+        orderBy: [{sortOrder:'asc'},{ id:'asc' }],
         skip,
         take: pageSize,
       }),
     ]);
-    return { items, total, page, pageSize };
+    return { items:items.map(versioned), total, page, pageSize };
   }
 
   async importPreview(dto: WordImportDto, db: Db.TransactionClient = this.prisma) {
@@ -296,10 +317,10 @@ export class AdminService {
       if (cells.length < 2 || cells.length > 4 || !/[A-Za-z]/.test(spelling) || !meaning || spelling.length > 80 || meaning.length > 200 || (phonetic?.length ?? 0) > 80 || (example?.length ?? 0) > 300) {
         throw new BadRequestException('第 ' + row.number + ' 行格式有误，应为单词、中文释义、可选音标和例句');
       }
-      const key = spelling.toLowerCase();
+      const key = spelling.normalize('NFC');
       if (seen.has(key)) throw new BadRequestException('第 ' + row.number + ' 行单词重复：' + spelling);
       seen.add(key);
-      const matches = existing.filter((word) => word.spelling.toLowerCase() === key);
+      const matches = existing.filter((word) => word.spelling.normalize('NFC') === key);
       if (matches.length > 1) throw new BadRequestException('单元已有多个同名词，请逐条更正：' + spelling);
       const before = matches[0];
       const after = { spelling, meaning, phonetic: phonetic || before?.phonetic || '', example: example || before?.example || '' };
@@ -314,10 +335,11 @@ export class AdminService {
       const preview = await this.importPreview(dto, db);
       if (preview.previewId !== dto.previewId) throw new BadRequestException('内容已变化，请重新预览后再发布');
       const changes = [];
+      let position = await lastPosition(db, dto.unitId);
       for (const row of preview.rows) {
         const id = row.before?.id ?? newWordId(dto.unitId);
         if (row.before) await db.word.update({ where: { id }, data: row.after });
-        else await db.word.create({ data: { id, unitId: dto.unitId, ...row.after } });
+        else await db.word.create({ data: { id, unitId: dto.unitId, sortOrder: ++position, ...row.after } });
         const before = row.before && {
           spelling: row.before.spelling, meaning: row.before.meaning,
           phonetic: row.before.phonetic, example: row.before.example,
@@ -331,13 +353,24 @@ export class AdminService {
     });
   }
 
-  async rollbackImport(unitId: string) {
+  async latestImport(unitId: string) {
+    const record = await this.prisma.wordImportRevision.findFirst({
+      where:{unitId, revertedAt:null},orderBy:{sequence:'desc'},
+    });
+    return { revision:record?.sequence, publishedAt:record?.publishedAt, count:record ? (JSON.parse(record.changes) as unknown[]).length : 0 };
+  }
+
+  async rollbackImport(unitId: string, target: number) {
+    if (!Number.isSafeInteger(target) || target < 1) throw new BadRequestException('请核对要撤销的批次编号');
     return this.prisma.$transaction(async (db) => {
+      const prior = await db.wordImportRevision.findFirst({where:{unitId,sequence:target}});
+      if(!prior) throw new NotFoundException('未找到该单元的对应批次');
+      if(prior.revertedAt) return { count:(JSON.parse(prior.changes) as unknown[]).length, revision:target, alreadyReverted:true };
       const revision = await db.wordImportRevision.findFirst({
         where: { unitId, revertedAt: null },
         orderBy: { sequence: 'desc' },
       });
-      if (!revision) throw new NotFoundException('没有可撤销的批量发布');
+      if (revision?.sequence !== target) throw new BadRequestException('期间已有新批次，请重新核对，不会撤销其他批次');
       const claimed = await db.wordImportRevision.updateMany({
         where: { sequence: revision.sequence, revertedAt: null },
         data: { revertedAt: new Date() },
@@ -366,11 +399,17 @@ export class AdminService {
         throw new BadRequestException('该单词编号已在别的单元使用，请更换编号或留空自动生成。');
       }
       const content = { spelling: dto.spelling, phonetic: dto.phonetic, meaning: dto.meaning, example: dto.example };
-      return db.word.upsert({
-        where: { id },
-        create: { id, unitId: dto.unitId, ...content },
-        update: content,
-      });
+      if (previous) {
+        if (previous.spelling !== dto.spelling) throw new BadRequestException('更换单词请用新编号，避免继承旧的学习记录。');
+        if (versioned(previous).expectedVersion !== dto.expectedVersion) {
+          throw new BadRequestException('单词已更新或编号已占用，请在列表重新选择、核对后再保存。');
+        }
+        return versioned(await db.word.update({where:{id},data:content}));
+      }
+      if(dto.expectedVersion) throw new BadRequestException('原词条不存在，请重新检查。');
+      return versioned(await db.word.create({data:{
+        id, unitId:dto.unitId, sortOrder: 1 + await lastPosition(db,dto.unitId), ...content,
+      }}));
     });
   }
 
@@ -402,7 +441,7 @@ export class AdminService {
       ? {
           OR: [
             { nickname: { contains: q } },
-            { openid: { contains: q } },
+            { openid: { equals: q } },
             { id: { contains: q } },
           ],
         }
@@ -427,7 +466,7 @@ export class AdminService {
       items: rows.map((row) => ({
         id: row.id,
         nickname: row.nickname,
-        openid: row.openid,
+        openid: row.openid.length>6 ? '••••'+row.openid.slice(-4) : '••••',
         childrenCount: row._count.children,
         ordersCount: row._count.orders,
         memberUntil: row.membership?.endAt?.toISOString() ?? null,
@@ -458,9 +497,14 @@ export class AdminService {
         include: {
           parent: { select: { nickname: true } },
           wallet: true,
-          _count: { select: { attempts: true } },
+          _count: { select: { attempts: {where:{diagnosticOnly:false}} } },
         },
       }),
+    ]);
+    const ids=rows.map(c=>c.id);
+    const [diag,sets]=await Promise.all([
+      this.prisma.studyAttempt.groupBy({by:['childId'],where:{childId:{in:ids},diagnosticOnly:true},_count:{_all:true}}),
+      this.prisma.practiceSession.groupBy({by:['childId'],where:{childId:{in:ids},result:{not:null}},_count:{_all:true}}),
     ]);
     return {
       total,
@@ -470,6 +514,8 @@ export class AdminService {
         id: row.id,
         nickname: row.nickname,
         grade: row.grade,
+        diagnostic:diag.find(d=>d.childId===row.id)?._count._all??0,
+        sets:sets.find(s=>s.childId===row.id)?._count._all??0,
         parentNickname: row.parent.nickname,
         balance: row.wallet?.balance ?? 0,
         attempts: row._count.attempts,
@@ -494,6 +540,7 @@ export class AdminService {
             OR: [
               { planId: { contains: q } },
               { outTradeNo: { contains: q } },
+              { parentId: { equals:q } },
               { id: { contains: q } },
               { parent: { nickname: { contains: q } } },
             ],
@@ -540,26 +587,16 @@ export class AdminService {
     }
     // The room uses predefined actions, never raw instructions from the editor.
     const roomAction = slot ? JSON.stringify(slot.roomAction) : dto.roomAction;
-    return this.prisma.shopItem.upsert({
-      where: { id: dto.id },
-      create: {
-        id: dto.id,
-        name: dto.name,
-        category: dto.category,
-        price: dto.price,
-        desc: dto.desc,
-        roomAction,
-        active: dto.active ?? true,
-      },
-      update: {
-        name: dto.name,
-        category: dto.category,
-        price: dto.price,
-        desc: dto.desc,
-        roomAction,
-        active: dto.active ?? undefined,
-      },
-    });
+    const {id,name,category,price,desc,active}=dto;
+    const fields={name,category,price,desc,roomAction,active};
+    try {
+      if(dto.mode==='edit')return await this.prisma.shopItem.update({where:{id},data:fields});
+      if(dto.mode==='create')return await this.prisma.shopItem.create({data:{id,...fields}});
+      throw new BadRequestException('请指定新增或编辑。');
+    } catch(e) {
+      if(e instanceof Db.PrismaClientKnownRequestError && ['P2002','P2025'].includes(e.code)) throw new BadRequestException('商品已删除或编号已使用，请刷新列表后核对。');
+      throw e;
+    }
   }
 
   async deleteShop(id: string) {
@@ -577,14 +614,15 @@ export class AdminService {
     const { id, key, title, desc, metric, target, reward, sort } = dto;
     const fields = { key, title, desc, metric, target, reward, sort };
     try {
-      return await this.prisma.dailyTaskDef.upsert({
-        where: { id },
-        create: { id, ...fields, active: dto.active ?? true },
-        update: { ...fields, active: dto.active ?? undefined },
-      });
+      if(dto.mode==='edit')return await this.prisma.dailyTaskDef.update({where:{id},data:{...fields,active:dto.active}});
+      if(dto.mode==='create')return await this.prisma.dailyTaskDef.create({data:{id,...fields,active:dto.active}});
+      throw new BadRequestException('请指定新增或编辑。');
     } catch (error) {
       if (error instanceof Db.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new BadRequestException('任务标识已在其他任务使用，请更换标识。');
+        throw new BadRequestException('任务编号或标识已使用，请刷新后检查。');
+      }
+      if(error instanceof Db.PrismaClientKnownRequestError && error.code==='P2025') {
+        throw new BadRequestException('任务已移除，请重新读取列表。');
       }
       throw error;
     }
@@ -675,6 +713,32 @@ export class AdminService {
     if (process.env.NODE_ENV === 'production' && isPublishedAdminPassword(password)) {
       throw new BadRequestException('请使用独立密码，正式环境禁止使用开发演示密码');
     }
+  }
+
+  async manualCredits(childId:string, eventId?:string) {
+    if(eventId!==undefined && (typeof eventId!=='string'||eventId.length>200))throw new BadRequestException('操作编号过长');
+    const rows=await this.prisma.walletLedger.findMany({
+      where:{childId,delta:{gt:0},...(eventId?{eventId}:{}),
+        NOT:['study:','task:','checkin:','buy:'].map(prefix=>({eventId:{startsWith:prefix}}))},
+      select:{eventId:true,delta:true,balanceAfter:true,createdAt:true},
+      orderBy:[{createdAt:'desc'},{id:'desc'}],take:20,
+    });
+    return {items:rows};
+  }
+
+  async privacyTickets() {
+    return this.prisma.familyCredential.findMany({
+      where:{reviewTicket:{not:null}},
+      select:{parentId:true,reviewTicket:true,reviewOpenedAt:true,reviewSeenAt:true},
+      orderBy:[{reviewSeenAt:'asc'},{reviewOpenedAt:'asc'}],take:100
+    });
+  }
+
+  async acknowledgePrivacy(ticket:string) {
+    const result=await this.prisma.familyCredential.updateMany({
+      where:{reviewTicket:ticket,reviewSeenAt:null},data:{reviewSeenAt:new Date()}
+    });
+    return {updated:result.count};
   }
 
   async creditWallet(childId: string, dto: WalletCreditDto) {

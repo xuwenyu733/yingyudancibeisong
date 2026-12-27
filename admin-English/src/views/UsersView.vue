@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { creditWallet, fetchChildren, fetchParents } from '../api'
+import { onMounted, ref, computed, watch } from 'vue'
+import { beijingTime } from '../beijing-time'
+import { creditWallet, fetchChildren, fetchParents, manualCredits } from '../api'
 import { AdminRequestError } from '../api/http'
 import { useSessionStore } from '../stores/session'
 import type { ChildRow, ParentRow } from '../types'
@@ -34,6 +35,27 @@ try {
   }
 } catch { /* A new operation checks that it can persist before sending. */ }
 
+const target = computed(()=>children.value.find(c=>c.id===creditForm.value.childId))
+const lookup=ref('')
+const records=ref<Awaited<ReturnType<typeof manualCredits>>['items']>()
+const lookupNote=ref('')
+const childError=ref('')
+const parentError=ref('')
+let receiptVersion=0
+watch(()=>creditForm.value.childId,()=>{receiptVersion++;records.value=undefined;lookupNote.value='';lookup.value=''}, {flush:'sync'})
+watch(childQ,()=>{childrenVersion++;children.value=[];childTotal.value=0;if (!pending.value) creditForm.value.childId=''}, {flush:'sync'})
+async function checkHistory() {
+  if(!target.value && !pending.value)return
+  const version=++receiptVersion
+  records.value=undefined
+  lookupNote.value='正在核对…'
+  try {
+    const matches=await manualCredits(creditForm.value.childId, lookup.value.trim() || undefined)
+    if(version!==receiptVersion)return
+    records.value=matches.items
+    lookupNote.value=matches.items.length?'已入账的人工发放记录':'暂未查到入账记录，请核对孩子与编号，勿直接重复发放。'
+  } catch {if(version===receiptVersion)lookupNote.value='查询失败，请稍后重新查询。'}
+}
 let parentsVersion = 0
 let childrenVersion = 0
 async function loadParents() {
@@ -43,6 +65,7 @@ async function loadParents() {
       q: parentQ.value.trim() || undefined, page: parentPage.value, pageSize,
     })
     if (version !== parentsVersion) return
+    parentError.value=''
     parents.value = res.items
     parentTotal.value = res.total
   } catch (error) { if (version === parentsVersion) throw error }
@@ -55,7 +78,9 @@ async function loadChildren() {
       q: childQ.value.trim() || undefined, page: childPage.value, pageSize,
     })
     if (version !== childrenVersion) return
+    childError.value=''
     children.value = res.items
+    if(!pending.value && !target.value)creditForm.value.childId=''
     childTotal.value = res.total
   } catch (error) { if (version === childrenVersion) throw error }
 }
@@ -79,7 +104,7 @@ async function searchParents() {
   try {
     await loadParents()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    parentError.value = e instanceof Error ? e.message : '加载失败'
   }
 }
 
@@ -88,7 +113,7 @@ async function searchChildren() {
   try {
     await loadChildren()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    childError.value = e instanceof Error ? e.message : '加载失败'
   }
 }
 
@@ -137,6 +162,7 @@ function clearCredit() {
 
 async function doCredit() {
   if (crediting.value || !session.isSuper) return
+  if(!pending.value && (!target.value || loading.value)) {error.value='请在当前列表重新选择要加分的孩子。';return}
   const { childId, amount, reason } = pending.value || creditForm.value
   if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !reason.trim()) {
     error.value = '请填写孩子 ID、正整数积分和发放原因'
@@ -182,7 +208,7 @@ async function doCredit() {
     <div class="page-head">
       <div>
         <h1>家长 / 孩子</h1>
-        <p>支持搜索分页{{ session.isSuper ? '；超管可调积分' : '' }}</p>
+        <p>支持搜索分页{{ session.isSuper ? ' · 超管可调积分' : '' }}</p>
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
@@ -191,6 +217,9 @@ async function doCredit() {
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
       <div class="toolbar"><strong>手动加积分</strong></div>
+      <p v-if="target" role="status">发给 {{target.nickname}} · {{target.grade}} 年级 · 家长 {{target.parentNickname}} · 当前 {{target.balance}} 分</p>
+      <p v-else-if="!pending" class="hint">请先在下方孩子列表选中并核对档案。</p>
+      <p v-if="pending" style="overflow-wrap:anywhere">原操作编号 {{pending.eventId}} · 孩子 {{pending.childId}} · {{pending.amount}} 分</p>
       <p v-if="pending && !crediting" role="status">上次发放结果待确认，请用原操作编号核对。</p>
       <div class="form-grid">
         <label>
@@ -205,15 +234,22 @@ async function doCredit() {
         <label>数量<input :disabled="crediting || !!pending" ref="creditInput" v-model.number="creditForm.amount" type="number" min="1" /></label>
         <label class="full">原因<input :disabled="crediting || !!pending" v-model="creditForm.reason" maxlength="200" /></label>
       </div>
-      <button class="btn" type="button" @click="doCredit" :disabled="crediting || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}</button>
+      <button class="btn" type="button" @click="doCredit" :disabled="crediting || (!pending && (!target || loading)) || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}</button>
+      <details v-if="target || pending" style="margin-top:12px">
+        <summary>查这位孩子的人工加分记录</summary>
+        <div class="toolbar"><input aria-label="操作编号" v-model="lookup" placeholder="留空查最近 20 笔" maxlength="200" />
+        <button class="btn line" type="button" @click="checkHistory">只查入账结果</button></div>
+        <p role="status">{{lookupNote}}</p>
+        <p v-for="r in records" :key="r.eventId">{{beijingTime(r.createdAt)}} · 加 {{r.delta}} 分 · 余额 {{r.balanceAfter}} · 编号 {{r.eventId}}</p>
+      </details>
     </div>
 
     <div class="panel" style="margin-bottom: 14px">
       <div class="toolbar">
-        <strong>家长</strong>
+        <strong>家长</strong><span role="alert" class="err" v-if="parentError">{{parentError}}</span>
         <input
           v-model="parentQ"
-          placeholder="搜索昵称 / openid / ID"
+          placeholder="昵称 / 完整账号标识 / ID"
           @keyup.enter="searchParents"
         />
         <button class="btn ghost sm" type="button" @click="searchParents">搜索</button>
@@ -224,7 +260,7 @@ async function doCredit() {
           <thead>
             <tr>
               <th>昵称</th>
-              <th>openid</th>
+              <th>账号标识（尾号）</th>
               <th>孩子数</th>
               <th>订单数</th>
 
@@ -262,7 +298,7 @@ async function doCredit() {
 
     <div class="panel">
       <div class="toolbar">
-        <strong>孩子</strong>
+        <strong>孩子</strong><span role="alert" class="err" v-if="childError">{{childError}}</span>
         <input
           v-model="childQ"
           placeholder="搜索昵称 / 家长 / ID"
@@ -279,7 +315,7 @@ async function doCredit() {
               <th>年级</th>
               <th>家长</th>
               <th>积分</th>
-              <th>学习次数</th>
+              <th>累计学习（已结算组 / 正式词次 / 诊断题）</th>
               <th>ID</th>
               <th v-if="session.isSuper"></th>
             </tr>
@@ -290,7 +326,7 @@ async function doCredit() {
               <td>{{ c.grade }}</td>
               <td>{{ c.parentNickname }}</td>
               <td>{{ c.balance }}</td>
-              <td>{{ c.attempts }}</td>
+              <td>{{ c.sets ?? "—" }} / {{ c.attempts }} / {{c.diagnostic ?? "—"}}</td>
               <td>{{ c.id }}</td>
               <td v-if="session.isSuper">
                 <button class="btn ghost sm" type="button" :disabled="crediting || !!pending" @click="pickChild(c)">选中加分</button>

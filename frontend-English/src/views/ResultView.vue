@@ -50,6 +50,13 @@ const assessmentDays = computed(() => result.value?.assessmentDays ?? 7)
 const isReview = computed(() => result.value?.mode === 'review')
 const nextReview = computed(() => reviewPreviewText(result.value?.nextReview))
 const first = computed(() => checkedFirstEvidence(recap.value,correct.value))
+function practiceUntested() {
+  refreshReceipt();
+  const part = result.value?.coverage;
+  if (!part?.remaining || !recap.value) return;
+  void router.push({ path:'/study', query:{ mode:'review', focus:'unitExtra', unitId:part.unitId } });
+}
+
 function again() {
   const target = followUp.destination()
   if (target === 'home' || target === 'unitReview') void router.push(target === 'home' ? '/home' : '/home?section=review')
@@ -90,7 +97,15 @@ const accuracy = computed(() =>
       <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 商城积分</p>
       <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="muted">进屋时会同步同额小屋积分，两边可以分开使用。</p>
       <p v-if="isAssessment && result?.independentCorrect != null" class="muted">首答独立答对 {{ result.independentCorrect }} 词</p>
-      <p v-if="isAssessment && result?.outsideWindow" class="muted">其中 {{ result.outsideWindow }} 词在测验窗口结束后答完，周报单独记录。</p>
+      <p v-if="result?.lateSyncPending" class="muted balance">其中 {{ result.lateSyncPending }} 词在截止后收到。设备显示按时完成，时间待核实，暂不计入按时成绩。</p>
+      <p v-if="isAssessment && result?.outsideWindow && (result?.outsideWindow || 0) > (result?.lateSyncPending || 0)" class="muted balance">另有 {{ (result?.outsideWindow || 0) - (result?.lateSyncPending || 0) }} 词在截止后提交，周报单独记录。</p>
+      <p v-if="result?.changedWords" class="muted balance">词库有更新，{{ result.changedWords }} 题按原题核对，不改变新词进度。</p>
+      <p v-if="result?.reducedRewards" class="muted balance">同一天重复认对同一个旧词或借提示答对，依次得 5、2、0 分。自己独立写对仍得 5 分。</p>
+      <div v-if="result?.coverage" class="unit-coverage">
+        <p>单元覆盖 {{ result.coverage.tested + result.coverage.extra }} / {{ result.coverage.total }} 词</p>
+        <p class="muted">正式测试 {{ result.coverage.tested }} 词，另外已练 {{ result.coverage.extra }} 词。补练不改原成绩。</p>
+        <button type="button" v-if="result.coverage.remaining" class="btn line" @click="practiceUntested">补练未测词 · 还剩 {{ result.coverage.remaining }} 词</button>
+      </div>
       <p v-if="nextReview" class="muted next-review">{{ nextReview }}。</p>
       <p v-if="completedActivity" class="muted">小屋任务已完成。</p>
       <details v-if="recap?.wrongs.length" :key="recap.sessionId" :open="!!(isAssessment || result?.unitTest) && recap.wrongs.length <= 3" class="mistakes">
@@ -195,4 +210,7 @@ const accuracy = computed(() =>
 .points-earned {display:inline-block;margin-left:10px;background:#fff0cf;padding:4px 12px;border-radius:24px;color:#914909;font-weight:750;}
 .result .next-review {background:#ecf7f3;color:#075b4d;padding:8px;border-radius:12px;}
 .result .highlight + h1 {font-size:clamp(24px,3vw,31px);}
+.unit-coverage{display:grid;gap:6px;margin:14px 0;padding:14px;border:1px solid #b0d7c9;border-radius:16px;color:#154e42;background:#f3fbf8;text-align:left}
+.unit-coverage>*{margin:0;line-height:1.5}
+.unit-coverage .btn{min-height:44px;margin:2px 0 0}
 </style>

@@ -95,7 +95,7 @@ async function install(profile: PracticeProfile, item: Detail, approved?: string
       if (!approved || approved !== practiceVersion(local)) return 'changed';
       // Preserve the displaced work separately. If the device is full keep the
       // original intact and do not acknowledge a switch that did not happen.
-      try { write('wq-practice-conflict:' + profile.account + ':' + childId + ':' + sessionId, JSON.stringify(local)); }
+      try { write('wq-practice-conflict:' + profile.account + ':' + childId + ':' + sessionId + ':' + (local.writeId || String(local.writtenAt)), JSON.stringify(local)); }
       catch { return 'local'; }
     }
   }

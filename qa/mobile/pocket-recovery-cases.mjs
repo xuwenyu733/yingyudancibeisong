@@ -76,8 +76,9 @@ export async function registerPocketRecovery(check, { child, older, wallet, norm
     await page.locator('#child-nickname input').fill('测试新档案');
     const create = page.getByRole('button',{name:/创建档案，开始冒险/});
     await create.tap();
-    await page.getByRole('alert').getByText('网络连接失败，请检查网络后重试。',{exact:true}).waitFor();
-    await create.tap();
+    await page.getByRole('alert').filter({hasText:/没收到保存结果.*原编号.*不会重复创建/}).waitFor();
+    assert.equal(await page.locator('#child-nickname input').inputValue(),'测试新档案');
+    await page.getByRole('button',{name:'查询保存结果',exact:true}).tap();
     await page.waitForURL(/\/pages\/home\/index|#\/$/);
     await page.getByText('学习路线',{exact:true}).waitFor();
     await page.locator('.hero').getByText(schoolBook.name,{exact:true}).waitFor();

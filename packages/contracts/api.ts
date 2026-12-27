@@ -14,10 +14,11 @@ export interface Child {
 }
 
 export type SkillFocus = 'listenSkill' | 'readSkill' | 'buildSkill' | 'writeSkill' | 'useSkill';
-export type PracticeFocus = SkillFocus | 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
+export type PracticeFocus = SkillFocus | 'unitExtra' | 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
 export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
 export interface PracticeWord extends Word {
+  freshContext?: boolean;
   exercise: PracticeExercise;
   skill?: PracticeSkill;
   contextPrompt?: string;
@@ -25,6 +26,7 @@ export interface PracticeWord extends Word {
   courseImage?: { src: string; column: number; row: number; columns: number; rows: number };
 }
 export interface PracticePacket {
+  creditableReviews?: number;
   sessionId: string; childId: string; grade: number; title: string; words: PracticeWord[];
   assessmentDays?: 7 | 30;
   unitTest?: boolean;
@@ -109,6 +111,8 @@ export interface MissionStatus {
 export interface TodayTask {
   day?: string;
   nextReview?: ReviewPreview;
+  recallTotal?: number;
+  recall30Total?: number;
   recallReady?: number;
   recall30Ready?: number;
   needChild: boolean;
@@ -141,6 +145,10 @@ export interface ScoredSpelling {
 }
 
 export interface SessionResult {
+  coverage?: { unitId: string; total: number; tested: number; extra: number; remaining: number };
+  lateSyncPending?: number;
+  reducedRewards?: number;
+  changedWords?: number;
   activeSeconds?: number;
   unitTest?: {
     unitId: string; title: string;
@@ -202,13 +210,14 @@ export interface ReviewLoad {
 }
 
 export interface WeeklyReport {
+  trainingBreakdown?: { silentReading: number; other: number; freshAttempted: number; freshCorrect: number };
   training?: Array<{ focus: SkillFocus; attempted: number; correct: number; supported: number }>;
   upcoming?: { days: Array<{ day: string; count: number }>; carry: number; dailyLimit: number; recommended: number; target: number; adaptive: boolean; hasLearned: boolean };
   reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
   familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
   recallPace?: {tested:number; correct:number; shortenHardWords:boolean};
-  recallWindows?: { pending?:number; missed?:number; nextClose?:string; withoutEarlierTest?:number; withoutEarlierCorrect?:number; days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
+  recallWindows?: { lateSyncPending?:number; unknownExposure?:number; pending?:number; missed?:number; nextClose?:string; withoutEarlierTest?:number; withoutEarlierCorrect?:number; days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
   skills?: { skill: PracticeSkill; attempted: number; secure: number }[];
   contextEvidence?: { activity: string; attempts?: number; completed?: number; assisted?: number; independentCorrect?: number; steps?: number }[];
   recallCoverage?: { assessed: number; eligible: number };
@@ -220,7 +229,7 @@ export interface WeeklyReport {
   accuracy: number;
   activeDays: number;
   streak: number;
-  wrongTop: { spelling: string; meaning: string; wrongCount: number }[];
+  wrongTop: { spelling: string; meaning: string; wrongCount: number; retired?: boolean }[];
   daily: { date: string; count: number }[];
 }
 
