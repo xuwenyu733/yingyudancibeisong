@@ -240,10 +240,14 @@ for(const phone of [false,true]){
    const sealed=await sealArchive(archive,passcode);
    await (await chooser).setFiles({name:'WordQuest-study.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sealed))});
    const secret=fresh.locator('.first-transfer input:visible').first();
-   await secret.fill('wrong-password');
-   await click(fresh,'在本机解锁');
-   await fresh.getByText(/解锁失败/).first().waitFor();
-   assert.equal(await secret.inputValue(),'');
+   for(const bad of ['wrong-password','retry-wrong-password']) {
+     await secret.fill(bad);
+     await click(fresh,'在本机解锁');
+     await fresh.getByText(/解锁失败/).first().waitFor();
+     assert.equal(await secret.inputValue(),'');
+     assert.equal(await secret.isEnabled(),true);
+     assert.equal(await fresh.getByRole('button',{name:'在本机解锁',exact:true}).isDisabled(),true);
+   }
    await secret.fill(passcode);
    await click(fresh,'在本机解锁');
    await label(fresh,'原设备 · 1 年级 · 已学 1 词').waitFor();

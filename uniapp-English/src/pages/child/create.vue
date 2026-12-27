@@ -13,7 +13,7 @@
       <view v-if="canRestore" class="first-transfer">
         <button class="btn btn-line" :disabled="locked || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
         <view v-if="lockedFile" class="device-fields">
-          <input v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+          <input :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
           <button class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
           <button class="btn btn-line" @click="clearTransfer">取消</button>
         </view>
@@ -23,7 +23,7 @@
           <text data-native-input-label="restore-name">家庭账号</text>
           <input id="restore-name" class="field" v-model.trim="importAccount" aria-label="家庭账号" maxlength="32" placeholder="接收档案的家庭账号" />
           <text data-native-input-label="restore-password">家庭密码</text>
-          <input id="restore-password" class="field" v-model="importPassword" :password="true" aria-label="家庭密码" maxlength="128" placeholder="输入家庭密码确认" />
+          <input id="restore-password" class="field" :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" :password="true" aria-label="家庭密码" maxlength="128" placeholder="输入家庭密码确认" />
           <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
           <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消导入</button>
         </template>
@@ -148,7 +148,7 @@ import OptionPicker from "../../components/OptionPicker.vue";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { computed, ref, watch, onUnmounted } from "vue";
 import { useFirstTransfer } from "../../utils/family-devices";
-const { canRestore, lockedFile, filePassword, unlockArchive, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
+const { canRestore, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
   transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
     uni.switchTab({ url: "/pages/home/index" });
   });

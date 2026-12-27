@@ -22,6 +22,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
   let fileInput: HTMLInputElement | undefined;
   const lockedFile = ref('');
   const filePassword = ref('');
+  // A platform password input can retain its native value even after v-model
+  // is reset in the same turn. Replace it on submit, including failed retries.
+  const credentialRevision = ref(0);
   function preview(f: ReturnType<typeof JSON.parse>) {
     // Never submit the original file. Only a v1 archive with the expected
     // fields can reach the preview, and an adult must confirm the import.
@@ -44,7 +47,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
     if (!owner || !lockedFile.value || importing.value) return;
     importing.value=true;
     const secret=filePassword.value;
+    transferMessage.value='';
     filePassword.value='';
+    credentialRevision.value++;
     try {
       const text=await unsealArchive(lockedFile.value,secret);
       if(seq!==pick||!page.current(owner))return;
@@ -53,7 +58,12 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       transferMessage.value='已在本机解锁。请确认孩子与接收账号。';
     } catch {
       if(seq===pick&&page.current(owner))transferMessage.value='解锁失败。请检查口令、文件完整性及本机安全连接。';
-    } finally { if(seq===pick)importing.value=false; }
+    } finally {
+      if(seq===pick) {
+        filePassword.value='';
+        importing.value=false;
+      }
+    }
   }
 
   function clearTransfer() {
@@ -114,6 +124,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
     transferMessage.value = '';
     const data = {username:importAccount.value.trim(),password:importPassword.value,archive:current.archive};
     importPassword.value = '';
+    credentialRevision.value++;
     try {
       const result = await request<{childId:string;replayed:boolean;count:number}>('/children/offline-import',{ method:'POST',data });
       if(!page.current(owner))return;
@@ -136,7 +147,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       if(page.current(owner)) importing.value = false;
     }
   }
-  return { lockedFile, filePassword, unlockArchive, choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword };
+  return { lockedFile, filePassword, credentialRevision, unlockArchive, choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword };
 }
 
 export function useFirstTransfer(onImported: () => void) {

@@ -272,7 +272,7 @@
       <text class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</text>
       <button class="btn btn-line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
       <view v-if="lockedFile" class="device-fields">
-        <input v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+        <input :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
         <button class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
         <button class="btn btn-line" @click="clearTransfer">取消</button>
       </view>
@@ -280,7 +280,7 @@
         <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
         <text class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</text>
         <input v-model.trim="importAccount" class="field" aria-label="接收档案的家庭账号" placeholder="家庭账号" maxlength="32" />
-        <input v-model="importPassword" class="field" :password="true" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
+        <input :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" class="field" :password="true" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
         <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在核对记录…' : '确认迁入新档案' }}</button>
         <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消</button>
       </view>
@@ -476,7 +476,7 @@ function barHeight(count: number) {
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
-const { choosingArchive, lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
+const { choosingArchive, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
   closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 

@@ -29,7 +29,7 @@ const owner = captureLearningSession()
 const errorText = ref('')
 const router = useRouter()
 const route = useRoute()
-const { canRestore, lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, disposeTransfer,
+const { canRestore, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, disposeTransfer,
   transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
     void router.replace(afterCreate())
   })
@@ -136,7 +136,7 @@ onMounted(() => {
         <div v-if="canRestore" class="first-transfer">
           <button class="btn line" type="button" :disabled="locked || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
           <div v-if="lockedFile" class="device-fields">
-            <input v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+            <input :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
             <button type="button" class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
             <button type="button" class="btn line" @click="clearTransfer">取消</button>
           </div>
@@ -144,7 +144,7 @@ onMounted(() => {
             <strong>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</strong>
             <p class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</p>
             <label>家庭账号<input class="field" v-model.trim="importAccount" autocomplete="username" maxlength="32" required /></label>
-            <label>家庭密码<input class="field" v-model="importPassword" type="password" autocomplete="current-password" minlength="10" maxlength="128" required /></label>
+            <label>家庭密码<input class="field" :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" type="password" autocomplete="current-password" minlength="10" maxlength="128" required /></label>
             <button class="btn block" :disabled="importing || !importAccount || importPassword.length < 10">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
             <button class="btn line" type="button" :disabled="importing" @click="clearTransfer">取消导入</button>
           </form>

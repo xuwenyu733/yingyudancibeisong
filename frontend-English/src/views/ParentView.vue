@@ -125,7 +125,7 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-const { lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
+const { lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
   closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
@@ -502,7 +502,7 @@ function finishLogout() {
       <span class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</span>
       <button type="button" class="btn line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
       <div v-if="lockedFile" class="device-fields">
-        <input v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+        <input :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
         <button type="button" class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
         <button type="button" class="btn line" @click="clearTransfer">取消</button>
       </div>
@@ -510,7 +510,7 @@ function finishLogout() {
         <span>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</span>
         <span class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</span>
         <input v-model.trim="importAccount" class="field" aria-label="接收档案的家庭账号" placeholder="家庭账号" maxlength="32" />
-        <input v-model="importPassword" class="field" type="password" autocomplete="current-password" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
+        <input :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" class="field" type="password" autocomplete="current-password" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
         <button type="button" class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在核对记录…' : '确认迁入新档案' }}</button>
         <button type="button" class="btn line" :disabled="importing" @click="clearTransfer">取消</button>
       </div>
