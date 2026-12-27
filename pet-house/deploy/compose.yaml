@@ -11,10 +11,11 @@ services:
       TZ: UTC
     volumes:
       - database:/var/lib/mysql
+      - database_public:/run/room-public
       - ../backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./02-app-permissions.sql:/docker-entrypoint-initdb.d/02-app-permissions.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_PASSWORD}\" mysql --protocol=TCP -h127.0.0.1 -upet_room_app -N -e 'SELECT COUNT(*) FROM pet_room.social_accounts' >/dev/null"]
+      test: ["CMD-SHELL", "test -s /var/lib/mysql/public_key.pem && cp /var/lib/mysql/public_key.pem /run/room-public/mysql.tmp && chmod 0444 /run/room-public/mysql.tmp && mv /run/room-public/mysql.tmp /run/room-public/mysql.pem && MYSQL_PWD=\"$${MYSQL_PASSWORD}\" mysql --protocol=TCP -h127.0.0.1 -upet_room_app -N -e 'SELECT COUNT(*) FROM pet_room.social_accounts' >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -30,6 +31,7 @@ services:
     restart: unless-stopped
     environment:
       PET_ROOM_MYSQL_CONFIG: /app/backend/mysql.docker.json
+      PET_ROOM_MYSQL_PUBLIC_KEY_FILE: /run/room-public/mysql.pem
       PET_ROOM_MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请先生成.env配置}
       PET_ROOM_ALLOW_REMOTE_DB: "1"
       PET_ROOM_SOCIAL: "1"
@@ -43,6 +45,8 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8899:8899"
+    volumes:
+      - database_public:/run/room-public:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -81,5 +85,6 @@ services:
         max-file: "3"
 volumes:
   database:
+  database_public:
   certificates:
   caddy_config:

@@ -23,7 +23,7 @@ export async function initializeDatabase({env=process.env,connect=mysql.createCo
       if(env.PET_ROOM_MYSQL_PASSWORD_FILE)password=(await readFile(resolve(dirname(target),env.PET_ROOM_MYSQL_PASSWORD_FILE),'utf8')).replace(/\r?\n$/,'');
       if(Object.hasOwn(env,'PET_ROOM_MYSQL_PASSWORD'))password=env.PET_ROOM_MYSQL_PASSWORD;
       if(typeof password!=='string'||!password.length)throw new Error('应用账户口令不能为空，请检查 PET_ROOM_MYSQL_PASSWORD 或口令文件');
-      app={host:'127.0.0.1',port:config.port||3306,user,password,database:'pet_room',sourceRoot:relative(dirname(target),config.sourceRoot),httpPort:config.httpPort||8899,socialEnabled:true,designCodesEnabled:true};
+      app={host:'127.0.0.1',port:config.port||3306,user,password,database:'pet_room',...(config.serverPublicKeyFile?{serverPublicKeyFile:relative(dirname(target),resolve(dirname(config.configFile),config.serverPublicKeyFile))}:{}),sourceRoot:relative(dirname(target),config.sourceRoot),httpPort:config.httpPort||8899,socialEnabled:true,designCodesEnabled:true};
       await conn.query('CREATE USER ?@? IDENTIFIED BY ?',[user,'localhost',password]);
       await conn.query('GRANT SELECT, INSERT, UPDATE, DELETE ON pet_room.* TO ?@?',[user,'localhost']);
       // Runtime-only credentials. This file must be excluded from shared ZIPs.

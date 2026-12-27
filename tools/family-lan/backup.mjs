@@ -1,3 +1,4 @@
+import { databaseIdentity } from '../../pet-house/backend/server/config.mjs';
 import { DatabaseSync,backup } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { readFile,writeFile,realpath,mkdtemp,unlink,rmdir } from 'node:fs/promises';
@@ -46,7 +47,9 @@ async function capture(plan,app,mysql,dir) {
   const src=new DatabaseSync(plan.learningDb,{readOnly:true});
   try {await backup(src,sqlite);} finally {src.close();}
   const sqliteTables=inspectLearning(sqlite);
-  const client=await mysql.createConnection({host:'127.0.0.1',port:app.port,user:app.user,password:app.password,database:'pet_room'});
+  const trusted=process.env.PET_ROOM_MYSQL_PUBLIC_KEY_FILE||app.serverPublicKeyFile;
+  const identity=await databaseIdentity(trusted?resolve(dirname(plan.mySqlAppConfig),trusted):join(plan.mySqlData,'public_key.pem'));
+  const client=await mysql.createConnection({...identity,host:'127.0.0.1',port:app.port,user:app.user,password:app.password,database:'pet_room'});
   let names;
   try {
     const [[row]]=await client.query('SELECT @@port AS port, @@datadir AS location');

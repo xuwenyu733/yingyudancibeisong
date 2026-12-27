@@ -144,6 +144,10 @@ jobs:
           npm run build:h5 --prefix uniapp-English
       - run: |
           export PET_ROOM_QA_CONFIG="$RUNNER_TEMP/room-qa.json"
+          # Obtain the public key out of band from this job's isolated service.
+          export PET_ROOM_MYSQL_PUBLIC_KEY_FILE="$RUNNER_TEMP/mysql-public-key.pem"
+          docker exec "${{ job.services.mysql.id }}" cat /var/lib/mysql/public_key.pem > "$PET_ROOM_MYSQL_PUBLIC_KEY_FILE"
+          test -s "$PET_ROOM_MYSQL_PUBLIC_KEY_FILE"
           node qa/provision-room.mjs
           echo "PET_ROOM_MYSQL_CONFIG=$PET_ROOM_QA_CONFIG" >> "$GITHUB_ENV"
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs

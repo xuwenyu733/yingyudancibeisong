@@ -1,8 +1,22 @@
+import {createPublicKey} from 'node:crypto';
 import {readFile,access} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const backendRoot=fileURLToPath(new URL('../',import.meta.url));
 async function exists(file){try{await access(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}}
+// Only trust a key provisioned by the database owner. Never request a key
+// from the unauthenticated network connection during the first login.
+export async function databaseIdentity(file) {
+ if(!file)return {};
+ try{
+  // MySQL-generated PEM files may have a single trailing NUL after the newline.
+  const pem=(await readFile(file,'utf8')).replace(/\0$/,'').trim();
+  if(!/^-----BEGIN (?:RSA )?PUBLIC KEY-----[a-zA-Z0-9+/=\s]+-----END (?:RSA )?PUBLIC KEY-----$/.test(pem) ||
+     pem.includes('PRIVATE KEY') || createPublicKey(pem).asymmetricKeyType!=='rsa')throw new Error();
+  return {serverPublicKey:pem};
+ }catch{throw new Error('请检查受信任的 MySQL 服务器公钥文件。');}
+}
+
 export async function loadConfig({env=process.env,admin=false,configFile,defaultDirectory=backendRoot}={}){
   const prefix=admin?'PET_ROOM_MYSQL_ADMIN':'PET_ROOM_MYSQL';
   let selected=configFile||env[prefix+'_CONFIG'];
@@ -23,7 +37,9 @@ export async function loadConfig({env=process.env,admin=false,configFile,default
   if(typeof password!=='string'||!password.length)throw new Error('未提供数据库口令，请设置 '+prefix+'_PASSWORD 或 '+prefix+'_PASSWORD_FILE；口令无需写入分发配置');
   const publicOrigin=env.PET_ROOM_PUBLIC_ORIGIN||config.publicOrigin||'';
   if(publicOrigin){let parsed;try{parsed=new URL(publicOrigin);}catch{throw new Error('服务器公网地址无效');}if(parsed.origin!==publicOrigin||!['http:','https:'].includes(parsed.protocol))throw new Error('服务器公网地址需要完整的http/https源地址，不带路径');}
-  const loaded={...config,password,publicOrigin,lifeEnabled:config.lifeEnabled!==false,roomAccessEnabled:config.roomAccessEnabled!==false,learningApi:env.PET_ROOM_LEARNING_API||config.learningApi||'http://127.0.0.1:3010/api',designCodesEnabled:config.designCodesEnabled!==false,socialEnabled:env.PET_ROOM_SOCIAL==='0'?false:config.socialEnabled===true||env.PET_ROOM_SOCIAL==='1'||config.socialEnabled!==false,trustProxy:env.PET_ROOM_TRUST_PROXY==='1'||config.trustProxy===true,httpHost:env.PET_ROOM_HTTP_HOST||config.httpHost||'127.0.0.1',sourceRoot:resolve(dirname(file),config.sourceRoot||'../source-connected'),configFile:file};
+  const keyFile=env[prefix+'_PUBLIC_KEY_FILE']||env.PET_ROOM_MYSQL_PUBLIC_KEY_FILE||config.serverPublicKeyFile;
+  const identity=await databaseIdentity(keyFile?resolve(dirname(file),keyFile):undefined);
+  const loaded={...config,...identity,password,publicOrigin,lifeEnabled:config.lifeEnabled!==false,roomAccessEnabled:config.roomAccessEnabled!==false,learningApi:env.PET_ROOM_LEARNING_API||config.learningApi||'http://127.0.0.1:3010/api',designCodesEnabled:config.designCodesEnabled!==false,socialEnabled:env.PET_ROOM_SOCIAL==='0'?false:config.socialEnabled===true||env.PET_ROOM_SOCIAL==='1'||config.socialEnabled!==false,trustProxy:env.PET_ROOM_TRUST_PROXY==='1'||config.trustProxy===true,httpHost:env.PET_ROOM_HTTP_HOST||config.httpHost||'127.0.0.1',sourceRoot:resolve(dirname(file),config.sourceRoot||'../source-connected'),configFile:file};
   // Keep the original API identifier for an existing database when changing the network URL.
   loaded.learningWebOrigin=env.PET_ROOM_LEARNING_WEB_ORIGIN||config.learningWebOrigin;
   loaded.mobileWebOrigin=env.PET_ROOM_MOBILE_WEB_ORIGIN||config.mobileWebOrigin;
@@ -59,4 +75,4 @@ export function assertSafeExposure(config){
  const exposed=!local.has(config.httpHost||'127.0.0.1')||(config.publicOrigin&&!local.has(new URL(config.publicOrigin).hostname));
  if(exposed&&(config.socialEnabled!==true||config.roomAccessEnabled!==true))throw new Error('对外开放仓鼠屋必须启用账号鉴权与学习身份核验；无鉴权调试仅允许本机回环地址');
 }
-export function connectionOptions(config){return {host:config.host,port:config.port||3306,user:config.user,password:config.password,database:config.database,charset:'utf8mb4',timezone:'Z',decimalNumbers:true,connectionLimit:4,waitForConnections:true,queueLimit:32,connectTimeout:10000,multipleStatements:false};}
+export function connectionOptions(config){return {...(config.serverPublicKey?{serverPublicKey:config.serverPublicKey}:{}),host:config.host,port:config.port||3306,user:config.user,password:config.password,database:config.database,charset:'utf8mb4',timezone:'Z',decimalNumbers:true,connectionLimit:4,waitForConnections:true,queueLimit:32,connectTimeout:10000,multipleStatements:false};}
