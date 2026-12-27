@@ -18,9 +18,13 @@ export const useSessionStore = defineStore('session', () => {
   function logout() {
     // Dispatch with the old bearer before invalidating local callbacks.
     if (familyDeviceSession()) void request('/auth/logout', { method:'POST' }).catch(() => undefined);
+    endLocal()
+  }
+
+  function endLocal() {
     setLearningToken('')
     token.value = ''
   }
 
-  return { token, setToken, logout, profileVersion, profileChanged }
+  return { token, setToken, logout, endLocal, profileVersion, profileChanged }
 })

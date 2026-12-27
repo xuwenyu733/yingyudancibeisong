@@ -126,7 +126,15 @@ export function mountPetEstate(options={}){
       emit('room-design-copied',{roomId:id,code:design.code});return {...result,relaunchRequired:false};
     }catch(error){return {ok:false,code:error.code||'DESIGN_FAILED',message:error.message||'装修复制暂未完成，请稍后重试'};}finally{busy=false;refresh();}
   }
-  const designPanel=createDesignPanel({doc,api:{publishDesign,findDesign,previewDesign,applyDesign}});
+  function sharingInfo(){
+    const state=estate.getState(),room=state.rooms.find(r=>r.id===state.activeRoomId);
+    return {roomId:state.activeRoomId,roomName:room?.name||'当前楼层',alias:designService?.alias?.()||'小屋主人'};
+  }
+  async function revokeDesign(roomId){
+    if(!designService?.revoke)return {ok:false,message:'请连接共享服务器后再撤回。'};
+    return designService.revoke(roomId);
+  }
+  const designPanel=createDesignPanel({doc,api:{publishDesign,findDesign,previewDesign,applyDesign,sharingInfo,revokeDesign}});
   async function openDesignPanel(mode='share'){
     if(hasDrawingDraft()||disposed||busy)return unavailable();
     if(current?.api.getState().decoration){const saved=await current.api.setDecorationMode(false);if(saved?.ok===false)return saved;}

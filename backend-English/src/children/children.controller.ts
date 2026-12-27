@@ -1,3 +1,4 @@
+import { GuardianGuard } from '../auth/guardian';
 import { OfflineImportDto, OfflineImportService } from './offline-import.service';
 import { Body, Controller, Get, Ip, Param, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
@@ -29,16 +30,19 @@ export class ChildrenController {
   }
 
   @Post(':id/current')
+  @UseGuards(GuardianGuard)
   select(@CurrentUser() parent: ParentUser, @Param('id') id: string) {
     return this.childrenService.select(parent, id);
   }
 
   @Post(':id/daily-goal')
+  @UseGuards(GuardianGuard)
   updateDailyGoal(@CurrentUser() parent: ParentUser, @Param('id') id: string, @Body() dto: UpdateDailyGoalDto) {
     return this.childrenService.updateGoal(parent, id, dto);
   }
 
   @Post(':id/textbook')
+  @UseGuards(GuardianGuard)
   updateTextbook(
     @CurrentUser() parent: ParentUser,
     @Param('id') id: string,

@@ -12,6 +12,11 @@
       <!-- #ifdef H5 -->
       <view v-if="canRestore" class="first-transfer">
         <button class="btn btn-line" :disabled="loading || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
+        <view v-if="lockedFile" class="device-fields">
+          <input v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+          <button class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
+          <button class="btn btn-line" @click="clearTransfer">取消</button>
+        </view>
         <template v-if="transfer">
           <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
           <text class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</text>
@@ -94,7 +99,11 @@
           {{ goal }}词
         </button>
       </view>
-      <text class="hint">建档后，家长可以把每天的新词目标调整为 1–30 个。复习另算。</text>
+      <button class="pill pace-choice" :aria-pressed="paceWithReviews" :disabled="loading"
+        :class="{active: paceWithReviews}" @click="paceWithReviews = !paceWithReviews">
+        给复习留时间 · {{ paceWithReviews ? '已开启' : '已关闭' }}
+      </button>
+      <text class="hint">开启后，复习多时首页会少推荐新词。家长可随时调整开关和每日目标（1–30 词）。</text>
       <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
 
       <button class="btn submit" :disabled="loading || loadingBooks || !!bookError" @click="submit">
@@ -135,7 +144,7 @@ import OptionPicker from "../../components/OptionPicker.vue";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { computed, ref, watch, onUnmounted } from "vue";
 import { useFirstTransfer } from "../../utils/family-devices";
-const { canRestore, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
+const { canRestore, lockedFile, filePassword, unlockArchive, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
   transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
     uni.switchTab({ url: "/pages/home/index" });
   });
@@ -166,6 +175,7 @@ const volumeIndex = ref(0);
 const nickname = ref("");
 const avatarId = ref(uni.getStorageSync("wq_avatar_id") || AVATAR_OPTIONS[0].id);
 const dailyGoal = ref(Number(uni.getStorageSync("wq_daily_goal") || 10));
+const paceWithReviews = ref(true);
 const loading = ref(false);
 const submitError = ref("");
 let bookRequest = 0;
@@ -227,6 +237,7 @@ async function submit() {
       grade: gradeValue.value,
       textbookId: book?.id,
       newWordsPerDay: dailyGoal.value,
+      paceWithReviews: paceWithReviews.value,
     });
     try {
       uni.setStorageSync("wq_nickname", name);
@@ -444,6 +455,7 @@ onShow(() => {
 .form .pill {min-width:0;flex:1;padding:6px;border-radius:13px;min-height:44px;font-size:14px;}
 .form .wrap {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 .form .pill.active {background:#077560;color:#fff;}
+.form .pace-choice { margin:10px 0 0; width:100%; flex:none; }
 .pass {background:linear-gradient(130deg,#e0f7ed,#fff7d8);border-color:#c7e2d8;}
 .pass .mascot {mix-blend-mode:multiply;}
 .pass-card {background:#fffaf0;border:2px dashed #dda752;box-shadow:0 5px 0 #f2dfbb;}

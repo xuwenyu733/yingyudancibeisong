@@ -30,6 +30,7 @@ jobs:
       - run: npx prisma migrate deploy
       - run: npx prisma migrate diff --from-url file:./prisma/ci.db --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm run build
+      - run: npm test -- --runInBand
       - run: npm run test:e2e -- --runInBand
 
   clients:
@@ -88,7 +89,9 @@ jobs:
       - run: npm test --prefix pet-house/source-connected
       - run: node --test qa/architecture.test.mjs
       - run: node qa/check-course-assets.mjs
-      - run: node --test qa/pilot.test.mjs
+      - run: node --test qa/pilot.test.mjs qa/protected-archive.test.mjs qa/course-room-context.test.mjs
+      - run: node --test tools/family-lan/*.test.mjs
+      - run: npm audit --prefix pet-house/source-connected/validation/frameworks --package-lock-only
       - run: node --test qa/mobile/room-entry.test.mjs
       - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs qa/mobile/practice-time.test.mjs qa/mobile/browser-audio-rescue.test.mjs
 
@@ -152,6 +155,15 @@ jobs:
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-learning-closeout.json"
       - run: node --test --test-concurrency=2 pet-house/source-connected/tests/room-language-browser.test.mjs
       - run: node qa/check-browser-journeys.mjs
+        env:
+          QA_LEARNING_EXPERIENCE: '1'
+      - run: node qa/check-browser-journeys.mjs
+        env:
+          QA_FAMILY_ONLY: '1'
+      - run: node qa/check-browser-journeys.mjs
+        env:
+          QA_PRIVACY_ONLY: '1'
+          PRIVACY_ROOM_ORIGIN: http://127.0.0.1:8957
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-viewport.json"
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --recovery > "$RUNNER_TEMP/h5-recovery.json"
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --room-outbox > "$RUNNER_TEMP/h5-room-outbox.json"

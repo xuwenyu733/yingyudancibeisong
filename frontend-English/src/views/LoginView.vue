@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PrivacyNotice from '../components/PrivacyNotice.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword } from '../api'
@@ -43,11 +44,17 @@ async function startPreview(check: () => void) {
 
 const username = ref('')
 const password = ref('')
+const consent = ref(false)
+const needsConsent = ref(false)
 const creating = ref(false)
 const recovering = ref(false)
 const recoveryCode = ref('')
 const browserEnabled = ref(false)
 onMounted(async () => {
+  try {
+    const tip=localStorage.getItem("wq_exit_message")
+    if(typeof tip==='string' && tip) { errorText.value=tip; localStorage.removeItem("wq_exit_message") }
+  } catch { /* storage may be unavailable */ }
   try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled } catch { /* family form still allows retry */ }
 })
 const stage = ref<'primary' | 'junior'>(
@@ -82,12 +89,13 @@ async function login(destination?: string, preview = false) {
       try { localStorage.setItem('wq_stage', stage.value) }
       catch { throw new Error(storageNotice) }
       const result = preview ? await startPreview(check)
-        : recovering.value ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value)
-        : await familyLogin(username.value.trim(), password.value, creating.value)
+        : recovering.value ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value, consent.value)
+        : await familyLogin(username.value.trim(), password.value, creating.value, consent.value)
       check()
       recoveryCode.value = ''
       password.value = ''
       creating.value = recovering.value = false
+      consent.value = needsConsent.value = false
       session.setToken(result.token)
       pendingEntry.value = { session: captureLearningSession(), destination }
     }
@@ -106,6 +114,7 @@ async function login(destination?: string, preview = false) {
   } catch (error) {
     if (!active) return
     if (pendingEntry.value && !learningSessionIsCurrent(pendingEntry.value.session)) pendingEntry.value = null
+    if (errorMessage(error).includes('儿童个人信息保护规则')) needsConsent.value = true
     errorText.value = pendingEntry.value ? '登录成功，档案暂时没读到。请重新读取，无需再次登录。' : errorMessage(error)
   } finally {
     loading.value = false
@@ -181,16 +190,17 @@ async function login(destination?: string, preview = false) {
           <label>家庭账号<input v-model.trim="username" class="field" required autocomplete="username" maxlength="32" placeholder="字母、数字或 . _ -" /></label>
           <label v-if="recovering">一次性恢复码<input v-model.trim="recoveryCode" class="field" required maxlength="32" autocomplete="off" /></label>
           <label>{{ recovering ? '新密码' : '密码' }}<input v-model="password" class="field" required type="password" :autocomplete="creating || recovering ? 'new-password' : 'current-password'" minlength="10" maxlength="128" placeholder="至少 10 个字符" /></label>
-          <button class="btn block" :disabled="loading || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)">{{ loading ? "登录中…" : recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+          <PrivacyNotice v-if="creating || needsConsent" v-model="consent" />
+          <button class="btn block" :disabled="loading || ((creating || needsConsent) && !consent) || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)">{{ loading ? "登录中…" : recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
           <button v-if="!creating && !recovering" class="btn line block" type="button" :disabled="loading || !username || password.length < 10" @click="login('/parent')">进入家长中心</button>
         </form>
         <div v-if="!pendingEntry" class="access-links">
-          <button v-if="!recovering" class="btn line block" type="button" :disabled="loading" @click="creating = !creating; errorText = ''">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
+          <button v-if="!recovering" class="btn line block" type="button" :disabled="loading" @click="creating = !creating; consent = false; errorText = ''">{{ creating ? "使用已有家庭账号" : "首次使用，创建家庭账号" }}</button>
           <button v-if="!creating" class="btn line block" type="button" :disabled="loading" @click="recovering = !recovering; errorText = ''; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
           <button v-if="browserEnabled && !recovering" class="btn line trial" type="button" :disabled="loading" @click="login(undefined, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
         </div>
         <p v-if="errorText" role="alert" class="error">{{ errorText }}</p>
-        <p class="muted tip">首次使用，可以请家长陪你一起完成</p>
+        <p class="muted tip">请用昵称。本机体验仅限个人设备和虚构资料。</p>
         <p class="muted foot">用同一家庭账号，可以在电脑和手机继续学习</p>
       </div>
     </div>

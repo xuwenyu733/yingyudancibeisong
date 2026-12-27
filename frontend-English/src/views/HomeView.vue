@@ -3,7 +3,7 @@ import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils
 import { batchHint, dailyHeading, pacedGoal, studyAction } from '../utils/today-plan'
 import { practiceHome } from '../utils/practice-home'
 import { gradeTheme } from '../../../packages/design-system/grade'
-import { createContinuityMonitor } from '../utils/continuity';
+import { changedPlan, createContinuityMonitor } from '../utils/continuity';
 import { syncPendingPractice } from '../utils/practice-submission'
 import LearningHub from '../components/LearningHub.vue';
 import type { HubPanel, HubQuery } from '../utils/use-learning-hub';
@@ -193,10 +193,12 @@ async function readHome(keepCurrent: boolean) {
         }
       } catch (error) { if (latest()) errorText.value = errorMessage(error) }
     }
-    const monitoring = continuity.start(profile, settled => {
+    const monitoring = continuity.start(profile, async (settled, manual, plan) => {
       if (!current()) return;
       refreshPractice();
-      if (settled) { void loadRoute(); void readPlan(); }
+      if (settled || manual || changedPlan(plan, task.value?.child)) {
+        await Promise.all([loadRoute(true), readPlan()]);
+      }
     });
     if (!monitoring) void syncPendingPractice().then(submitted => {
       if (!current()) return

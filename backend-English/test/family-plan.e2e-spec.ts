@@ -1,0 +1,136 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
+import type { App } from 'supertest/types';
+import { AppModule } from '../src/app.module';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { RemindersService } from '../src/reminders/reminders.service';
+import { shanghaiDate } from '../src/common/day';
+import { reply } from './response';
+
+describe('Family plans, pacing and shared reminders', () => {
+  const backend = join(__dirname, '..');
+  const directory = mkdtempSync(join(backend, 'prisma', '.family-plan-'));
+  let app: INestApplication<App>;
+  const api = () => request(app.getHttpServer());
+  const auth = { username: 'plan-' + randomBytes(7).toString('hex'), password: randomUUID(), guardianConsent: 'children-v1' };
+  let token: string;
+  let grant: string;
+  const post = (path: string) => api().post('/api/' + path).auth(token, { type: 'bearer' }).set('X-Guardian-Grant', grant);
+  const get = (path: string, bearer = token) => api().get('/api/' + path).auth(bearer, { type: 'bearer' });
+
+  beforeAll(async () => {
+    const file = join(directory, 'plan.db');
+    process.env.DATABASE_URL = 'file:' + file.replaceAll('\\', '/');
+    process.env.AUTH_SECRET = randomBytes(32).toString('hex');
+    process.env.WECHAT_DEV_LOGIN = '1';
+    process.env.REMINDER_DAILY_SCHEDULER = '0';
+    writeFileSync(file, '', { flag: 'wx' });
+    execFileSync(process.execPath, [join(backend, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'], { cwd: backend, env: process.env });
+    const fixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = fixture.createNestApplication({ logger: false });
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    await app.init();
+    token = reply.family(await api().post('/api/auth/family/register').send(auth).expect(201)).token;
+    const response = await api().post('/api/auth/guardian/unlock').auth(token,{ type:'bearer' }).send(auth).expect(201);
+    const data: unknown = response.body;
+    if (!data || typeof data !== 'object' || !('grant' in data) || typeof data.grant !== 'string') throw Error('Missing guardian grant');
+    grant = data.grant;
+  }, 30_000);
+
+  afterAll(async () => {
+    await app?.close();
+    for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(join(directory, 'plan.db' + suffix), { force: true });
+    rmdirSync(directory);
+  });
+
+  it('retains previous creation receipts and rejects conflicting new pacing choices', async () => {
+    const form = { nickname: '晴晴', grade: 3, requestId: randomUUID(), textbookId: 'pep-g3a-v1' };
+    const legacy = reply.child(await post('children').send(form).expect(201));
+    const replay = reply.child(await post('children').send({ ...form, paceWithReviews: true }).expect(201));
+    expect(replay).toMatchObject({ id: legacy.id, paceWithReviews: false, replayed: true });
+    const next = { ...form, requestId: randomUUID(), paceWithReviews: true };
+    const child = reply.child(await post('children').send(next).expect(201));
+    expect(child.paceWithReviews).toBe(true);
+    await post('children').send({ ...next, paceWithReviews: false }).expect(409);
+    await post('children').send({ ...next, paceWithReviews: 'false' }).expect(400);
+    const secondDevice = reply.family(await api().post('/api/auth/family/login').send(auth).expect(201)).token;
+    const plan = async () => reply.progress(await get('study/continuity', secondDevice).expect(200)).plan;
+    expect(await plan()).toEqual({ textbookId: form.textbookId, newWordsPerDay: 10, paceWithReviews: true });
+    await post('children/' + child.id + '/textbook').send({ textbookId: 'pep-g3b-v1' }).expect(201);
+    await post('children/' + child.id + '/daily-goal').send({ newWordsPerDay: 1 }).expect(201);
+    expect(await plan()).toEqual({ textbookId: 'pep-g3b-v1', newWordsPerDay: 1, paceWithReviews: true });
+  });
+
+  it('checks all siblings at the saved Shanghai time and does not consume consent during previews', async () => {
+    const childA = reply.child(await post('children').send({ nickname: '家长测试甲', grade: 1 }).expect(201));
+    const childB = reply.child(await post('children').send({ nickname: '家长测试乙', grade: 3 }).expect(201));
+    const first = reply.reminder(await get('reminders/status').expect(200));
+    const db = app.get(PrismaService);
+    const day = shanghaiDate();
+    const word = await db.word.findFirstOrThrow({where:{retired:false}});
+    const family = reply.children(await get('children').expect(200));
+    const study = (childId: string) => db.studyAttempt.create({ data: {id:randomUUID(),childId,wordId:word.id,correct:true,day} });
+    for (const {id} of family.items) if(id !== childA.id) await study(id);
+    expect(first.unstudiedCount).toBe(family.items.length);
+    expect(family.currentChildId).toBe(childB.id);
+    await post('reminders/enabled').send({reminderTime:'22:72'}).expect(400);
+    await post('reminders/enabled').send({}).expect(400);
+    const chosen = reply.reminder(await post('reminders/enabled').send({reminderTime:'19:30'}).expect(201));
+    expect(chosen).toMatchObject({enabled:false,studiedToday:true,unstudiedCount:1,reminderTime:'19:30'});
+    await post('reminders/accept').send({}).expect(201);
+    const secondDevice = reply.family(await api().post('/api/auth/family/login').send(auth).expect(201)).token;
+    expect(reply.reminder(await get('reminders/status',secondDevice).expect(200)).reminderTime).toBe('19:30');
+    const reminder = app.get(RemindersService);
+    const batch = (time:string) => reminder.runDailyCheck(() => new Date(day + 'T'+time+':00+08:00'),true);
+    expect(await batch('19:29')).toMatchObject({mock:0,skipped:1});
+    expect(await batch('19:30')).toMatchObject({mock:1,sent:0});
+    expect(await batch('22:00')).toMatchObject({mock:0,skipped:1});
+    const preview = reply.preview(await post('reminders/preview').send({}).expect(201));
+    expect(preview.reason).toContain('1 个孩子');
+    expect(preview.reason).not.toContain(childA.nickname);
+    expect(reply.reminder(await get('reminders/status').expect(200))).toMatchObject({accepted:true,lastSentDay:null});
+    await study(childA.id);
+    expect(await batch('19:30')).toMatchObject({mock:0,skipped:1});
+    const original = await db.child.findUniqueOrThrow({where:{id:childA.id}});
+    expect(await db.reminderLog.count()).toBe(0);
+    expect((await db.reminderSetting.findUniqueOrThrow({where:{parentId:original.parentId}})).enabled).toBe(true);
+  });
+  it('does not send twice after an uncertain receipt and a second consent on the same day', async () => {
+    const child = reply.child(await post('children').send({nickname:'待提醒',grade:1}).expect(201));
+    const db = app.get(PrismaService);
+    const {parentId} = await db.child.findUniqueOrThrow({where:{id:child.id}});
+    const before = await db.parent.findUniqueOrThrow({where:{id:parentId}});
+    const keys = ['WECHAT_APPID','WECHAT_SECRET','WECHAT_SUBSCRIBE_TEMPLATE_ID','WECHAT_DEV_LOGIN'];
+    const prior = keys.map(key => process.env[key]);
+    const attempted:string[]=[];
+    const requestMock = jest.spyOn(globalThis,'fetch').mockImplementation((input, options)=>{
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.includes('/cgi-bin/token?')) return Promise.resolve(Response.json({access_token:'no-network'}));
+      if (url.includes('/message/subscribe/send?') && typeof options?.body==='string') attempted.push(options.body);
+      return Promise.reject(new Error('Lost confirmation'));
+    });
+    try {
+      await db.parent.update({where:{id:parentId},data:{openid:'synthetic-'+randomUUID()}});
+      Object.assign(process.env,{WECHAT_APPID:'synthetic',WECHAT_SECRET:'synthetic',WECHAT_DEV_LOGIN:'0',WECHAT_SUBSCRIBE_TEMPLATE_ID:'synthetic'});
+      const run = () => app.get(RemindersService).runDailyCheck(() => new Date(shanghaiDate()+'T21:30:00+08:00'),true);
+      await post('reminders/enabled').send({enabled:false}).expect(201);
+      await post('reminders/accept').send({}).expect(201);
+      expect((await run()).failed).toBe(1);
+      await post('reminders/accept').send({}).expect(201);
+      expect((await run()).skipped).toBe(1);
+      expect(attempted).toHaveLength(1);
+      expect(attempted[0]).not.toContain(child.nickname);
+      expect(await db.reminderLog.count({where:{parentId,status:'failed'}})).toBe(1);
+    } finally {
+      requestMock.mockRestore();
+      keys.forEach((key,index)=>{ if(prior[index]===undefined) delete process.env[key]; else process.env[key]=prior[index]; });
+      await db.parent.update({where:{id:parentId},data:{openid:before.openid}});
+    }
+  });
+});

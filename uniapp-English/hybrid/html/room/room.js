@@ -944,7 +944,16 @@ function inputAxis() {
 function canInteractWithFurniture(id){return furniture.has(id)&&!!(furnitureActivityKind(id)||SEATS[id]||WATER_TARGETS[id]||id==='lamp');}
 function householdPracticeTarget(kind){
   if(options.visitMode?.role==='guest'||disposed||lifecycle!=='ready'||!actor)return null;
-  if(kind==='share')return {id:'primary-pet'};
+  if(kind==='share'||kind==='bedtime'||kind==='cheer')return {id:'primary-pet'};
+  if(kind==='lamp')return furniture.has('lamp')?{id:'lamp'}:null;
+  if(kind==='read'){
+    // Do not bypass shared furniture reservations in an active visit.
+    if(visitInteractions?.enabled)return null;
+    const from=['idle','walking','approaching','watering'].includes(actor.state)?actor.ctrl:actor.approachWorld;
+    const shelf=[...furniture].find(([id,target])=>furnitureActivityKind(id)==='read'
+      &&planFurnitureActivity({target,from,bounds,obstacles,furniture,kind:'read'}));
+    return shelf?{id:shelf[0]}:null;
+  }
   if(kind!=='water')return null;
   const current=actor.waterTarget?.id;
   if((actor.pendingWater||actor.state==='watering')&&furniture.has(current))return {id:current,active:true};
@@ -1617,7 +1626,20 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     hasHouseholdPractice:kind=>!!householdPracticeTarget(kind),
     previewHouseholdPractice(kind){
       const target=householdPracticeTarget(kind);
-      if(!target||presentationPaused)return false;
+      if(!target||presentationPaused||commerceBusy||decoration?.active||decoration?.pending||studio.getTrial())return false;
+      if(kind==='lamp'){
+        if(!lampOn&&!setLamp(true,{guided:true}))return false;
+        fx?.say('The lamp is on. 台灯亮着呢！');schedule();return true;
+      }
+      if(kind==='bedtime'){
+        const story=bedtimeStory(Date.now());
+        fx?.say('Good night! 晚安！'+story[0],4800);schedule();return true;
+      }
+      if(kind==='cheer'){
+        const shared=api.playWithPet('cheer').ok;
+        if(shared)fx?.say('Happy birthday! 生日快乐！');
+        return shared;
+      }
       if(kind==='share'){
         const shared=api.playWithPet('snack',{recipe:'juice'}).ok;
         if(shared)fx?.say('谢谢，你把草莓点心递给我啦！');

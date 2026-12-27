@@ -5,6 +5,14 @@ import { fetchWeekly, updateDailyGoal } from '@client/api';
 import { errorMessage } from '@client/utils/format';
 import { studyDay, untilNextStudyDay } from './study-day';
 
+export function notifyPlanChange() {
+  // #ifdef H5
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('wq-daily-goal-change', String(Date.now()));
+  } catch { /* The server already confirmed this change. */ }
+  // #endif
+}
+
 export function useDailyGoal(
   scope: ReturnType<typeof useGuardianPage>, current: () => Child | undefined,
   weekly: { value: WeeklyReport | null },
@@ -137,11 +145,7 @@ export function useDailyGoal(
       pacing.value = !!saved.paceWithReviews;
       goalMessage.value = child.nickname + '的每日目标已更新' +
         (pacing.value ? '，首页会为复习留时间。' : '为 ' + goal.value + ' 个新词。');
-      // #ifdef H5
-      try {
-        if (typeof localStorage !== 'undefined') localStorage.setItem('wq-daily-goal-change', String(Date.now()));
-      } catch { /* The server already confirmed this change. */ }
-      // #endif
+      notifyPlanChange();
     } catch (error) {
       if (!scope.current(owner)) return;
       if ((error as { status?: number })?.status === 409) goalConflict.value = true;

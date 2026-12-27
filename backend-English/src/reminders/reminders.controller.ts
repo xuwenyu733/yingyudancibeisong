@@ -1,3 +1,4 @@
+import { GuardianGuard } from '../auth/guardian';
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -16,14 +17,16 @@ export class RemindersController {
   }
 
   @Post('enabled')
+  @UseGuards(GuardianGuard)
   setEnabled(
     @CurrentUser() parent: ParentUser,
     @Body() dto: UpdateReminderDto,
   ) {
-    return this.remindersService.setEnabled(parent, dto.enabled);
+    return this.remindersService.setEnabled(parent, dto.enabled, dto.reminderTime);
   }
 
   @Post('accept')
+  @UseGuards(GuardianGuard)
   accept(@CurrentUser() parent: ParentUser) {
     return this.remindersService.markAccepted(parent);
   }

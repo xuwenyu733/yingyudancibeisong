@@ -18,12 +18,13 @@
     "migrate:life": "node server/migrate-room-life.mjs",
     "migrate:junior": "node server/migrate-junior-style.mjs",
     "migrate:room-safety": "node server/migrate-room-safety.mjs",
+    "migrate:room-privacy": "node server/migrate-room-privacy.mjs",
     "migrate:room-device": "node server/migrate-room-device.mjs",
     "migrate:learning-sync": "node server/migrate-learning-sync.mjs",
     "moderate:chat": "node server/moderate-chat.mjs"
   },
   "dependencies": {
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.25.0",
     "qrcode": "1.5.4",
     "ws": "8.23.2"
   }

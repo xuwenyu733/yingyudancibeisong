@@ -34,9 +34,9 @@ export function fetchLoginOptions() {
   return request<{ browserEnabled: boolean }>('/auth/options', { auth: false });
 }
 
-export function familyLogin(username: string, password: string, create = false) {
+export function familyLogin(username: string, password: string, create = false, consent = false) {
   return request<{ token: string; user: PublicUser }>(create ? '/auth/family/register' : '/auth/family/login', {
-    method: 'POST', data: { username, password }, auth: false,
+    method: 'POST', data: { username, password, ...(consent ? {guardianConsent:'children-v1'} : {}) }, auth: false,
   });
 }
 
@@ -46,15 +46,15 @@ export function issueFamilyRecoveryCode(username: string, password: string) {
   });
 }
 
-export function resetFamilyPassword(username: string, recoveryCode: string, password: string) {
+export function resetFamilyPassword(username: string, recoveryCode: string, password: string, consent = false) {
   return request<{ token: string; user: PublicUser }>('/auth/family/reset', {
-    method: 'POST', data: { username, recoveryCode, password }, auth: false,
+    method: 'POST', data: { username, recoveryCode, password, ...(consent ? {guardianConsent:'children-v1'} : {}) }, auth: false,
   });
 }
 
-export function bindFamily(username: string, password: string) {
+export function bindFamily(username: string, password: string, consent: boolean) {
   return request<{ token: string; user: PublicUser }>('/auth/family/bind', {
-    method: 'POST', data: { username, password },
+    method: 'POST', data: { username, password, ...(consent ? {guardianConsent:'children-v1'} : {}) },
   });
 }
 
@@ -65,6 +65,7 @@ export async function createChild(data: {
   grade: number
   textbookId?: string
   newWordsPerDay?: number
+  paceWithReviews?: boolean
 }) {
   const profile = capturePracticeProfile()
   checkSelectionStorage()
@@ -139,6 +140,10 @@ export function setReminderEnabled(enabled: boolean) {
     method: 'POST',
     data: { enabled },
   })
+}
+
+export function setReminderTime(reminderTime: string) {
+  return request<ReminderStatus>('/reminders/enabled', { method: 'POST', data: { reminderTime } })
 }
 
 export function previewReminder() {

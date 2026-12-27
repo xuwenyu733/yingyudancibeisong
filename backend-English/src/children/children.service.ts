@@ -39,11 +39,16 @@ export class ChildrenService {
     const newWordsPerDay = dto.newWordsPerDay ?? 10;
     const requestId = dto.requestId?.toLowerCase();
     const id = requestId ? childIdForRequest(parent.id, requestId) : randomUUID();
+    // Match legacy retries byte for byte when no pacing preference was sent.
+    const fields: unknown[] = [id, requestId, nickname, dto.grade, dto.textbookId || null, newWordsPerDay];
+    const legacy = requestId && dto.paceWithReviews !== undefined
+      ? createHash('sha256').update(JSON.stringify(fields)).digest('hex') : undefined;
+    if (dto.paceWithReviews !== undefined) fields.push(dto.paceWithReviews);
     const fingerprint = requestId
-      ? createHash('sha256').update(JSON.stringify([id, requestId, nickname, dto.grade, dto.textbookId || null, newWordsPerDay])).digest('hex')
+      ? createHash('sha256').update(JSON.stringify(fields)).digest('hex')
       : undefined;
     if (fingerprint) {
-      const replay = await this.replayCreation(parent.id, id, fingerprint);
+      const replay = await this.replayCreation(parent.id, id, fingerprint, legacy);
       if (replay) return replay;
     }
 
@@ -55,13 +60,14 @@ export class ChildrenService {
       grade: dto.grade,
       textbookId,
       newWordsPerDay,
+      paceWithReviews: dto.paceWithReviews ?? false,
       reviewLimitPerDay: 40,
     };
     try {
       await this.store.createChildAndSelect(child, fingerprint);
     } catch (error) {
       if (fingerprint && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const replay = await this.replayCreation(parent.id, id, fingerprint);
+        const replay = await this.replayCreation(parent.id, id, fingerprint, legacy);
         if (replay) return replay;
       }
       throw error;
@@ -70,10 +76,10 @@ export class ChildrenService {
     return toPublicChild(child);
   }
 
-  private async replayCreation(parentId: string, childId: string, fingerprint: string) {
+  private async replayCreation(parentId: string, childId: string, fingerprint: string, legacy?: string) {
     const record = await this.store.findChildCreation(childId);
     if (!record) return undefined;
-    if (record.child.parentId !== parentId || record.fingerprint !== fingerprint) {
+    if (record.child.parentId !== parentId || (record.fingerprint !== fingerprint && (!legacy || record.fingerprint !== legacy))) {
       throw new ConflictException('同一次建档请求不能用于不同的档案信息');
     }
     return { ...toPublicChild(record.child), replayed: true };

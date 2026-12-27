@@ -38,9 +38,9 @@
           <text v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</text>
           <text v-if="revealed && word.phonetic" class="phonetic"><text v-if="word.recordingPhonetic" class="clip-label">本课读音 </text><text lang="en">{{ word.phonetic }}</text></text>
           <text v-if="revealed" class="meaning-line"><text v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</text>{{ word.meaning }}</text>
-          <text v-if="revealed && word.example" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
+          <text v-if="revealed && word.example && speaking !== 2" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
           <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
-          <text v-if="revealed && word.exampleForm" class="example-tip">用法 · {{ word.exampleForm.note }}</text>
+          <text v-if="revealed && word.exampleForm && speaking !== 2" class="example-tip">用法 · {{ word.exampleForm.note }}</text>
           <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
           <text v-if="soundCue" class="sound-cue" role="status">这里指「{{ soundCue }}」</text>
           <text v-if="hasGap" class="word-lengths">省略号不用写，前后用空格隔开。</text>
@@ -89,6 +89,21 @@
         <text class="rate-title" role="status" aria-live="polite">{{ answerFeedback }}</text>
         <button class="btn" tabindex="0" :aria-label="nextLabel" :disabled="!draft.picked || saving" @click="next">{{ nextLabel }}</button>
       </view>
+        <!-- Keep adjacent controls stable too: inserting the follow-up panel can
+             leave the native WebView accessibility tree one answer behind. -->
+        <text v-show="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">{{ completedContext }}</text>
+        <view v-show="draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
+          <view v-if="speaking" class="say-card" role="status" aria-live="polite">
+            <text v-if="speaking === 1">{{ word.exampleAudioUrl ? '先听一句，跟着读一遍。' : '边看边读一遍。' }}</text>
+            <text v-if="speaking === 2">不看英文原句，用「{{ word.spelling }}」说完整句话。</text>
+            <text v-if="speaking !== 2" class="say-english" lang="en">{{ word.example }}</text>
+            <text v-if="speaking === 3">词序和词尾一样吗？再换个人或地点，说一句自己的话。</text>
+            <text class="say-safe">自己对照，不录音、不计分。</text>
+          </view>
+          <button :aria-expanded="!!speaking" @click="speakAlong">{{ speakingLabel }}</button>
+          <button v-if="speaking && word.exampleAudioUrl" @click="replayExample">重听原句</button>
+          <button v-if="speaking" @click="stopSpeaking">收起跟读</button>
+        </view>
       <view v-if="error" class="card" role="status">{{ error }}</view>
       <view v-if="voiceLabel" class="voice-pack" :class="{ ready: voiceStatus?.state === 'ready' }">
         <text role="status">{{ voiceLabel }}</text>
@@ -164,7 +179,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   openResult(query);
 });
-const { voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const nextLabel = computed(() => {
   const current = draft.value;
   if (saving.value) return '保存中…';
@@ -857,4 +872,16 @@ function back() {
 }
 .quiz .play:focus-visible {outline:3px solid #ba620d;outline-offset:2px}
 .quiz .study-tools .play.resume-listening { color:#fff; background:#08745b; border-color:#07654f; font-weight:700; }
+
+.say-step{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin:10px 0 4px;min-width:0}
+.say-step.open{padding:12px;border:1px solid #bcded5;background:#f1faf6;border-radius:16px;color:#184d42}
+.say-card{flex-basis:100%;text-align:center;overflow-wrap:anywhere;display:grid;gap:5px;font-size:14px;line-height:1.6}
+.say-english{font-size:18px;font-weight:750}
+.say-safe{color:#46645d;font-size:13px}
+.say-step button{margin:0;min-height:44px;padding:8px 14px;border-radius:14px;box-sizing:border-box;line-height:1.5;font-size:14px;font-weight:700;background:#e6f6ee;color:#075a4a;border:1px solid #a5d8c7}
+.say-step button::after{border:none}
+.say-step button:first-of-type{background:#116959;color:white;border-color:#116959}
+.say-step button:focus-visible{outline:3px solid #995e00;outline-offset:3px}
+.say-full{display:block;margin:10px 0 2px;color:#184d42;font-size:16px;overflow-wrap:anywhere;text-align:center}
+
 </style>

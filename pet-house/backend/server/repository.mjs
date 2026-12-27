@@ -44,6 +44,10 @@ export function createSaveRepository(pool,validate,{sourceRoot}={}){
       const conn=await pool.getConnection();
       try{
         await conn.beginTransaction();
+        if(options.requiresIdentity){
+          const [owners]=await conn.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[namespace]);
+          if(!owners.length)throw Object.assign(new Error('小屋身份已变化，请重新登录。'),{status:401});
+        }
         const result=await saveWithin(conn,namespace,baseRevision,entries,options);
         if(!result.ok||result.unchanged)await conn.rollback();else await conn.commit();
         return result;

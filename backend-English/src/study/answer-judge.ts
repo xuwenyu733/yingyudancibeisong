@@ -79,7 +79,24 @@ function matchesPhrase(input: string, target: string) {
     return false;
   });
 }
-export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false) {
+// Keep ordinary word practice forgiving, but protect case that changes
+// meaning, common initialisms and capitalized names. Letter tiles never
+// ask a child to enter case that the palette cannot express.
+const casePairs = ['who', 'it', 'us', 'polish', 'china', 'may', 'miss', 'brown', 'green', 'candy', 'bill', 'rose'];
+function caseForm(text: string) {
+  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[.\s]/g, '');
+}
+export function caseMismatch(answer: string, expected: string): boolean {
+  const required = expected.trim();
+  if (!casePairs.includes(required.toLowerCase()) &&
+      (!/[A-Z]/.test(required) || /^(internet|how about|what about)$/i.test(required))) return false;
+  const left = caseForm(answer), right = caseForm(required);
+  if (left.toLowerCase() === right.toLowerCase()) return left !== right;
+  // A spelling variant (Labour/Labor) must still have its initials.
+  const tokens = answer.trim().split(/\s+/);
+  return required.split(/\s+/).some((word, i) => /^[A-Z]/.test(word) && !/^[A-Z]/.test(tokens[i] || ''));
+}
+export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false) {
   // 'practice' is also a US verb. 'practise' is never the noun.
   const plain = value.normalize('NFKC').trim();
   if (expected.toLowerCase() === 'practice' && meaning.includes('名词') &&
@@ -89,10 +106,11 @@ export function matchesPracticeSpelling(value: string, expected: string, meaning
   return expected.split('/').some(form => {
     const target = spellingForm(form, form);
     const attempt = spellingForm(plain, form);
-    return attempt === target || (allowPronouns && matchesPhrase(attempt, target));
+    return (!checkCase || !caseMismatch(plain, form)) &&
+      (attempt === target || (allowPronouns && matchesPhrase(attempt, target)));
   }) || (expected.includes('/') && input === normalizeSpelling(expected));
 }
 
-export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = [], meaning = '', allowPronouns = false): boolean {
-  return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate, meaning, allowPronouns));
+export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = [], meaning = '', allowPronouns = false, checkCase = true): boolean {
+  return [word, ...alsoAccept].some(candidate => matchesPracticeSpelling(userInput, candidate, meaning, allowPronouns, checkCase));
 }

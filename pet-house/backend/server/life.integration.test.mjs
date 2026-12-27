@@ -10,7 +10,7 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
  const suffix=randomBytes(8).toString('hex'),ids=['a','b','c'].map(x=>'life-qa-'+x+'-'+suffix),actors=[];
  let admissionTime=0;
  let selected=ids[0],now=Date.UTC(2026,10,7,4),app,base,sequence=0;
- const config={...await loadConfig(),lifeEnabled:true,roomAccessEnabled:true},learningFetcher=async()=>Response.json({currentChildId:selected,items:ids.map((id,i)=>({id,nickname:'生活测试'+i}))});
+ const config={...await loadConfig(),lifeEnabled:true,roomAccessEnabled:true},learningFetcher=async(url,opts)=>url.endsWith('/auth/family/confirm')?Response.json({childId:opts.headers['X-Learning-Child']}):Response.json({currentChildId:selected,items:ids.map((id,i)=>({id,nickname:'生活测试'+i}))});
  const jpeg='data:image/jpeg;base64,'+(await readFile(new URL('../../source-connected/tests/fixtures/life.jpg',import.meta.url))).toString('base64');
  async function start(){app=await createAppServer(config,{roomClock:()=>now,learningFetcher,admissionClock:()=>admissionTime+=1000});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;}
  async function call(actor,path,data){const r=await fetch(base+path,{method:data===undefined?'GET':'POST',headers:{...(actor?{Authorization:'Bearer '+actor.accessToken}:{}),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()};}
@@ -50,6 +50,10 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
   s=await act(a,{type:'claim-career',id:'designer-craft'});assert(s.state.outfits.includes('designer'));await act(a,{type:'wear-career',id:'designer'});
   assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'photo-save',title:'拒绝SVG',image:'data:image/svg+xml,<svg/>'}))).status,400);
   s=await act(a,{type:'photo-save',title:'新家照片',image:jpeg});const photo=s.photos[0];assert.equal((await state(b)).photos.length,0);
+  const authorize=sharingEnabled=>call({accessToken:'a'.repeat(40)},'/api/v1/room-access/guardian',{username:'family-test',password:'fixture-only-password',childId:ids[0],sharingEnabled}).then(good);
+  assert.equal((await call(a,'/api/v1/designs/publish',{roomId:s.activeRoomId})).status,403);
+  assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'}))).status,403);
+  assert.equal((await authorize(true)).sharingEnabled,true);
   const code=good(await call(a,'/api/v1/designs/publish',{roomId:s.activeRoomId})).code;
   s=await act(a,{type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'});let g=good(await call(a,'/api/v1/life/gallery'));assert.equal(g.posts[0].designCode,code);assert.equal(g.total,1);assert.equal(good(await call(b,'/api/v1/life/gallery')).total,0);
   const [left,right]=[key,b.identity.accountKey].sort();await app.pool.execute("INSERT INTO social_friendships(user_a,user_b,requester,state) VALUES(?,?,?,'accepted')",[left,right,key]);
@@ -74,6 +78,14 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
   const [views]=await app.pool.execute('SELECT * FROM `新手_14_小屋生活进度` WHERE `账号编号`=?',[key]);assert.equal(views[0]['当前职业'],'邻里小厨师');
   const [adventureView]=await app.pool.execute('SELECT * FROM `新手_16_创作与伙伴纪念` WHERE `账号编号`=?',[key]);assert.equal(adventureView[0]['已完成创作数'],2);assert.equal(adventureView[0]['分享料理次数'],2);assert.equal(adventureView[0]['已收藏印章数'],3);
   const floorHome=await app.repository.load(key),floorMap=new Map(Object.entries(floorHome.entries)),floors=createEstateStore({storageAdapter:{getItem:k=>floorMap.get(k)??null,setItem:(k,v)=>floorMap.set(k,v),removeItem:k=>floorMap.delete(k)},storageKey:key});assert(floors.selectRoom('room-2').ok);assert((await app.repository.save(key,floorHome.revision,Object.fromEntries(floorMap))).ok);const onSecondFloor=await state(a);assert.equal(onSecondFloor.activeRoomId,'room-2');assert.equal(onSecondFloor.challenges.find(x=>x.id==='forest').checks.find(x=>x.key==='photo').done,false);assert.equal(onSecondFloor.state.adventures.completed.cozy.roomId,'room-1');
+  assert.equal((await state(a)).photos.some(x=>x.id===photo.id),true);
+  await act(a,{type:'photo-delete',id:photo.id});
+  assert.equal((await state(a)).photos.some(x=>x.id===photo.id),false);
+  assert.equal(good(await call(b,'/api/v1/life/gallery')).posts.some(p=>p.id===post),false);
+  assert.equal((await authorize(false)).sharingEnabled,false);
+  assert.equal((await call(b,'/api/v1/designs/'+code)).status,404);
+  assert.equal((await authorize(true)).sharingEnabled,true);
+  assert.equal((await call(b,'/api/v1/designs/'+code)).status,404);
   console.log(JSON.stringify({creativeRewardsAndStamps:true,realMealInventory:true,concurrentMealSafe:true,perFloorPhotoEvidence:true,readableAdventureView:true,lifeNineActivities:true,atomicRollback:true,exactlyOnce:true,twoFloorInventory:true,learningPointsUnchanged:true,friendsOnlyGallery:true,realDesignCode:true,restartPersistence:true,recoverWithoutDuplicateRewards:true}));
- }finally{if(app){for(const a of actors){const key=a.identity.accountKey;await app.pool.execute('DELETE FROM usr_accounts WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM sys_save_slots WHERE namespace=?',[key]);await app.pool.execute('DELETE FROM social_accounts WHERE account_key=?',[key]);}await app.close();}}
+ }finally{if(app){for(const a of actors){const key=a.identity.accountKey;await app.pool.execute('DELETE FROM room_share_policy WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM usr_accounts WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM sys_save_slots WHERE namespace=?',[key]);await app.pool.execute('DELETE FROM social_accounts WHERE account_key=?',[key]);}await app.close();}}
 });

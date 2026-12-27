@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ParentUser } from '../domain/types';
+import { currentCatalogId } from '../data/pep-catalog';
 import type { StudyCheckpointDto } from './dto/study-checkpoint.dto';
 import { readSavedCheckpoint, readStoredResult } from './saved-practice';
 import { assertPrefix, changed, checkpointPaper, validateCheckpoint } from './checkpoint-state';
@@ -18,15 +19,22 @@ export class ContinuityService {
 
   async list(parent: ParentUser) {
     const session = scope(parent);
-    const [open, recent] = await Promise.all([
+    // A parent may change the syllabus or goal on another device without
+    // completing any lesson. Share just the plan fields, not the child profile.
+    const [open, recent, plan] = await Promise.all([
       this.db.studyCheckpoint.findMany({
         where:{session,finishedAt:null},select:visible,orderBy:[{updatedAt:'desc'},{sessionId:'asc'}],take:16,
       }),
       this.db.studyCheckpoint.findMany({
         where:{session,finishedAt:{not:null}},select:visible,orderBy:[{finishedAt:'desc'},{sessionId:'asc'}],take:8,
       }),
+      this.db.child.findFirst({
+        where: { id: session.childId, parentId: parent.id },
+        select: { textbookId: true, newWordsPerDay: true, paceWithReviews: true },
+      }),
     ]);
-    return { childId:parent.currentChildId, open, recent };
+    if (!plan) throw missing();
+    return { childId:parent.currentChildId, open, recent, plan: { ...plan, textbookId: currentCatalogId(plan.textbookId) } };
   }
 
   async detail(parent:ParentUser, id:string) {

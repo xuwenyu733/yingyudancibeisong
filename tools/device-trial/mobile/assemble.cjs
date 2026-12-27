@@ -28,22 +28,26 @@ edit('src/main.ts',s=>{
    .replace('import { startLearningShell } from "./utils/learning-shell";','')
    .replace(marker,'{');
 });
-edit('src/pages/auth/login.vue',s=>s.replace(/<view ref="familyForm" class="family-form">[\s\S]*?<\/view>\n      <!-- #endif -->/,`<view ref="familyForm" class="family-form">
+edit('src/pages/auth/login.vue',s=>s.replace(/<view ref="familyForm" class="family-form">[\s\S]*?<\/view>\n      <\/template>/,`<view ref="familyForm" class="family-form">
         <button class="btn full" :disabled="loading" @click="login(false,true)">{{loading ? '正在打开学习档案…' : '开始本机体验'}}</button>
         <text class="muted" style="display:block;grid-column:1/-1;text-align:center;font-size:14px;line-height:1.65">无需账号，学习进度保存在当前设备。</text>
       </view>
-      <!-- #endif -->`)
- .replace('首次使用，可以请家长陪你一起完成','首次使用，请和家长一起建立学习档案。'));
+      </template>`)
+ .replace('请用昵称。本机体验仅限个人设备和虚构资料。','首次使用，请和家长一起建立学习档案。'));
 fs.copyFileSync(local('mobile/export-study.ts'),file('src/utils/export-study.ts'));
 edit('src/pages/parent/index.vue',s=>s
  .replace('<script setup lang="ts">', `<script setup lang="ts">
 import { useTrialExport } from "../../utils/export-study";
-const { exportStudy, exporting, exportMessage, clearExport } = useTrialExport(() => scope);`)
+const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearExport } = useTrialExport(() => scope);`)
+ .replace('<PrivacyCenter ref=', '<PrivacyCenter local-only ref=')
  .replace('const scope = useGuardianPage(() => {','const scope = useGuardianPage(() => {\n  clearExport();')
  .replace(/    <view class="card family-practice">\n      <button class="btn btn-line" @click="showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
       <text class="tip-title">本机档案</text>
       <text class="muted">学习记录和小屋仅在这台设备上保存。卸载或清除应用数据会删除记录。测试版不连接线上账号或好友。</text>
       <text class="muted">换到联机版时，先完成手上的练习，再为每个孩子单独导出。积分、测验、小屋和照片仍留在这里。</text>
+      <text class="muted">迁移文件将加密。用独立口令，切勿使用家庭密码。口令丢失后请在原设备重新导出。</text>
+      <input class="field" v-model="passcode" password maxlength="128" placeholder="设置迁移口令，至少 10 位" aria-label="设置迁移口令" />
+      <input class="field" v-model="repeatPasscode" password maxlength="128" placeholder="再次输入迁移口令" aria-label="重复迁移口令" />
       <button class="btn btn-line" :disabled="exporting" @click="exportStudy">导出学习记录</button>
       <text v-if="exportMessage" role="status" class="muted">{{ exportMessage }}</text>
     </view>

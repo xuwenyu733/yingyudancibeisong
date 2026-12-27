@@ -47,3 +47,9 @@ body:has(.social-panel:not([hidden]),.social-visit)>.pet-room-nameplate{visibili
  .social-chat>strong{grid-column:1/-1}.social-chat form{align-content:start;gap:4px}.social-chat textarea{height:60px;resize:none}.social-chat form button{min-height:36px;padding:5px 14px}
  .social-messages{min-height:0}.social-panel h3{margin:10px 0 6px}
 }
+.social-chat-tools{display:flex;flex-wrap:wrap;gap:6px}
+.social-chat-tools button{flex:1 1 auto;min-height:40px}
+@media (orientation:landscape) and (max-height:540px){
+ .social-chat-tools{grid-column:1/-1;justify-content:flex-end}
+ .social-chat-tools button{flex:0 0 auto;min-height:36px}
+}

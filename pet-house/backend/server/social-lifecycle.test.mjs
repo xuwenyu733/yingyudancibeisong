@@ -22,6 +22,7 @@ function fixture(){
   if(sql.startsWith('INSERT INTO social_invitations')){state.invites.set(values[0],{invitation_id:values[0],host_key:values[1],guest_key:values[2],state:'pending',expires_at:new Date(Date.now()+600000)});return [{affectedRows:1},[]];}
   if(sql.startsWith('SELECT * FROM social_invitations'))return [state.invites.has(values[0])?[{...state.invites.get(values[0])}]:[],[]];
   if(sql.startsWith('UPDATE social_invitations SET state=?')){const item=state.invites.get(values[1]);if(!item||values[2]&&item.state!==values[2])return [{affectedRows:0},[]];item.state=values[0];return [{affectedRows:1},[]];}
+  if(sql.startsWith('DELETE FROM social_messages')){state.messages=[];return [{affectedRows:1},[]];}
   if(sql.startsWith('INSERT INTO social_messages')){state.messages.push({message_id:String(state.messages.length+1),recipient_key:values[1],body:values[3],created_at:new Date(),client_id:values[2]});return [{affectedRows:1},[]];}
   if(sql.startsWith('SELECT CAST(message_id AS CHAR) message_id,recipient_key'))return [state.messages.filter(item=>item.client_id===values[1]),[]];
   throw new Error('Unexpected query: '+sql);

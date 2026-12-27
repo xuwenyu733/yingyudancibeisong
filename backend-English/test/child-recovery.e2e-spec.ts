@@ -44,7 +44,7 @@ describe('Child creation request recovery (e2e)', () => {
   async function register() {
     const api = request(app.getHttpServer());
     const credentials = { username: 'child-qa-' + randomBytes(8).toString('hex'), password: randomUUID() };
-    const account = reply.family(await api.post('/api/auth/family/register').send(credentials).expect(201));
+    const account = reply.family(await api.post('/api/auth/family/register').send({...credentials,guardianConsent:'children-v1'}).expect(201));
     return { account, api, credentials };
   }
 
@@ -81,7 +81,7 @@ describe('Child creation request recovery (e2e)', () => {
   });
 
   it('rejects altered forms, preserves sibling selection, and scopes request keys to a family', async () => {
-    const { account, api } = await register();
+    const { account, api, credentials } = await register();
     const other = (await register()).account;
     const db = app.get(PrismaService);
     const books = await db.textbook.findMany({ where: { grade: 3, id: { startsWith: 'pep-g3' } }, orderBy: { id: 'asc' }, take: 2 });
@@ -92,7 +92,9 @@ describe('Child creation request recovery (e2e)', () => {
     const distinctChild = reply.child(await create(other.token, body).expect(201));
     expect(distinctChild.id).not.toBe(child.id);
     const sibling = reply.child(await create(account.token, { nickname: '同学', grade: 3 }).expect(201));
-    await api.post('/api/children/' + child.id + '/textbook').auth(account.token, { type: 'bearer' })
+    const gate = await api.post('/api/auth/guardian/unlock').auth(account.token, { type: 'bearer' }).send(credentials).expect(201);
+    const approved = reply.grant(gate);
+    await api.post('/api/children/' + child.id + '/textbook').auth(account.token, { type: 'bearer' }).set('X-Guardian-Grant', approved.grant)
       .send({ textbookId: books[1].id }).expect(201);
     for (const changes of [{ nickname: '别的名字' }, { grade: 4 }, { textbookId: books[1].id }, { newWordsPerDay: 20 }]) {
       await create(account.token, { ...body, ...changes }).expect(409);
@@ -133,7 +135,7 @@ describe('Child creation request recovery (e2e)', () => {
     const originalChild = reply.child(await api.post('/api/children').auth(browser.token, { type: 'bearer' })
       .send({ nickname: '体验档案', grade: 3 }).expect(201));
     const bind = (body: { username: string; password: string }, token = browser.token) =>
-      api.post('/api/auth/family/bind').auth(token, { type: 'bearer' }).send(body);
+      api.post('/api/auth/family/bind').auth(token, { type: 'bearer' }).send({...body,guardianConsent:'children-v1'});
     await bind(credentials).expect(409);
     const newCredentials = { username: 'bound-qa-' + randomBytes(8).toString('hex'), password: randomUUID() };
     const bound = reply.family(await bind(newCredentials).expect(201));
@@ -164,7 +166,7 @@ describe('Child creation request recovery (e2e)', () => {
     expect(reply.children(await read(returning.token).expect(200)).currentChildId).toBe(child.id);
     const credentials = { username: 'trial-' + randomBytes(8).toString('hex'), password: randomUUID() };
     const bound = reply.family(await api.post('/api/auth/family/bind').auth(returning.token, { type: 'bearer' })
-      .send(credentials).expect(201));
+      .send({...credentials,guardianConsent:'children-v1'}).expect(201));
     const oldDevice = async () => {
       const denial = reply.error(await api.post('/api/auth/browser').send({ deviceKey: first.deviceKey }).expect(403));
       expect(denial.message).toContain('已绑定家庭账号');

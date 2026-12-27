@@ -79,6 +79,13 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
    row.petRevision=petRevision;
    if(!row.pet||differentPet(row.pet,pet)){cancel(row);row.pet=pet;touch();changed(row);}
   },
+  forgetActor(key){
+   for(const map of [hosts,guests])for(const [id,row]of map){
+    if(row.hostKey!==key&&row.guestKey!==key&&row.actorKey!==key)continue;
+    cancel(row);map.delete(id);touch();changed(row);
+   }
+   for(const map of [retired,receipts])for(const id of map.keys())if(id.startsWith(key+':'))map.delete(id);
+  },
   removeInvitation(id){for(const row of guests.values())if(row.id===id&&row.active){onChange(row.guestKey);row.active=false;cancel(row);touch();changed(row);}},
   snapshot(hostKey,homeRevision){prune();const owner=hosts.get(hostKey);return {ok:true,runtimeId,revision,serverNow:now(),homeRevision,owner:owner?.active?{...publicRow(owner),position:owner.position,seatId:owner.seatId||null,busy:owner.busy||false}:null,visitors:this.list(hostKey).slice(0,12).map(publicRow)};},
  };

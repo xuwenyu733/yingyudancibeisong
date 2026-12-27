@@ -17,6 +17,7 @@ const grade = ref(stage.value === 'junior' ? 7 : 3)
 const textbookId = ref('')
 const avatarId = ref(localStorage.getItem('wq_avatar_id') || AVATAR_OPTIONS[0].id)
 const dailyGoal = ref(10)
+const paceWithReviews = ref(true)
 const books = ref<Textbook[]>([])
 const loadingBooks = ref(true)
 const bookError = ref('')
@@ -24,7 +25,7 @@ const loading = ref(false)
 const errorText = ref('')
 const router = useRouter()
 const route = useRoute()
-const { canRestore, chooseArchive, restoreArchive, clearTransfer, disposeTransfer,
+const { canRestore, lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, disposeTransfer,
   transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
     void router.replace(afterCreate())
   })
@@ -76,6 +77,7 @@ async function submit() {
       grade: grade.value,
       textbookId: textbookId.value || undefined,
       newWordsPerDay: dailyGoal.value,
+      paceWithReviews: paceWithReviews.value,
     })
     try {
       localStorage.setItem('wq_avatar_id:' + child.id, avatarId.value)
@@ -123,6 +125,11 @@ onMounted(() => {
 
         <div v-if="canRestore" class="first-transfer">
           <button class="btn line" type="button" :disabled="loading || importing" @click="chooseArchive">{{ transfer ? '重新选择学习文件' : '从旧离线版导入学习记录' }}</button>
+          <div v-if="lockedFile" class="device-fields">
+            <input v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+            <button type="button" class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
+            <button type="button" class="btn line" @click="clearTransfer">取消</button>
+          </div>
           <form v-if="transfer" @submit.prevent="restoreArchive">
             <strong>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</strong>
             <p class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</p>
@@ -206,7 +213,11 @@ onMounted(() => {
             {{ goal }}词
           </button>
         </div>
-        <p class="hint">建档后，家长可以把每天的新词目标调整为 1–30 个。复习另算。</p>
+        <button class="pill pace-choice" type="button" :aria-pressed="paceWithReviews"
+          :class="{active: paceWithReviews}" :disabled="loading" @click="paceWithReviews = !paceWithReviews">
+          给复习留时间 · {{ paceWithReviews ? '已开启' : '已关闭' }}
+        </button>
+        <p class="hint">开启后，复习多时首页会少推荐新词。家长可随时调整开关和每日目标（1–30 词）。</p>
 
         <button class="btn block" :disabled="loading || loadingBooks || !!bookError" @click="submit">
           {{ loading ? '保存中...' : '创建档案，开始冒险' }}
@@ -430,6 +441,7 @@ onMounted(() => {
 .form .label {margin-top:14px;font-size:15px;}
 .form .field {margin-top:6px;}
 .form .hint {margin-top:4px;}
+.pace-choice { margin-top:12px; padding:8px 14px; }
 .form .pill {min-height:42px;border-radius:14px;}
 .pill.active {background:var(--brand);color:white;}
 .avatar.active {box-shadow:0 0 0 3px #fff,0 0 0 5px #13876d;}

@@ -9,6 +9,7 @@ import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { chromium, devices, webkit } from 'playwright';
 import { createAppServer } from '../pet-house/backend/server/server.mjs';
 import { loadConfig } from '../pet-house/backend/server/config.mjs';
+import { checkPrivacyJourneys } from './check-privacy-journeys.mjs';
 import { checkFamilyContinuity } from './check-family-continuity.mjs';
 import { checkRoomDesignSharing } from './check-room-design-sharing.mjs';
 
@@ -136,11 +137,12 @@ async function waitForHealth(child) {
   throw new Error('学习后端未能就绪');
 }
 
-async function request(path, data, token, expected = data === undefined ? 200 : 201) {
+async function request(path, data, token, expected = data === undefined ? 200 : 201, grant) {
+  if (path === '/auth/family/register') data = {...data,guardianConsent:'children-v1'};
   const response = await fetch(directApi + path, {
     method: data === undefined ? 'GET' : 'POST',
     headers: { ...(data === undefined ? {} : { 'Content-Type':'application/json' }),
-      ...(token ? { Authorization:'Bearer ' + token } : {}) },
+      ...(token ? { Authorization:'Bearer ' + token } : {}), ...(grant ? {'X-Guardian-Grant':grant} : {}) },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   assert.equal(response.status, expected, path + ': ' + await response.clone().text());
@@ -363,9 +365,8 @@ async function checkLearningExperience(browser, includePc) {
 
 async function checkReviewPacing(browser, mobile) {
   const origin = mobile ? mobileUrl : pcUrl;
-  const { token } = await request('/auth/family/register', {
-    username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID(),
-  });
+  const login = {username:'qa-' + randomBytes(7).toString('hex'), password:randomUUID()};
+  const { token } = await request('/auth/family/register',login);
   const child = await request('/children', { nickname:'节奏核对', grade:7, newWordsPerDay:10 }, token);
   const goal = '/children/' + child.id + '/daily-goal';
   const context = await browser.newContext(mobile ? mobileDevice : {viewport:{width:1440,height:900}});
@@ -376,14 +377,25 @@ async function checkReviewPacing(browser, mobile) {
     const page = await openJourneyPage(context);
     const button = selector => page.locator(selector + ':visible').first();
     const save = async status => {
-      const posted = page.waitForResponse(r => r.url() === apiBase + goal && r.request().method() === 'POST');
+      const submitted = () => page.waitForResponse(r => r.url() === apiBase + goal && r.request().method() === 'POST');
+      let posted = submitted();
       await button('.goal-save').click();
+      if (status === 409) {
+        const denied=await posted;
+        assert.equal(denied.status(),403);
+        assert.equal((await denied.json()).code,'GUARDIAN_REQUIRED');
+        await button(mobile?'.guardian-account input':'.guardian-account').fill(login.username);
+        await button(mobile?'.guardian-password input':'.guardian-password').fill(login.password);
+        posted = submitted();
+        await button('.guardian-verify').click();
+      }
       assert.equal((await posted).status(), status);
     };
     await page.goto(origin + (mobile ? '/#/pages/parent/index' : '/parent'));
     await button('.pace-switch').click();
     // A different browser changes the goal. No same-storage event is fired.
-    await request(goal, {newWordsPerDay:15}, token);
+    const {grant} = await request('/auth/guardian/unlock',login,token);
+    await request(goal, {newWordsPerDay:15}, token,201,grant);
     await save(409);
     await button('.goal-reload').click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.goal-count select'))
@@ -406,11 +418,13 @@ async function checkReviewPacing(browser, mobile) {
 
 async function checkEvidenceBreakdown(browser, includePc) {
   const {DatabaseSync}=await import('node:sqlite');
+  // Each device gets an isolated child in the same test family. Do not
+  // consume an extra registration or disable the real signup rate limiter.
+  const token=(await request('/auth/family/register',{
+    username:'qa-' + randomBytes(7).toString('hex'),password:randomUUID(),
+  })).token;
   for(const mobile of includePc ? [false,true] : [true]) {
     const origin=mobile ? mobileUrl : pcUrl;
-    const token=(await request('/auth/family/register',{
-      username:'qa-' + randomBytes(7).toString('hex'),password:randomUUID(),
-    })).token;
     const child=await request('/children',{ nickname:'首答核对',grade:7,textbookId:'original-g7-science-v1' },token);
     const practice=await request('/study/practice',{unitId:'original-g7-science-v1-observe'},token);
     const words=practice.words.slice(0,3).map((word,i)=>({
@@ -893,7 +907,7 @@ try {
     previews.push(player);
   }
   await writeFile(sqlite, '', { flag:'wx' });
-  const env = { ...process.env, NODE_ENV:'development', PORT:String(learningPort), LEARNING_HTTP_HOST:'127.0.0.1', AUTH_SECRET:randomBytes(32).toString('hex'),
+  const env = { ...process.env, NODE_ENV:'development', PORT:String(learningPort), LEARNING_HTTP_HOST:'127.0.0.1', PRIVACY_ROOM_ORIGIN:roomUrl, AUTH_SECRET:randomBytes(32).toString('hex'),
     // A linked Prisma client can resolve a relative URL in its own package.
     // Pin migrations and the server to the very same disposable database.
     DATABASE_URL:'file:' + sqlite.split(sep).join('/'), CORS_ORIGINS:[pcUrl,mobileUrl,roomUrl].join(',') };
@@ -960,6 +974,10 @@ try {
       args:['--enable-unsafe-swiftshader','--use-angle=swiftshader'],
     });
   }
+  if (process.env.QA_PRIVACY_ONLY==='1') {
+    if (onlyFamily) throw Error('Privacy tests need both isolated databases.');
+    await checkPrivacyJourneys(browser,{pcUrl,mobileUrl,mobileDevice});
+  } else {
   const onlyFirstProfile = process.env.QA_FIRST_PROFILE_ONLY === '1';
   const onlyExperience = process.env.QA_LEARNING_EXPERIENCE_ONLY === '1';
   const onlyEvidence = process.env.QA_LEARNING_EVIDENCE_ONLY === '1';
@@ -983,6 +1001,7 @@ try {
     await checkEvidenceBreakdown(browser,includePc);
   }
   if (onlyEvidence) await checkEvidenceBreakdown(browser,process.env.QA_JOURNEY_MOBILE_ONLY !== '1');
+  }
 } finally {
   if (browserServer) await browserServer.kill();
   else if (browser) await browser.close();

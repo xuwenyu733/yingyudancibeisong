@@ -58,6 +58,7 @@ export const reply = {
     user: 'object',
     deviceKey: 'string',
   }),
+  grant: fields<{grant:string; expiresIn:number}>({ grant:'string', expiresIn:'number' }),
   family: fields<Payload<AuthController['familyLogin']>>({
     token: 'string',
     user: 'object',

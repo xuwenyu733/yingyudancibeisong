@@ -10,14 +10,16 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const header=el('header',undefined,panel);el('strong','我的朋友',header);const closeButton=el('button','关闭',header);
  const identity=el('div',undefined,panel);identity.className='social-id';const idLabel=el('span','我的ID：',identity),idValue=el('strong',client.identity.publicId,idLabel);const copy=el('button','复制ID',identity);
  const tabs=el('nav',undefined,panel),friendTab=el('button','好友',tabs),chatTab=el('button','聊天',tabs),inviteTab=el('button','参观邀请',tabs);
- const status=el('p','按完整ID添加朋友，对方同意后即可聊天。',panel);status.className='social-status';status.setAttribute('role','status');
+ const status=el('p','按完整 ID 添加认识的朋友。私聊须双方家长允许。',panel);status.className='social-status';status.setAttribute('role','status');
  const friendView=el('div',undefined,panel),chatView=el('div',undefined,panel),inviteView=el('div',undefined,panel);friendView.className='social-scroll';chatView.className='social-chat';inviteView.className='social-scroll';chatView.hidden=inviteView.hidden=true;
  const searchForm=el('form',undefined,friendView),search=el('input',undefined,searchForm),searchButton=el('button','搜索ID',searchForm);searchButton.type='submit';search.placeholder='例如 PET-012345ABCD';search.maxLength=20;search.setAttribute('aria-label','朋友的账号ID');
  const searchResult=el('div',undefined,friendView),requests=el('div',undefined,friendView),friends=el('div',undefined,friendView),blocks=el('details',undefined,friendView);el('summary','已屏蔽的账号',blocks);const blockList=el('div',undefined,blocks);
  requests.setAttribute('aria-label','好友申请列表');friends.setAttribute('aria-label','我的好友列表');inviteView.setAttribute('aria-label','参观邀请列表');
  const chatTitle=el('strong','先在好友列表选择“聊天”',chatView),history=el('div',undefined,chatView);history.className='social-messages';history.setAttribute('role','log');history.setAttribute('aria-label','聊天记录');
  const form=el('form',undefined,chatView),text=el('textarea',undefined,form),send=el('button','发送',form);text.maxLength=1000;text.rows=3;text.placeholder='和朋友说点什么（最多1000字）';text.setAttribute('aria-label','聊天消息');send.type='submit';send.disabled=text.disabled=true;
- const reportStatus=el('button','查看我的举报',chatView);reportStatus.type='button';
+ const chatTools=el('div',undefined,chatView);chatTools.className='social-chat-tools';
+ const clearChat=el('button','清空对话',chatTools);clearChat.disabled=true;
+ const reportStatus=el('button','查看我的举报',chatTools);reportStatus.type='button';
  reportStatus.onclick=()=>void action(async()=>{
   const result=await client.request('reports');
   notice(result.items.length?result.items.map(item=>'消息 '+item.id+' · '+({pending:'待处理',reviewed:'已处理',dismissed:'已结案'}[item.state]||'已提交')).join('；'):'暂无举报记录');
@@ -45,19 +47,40 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    }
   }
  }history.scrollTop=history.scrollHeight;}
- let chatLocked=false,chatChecking=false,selectedPeer=null;
+ let chatLocked=false,chatChecking=false,selectedPeer=null,clearing=false;
+ function forgetChat(id){
+  drafts.delete(id);pendingSends.delete(id);
+  if(peerId!==id)return;
+  ++chatGeneration;latest='0';messageRows=[];history.replaceChildren();text.value='';chatChecking=false;chatControls();
+ }
+ clearChat.onclick=()=>void action(async()=>{
+  const selected=peerId;
+  if(!selected||clearing||sending||!win.confirm('清空和这位好友的对话？双方都看不到这些消息了。已经提交的举报会单独处理。'))return;
+  clearing=true;chatControls();
+  try{
+   await client.post('clear-chat',{peerId:selected});
+   forgetChat(selected);if(peerId===selected)notice('已清空双方的聊天记录。');
+  }finally{clearing=false;chatControls();}
+ });
  const deniedPeers=new Set();
  function chatControls(){
   text.disabled=!peerId||chatLocked||deniedPeers.has(peerId);
+  clearChat.disabled=!peerId||clearing||sending;
+  text.disabled=text.disabled||clearing;
   send.disabled=text.disabled||sending;
  }
  const currentChat=(selected,serial)=>!disposed&&selected===peerId&&serial===chatGeneration;
  function chatError(error,selected,serial){
-  if(!currentChat(selected,serial))return;
-  if(error.status===403||error.code==='CHAT_DISABLED'||error.code==='CHAT_POLICY_REQUIRED'){
-   ++chatGeneration;deniedPeers.add(selected);
-   chatLocked=true;chatChecking=false;chatControls();
-   history.replaceChildren();messageRows=[];latest='0';
+  const denied=error.status===403||error.code==='CHAT_DISABLED'||error.code==='CHAT_POLICY_REQUIRED';
+  if(!currentChat(selected,serial)){
+   // A late denial for another conversation must not expose its saved draft
+   // or clear the text the child is writing to a different friend.
+   if(!disposed&&denied&&selected!==peerId){deniedPeers.add(selected);forgetChat(selected);}
+   return;
+  }
+  if(denied){
+   deniedPeers.add(selected);chatLocked=true;
+   forgetChat(selected);
    if(view==='chat')notice((error.message||'现在不能私聊。')+' 设置恢复后，点「聊天」再试。');
   }else if(view==='chat')notice(error.message||'聊天暂时没有连上，请再试一次。');
  }
@@ -68,7 +91,8 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   try{result=await client.messages(selected,initial||latest==='0'?undefined:latest);}
   catch(error){chatError(error,selected,serial);return;}
   if(!currentChat(selected,serial))return;
-  if(initial){deniedPeers.delete(selected);chatChecking=false;chatControls();notice('私聊只对你和这位好友可见。');}
+  if(result.reset){messageRows=[];latest='0';history.replaceChildren();}
+  if(initial){deniedPeers.delete(selected);chatChecking=false;chatControls();notice('对话最多保留 30 天。别发姓名和电话，遇到问题请举报。');}
   const seen=new Set(messageRows.map(message=>message.id));for(const message of result.messages)if(!seen.has(message.id)){seen.add(message.id);messageRows.push(message);}messageRows.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);messageRows=messageRows.slice(-300);const cursor=result.messages.at(-1)?.id;if(cursor&&BigInt(cursor)>BigInt(latest))latest=cursor;if(initial||result.messages.length)paintMessages();
  }
  async function chat(user){
@@ -90,7 +114,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    for(const user of state.incoming){const item=row(requests,user.name+' · '+user.publicId);button(item,'同意',async()=>{await client.post('respond',{peerId:user.publicId,accept:true});signature='';notice('已经成为好友');});button(item,'拒绝',async()=>{await client.post('respond',{peerId:user.publicId,accept:false});signature='';});}
    for(const user of state.outgoing)el('p','等待 '+user.name+' 同意好友申请',requests);
    el('h3','我的好友',friends);if(!state.friends.length)el('p','还没有好友，先搜索对方的ID吧。',friends);
-   for(const user of state.friends){const item=row(friends,user.name+(user.unread?' · '+user.unread+'条新消息':''));el('small',user.publicId,item);button(item,'聊天',()=>chat(user));button(item,'邀请参观',async()=>{await beforeInvite();await client.post('invite',{peerId:user.publicId});signature='';tab('invites');notice('邀请已送达，在这里可以查看对方是否同意。');});const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{await client.post('remove',{peerId:user.publicId});signature='';notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{await client.post('block',{peerId:user.publicId,block:true});signature='';notice('已屏蔽该账号');});}
+   for(const user of state.friends){const item=row(friends,user.name+(user.unread?' · '+user.unread+'条新消息':''));el('small',user.publicId,item);button(item,'聊天',()=>chat(user));button(item,'邀请参观',async()=>{await beforeInvite();await client.post('invite',{peerId:user.publicId});signature='';tab('invites');notice('邀请已送达，在这里可以查看对方是否同意。');});const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{if(!win.confirm('移除这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('remove',{peerId:user.publicId});forgetChat(user.publicId);signature='';notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{if(!win.confirm('屏蔽这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('block',{peerId:user.publicId,block:true});forgetChat(user.publicId);signature='';notice('已屏蔽该账号');});}
    for(const user of state.blocks){const item=row(blockList,user.name+' · '+user.publicId);button(item,'解除屏蔽',async()=>{await client.post('block',{peerId:user.publicId,block:false});signature='';});}
    el('h3','来访和参观',inviteView);if(!state.invitations.length)el('p','暂无有效邀请。好友发来邀请后，可在这里确认参观。',inviteView);
    for(const invitation of state.invitations){const item=row(inviteView,(invitation.direction==='sent'?'邀请 '+invitation.name+' 来我家':invitation.name+' 邀请我参观'));const active=['pending','accepted'].includes(invitation.state);
@@ -100,7 +124,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     else{button(item,invitation.state==='accepted'?'再次参观':'接受并参观',async()=>{if(openingVisit||disposed)return;openingVisit=true;const serial=++visitGeneration;try{if(invitation.state==='pending')await client.post('invitation',{id:invitation.id,action:'accept'});if(disposed||serial!==visitGeneration)return;if(visit)await visit.close();onVisiting(true);close();visitAbort=new win.AbortController();const next=await openFriendVisit({client,id:invitation.id,doc,signal:visitAbort.signal,isActive:()=>!disposed&&serial===visitGeneration,onClose:message=>{visit=null;onVisiting(false);if(message&&!disposed){notice(message);showVisitNotice(message,false);}}});if(disposed||serial!==visitGeneration)await next.close();else visit=next;signature='';}catch(error){onVisiting(false);if(!disposed&&serial===visitGeneration)open('invites');throw error;}finally{openingVisit=false;}});if(invitation.state==='pending')button(item,'暂不参观',async()=>{await client.post('invitation',{id:invitation.id,action:'decline'});signature='';notice('已婉拒这次邀请');});}
    }
   }
-  if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId)){++chatGeneration;peerId=null;selectedPeer=null;chatLocked=false;chatChecking=false;text.value='';messageRows=[];history.replaceChildren();chatControls();notice('好友关系已变化，暂时不能继续聊天。');}else await loadMessages();}
+  if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId)){forgetChat(peerId);peerId=null;selectedPeer=null;chatLocked=false;chatChecking=false;text.value='';messageRows=[];history.replaceChildren();chatControls();notice('好友关系已变化，暂时不能继续聊天。');}else await loadMessages();}
  }catch(error){if(opened)notice(error.message);}finally{busy=false;}}
  searchForm.onsubmit=event=>{event.preventDefault();void action(async()=>{searchButton.disabled=true;try{const result=await client.search(search.value);searchResult.replaceChildren();const user=result.user,item=row(searchResult,user.name+' · '+user.publicId);if(user.self)el('p','这是你自己的账号',item);else if(user.relation==='accepted')button(item,'聊天',()=>chat(user));else button(item,'添加朋友',async()=>{await client.post('request',{peerId:user.publicId});notice('申请已发送，等待对方同意。');signature='';});}finally{searchButton.disabled=false;}});};
  form.onsubmit=event=>{
@@ -114,7 +138,9 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   void action(async()=>{
    try{
     const result=await client.send(selected,content,clientId);
-    if(pendingSends.get(selected)?.id===clientId)pendingSends.delete(selected);
+    // Switching away and back is fine. A cleared conversation is not.
+    if(pendingSends.get(selected)?.id!==clientId)return;
+    pendingSends.delete(selected);
     if(drafts.get(selected)===content)drafts.delete(selected);
     if(disposed||peerId!==selected||chatLocked||deniedPeers.has(selected))return;
     if(text.value===content)text.value='';

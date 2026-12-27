@@ -3,6 +3,15 @@ import { test } from 'node:test';
 import { createChildRequestTracker } from '../../packages/learning-core/child-creation-request.ts';
 
 const form = { nickname:'待保存的孩子', grade:2, textbookId:'garden', newWordsPerDay:10 };
+test('a pacing choice survives retries and a pre-upgrade pending request is reused', () => {
+  const {make}=fixture();
+  const prior=make().start('family-old',form);
+  const paced={...form,paceWithReviews:true};
+  assert.equal(make().start('family-old',paced),prior);
+  const current=make().start('family-new',paced);
+  assert.equal(make().start('family-new',paced),current);
+  assert.notEqual(make().start('family-new',{...form,paceWithReviews:false}),current);
+});
 function fixture() {
   const storage = new Map();
   const make = () => createChildRequestTracker({

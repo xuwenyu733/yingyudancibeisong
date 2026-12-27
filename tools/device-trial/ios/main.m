@@ -38,7 +38,7 @@
     [cfg.userContentController addScriptMessageHandler:self name:@"questRoom"];
     [cfg.userContentController addScriptMessageHandler:self name:@"questPhoto"];
     [cfg.userContentController addScriptMessageHandler:self name:@"questStudy"];
-    NSString *study=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/index.html'){window.DevicePhotos={saveStudy:data=>{if(typeof data!=='string'||data.length>100000)return false; window.webkit.messageHandlers.questStudy.postMessage(data);return true}}}";
+    NSString *study=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/index.html'){window.DevicePhotos={saveStudy:data=>{if(typeof data!=='string'||data.length>136000)return false; window.webkit.messageHandlers.questStudy.postMessage(data);return true}}}";
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:study injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     NSString *watch=@"(()=>{function refresh(){window.webkit.messageHandlers.questRoom.postMessage(/^#\\/pages\\/room\\/index(?:\\?|$)/.test(location.hash)?'room':'learn')};"
         "window.addEventListener('hashchange',refresh);window.addEventListener('popstate',refresh);"
@@ -77,9 +77,9 @@
     if([message.name isEqualToString:@"questStudy"] && message.frameInfo.isMainFrame &&
         [message.frameInfo.request.URL.path isEqualToString:@"/index.html"] &&
         [self.web.URL.fragment hasPrefix:@"/pages/parent/index"] && !self.presentedViewController &&
-        s.length<=100000 && [s hasPrefix:@"{\"format\":\"wordquest.review.v1\","]) {
+        s.length<=136000 && [s hasPrefix:@"{\"format\":\"wordquest.secure.v2\","]) {
         NSData *data=[s dataUsingEncoding:NSUTF8StringEncoding];
-        if(!data || data.length>100000)return;
+        if(!data || data.length>136000)return;
         NSString *name=[NSString stringWithFormat:@"WordQuest-study-%@.json",NSUUID.UUID.UUIDString];
         NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
         if(![data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]) {

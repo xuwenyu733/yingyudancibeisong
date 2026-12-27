@@ -1,3 +1,4 @@
+import {readSharedDesign} from './room-privacy.mjs';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -21,7 +22,7 @@ export function reconcileRoomStyle(previous,value,roomId){
  }
  return style;
 }
-export async function createEconomicAuthority(pool,{repository,validate,sourceRoot,clock=Date.now,learningApi='http://127.0.0.1:3010/api',learningIdentityNamespace=learningApi,learningFetcher=fetch,persistentCursor=false}={}){
+export async function createEconomicAuthority(pool,{repository,validate,sourceRoot,clock=Date.now,learningApi='http://127.0.0.1:3010/api',learningIdentityNamespace=learningApi,learningFetcher=fetch,persistentCursor=false,managedSharing=false}={}){
  const load=x=>import(pathToFileURL(resolve(sourceRoot,x)).href);
  const [{createEstateStore},{createEconomy,furnitureProduct},{createProfile,previousDay},{createCompanionStore},{giftSku}]=await Promise.all(['estate-state.mjs','economy.mjs','profile.mjs','companion-state.mjs','gift-catalog.mjs'].map(load));
  const {snapshotRoom,applyRoomSnapshot}=await load('room-world.mjs');
@@ -47,7 +48,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     case 'expand':result=success(economy.expand({requestId:input.requestId}));break;
     case 'set-room-level':result=success(economy.setRoomLevel(a.level,{requestId:input.requestId}));break;
     case 'create-room':result=success(estate.createRoom({...(a.name===undefined?{}:{name:a.name}),...(a.template===undefined?{}:{template:a.template}),requestId:input.requestId}));if(result.roomId)success(estate.selectRoom(result.roomId));break;
-    case 'apply-design':{if(!/^(?:\d{4}|s[0-9a-f]{24})$/.test(a.code||'')||typeof a.buyMissing!=='boolean')throw fail('请重新查询装修码并确认购买');const [rows]=await c.execute('SELECT snapshot_json FROM social_room_designs WHERE design_code=?',[a.code]);if(!rows.length)throw fail('装修码不存在');result=success(estate.applyRoomDesign(room,{snapshot:parse(rows[0].snapshot_json),buyMissing:a.buyMissing,requestId:input.requestId,...a.expectedFingerprint===undefined?{}:{expectedFingerprint:a.expectedFingerprint}}));break;}
+    case 'apply-design':{if(!/^(?:\d{4}|s[0-9a-f]{24})$/.test(a.code||'')||typeof a.buyMissing!=='boolean')throw fail('请重新查询装修码并确认购买');const design=await readSharedDesign(c,account,a.code,managedSharing,{lock:true});result=success(estate.applyRoomDesign(room,{snapshot:parse(design.snapshot_json),buyMissing:a.buyMissing,requestId:input.requestId,...a.expectedFingerprint===undefined?{}:{expectedFingerprint:a.expectedFingerprint}}));break;}
     case 'check-in':result=success(profile.checkIn(today(now)));success(companion.checkin(profile.getState().streakDays));break;
     case 'makeup-check-in':{const date=today(now),target=previousDay(date);result=success(profile.makeUp(target,date));if(!result.unchanged)success(economy.spend({eventId:'makeup:'+target,points:100,reason:'profile'}));success(companion.checkin(profile.getState().streakDays));break;}
     case 'redeem-secret':if(typeof a.code!=='string'||a.code.length>40)throw fail('口令格式无效');result=success(companion.redeem(a.code));break;
@@ -111,7 +112,8 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
    const now=valueNow(),c=await pool.getConnection();
    try{
     await c.beginTransaction();
-    await c.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[account]);
+    const [owners]=await c.execute('SELECT account_key FROM social_accounts WHERE account_key=? FOR UPDATE',[account]);
+    if(!owners.length)throw fail('小屋身份已失效','UNAUTHORIZED',401);
     const committed=persistentCursor?await readCursor(c):0;
     const home=await repository.load(account,{connection:c});
     let ctx=context(account,home.entries,null,now),changed=0;

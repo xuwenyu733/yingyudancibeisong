@@ -74,7 +74,19 @@ function phraseTip(actual: string, target: string, shown: string) {
   return tip ? place + '「' + forms[i] + '」里，' + tip : '';
 }
 
-export function spellingFeedback(answer: string, expected: string, specificOnly = false) {
+export function spellingFeedback(answer: string, expected: string, specificOnly = false, checkCase = false) {
+  const typed = printed(answer), target = printed(expected);
+  if (checkCase && typed && typed !== target &&
+      typed.replace(/\s/g, '').toLowerCase() === target.replace(/\s/g, '').toLowerCase() &&
+      (typed.replace(/\s/g, '') !== target.replace(/\s/g, ''))) {
+    const pair: Record<string, string> = {
+      who:'WHO 是世界卫生组织，who 是“谁”', us:'US 表示美国，us 表示“我们”',
+      it:'IT 表示信息技术，it 表示“它”', china:'China 是中国，china 是瓷器',
+      polish:'Polish 表示波兰的或波兰语，polish 表示磨光或润色', may:'May 是五月，may 表示可能或可以',
+    };
+    const hint = pair[target.toLowerCase()] || (target === 'I' ? '表示“我”时，I 总要大写' : '注意英文的大小写');
+    return hint + '。这里写「' + expected + '」。';
+  }
   if (/[a-z]\.+[a-z]/i.test(answer.normalize('NFKC')) && !/[.…]/.test(expected) &&
     !/^[A-Z]{2,}$/.test(expected) && printed(answer).toLowerCase() === printed(expected).toLowerCase()) {
     return '单词中间不用加点，写成「' + expected + '」。';

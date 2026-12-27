@@ -11,8 +11,9 @@ export class StartPracticeDto {
   unitId?: string;
 
   @IsOptional()
-  @IsIn(['today', 'recall', 'recall30', 'mistakes', 'dictation', 'tiles', 'unitTest', 'learned', 'units', 'rewrite'])
-  focus?: 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
+  @IsIn(['today', 'recall', 'recall30', 'mistakes', 'dictation', 'tiles', 'unitTest', 'learned', 'units', 'rewrite', 'listenSkill', 'readSkill', 'buildSkill', 'writeSkill', 'useSkill'])
+  focus?: 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite' |
+    'listenSkill' | 'readSkill' | 'buildSkill' | 'writeSkill' | 'useSkill';
 
   @IsOptional()
   @IsInt()

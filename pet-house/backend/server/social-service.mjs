@@ -1,3 +1,4 @@
+import {clearConversation,socialName,learner} from './room-privacy.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
@@ -6,8 +7,8 @@ import {createVisitPublicHomes,visitTarget,displayedVisitItems,publicVisitLayout
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const fail=(status,code,message)=>Object.assign(new Error(message),{status,code});
 const publicId=value=>typeof value==='string'?value.trim().toUpperCase():'';
-const identity=row=>({accountKey:row.account_key,publicId:row.public_id,name:row.display_name});
-const peer=row=>({publicId:row.public_id,name:row.display_name});
+const identity=row=>({accountKey:row.account_key,publicId:row.public_id,name:socialName(row.account_key,row.public_id,row.display_name)});
+const peer=row=>({publicId:row.public_id,name:socialName(row.account_key,row.public_id,row.display_name)});
 const pair=(a,b)=>a<b?[a,b]:[b,a];
 // 统一把 mysql2 返回的 DATETIME/Date 转成毫秒时间戳；字符串按 UTC 解析，避免本地时区偏移。
 const toMillis=value=>{if(value instanceof Date)return value.getTime();if(typeof value==='string'&&value)return Date.parse(value.includes('T')?value:value.replace(' ','T')+'Z');return 0;};
@@ -46,13 +47,23 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
  async function search(me,id){limit('search:'+me.accountKey,30);const row=await account(id);if(row.account_key===me.accountKey)return {...peer(row),self:true};if(await blocked(me.accountKey,row.account_key))throw fail(404,'NOT_FOUND','没有找到可以添加的账号');const link=await friendship(me.accountKey,row.account_key);return {...peer(row),relation:link?.state||'none'};}
  async function request(me,id){limit('request:'+me.accountKey,20);const target=await account(id);if(target.account_key===me.accountKey)throw fail(400,'SELF_FRIEND','不能添加自己');return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{if(await blocked(me.accountKey,target.account_key,connection))throw fail(403,'BLOCKED','无法向这个账号发送申请');if(link.state==='accepted')return {ok:true,unchanged:true};if(link.state==='pending'&&link.requester!==me.accountKey)throw fail(409,'INCOMING_REQUEST','对方已向你申请，请在申请列表中同意');await revokePair(connection,me.accountKey,target.account_key);if(link.state!=='pending')await connection.execute("UPDATE social_friendships SET requester=?,state='pending',updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",[me.accountKey,...pair(me.accountKey,target.account_key)]);return {ok:true};},{create:true});}
  async function respond(me,id,accept){const target=await account(id);return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{if(await blocked(me.accountKey,target.account_key,connection))throw fail(403,'BLOCKED','这条申请已不可用');if(!link||link.state!=='pending'||link.requester===me.accountKey)throw fail(409,'REQUEST_GONE','申请已处理或不属于你');await revokePair(connection,me.accountKey,target.account_key);await connection.execute("UPDATE social_friendships SET state=?,updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",[accept?'accepted':'declined',...pair(me.accountKey,target.account_key)]);return {ok:true};});}
- async function remove(me,id){const target=await account(id);return pairTransaction(me.accountKey,target.account_key,async connection=>{await connection.execute("UPDATE social_friendships SET state='removed',updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",pair(me.accountKey,target.account_key));await revokePair(connection,me.accountKey,target.account_key);return {ok:true};});}
- async function block(me,id,enabled){const target=await account(id);if(target.account_key===me.accountKey)throw fail(400,'SELF_BLOCK','不能屏蔽自己');return pairTransaction(me.accountKey,target.account_key,async connection=>{if(enabled){await connection.execute('INSERT IGNORE INTO social_blocks(owner_key,peer_key,created_at) VALUES(?,?,UTC_TIMESTAMP(3))',[me.accountKey,target.account_key]);await connection.execute("UPDATE social_friendships SET state='removed',updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",pair(me.accountKey,target.account_key));await revokePair(connection,me.accountKey,target.account_key);}else await connection.execute('DELETE FROM social_blocks WHERE owner_key=? AND peer_key=?',[me.accountKey,target.account_key]);return {ok:true};},{create:enabled});}
+ async function remove(me,id){const target=await account(id);return pairTransaction(me.accountKey,target.account_key,async connection=>{await connection.execute("UPDATE social_friendships SET state='removed',updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",pair(me.accountKey,target.account_key));await revokePair(connection,me.accountKey,target.account_key);await clearConversation(connection,me.accountKey,target.account_key);return {ok:true};});}
+ async function block(me,id,enabled){const target=await account(id);if(target.account_key===me.accountKey)throw fail(400,'SELF_BLOCK','不能屏蔽自己');return pairTransaction(me.accountKey,target.account_key,async connection=>{if(enabled){await connection.execute('INSERT IGNORE INTO social_blocks(owner_key,peer_key,created_at) VALUES(?,?,UTC_TIMESTAMP(3))',[me.accountKey,target.account_key]);await connection.execute("UPDATE social_friendships SET state='removed',updated_at=UTC_TIMESTAMP(3) WHERE user_a=? AND user_b=?",pair(me.accountKey,target.account_key));await revokePair(connection,me.accountKey,target.account_key);await clearConversation(connection,me.accountKey,target.account_key);}else await connection.execute('DELETE FROM social_blocks WHERE owner_key=? AND peer_key=?',[me.accountKey,target.account_key]);return {ok:true};},{create:enabled});}
  async function overview(me){
   const [links]=await pool.execute("SELECT f.state,f.requester,f.updated_at,a.public_id,a.display_name,a.account_key FROM social_friendships f JOIN social_accounts a ON a.account_key=CASE WHEN f.user_a=? THEN f.user_b ELSE f.user_a END WHERE (f.user_a=? OR f.user_b=?) AND f.state IN ('pending','accepted') AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=? AND b.peer_key=a.account_key) OR (b.peer_key=? AND b.owner_key=a.account_key))",[me.accountKey,me.accountKey,me.accountKey,me.accountKey,me.accountKey]);
-  const [unread]=await pool.execute('SELECT sender_key,COUNT(*) n FROM social_messages WHERE recipient_key=? AND read_at IS NULL GROUP BY sender_key',[me.accountKey]);const counts=new Map(unread.map(row=>[row.sender_key,Number(row.n)]));
+  // Count only messages readable under the same family policy as checkChat.
+  // Suppressing the count must not mark messages read or remove the friendship.
+  const policy=column=>managedChat
+   ? `(m.${column} NOT LIKE 'learner-%' OR EXISTS (SELECT 1 FROM room_chat_policy p WHERE p.account_key=m.${column} AND p.enabled=1))`
+   : requireChatPolicy ? `m.${column} NOT LIKE 'learner-%'` : 'TRUE';
+  const [unread]=await pool.execute(`SELECT m.sender_key,COUNT(*) n FROM social_messages m
+   JOIN social_friendships f ON f.user_a=LEAST(m.sender_key,m.recipient_key) AND f.user_b=GREATEST(m.sender_key,m.recipient_key)
+   WHERE f.state='accepted' AND m.created_at>=f.updated_at AND m.created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)
+     AND m.recipient_key=? AND m.read_at IS NULL AND ${policy('sender_key')} AND ${policy('recipient_key')}
+   GROUP BY m.sender_key`,[me.accountKey]);
+  const counts=new Map(unread.map(row=>[row.sender_key,Number(row.n)]));
   const [invitations]=await pool.execute("SELECT i.invitation_id,i.state,i.expires_at,i.host_key,i.created_at,a.account_key,a.public_id,a.display_name FROM social_invitations i JOIN social_accounts a ON a.account_key=CASE WHEN i.host_key=? THEN i.guest_key ELSE i.host_key END WHERE (i.host_key=? OR i.guest_key=?) AND i.expires_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE) ORDER BY i.created_at DESC LIMIT 50",[me.accountKey,me.accountKey,me.accountKey]);
-  const [blocks]=await pool.execute('SELECT a.public_id,a.display_name FROM social_blocks b JOIN social_accounts a ON a.account_key=b.peer_key WHERE b.owner_key=?',[me.accountKey]);
+  const [blocks]=await pool.execute('SELECT a.account_key,a.public_id,a.display_name FROM social_blocks b JOIN social_accounts a ON a.account_key=b.peer_key WHERE b.owner_key=?',[me.accountKey]);
   return {ok:true,identity:me,friends:links.filter(row=>row.state==='accepted').map(row=>({...peer(row),unread:counts.get(row.account_key)||0})),incoming:links.filter(row=>row.state==='pending'&&row.requester!==me.accountKey).map(peer),outgoing:links.filter(row=>row.state==='pending'&&row.requester===me.accountKey).map(peer),invitations:invitations.filter(row=>links.some(link=>link.state==='accepted'&&link.account_key===row.account_key&&toMillis(row.created_at)>=toMillis(link.updated_at))).map(row=>({id:row.invitation_id,state:toMillis(row.expires_at)<=Date.now()&&['pending','accepted'].includes(row.state)?'expired':row.state,
    visiting:row.state==='accepted'&&presence.list(row.host_key).some(guest=>guest.id===row.invitation_id),
    expiresAt:row.expires_at,...peer(row),direction:row.host_key===me.accountKey?'sent':'received'})),blocks:blocks.map(peer)};
@@ -87,7 +98,33 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
    const [rows]=await connection.execute('SELECT CAST(message_id AS CHAR) message_id,recipient_key,body,created_at FROM social_messages WHERE sender_key=? AND client_id=?',[me.accountKey,input.clientId]);const row=rows[0];if(row.recipient_key!==target.account_key||row.body!==text)throw fail(409,'MESSAGE_ID_REUSED','消息编号已用于其他内容');return {ok:true,message:{id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:true}};
   });
  }
- async function messages(me,id,after){const target=await account(id);await friends(me.accountKey,target.account_key);await checkChat(me.accountKey,target.account_key);if(after!==undefined&&after!==null&&(!/^\d{1,20}$/.test(String(after))||BigInt(after)>18446744073709551615n))throw fail(400,'INVALID_CURSOR','消息位置无效');const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?))'+(after?' AND message_id>?':'')+' ORDER BY social_messages.message_id '+(after?'ASC':'DESC')+' LIMIT 100',[me.accountKey,target.account_key,target.account_key,me.accountKey,...(after?[String(after)]:[])]);if(!after)rows.reverse();await pool.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND message_id<=?',[target.account_key,me.accountKey,rows.at(-1)?.message_id||0]);return {ok:true,messages:rows.map(row=>({id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey}))};}
+ async function clearChat(me,id){
+  const target=await account(id);
+  return pairTransaction(me.accountKey,target.account_key,async(c,link)=>{
+   await friends(me.accountKey,target.account_key,c,link);
+   await clearConversation(c,me.accountKey,target.account_key);
+   return {ok:true};
+  });
+ }
+ async function messages(me,id,after){
+  if(after!==undefined&&after!==null&&(!/^\d{1,20}$/.test(String(after))||BigInt(after)>18446744073709551615n))throw fail(400,'INVALID_CURSOR','消息位置无效');
+  const target=await account(id),peer=target.account_key;
+  const link=await friends(me.accountKey,peer);
+  await checkChat(me.accountKey,peer);
+  // Include the cursor itself, so an external clear is reflected in an open
+  // conversation even when no new message has been sent.
+  const args=[me.accountKey,peer,peer,me.accountKey,link.updated_at];
+  const query='SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?)) AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)';
+  let rows,reset=false;
+  if(after && String(after)!=='0'){
+    [rows]=await pool.execute(query+' AND message_id>=? ORDER BY social_messages.message_id ASC LIMIT 101',[...args,String(after)]);
+    if(String(rows[0]?.message_id)===String(after))rows.shift();
+    else{reset=true;rows=null;}
+  }
+  if(!rows){[rows]=await pool.execute(query+' ORDER BY social_messages.message_id DESC LIMIT 100',args);rows.reverse();}
+  if(rows.length)await pool.execute('UPDATE social_messages SET read_at=UTC_TIMESTAMP(3) WHERE sender_key=? AND recipient_key=? AND read_at IS NULL AND message_id<=?',[peer,me.accountKey,rows.at(-1).message_id]);
+  return {ok:true,...(reset?{reset:true}:{}),messages:rows.map(row=>({id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey}))};
+ }
  async function checkVisits(a,b,connection=pool){
   if(!managedVisits){
    if(requireVisitPolicy&&(a.startsWith('learner-')||b.startsWith('learner-')))throw fail(503,'VISIT_POLICY_REQUIRED','参观设置暂时不可用');
@@ -107,13 +144,13 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
   const [changed]=await pool.execute('UPDATE social_invitations SET state=? WHERE invitation_id=? AND '+where,[state,id,...(action==='revoke'?[]:[row.state])]);
   if(!changed.affectedRows)throw fail(409,'INVITATION_GONE','邀请状态已经变化，请刷新后重试');if(state!=='accepted')presence.removeInvitation(id);return {ok:true};
  }
- async function visit(me,id){const invitationRow=await invitation(me,id);if(invitationRow.guest_key!==me.accountKey||invitationRow.state!=='accepted')throw fail(403,'NOT_INVITED','请先接受发给你的参观邀请');const saved=await repository.load(invitationRow.host_key);if(!saved.entries)throw fail(404,'NO_HOME','主人的小屋暂时无法打开');const valid=validate(invitationRow.host_key,saved.entries),{snapshotRoom}=await import(pathToFileURL(resolve(sourceRoot,'room-world.mjs')).href),{BUILTIN_STORAGE,furnitureProduct}=await import(pathToFileURL(resolve(sourceRoot,'economy.mjs')).href),{giftProduct}=await import(pathToFileURL(resolve(sourceRoot,'gift-catalog.mjs')).href),builtins=new Set(BUILTIN_STORAGE.map(item=>item.id));const [hosts]=await pool.execute('SELECT public_id,display_name FROM social_accounts WHERE account_key=?',[invitationRow.host_key]);
+ async function visit(me,id){const invitationRow=await invitation(me,id);if(invitationRow.guest_key!==me.accountKey||invitationRow.state!=='accepted')throw fail(403,'NOT_INVITED','请先接受发给你的参观邀请');const saved=await repository.load(invitationRow.host_key);if(!saved.entries)throw fail(404,'NO_HOME','主人的小屋暂时无法打开');const valid=validate(invitationRow.host_key,saved.entries),{snapshotRoom}=await import(pathToFileURL(resolve(sourceRoot,'room-world.mjs')).href),{BUILTIN_STORAGE,furnitureProduct}=await import(pathToFileURL(resolve(sourceRoot,'economy.mjs')).href),{giftProduct}=await import(pathToFileURL(resolve(sourceRoot,'gift-catalog.mjs')).href),builtins=new Set(BUILTIN_STORAGE.map(item=>item.id));const [hosts]=await pool.execute('SELECT public_id,display_name,account_key FROM social_accounts WHERE account_key=?',[invitationRow.host_key]);
   return {ok:true,homeRevision:saved.revision,host:peer(hosts[0]),expiresAt:invitationRow.expires_at,activePet:valid.archive.estate.bank.activePet,floors:valid.archive.estate.rooms.map(room=>{
    const snapshot=snapshotRoom(room,{storageKey:invitationRow.host_key,legacyLayout:room.id==='room-1'?saved.entries[invitationRow.host_key]:undefined}),displayedItems=displayedVisitItems(snapshot.scene,valid.archive.estate.bank.owned,sku=>{const product=furnitureProduct(sku)||giftProduct(sku);return !!product&&product.category!=='flooring';}),stored=new Set(snapshot.scene.stored),visibleIds=new Set([...builtins].filter(id=>!stored.has(id)).concat(displayedItems.map(sku=>'shop-'+sku)));
    return {id:room.id,floor:room.floor,name:room.name,scene:{roomLevel:snapshot.scene.roomLevel,layout:publicVisitLayout(snapshot.scene.layout,visibleIds),displayedItems,stored:snapshot.scene.stored.filter(sku=>builtins.has(sku)),appearance:snapshot.scene.appearance},decoration:{furnitureStyles:Object.fromEntries(Object.entries(snapshot.companion.furnitureStyles||{}).filter(([id])=>visibleIds.has(id))),theme:snapshot.companion.theme,roomArt:snapshot.companion.roomArt,wallDrawing:snapshot.companion.wallDrawing}};
   })};
  }
- async function rename(me,name){const clean=cleanName(name);await pool.execute('UPDATE social_accounts SET display_name=? WHERE account_key=?',[clean,me.accountKey]);return {ok:true,identity:{...me,name:clean}};}
+ async function rename(me,name){if(learner(me.accountKey))throw fail(403,'ALIAS_FIXED','学习小屋只使用独立的好友化名。');const clean=cleanName(name);await pool.execute('UPDATE social_accounts SET display_name=? WHERE account_key=?',[clean,me.accountKey]);return {ok:true,identity:{...me,name:clean}};}
  function presenceInput(input,{guest=false}={}){
   if(!input||typeof input.sessionId!=='string'||!/^[a-zA-Z0-9_-]{8,64}$/.test(input.sessionId)||!Number.isSafeInteger(input.sequence)||input.sequence<1||typeof input.active!=='boolean'||input.join!==undefined&&typeof input.join!=='boolean'||guest&&(typeof input.id!=='string'||!/^[a-f0-9]{32}$/.test(input.id)))throw fail(400,'INVALID_PRESENCE','来访状态无效');
  }
@@ -198,5 +235,6 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
  }
  async function visitors(me){return visitSnapshot(me.accountKey);}
 
- return {authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,report,reports,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
+ function forgetRoom(key){publicHome.forget(key);presence.forgetActor(key);onVisitChange?.(key);}
+ return {forgetRoom,authenticate,enter,revoke,search,request,respond,remove,block,overview,send,messages,clearChat,report,reports,invite,respondInvite,visit,rename,visitPresence,visitAction,hostPresence,visitors};
 }

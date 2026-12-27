@@ -187,6 +187,31 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       draft.value?.audioStarted && item ? dictationCue(item) : '';
   });
   const typedExercise = computed(() => exercise.value === 'write' || exercise.value === 'context' || audioSpelling.value);
+  // Optional self-evaluation only. This state lives on the current card
+  // and never requests a microphone or influences a submitted answer.
+  const speaking = ref(0);
+  const speakingLabel = computed(() => ['跟读练一练', '遮住原句', '对照原句', '再跟读一次'][speaking.value]);
+  const completedContext = computed(() => {
+    const item = word.value;
+    if (assessment.value || !draft.value?.picked || exercise.value !== 'context' || !item?.contextPrompt) return '';
+    const sentence = item.contextPrompt.replace(/_____/g, () => item.spelling);
+    return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+  });
+  function speakAlong() {
+    if (!word.value?.example || !draft.value?.picked || assessment.value || saving.value ||
+      paused.value || progressChanged.value || !checkProfile()) return;
+    if (!speaking.value || speaking.value === 3) {
+      speaking.value = 1;
+      if (word.value.exampleAudioUrl) replayExample();
+    } else {
+      resetPracticeAudio();
+      speaking.value++;
+    }
+  }
+  function stopSpeaking() {
+    speaking.value = 0;
+    resetPracticeAudio();
+  }
   const phrase = computed(() => !assessment.value && !!word.value?.spelling.includes(' '));
   const hasGap = computed(() => phrase.value && !revealed.value && !isTiles.value && typedExercise.value &&
     /…/.test(word.value?.spelling || ''));
@@ -281,10 +306,10 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       if (other) return (spelling ? picked + ' 是「' + other + '」' : other + ' 是「' + picked + '」') +
         '。' + item.spelling + ' 才是「' + item.meaning + '」。';
     }
-    if (exercise.value === 'context') return spellingFeedback(picked, expected.value, true) ||
+    if (exercise.value === 'context') return spellingFeedback(picked, expected.value, true, true) ||
       '读完整句话，看看这里应用「' + expected.value + '」。';
     if (!typedExercise.value && exercise.value !== 'spell') return '你选了「' + draft.value.picked + '」，这个词的意思是「' + expected.value + '」。';
-    return listeningDifference(picked, expected.value) || soundContrast(picked, expected.value) || spellingFeedback(picked, expected.value);
+    return listeningDifference(picked, expected.value) || soundContrast(picked, expected.value) || spellingFeedback(picked, expected.value, false, true);
   });
   function support(state: PracticeDraft): CorrectionSupport {
     const item = word.value;
@@ -406,6 +431,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   async function load(next: PracticeRequest & { sourceReceipt?: string }, prepareId?: CourseId) {
     if (paused.value || !active || !checkProfile() || checkSettled()) return;
+    speaking.value = 0;
     const serial = ++sequence;
     stopPreparing?.();
     voiceStatus.value = undefined;
@@ -529,7 +555,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const answer = isTiles.value && value !== '—' ? tileAnswer.value : value.trim();
     if (progressChanged.value || !state || !step || !item || state.picked || preview.value || !answer || (!expected.value && !assessment.value) || !listeningReady.value) return;
     const correct = assessment.value ? false : exercise.value === 'spell' || typedExercise.value
-      ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning, exercise.value === 'write')
+      ? matchesPracticeSpelling(answer, expected.value!, word.value?.meaning, exercise.value === 'write', !isTiles.value)
       : answer === expected.value!.trim();
     state.picked = answer;
     state.correct = correct;
@@ -614,6 +640,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (checkSettled()) return;
     resetPracticeAudio();
     if (state.cursor + 1 === state.steps.length) { void finish(); return; }
+    speaking.value = 0;
     state.cursor++;
     state.picked = ''; state.correct = false;
     state.assisted = false; state.previewOpen = false; state.initialHint = false;
@@ -782,5 +809,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { stopRetry(); if (deferred) flushDraft(); timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { progressChanged, elsewhere, newerOnDevice, syncNotice, checkProgress, checkOnReturn, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, progressChanged, elsewhere, newerOnDevice, syncNotice, checkProgress, checkOnReturn, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

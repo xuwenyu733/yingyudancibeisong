@@ -74,7 +74,14 @@ export function summarize(assignment, results, random = randomInt) {
       const data = cohort.map(row=>records.get(row.id)).filter(Boolean);
       const minutes = data.filter(row=>row.activeMinutes!==undefined).map(row=>row.activeMinutes);
       const measures = Object.fromEntries(checkpoints.map(name=>[name,data.map(row=>row[name]).filter(Boolean).map(value=>value.correct/value.total)]));
-      return [arm,{assigned:cohort.length,minutes,measures}];
+      const matched = data.filter(row => row.d7 && row.d30);
+      const differences = matched.map(row => row.d30.correct / row.d30.total - row.d7.correct / row.d7.total);
+      const pairedDays = {
+        participants: matched.length,
+        missingEither: cohort.length - matched.length,
+        changePoints: matched.length ? percent(mean(differences)) : null,
+      };
+      return [arm,{assigned:cohort.length,minutes,measures,pairedDays}];
     }));
     const comparison = (arm, reference) => Object.fromEntries(checkpoints.map(name=>{
       const current=groups[arm].measures[name], baseline=groups[reference].measures[name];
@@ -83,13 +90,28 @@ export function summarize(assignment, results, random = randomInt) {
     }));
     const armsSummary = Object.fromEntries(Object.entries(groups).map(([arm,group])=>[arm,{
       assigned:group.assigned,
+      pairedDays:group.pairedDays,
+      timedParticipants:group.minutes.length,
       meanActiveMinutes:group.minutes.length?round(mean(group.minutes)):null,
       measures:Object.fromEntries(checkpoints.map(name=>{
         const values=group.measures[name];
-        return [name,{participants:values.length,missed:group.assigned-values.length,correctPercent:values.length?percent(mean(values)):null}];
+        return [name,{
+          participants:values.length, missed:group.assigned-values.length,
+          coveragePercent:group.assigned ? percent(values.length/group.assigned) : null,
+          correctPercent:values.length?percent(mean(values)):null,
+        }];
       })),
     }]));
-    return {age, arms:armsSummary, adaptiveVsBaseline:comparison('adaptive','baseline'), roomVsAdaptive:comparison('adaptive-room','adaptive')};
+    // Report group-level missingness alongside scores. A participant-paired
+    // change is descriptive only; it does not establish a causal effect.
+    const cautions = [];
+    if (arms.some(arm=>groups[arm].assigned && groups[arm].pairedDays.participants < 10)) {
+      cautions.push('至少一组完成两次小测的孩子少于 10 人，请先看样本数，不做优劣排名。');
+    }
+    if (arms.some(arm=>groups[arm].pairedDays.missingEither)) {
+      cautions.push('配对变化只统计同时参加第 7 和第 30 天测验的孩子。缺测未按答错处理。');
+    }
+    return {age, arms:armsSummary, cautions, adaptiveVsBaseline:comparison('adaptive','baseline'), roomVsAdaptive:comparison('adaptive-room','adaptive')};
   });
 }
 

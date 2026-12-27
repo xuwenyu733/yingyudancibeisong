@@ -26,7 +26,11 @@ const emit = defineEmits<{ (event: "change", detail: { detail: { value: number |
 // A wheel that stops on an exact row may never fire the CSS transition event.
 // Let the browser commit the selected option, including touch and keyboard input.
 function choose(event: Event) {
-  const index = (event.target as HTMLSelectElement).selectedIndex;
+  const target = event.target as HTMLSelectElement;
+  const index = target.selectedIndex;
+  // A failed save must still permit choosing the same option again. The
+  // visible text and the native control follow the confirmed value together.
+  target.selectedIndex = props.value;
   if (!props.disabled && index >= 0 && index < props.range.length && index !== props.value) {
     emit("change", { detail: { value: index } });
   }

@@ -12,7 +12,7 @@ import { pairPage } from './pages.mjs';
 // These are application routes, never a general-purpose forwarder. In
 // particular a LAN request must not be treated like a local database admin.
 const learning = [
-  /^\/api\/auth\/(?:family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/revoke)?|logout)$/,
+  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/revoke)?|logout)$/,
   /^\/api\/children\/offline-import$/,
   /^\/api\/children(?:\/[A-Za-z0-9_-]+\/(?:current|daily-goal|textbook))?$/,
   /^\/api\/(?:textbooks|units\/[\w.-]+\/words|wrong-words|reports\/weekly|reminders\/(?:status|enabled|accept|preview))$/,
@@ -22,8 +22,8 @@ const learning = [
 ];
 const rooms = [
   /^\/api\/v1\/room-access\/(?:ticket|redeem|status|revoke|heartbeat|guardian)$/,
-  /^\/api\/v1\/(?:save|economy\/action|life\/(?:state|gallery|action)|designs\/(?:publish|s[0-9a-f]{24}|\d{4}))$/,
-  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|visit|request|respond|remove|block|report|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
+  /^\/api\/v1\/(?:save|economy\/action|life\/(?:state|gallery|action)|designs\/(?:publish|revoke|s[0-9a-f]{24}|\d{4}))$/,
+  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|clear-chat|visit|request|respond|remove|block|report|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
 ];
 const mime = { '.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript',
   '.webmanifest':'application/manifest+json','.json':'application/json','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml',
@@ -94,7 +94,7 @@ async function proxy(req,res,service,port,origin) {
   if (req.method==='PUT' && !req.url.startsWith('/api/v1/save?')) return fail(res,405);
   const headers={host:'127.0.0.1:'+port};
   if (service==='room') headers.origin='http://127.0.0.1:'+port;
-  for (const k of ['authorization','user-agent','x-learning-child','range','if-range','if-none-match']) {
+  for (const k of ['authorization','user-agent','x-learning-child','x-guardian-grant','range','if-range','if-none-match']) {
     if (req.headers[k]) headers[k]=req.headers[k];
   }
   if (write && !/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')) return fail(res,415,'请从学习页面操作。');
@@ -104,7 +104,7 @@ async function proxy(req,res,service,port,origin) {
     headers['content-type']='application/json';
     headers['content-length']=String(payload.length);
   }
-  const target=upstream({hostname:'127.0.0.1',port,method:req.method,path:req.url,headers,timeout:12500},response=>{
+  const target=upstream({hostname:'127.0.0.1',port,method:req.method,path:req.url,headers,timeout:req.url === '/api/auth/guardian/erase' ? 90000 : 12500},response=>{
     if (service==='room' && req.method==='POST' && req.url.split('?')[0]==='/api/v1/designs/publish' &&
         response.statusCode>=200 && response.statusCode<300) {
       void mobileDesign(response,res,origin);

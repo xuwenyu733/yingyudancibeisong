@@ -126,9 +126,11 @@ const BEDTIME_LINES = [
   '不用担心明天，今晚先做个软软的梦。',
 ];
 export function bedtimeStory(seed = 1) {
-  let s = Math.floor(Math.abs(seed)) || 1;
-  const pick = n => BEDTIME_LINES[(Math.floor(Math.abs(s * (n + 3))) % BEDTIME_LINES.length)];
-  return [pick(1), pick(7), pick(13)];
+  // Pick one scene, one detail and one wish. The old multipliers were all
+  // congruent modulo six, so every bedtime story repeated the same line.
+  const index = Math.abs(Math.trunc(seed)) >>> 0;
+  return [BEDTIME_LINES[index & 1], BEDTIME_LINES[3 + ((index >>> 1) & 1)],
+    BEDTIME_LINES[(index & 4) ? 5 : 2]];
 }
 
 /** 69 · 小客人留言：偶发虚拟小朋友来访，留下一张温柔纸条（纯文本，社交想象）。

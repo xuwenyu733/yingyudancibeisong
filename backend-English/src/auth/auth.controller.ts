@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { EraseDto, GuardianRoomDto, RoomApprovalDto, GuardianService } from './guardian';
 import { AuthGuard } from './auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
@@ -9,7 +10,7 @@ import { WechatLoginDto } from './dto/wechat-login.dto';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService, private readonly guardian: GuardianService) {}
 
   @Post('room-status')
   roomStatus(@Headers('authorization') header: string) {
@@ -33,6 +34,37 @@ export class AuthController {
   @UseGuards(AuthGuard)
   bindFamily(@Body() dto: FamilyLoginDto, @Ip() address: string, @CurrentUser() parent: ParentUser, @Headers('user-agent') agent: string) {
     return this.authService.createFamily(dto, address, parent, agent);
+  }
+
+  @Post('guardian/unlock')
+  @UseGuards(AuthGuard)
+  unlock(@CurrentUser() parent: ParentUser, @Body() dto: FamilyLoginDto, @Ip() ip:string) {
+    return this.guardian.unlock(parent, dto, ip);
+  }
+
+  @Post('guardian/lock')
+  @UseGuards(AuthGuard)
+  lock(@CurrentUser() parent: ParentUser) { return this.guardian.lock(parent); }
+
+  @Get('guardian/privacy')
+  @UseGuards(AuthGuard)
+  privacy(@CurrentUser() parent: ParentUser) { return this.guardian.status(parent); }
+
+  @Post('room-approval')
+  approveRoom(@Headers('authorization') header: string,@Body() dto: RoomApprovalDto) {
+    return this.guardian.consumeRoomApproval(header,dto);
+  }
+
+  @Post('guardian/room')
+  @UseGuards(AuthGuard)
+  roomSettings(@CurrentUser() parent:ParentUser, @Body() dto:GuardianRoomDto, @Ip() address:string) {
+    return this.guardian.room(parent,dto,address);
+  }
+
+  @Post('guardian/erase')
+  @UseGuards(AuthGuard)
+  erase(@CurrentUser() parent: ParentUser, @Body() dto: EraseDto, @Ip() address:string) {
+    return this.guardian.erase(parent, dto, address);
   }
 
   @Post('family/confirm')
@@ -68,6 +100,7 @@ export class AuthController {
   @Post('logout')
   @UseGuards(AuthGuard)
   logout(@CurrentUser() parent: ParentUser) {
+    this.guardian.lock(parent);
     return this.authService.signOut(parent);
   }
 

@@ -3,6 +3,7 @@ interface ChildForm {
   grade: number;
   textbookId?: string;
   newWordsPerDay?: number;
+  paceWithReviews?: boolean;
 }
 
 type StoredAttempt = { checksum: string; requestId: string };
@@ -23,7 +24,9 @@ export function createChildRequestTracker(storage: {
   }
 
   function checksum(form: ChildForm) {
-    const input = JSON.stringify([form.nickname.trim(), form.grade, form.textbookId || '', form.newWordsPerDay ?? 10]);
+    const fields: unknown[] = [form.nickname.trim(), form.grade, form.textbookId || '', form.newWordsPerDay ?? 10];
+    if (form.paceWithReviews !== undefined) fields.push(form.paceWithReviews);
+    const input = JSON.stringify(fields);
     let first = 2166136261;
     let second = 0x9e3779b9;
     for (let index = 0; index < input.length; index++) {
@@ -54,6 +57,10 @@ export function createChildRequestTracker(storage: {
       const fingerprint = checksum(form);
       const prior = key && load(key);
       if (prior && prior.checksum === fingerprint) return prior.requestId;
+      // An upgrade may follow a lost response from before the pacing control.
+      if (prior && form.paceWithReviews !== undefined && prior.checksum === checksum({ ...form, paceWithReviews: undefined })) {
+        return prior.requestId;
+      }
       const requestId = createId();
       if (key) {
         const attempt = { checksum: fingerprint, requestId };

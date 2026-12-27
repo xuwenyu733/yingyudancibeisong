@@ -11,7 +11,7 @@ const protectedToken = (request) => request.headers().authorization?.replace(/^B
 
 async function logout(page) {
   await page.locator('uni-tabbar').getByRole('button',{name:'家长中心'}).tap();
-  await page.getByRole('button',{name:'退出登录'}).tap();
+  await page.getByRole('button',{name:'退出登录'}).tap();  await page.getByText('仅限私人设备 · 保留本机记录退出',{exact:true}).tap();
   await page.locator('#family-username input').waitFor();
 }
 
@@ -143,7 +143,7 @@ export async function registerFamilySessions(check, {child,older,normalToday}) {
       await page.getByText('测试提醒',{exact:true}).tap();
       const original = await called;
       try {
-        await page.getByRole('button',{name:'退出登录'}).tap();
+        await page.getByRole('button',{name:'退出登录'}).tap();        await page.getByText('仅限私人设备 · 保留本机记录退出',{exact:true}).tap();
         await login(page,'fixture-b');
         await page.getByText('第二个家庭的课程',{exact:true}).first().waitFor();
         const delivered = page.waitForResponse(response=>response.request() === original);

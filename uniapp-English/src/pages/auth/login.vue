@@ -9,7 +9,7 @@
         </view>
       </view>
       <!-- #ifdef MP-WEIXIN -->
-      <button class="parent-link" :disabled="loading" @click="login(true)">家长入口</button>
+      <button class="parent-link" :disabled="loading" @click="enterWechatParent">家长入口</button>
       <!-- #endif -->
     </view>
 
@@ -55,9 +55,9 @@
       </view>
       <template v-else>
       <!-- #ifdef MP-WEIXIN -->
-      <button class="btn" :disabled="loading" @click="login(false)">微信登录，开启学习</button>
+      <PrivacyNotice v-model="consent" />
+      <button class="btn" :disabled="loading || !consent" @click="login(false,false,true)">微信登录，开启学习</button>
       <!-- #endif -->
-      <!-- #ifndef MP-WEIXIN -->
       <view ref="familyForm" class="family-form">
         <text v-if="pairedPreview" class="muted full">已连接家庭电脑。使用和电脑相同的家庭账号，选同一个孩子继续学习。</text>
         <label for="family-username" data-native-input-label="family-username">家庭账号</label>
@@ -66,22 +66,25 @@
         <input v-if="recovering" id="family-recovery" class="field" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
         <label for="family-password" data-native-input-label="family-password">{{ recovering ? '新密码' : '密码' }}</label>
         <input id="family-password" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" />
-        <button class="btn" :class="{ full: creating || recovering }" :disabled="loading || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
+        <!-- #ifndef MP-WEIXIN -->
+        <PrivacyNotice v-if="creating || needsConsent" v-model="consent" />
+        <!-- #endif -->
+        <button class="btn" :class="{ full: creating || recovering }" :disabled="loading || ((creating || needsConsent) && !consent) || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : "进入学习" }}</button>
         <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
         <button v-if="!recovering" class="account-link" :disabled="loading" @click="creating = !creating">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
         <button v-if="!creating" class="account-link" :disabled="loading" @click="recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
         <button v-if="browserEnabled && !recovering" class="btn btn-line trial" :disabled="loading" @click="login(false, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
       </view>
-      <!-- #endif -->
       </template>
       <view v-if="errorText" class="login-error" role="alert">{{ errorText }}</view>
-      <text class="muted tip">首次使用，可以请家长陪你一起完成</text>
+      <text class="muted tip">请用昵称。本机体验仅限个人设备和虚构资料。</text>
 
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import PrivacyNotice from '../../components/PrivacyNotice.vue'
 import { onMounted, onUnmounted, ref } from "vue";
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
@@ -107,16 +110,26 @@ function chooseStage(next: "primary" | "junior") {
 
 const username = ref("");
 const password = ref("");
+const consent = ref(false)
+const needsConsent = ref(false)
 const creating = ref(false);
 const recovering = ref(false);
 const recoveryCode = ref("");
 const pairedPreview = import.meta.env.VITE_PAIRED_LAN === '1';
 const browserEnabled = ref(false);
-// #ifndef MP-WEIXIN
+function enterWechatParent() {
+  if (!consent.value) { uni.showToast({title:'请家长先阅读并确认儿童信息保护规则',icon:'none'});return }
+  void login(true,false,true)
+}
 onMounted(async () => {
+  try {
+    const tip=uni.getStorageSync("wq_exit_message")
+    if(typeof tip==='string' && tip) { errorText.value=tip; uni.removeStorageSync("wq_exit_message") }
+  } catch { /* storage may be unavailable */ }
+  // #ifndef MP-WEIXIN
   try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled; } catch { /* family form still allows retry */ }
+  // #endif
 });
-// #endif
 
 const errorText = ref('')
 const boundDevice = ref('')
@@ -170,7 +183,7 @@ async function enter(parent: boolean) {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-async function login(parent = false, preview = false) {
+async function login(parent = false, preview = false, wechat = false) {
   if (loading.value) return;
   loading.value = true;
   errorText.value = '';
@@ -184,6 +197,8 @@ async function login(parent = false, preview = false) {
       try { uni.setStorageSync("wq_stage", stage.value); }
       catch { throw new Error(storageNotice); }
       // #ifdef MP-WEIXIN
+      if (wechat) {
+      if (!consent.value) throw new Error("请监护人确认儿童个人信息保护规则。");
       const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
         uni.login({
           provider: "weixin",
@@ -193,25 +208,25 @@ async function login(parent = false, preview = false) {
       });
       if (!loginResult.code) throw new Error("获取微信登录码失败");
       check();
-      const response = await wechatLogin(loginResult.code);
+      const response = await wechatLogin(loginResult.code,consent.value);
       check();
       session.setToken(response.token);
+      } else
       // #endif
-      // #ifndef MP-WEIXIN
       if (preview) {
         const result = await startPreview(check);
         check();
         session.setToken(result.token);
       } else {
         const result = recovering.value
-          ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value)
-          : await familyLogin(username.value.trim(), password.value, creating.value);
+          ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value, consent.value)
+          : await familyLogin(username.value.trim(), password.value, creating.value, consent.value);
         check();
         recoveryCode.value = "";
         session.setToken(result.token);
         password.value = "";
       }
-      // #endif
+      consent.value = needsConsent.value = false;
       creating.value = recovering.value = false;
       pendingEntry.value = {session:captureLearningSession(),parent};
     }
@@ -220,6 +235,7 @@ async function login(parent = false, preview = false) {
   } catch (error) {
     if (!active) return;
     if (pendingEntry.value && !learningSessionIsCurrent(pendingEntry.value.session)) pendingEntry.value = null;
+    if (errorMessage(error).includes('儿童个人信息保护规则')) needsConsent.value = true
     errorText.value = pendingEntry.value ? '登录成功，档案暂时没读到。请重新读取，无需再次登录。' : errorMessage(error);
   } finally {
     loading.value = false;

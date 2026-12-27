@@ -1,19 +1,84 @@
 export const ROOM_LESSON_VERSION = 1;
 export const ROOM_LESSONS = Object.freeze({
-  'home-lounge': {"title":"给阅读角开盏灯","area":"客厅","steps":["sit-down","light-up"]},
-  'home-bedroom': {"title":"和伙伴说晚安","area":"卧室","steps":["bed-time","soft-pillow"]},
+  'home-lounge': {"title":"给阅读角开盏灯","area":"客厅","household":"lamp","steps":["sit-down","light-up"]},
+  'home-bedroom': {"title":"和伙伴说晚安","area":"卧室","household":"bedtime","steps":["bed-time","soft-pillow"]},
   'home-closet': {"title":"出门前穿戴好","area":"衣帽间","steps":["wear-hat","wear-shoes"]},
-  'home-study': {"title":"给新书找个家","area":"书房","steps":["find-book","shelf-book"]},
+  'home-study': {"title":"给新书找个家","area":"书房","household":"read","steps":["find-book","shelf-book"]},
   'home-market': {"title":"帮伙伴买水果","area":"商店","steps":["take-basket","choose-apple"]},
   'home-visit': {"title":"给朋友准备惊喜","area":"做客","steps":["say-hello","serve-plate"]},
   'home-weather': {"title":"看天气准备出门","area":"天气","steps":["rain-ready","sun-ready"]},
-  'home-party': {"title":"筹备生日小聚会","area":"庆祝日","steps":["birthday-cake","birthday-gift"]},
+  'home-party': {"title":"筹备生日小聚会","area":"庆祝日","household":"cheer","steps":["birthday-cake","birthday-gift"]},
   garden: { title: '给伙伴做草莓点心', steps: ['water', 'pick', 'put', 'share'], household: 'share', photoPhrase: 'share' },
-  'garden-junior': { title: '校园科学小组', steps: ['dry', 'compare', 'record', 'explain'] },
+  'garden-junior': { title: '校园科学小组', household:'water', steps: ['dry', 'compare', 'record', 'explain'] },
   'garden-transfer': { title: '换个地方试一试 · 小阳台', steps: ['transfer-water', 'transfer-put'] },
   'garden-junior-transfer': { title: '换个地方试一试 · 植物观察台', steps: ['transfer-water', 'record'] },
   'room-water': { title: '给小屋的植物浇水', steps: ['water'], household: 'water', photoPhrase: 'water' },
   'room-share': { title: '和自己的伙伴分享', steps: ['share'], household: 'share', photoPhrase: 'share' },
+});
+
+// Optional read-alongs use only local text. They are separate from the
+// recorded assessment, its receipts and its learning score.
+export const ROOM_READ_ALONGS = Object.freeze({
+  'home-lounge': [
+    ['Come into the living room.', '来客厅吧。'],
+    ['Turn on the lamp.', '把台灯打开。'],
+    ['Sit on the sofa and read with me.', '坐在沙发上，和我一起读书吧。'],
+  ],
+  'home-bedroom': [
+    ['A star shines outside my window.', '窗外有一颗星星在闪。'],
+    ['The moon looks like a little boat.', '月亮像一只小船。'],
+    ['Time to go to bed. Good night!', '该上床睡觉了。晚安！'],
+  ],
+  'home-closet': [
+    ['It is cold outside.', '外面很冷。'],
+    ['Put on your coat and hat.', '穿好外套，戴好帽子。'],
+    ['Now you are nice and warm!', '现在你暖和多啦！'],
+  ],
+  'home-study': [
+    ['My schoolbag is on the desk.', '我的书包在课桌上。'],
+    ['I take out a book and read a story.', '我拿出一本书，读了个故事。'],
+    ['Back on the shelf it goes!', '书又回到书架上啦！'],
+  ],
+  'home-market': [
+    ['We go shopping at the market.', '我们去市场买东西。'],
+    ['I buy an apple and a pear.', '我买了一个苹果和一个梨。'],
+    ['The pear rolls out of my basket!', '梨从我的篮子里滚出来啦！'],
+  ],
+  'home-visit': [
+    ['My friend comes to visit.', '我的朋友来家里做客。'],
+    ['I put a plate of fruit on the table.', '我把一盘水果放上桌。'],
+    ['We have tea and talk.', '我们喝茶聊天。'],
+  ],
+  'home-weather': [
+    ['What is the weather like?', '天气怎么样？'],
+    ['A cloud hides the sun. Here comes the rain!', '云挡住了太阳。下雨啦！'],
+    ['We share one big umbrella.', '我们一起撑一把大伞。'],
+  ],
+  'home-party': [
+    ['It is time for a birthday party.', '生日聚会开始啦。'],
+    ['There is one candle on the cake.', '蛋糕上有一根蜡烛。'],
+    ['What is in the gift box?', '礼物盒里有什么呢？'],
+  ],
+  'room-water': [
+    ['I plant a seed.', '我种下一颗种子。'],
+    ['I water it every day.', '我每天给它浇水。'],
+    ['Look! A little green leaf!', '看！一片小绿叶！'],
+  ],
+  'room-share': [
+    ['I have a strawberry.', '我有一颗草莓。'],
+    ['I cut it in half.', '我把它切成两半。'],
+    ['One half is for my pet!', '一半留给我的小伙伴！'],
+  ],
+  garden: [
+    ['A flower opens in the garden.', '花园里一朵花开了。'],
+    ['A bee lands on it.', '一只蜜蜂落在花上。'],
+    ['Soon a strawberry will grow here.', '这里很快会长出一颗草莓。'],
+  ],
+  'garden-junior': [
+    ['I compare two plants by the window.', '我比较窗边的两株植物。'],
+    ['I measure each one and record the result.', '我测量每一株的高度并记录结果。'],
+    ['What evidence can explain the difference?', '什么证据能解释这种差异？'],
+  ],
 });
 
 const option = (id, label, icon, color, kind = id) => ({ id, label, icon, color, kind });

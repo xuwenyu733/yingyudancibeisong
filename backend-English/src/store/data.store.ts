@@ -207,18 +207,10 @@ export class DataStore implements OnModuleInit {
   }
 
   async saveParent(parent: ParentUser): Promise<void> {
-    await this.prisma.parent.upsert({
-      where: { id: parent.id },
-      create: {
-        id: parent.id,
-        openid: parent.openid,
-        nickname: parent.nickname,
-        currentChildId: parent.currentChildId,
-      },
-      update: {
-        nickname: parent.nickname,
-        currentChildId: parent.currentChildId,
-      },
+    // A delayed select must never recreate a family after erasure.
+    await this.prisma.parent.update({
+      where: { id: parent.id, children: { some: { id: parent.currentChildId || '' } } },
+      data: { currentChildId: parent.currentChildId },
     });
   }
 
@@ -664,6 +656,7 @@ export class DataStore implements OnModuleInit {
   async upsertReminder(
     parentId: string,
     data: Partial<{
+      reminderTime: string | null;
       enabled: boolean;
       accepted: boolean;
       acceptedAt: Date | null;
@@ -675,6 +668,7 @@ export class DataStore implements OnModuleInit {
       where: { parentId },
       create: {
         parentId,
+        reminderTime: data.reminderTime ?? null,
         enabled: data.enabled ?? false,
         accepted: data.accepted ?? false,
         acceptedAt: data.acceptedAt ?? null,
@@ -682,6 +676,7 @@ export class DataStore implements OnModuleInit {
         lastSentDay: data.lastSentDay ?? null,
       },
       update: {
+        ...(data.reminderTime === undefined ? {} : { reminderTime: data.reminderTime }),
         ...(data.enabled === undefined ? {} : { enabled: data.enabled }),
         ...(data.accepted === undefined ? {} : { accepted: data.accepted }),
         ...(data.acceptedAt === undefined
@@ -698,18 +693,34 @@ export class DataStore implements OnModuleInit {
     return this.toReminder(row);
   }
 
-  // Claim a single subscription before sending. Two overlapping checks must
-  // not deliver twice or notify a child who is no longer selected.
-  async claimReminder(parentId: string, childId: string, day: string) {
-    const result = await this.prisma.reminderSetting.updateMany({
-      where: {
-        parentId, enabled: true, accepted: true,
-        parent: { currentChildId: childId },
-        OR: [{ lastSentDay: null }, { lastSentDay: { not: day } }],
-      },
-      data: { accepted: false },
+  async countUnstudiedChildren(parentId: string, day: string) {
+    return this.prisma.child.count({
+      where: { parentId, attempts: { none: { day, diagnosticOnly: false } } },
     });
-    return result.count === 1;
+  }
+
+  // Claim one family notification. Recheck both the selected time and all
+  // children atomically in case the last learner finished during the scan.
+  async claimReminder(parentId: string, day: string, reminderTime: string | null) {
+    return this.prisma.$transaction(async db => {
+      const result = await db.reminderSetting.updateMany({
+        where: {
+          parentId, enabled: true, accepted: true, reminderTime,
+          parent: {
+            children: { some: { attempts: { none: { day, diagnosticOnly: false } } } },
+            reminderLogs: { none: { day, status: { in: ['sending', 'failed', 'sent'] } } },
+          },
+          OR: [{ lastSentDay: null }, { lastSentDay: { not: day } }],
+        },
+        data: { accepted: false },
+      });
+      if (!result.count) return;
+      // Persist the one daily attempt before contacting the provider. A new
+      // consent or process restart must not duplicate an uncertain delivery.
+      const id = randomUUID();
+      await db.reminderLog.create({ data: { id, parentId, day, status: 'sending' } });
+      return id;
+    });
   }
 
   async listEnabledReminders(): Promise<ReminderSettingRecord[]> {
@@ -724,26 +735,24 @@ export class DataStore implements OnModuleInit {
     return rows.map((row) => this.toParent(row));
   }
 
-  async addReminderLog(input: {
-    id: string;
-    parentId: string;
-    day: string;
-    status: string;
-    reason?: string;
-  }): Promise<void> {
-    await this.prisma.reminderLog.create({
-      data: {
-        id: input.id,
-        parentId: input.parentId,
-        day: input.day,
-        status: input.status,
-        reason: input.reason,
-      },
+  async finishReminder(id: string, parentId: string, day: string, sentAt?: Date) {
+    await this.prisma.$transaction(async db => {
+      const receipt = await db.reminderLog.updateMany({
+        where: { id, parentId, day, status: 'sending' },
+        data: sentAt ? { status: 'sent', reason: '微信订阅消息已发送' }
+          : { status: 'failed', reason: '未确认送达，请在小程序重新授权' },
+      });
+      if (!receipt.count || !sentAt) return;
+      await db.reminderSetting.updateMany({
+        where: { parentId, OR: [{lastSentDay:null}, {lastSentDay:{lt:day}}] },
+        data: { lastSentAt:sentAt, lastSentDay:day },
+      });
     });
   }
 
   private toReminder(row: {
     parentId: string;
+    reminderTime: string | null;
     enabled: boolean;
     accepted: boolean;
     acceptedAt: Date | null;
@@ -752,6 +761,7 @@ export class DataStore implements OnModuleInit {
   }): ReminderSettingRecord {
     return {
       parentId: row.parentId,
+      reminderTime: row.reminderTime,
       enabled: row.enabled,
       accepted: row.accepted,
       acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,

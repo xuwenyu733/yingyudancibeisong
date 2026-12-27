@@ -1,15 +1,16 @@
 import { DatabaseSync,backup } from 'node:sqlite';
 import { createRequire } from 'node:module';
-import { readFile,stat,writeFile,realpath,mkdir,unlink } from 'node:fs/promises';
+import { readFile,writeFile,realpath,mkdtemp,unlink,rmdir } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { inspectLearning, pruneExpiredBackups, restoreBackup, sealBackup, verifyBackup } from './sealed-backup.mjs';
 import { pathToFileURL } from 'node:url';
 import { resolve,join,dirname } from 'node:path';
-import { createHash,randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const json = async name=>JSON.parse((await readFile(name,'utf8')).replace(/^\uFEFF/,''));
-const sha=buffer=>createHash('sha256').update(buffer).digest('hex');
 const opt=v=>'"'+String(v).replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n').replaceAll('\r','\\r')+'"';
 
 // This utility backs up application data on the owner's PC only. It never
@@ -22,21 +23,29 @@ export async function backupPreview(config) {
      app.user==='root'||plan.ports.learning!==config.ports.learning||plan.ports.room!==config.ports.room||
      !plan.learningIdentityNamespace||!plan.learningDb||!plan.mySqlData) throw Error('预览配置不匹配');
   const mysql=createRequire(resolve(plan.roomBackend,'package.json'))('mysql2/promise');
-  const dir=join(location,'snapshot-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'-'+randomBytes(3).toString('hex'));
-  await mkdir(dir,{mode:0o700});
+  const dir=await mkdtemp(join(location,'.capture-'));
+  try {
+    const details=await capture(plan,app,mysql,dir);
+    const result=await sealBackup(location,dir,details);
+    // A read-only volume or an older locked backup must not invalidate
+    // a new, already verified portable copy.
+    const cleanup=await pruneExpiredBackups(location).catch(()=>({removed:0,preserved:1}));
+    return {...result,cleanup};
+  } finally {
+    if(await realpath(dir)!==dir)throw Error('临时目录不匹配');
+    for (const file of ['learning.db','learning.db-journal','learning.db-wal','learning.db-shm','room.sql']) {
+      await unlink(join(dir,file)).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    }
+    await rmdir(dir);
+  }
+}
+
+async function capture(plan,app,mysql,dir) {
   const sqlite=join(dir,'learning.db');
   const sql=join(dir,'room.sql');
   const src=new DatabaseSync(plan.learningDb,{readOnly:true});
   try {await backup(src,sqlite);} finally {src.close();}
-  const verify=new DatabaseSync(sqlite,{readOnly:true});
-  let tables;
-  try{
-    if(verify.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||
-        verify.prepare('PRAGMA foreign_key_check').all().length)throw Error('学习库备份检查未通过');
-    tables=verify.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
-    for(const t of ['Parent','Child','PracticeSession','StudyAttempt','ReviewState'])
-      if(!tables.some(r=>r.name===t))throw Error('学习库缺少必要数据表');
-  } finally {verify.close();}
+  const sqliteTables=inspectLearning(sqlite);
   const client=await mysql.createConnection({host:'127.0.0.1',port:app.port,user:app.user,password:app.password,database:'pet_room'});
   let names;
   try {
@@ -49,25 +58,35 @@ export async function backupPreview(config) {
   const clientFile=join(dir,'config-'+randomBytes(8).toString('hex')+'.tmp');
   const program=join(dirname(plan.mySqlBinary),process.platform==='win32'?'mysqldump.exe':'mysqldump');
   const options=['[client]','user='+opt(app.user),'password='+opt(app.password),'host=127.0.0.1','port='+app.port,'protocol=TCP',''].join('\n');
-  await writeFile(clientFile,options,{flag:'wx',mode:0o600});
   try {
+    await writeFile(clientFile,options,{flag:'wx',mode:0o600});
     await run(program,['--defaults-file='+clientFile,'--single-transaction','--quick','--skip-lock-tables','--skip-add-locks','--skip-add-drop-table','--no-tablespaces','--skip-triggers','--hex-blob','--set-gtid-purged=OFF','--column-statistics=0','--default-character-set=utf8mb4','--result-file='+sql,'pet_room',...names],
         {windowsHide:true,timeout:120000});
-  } finally {await unlink(clientFile);}
-  const content=await readFile(sql);
-  const structure=content.toString('utf8');
-  if(names.some(t=>!structure.includes('CREATE TABLE '+String.fromCharCode(96)+t+String.fromCharCode(96)))||!structure.includes('-- Dump completed on '))throw Error('小屋备份不完整');
-  const manifest={version:1,created:Date.now(),roomPort:app.port,namespace:plan.learningIdentityNamespace,
-    sqliteSha:sha(await readFile(sqlite)),sqliteBytes:(await stat(sqlite)).size,sqliteTables:tables.length,
-    mysqlSha:sha(content),mysqlBytes:content.length,mysqlTables:names.length};
-  await writeFile(join(dir,'backup.json'), JSON.stringify(manifest,null,2),{flag:'wx',mode:0o600});
-  return {dir,sqliteTables:tables.length,mysqlTables:names.length};
+  } finally {await unlink(clientFile).catch(error=>{if(error.code!=='ENOENT')throw error;});}
+  const missing=new Set(names.map(t=>'CREATE TABLE '+String.fromCharCode(96)+t+String.fromCharCode(96)));
+  let tail='';
+  for await (const chunk of createReadStream(sql,{encoding:'utf8'})) {
+    const text=tail+chunk;
+    for(const statement of missing)if(text.includes(statement))missing.delete(statement);
+    tail=text.slice(-256);
+  }
+  if(missing.size||!tail.includes('-- Dump completed on '))throw Error('小屋备份不完整');
+  return {roomPort:app.port,namespace:plan.learningIdentityNamespace,sqliteTables,mysqlTables:names.length};
 }
 
 if(process.argv[1]&&new URL(import.meta.url).href===pathToFileURL(resolve(process.argv[1])).href) {
   try{
-    const result=await backupPreview(await json(resolve(process.argv[2])));
-    console.log('已在本机私有目录备份学习资料及小屋数据。',result.sqliteTables,result.mysqlTables);
-    console.log(result.dir);
-  }catch(e){console.error('备份未完成，原数据库没有被覆盖。',e.code||'请核对服务、磁盘空间与配置。');process.exitCode=1;}
+    const [, , action, dir, key, target]=process.argv;
+    if(action==='verify'||action==='restore'){
+      if(!dir||!key||(action==='restore'&&!target))throw Error('请提供备份目录、密钥和全新还原目录。');
+      const data=action==='restore'?await restoreBackup(dir,key,target):await verifyBackup(dir,key);
+      console.log(action==='restore'?'已还原到新目录，未导入或覆盖运行库。请妥善保存解密后的文件。':'备份完整性校验通过。',data.sqliteTables,data.mysqlTables);
+    }else{
+      const result=await backupPreview(await json(resolve(action)));
+      console.log('学习资料及小屋数据已加密备份并验证。',result.sqliteTables,result.mysqlTables);
+      console.log(result.dir);
+      console.log('请另行妥善保管密钥文件，不要与备份一起发送。',result.keyFile);
+      if(result.cleanup.preserved)console.log('部分旧备份无法安全清理，已保留。');
+    }
+  }catch(e){console.error('操作未完成，未覆盖原数据库。',e.code||'请核对备份、密钥、全新目标目录及配置。');process.exitCode=1;}
 }

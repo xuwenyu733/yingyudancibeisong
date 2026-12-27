@@ -1,3 +1,4 @@
+import { sealArchive } from '../packages/learning-core/protected-archive.ts';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
@@ -22,6 +23,7 @@ const auth=async(p,create=false)=>{
   if(create) await click(p,p===pc?'首次使用，创建家庭账号':'创建家庭账号');
   await p.locator('input[placeholder="字母、数字或 . _ -"]:visible,#family-username input:visible,input#family-username:visible').first().fill(user);
   await p.locator('input[type="password"]:visible,#family-password input:visible').first().fill(password);
+  if (create) await p.locator('.guardian-consent:visible').first().click();
   await click(p,create?'创建家庭并开始':'进入学习');
   if(create){
     await p.locator('input#child-nickname:visible,#child-nickname input:visible').first().fill('小满');
@@ -35,8 +37,53 @@ const step=async(p,d,wrong=false)=>{
   await chooseExperienceAnswer(p,word,{wrong});
   await click(p,d.cursor+1===d.steps.length?'完成练习':'下一题');
 };
+const verifyPlanChange = async (editor, reader, index, requested, reminderTime) => {
+  await click(editor, '家长入口');
+  const goal = editor.locator('.goal-count select:visible').first();
+  const book = editor.locator('select[aria-label="当前教材"]:visible,select[aria-label="学习教材"]:visible').first();
+  await book.locator('option').nth(1).waitFor({ state:'attached' });
+  const time = editor.locator('select[aria-label="提醒时间"]:visible').first();
+  if (!index) {
+    assert.equal(await time.evaluate(t => t.selectedOptions[0].textContent.trim()), '19:30');
+  }
+  await goal.selectOption({index:14});
+  const savedBook = editor.waitForResponse(r => r.url().endsWith('/textbook') && r.request().method()==='POST' && r.ok());
+  await book.selectOption({index});
+  await editor.locator('.guardian-account input:visible,input.guardian-account:visible').first().fill(user);
+  await editor.locator('.guardian-password input:visible,input.guardian-password:visible').first().fill(password);
+  await editor.locator('.guardian-verify:visible').first().click();
+  const saved = await (await savedBook).json();
+  const changed = index ? 'pep-g3b-v1' : 'pep-g3a-v1';
+  assert.equal(saved.textbookId, changed);
+  await editor.waitForFunction(() => document.querySelector('.goal-count select')?.selectedIndex===14 &&
+    !document.querySelector('.goal-count select')?.disabled);
+  const savedGoal = editor.waitForResponse(r=>r.url().endsWith('/daily-goal') && r.ok() && r.request().method()==='POST');
+  await goal.selectOption({index:requested-1});
+  await editor.locator('.goal-save:visible').click();
+  const plan = await (await savedGoal).json();
+  assert.equal(plan.newWordsPerDay, requested);
+  assert.equal(plan.paceWithReviews,true);
+  const reminder = editor.waitForResponse(r=>r.url().endsWith('/reminders/enabled') && r.ok() && r.request().method()==='POST');
+  await time.selectOption({label:reminderTime});
+  const configured = await (await reminder).json();
+  assert.equal(configured.enabled,false);
+  assert.equal(configured.reminderTime,reminderTime);
+  const refreshed = reader.waitForResponse(r=>r.url().endsWith('/study/today') && r.ok() && r.request().method()==='GET');
+  await click(reader, '同步进度');
+  const today = await (await refreshed).json();
+  assert.equal(today.child.textbookId, changed);
+  assert.equal(today.child.newWordsPerDay, requested);
+  await label(reader,index?'开始学 1 个词':'开始学 8 个词').waitFor();
+  await reader.getByText(index?/三年级下册/:/三年级上册/).filter({visible:true}).first().waitFor();
+  await click(editor,editor===pc?'返回孩子的学习页':'‹ 返回孩子的学习页');
+  await label(editor,'同步进度').waitFor();
+  console.log('PASS',editor===pc?'PC -> H5':'H5 -> PC','guardian approval, retained unsaved goal, reminder time and updated lesson');
+};
 try {
   await auth(pc,true);
+  await auth(h5);
+  await verifyPlanChange(pc,h5,1,1,'19:30');
+  await verifyPlanChange(h5,pc,0,10,'20:30');
   const wait=pc.waitForResponse(r=>r.url().endsWith('/api/study/practice')&&r.request().method()==='POST');
   await startButton(pc).click();
   const raw=await (await wait).json();
@@ -46,7 +93,8 @@ try {
   assert.equal(first.words.length,8);
   await step(pc,first);
   await waitDraft(pc,id,1);
-  await auth(h5);
+  await h5.reload({waitUntil:'domcontentloaded'});
+  await startButton(h5).waitFor();
   await waitDraft(h5,id,1);
   console.log('PASS first PC -> H5');
 await startButton(h5).click();
@@ -184,10 +232,20 @@ for(const phone of [false,true]){
    await click(fresh,phone?'创建家庭账号':'首次使用，创建家庭账号');
    await fresh.locator('input[placeholder="字母、数字或 . _ -"]:visible,#family-username input:visible,input#family-username:visible').first().fill(name);
    await fresh.locator('input[type="password"]:visible,#family-password input:visible').first().fill(password);
+   await fresh.locator('.guardian-consent:visible').first().click();
    await click(fresh,'创建家庭并开始');
    const chooser=fresh.waitForEvent('filechooser');
    await click(fresh,'从旧离线版导入学习记录');
-   await (await chooser).setFiles({name:'WordQuest-study.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(archive))});
+   const passcode=randomBytes(18).toString('hex');
+   const sealed=await sealArchive(archive,passcode);
+   await (await chooser).setFiles({name:'WordQuest-study.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sealed))});
+   const secret=fresh.locator('.first-transfer input:visible').first();
+   await secret.fill('wrong-password');
+   await click(fresh,'在本机解锁');
+   await fresh.getByText(/解锁失败/).first().waitFor();
+   assert.equal(await secret.inputValue(),'');
+   await secret.fill(passcode);
+   await click(fresh,'在本机解锁');
    await label(fresh,'原设备 · 1 年级 · 已学 1 词').waitFor();
    const fields=fresh.locator('.first-transfer input:visible');
    await fields.first().fill(name);

@@ -19,6 +19,9 @@ test('real MySQL four digit designs: authenticated publish, stable per-floor cod
   const published=good(await call(a,'/api/v1/designs/publish',{roomId:'room-1'}));assert.match(published.code,/^\d{4}$/);
   const second=good(await call(a,'/api/v1/designs/publish',{roomId:'room-2'}));assert.notEqual(second.code,published.code);
   const concurrent=await Promise.all([a,a,b].map(actor=>call(actor,'/api/v1/designs/publish',{roomId:'room-1'})));for(const res of concurrent)good(res);assert.equal(concurrent[0].body.code,published.code);assert.equal(concurrent[1].body.code,published.code);assert.notEqual(concurrent[2].body.code,published.code);
+  assert.equal((await call(b,'/api/v1/designs/'+published.code)).status,404,'A code does not grant stranger access');
+  good(await call(a,'/api/v1/social/request',{peerId:b.publicId}));
+  good(await call(b,'/api/v1/social/respond',{peerId:a.publicId,accept:true}));
   const found=good(await call(b,'/api/v1/designs/'+published.code));assert.equal(found.revision,3);assert.equal(found.owner_key,undefined);assert.equal(found.accountKey,undefined);assert.deepEqual(found.snapshot.extras,{});assert.deepEqual(found.snapshot.companion.photos,[]);assert.equal(JSON.stringify(found).includes('secret'),false);
   const service=await createDesignService(app.pool,{repository:app.repository,validate:await createValidator(config.sourceRoot),sourceRoot:config.sourceRoot,chooseCode:()=> '0000'});const leading=await service.publish(b,'room-2');assert.equal(leading.code,'0000');assert.equal((await service.find(a,'0000')).code,'0000');assert.equal((await call(b,'/api/v1/designs/000')).status,400);
   const [rows]=await app.pool.execute('SELECT design_code FROM social_room_designs WHERE owner_key=?',[a.accountKey]);assert.equal(rows.length,2);

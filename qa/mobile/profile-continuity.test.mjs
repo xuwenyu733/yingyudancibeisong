@@ -65,6 +65,8 @@ for (const mobile of [false,true]) {
     await page.getByText(mobile?'创建家庭账号':'首次使用，创建家庭账号',{exact:true}).click();
     await page.locator('.family-form input').first().fill('fixture_test');
     await page.locator('.family-form input[type=password]').first().fill('qa-only-password');
+    assert.equal(await page.getByText('创建家庭并开始',{exact:true}).isDisabled(),true);
+    await page.locator('.guardian-consent:visible').first().click();
     await page.getByText('创建家庭并开始',{exact:true}).click();
     const retry=page.getByText('重新读取档案',{exact:true});
     await retry.waitFor();
@@ -146,6 +148,62 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  test(label+' opens a skill exercise, distinguishes WHO and who, and offers unrecorded oral rehearsal',async t=>{
+    const profile={id:'first',nickname:'练习测试',grade:7};
+    const focuses=['listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
+    let sent=0, nextFocus;
+    const ctx=await launch(t,mobile,(request,path)=>{
+      if(path==='/children')return {currentChildId:'first',items:[profile]};
+      if(path==='/reports/weekly')return {
+        child:profile,daily:[],wrongTop:[],studiedCount:3,accuracy:67,activeDays:1,streak:1,
+        period:{start:'2026-12-05',end:'2026-12-11'},recallWindows:[],delayedRecall:{correct:0,total:0,accuracy:null},
+        training:focuses.map((focus,i)=>({focus,attempted:i===4?3:0,correct:i===4?2:0,supported:i===4?1:0})),
+        upcoming:{days:Array.from({length:7},(_,i)=>({day:'2026-12-'+(12+i),count:i+1})),carry:2,
+          dailyLimit:40,recommended:4,target:10,adaptive:true,hasLearned:true},
+      };
+      if(path==='/study/practice'){
+        nextFocus=request.postDataJSON();
+        return {grade:7,childId:'first',sessionId:randomUUID(),title:'句子填词',words:[
+          {id:'w1',spelling:'WHO',meaning:'世界卫生组织',exercise:'context',unitId:'science',
+            example:'Our report is about the WHO.',contextPrompt:'I read about the _____ today.'},
+        ]};
+      }
+      if(path==='/study/sessions')sent++;
+    });
+    await ctx.addInitScript(()=>{
+      window.micRequests=0;
+      if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,'getUserMedia',{
+        value:async()=>{window.micRequests++;throw Error('Microphone not available')},
+      });
+    });
+    const p=await ctx.newPage();
+    if(mobile)await p.setViewportSize({width:345,height:690});
+    const press=s=>p.getByText(s,{exact:true}).filter({visible:true}).first().click();
+    await p.goto(origin+(mobile?'/#/pages/report/index':'/report'));
+    await p.getByText('听、读、拼、写、用',{exact:true}).first().waitFor();
+    assert.equal(await p.locator('.training-button:visible').count(),5);
+    assert.equal(await p.locator('.training-day:visible').count(),7);
+    await p.getByText(/顺延 2 词/).first().waitFor();
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await press('用 · 句子填词');
+    await p.locator('.write-box input:visible').first().fill('who');
+    assert.equal(nextFocus.focus,'useSkill');assert.equal(nextFocus.mode,'review');
+    await press('提交');
+    await p.getByText(/WHO 是世界卫生组织/).first().waitFor();
+    await press('跟读练一练');
+    await press('遮住原句');
+    await p.getByText(/不看英文/).first().waitFor();
+    assert.equal(await p.locator('.example:visible,.say-english:visible,.say-full:visible').count(),0);
+    await press('对照原句');
+    await p.getByText(/换个人或地点/).first().waitFor();
+    await press('收起跟读');
+    assert.equal(await p.evaluate(()=>window.micRequests),0);
+    assert.equal(sent,0);
+    await press('下一题');
+    await p.getByText(/再试一次/).first().waitFor();
+    assert.equal(await p.locator('.say-step:visible').count(),0);
+  });
+
   if(mobile)test('short portrait viewport shows the entire continuation action after a long example',async t=>{
     const ctx=await launch(t,true,(_req,path)=>path==='/study/practice'?{
       sessionId:randomUUID(), childId:'first',grade:3,title:'三年级 · 交朋友',

@@ -68,6 +68,11 @@ async function load(){
  revision=prev?.revision||0;
  const sqlite = new engine.Database(prev?prev.bytes:library.slice());
  if(sqlite.exec('PRAGMA quick_check')[0]?.values[0][0]!=='ok') throw Error('Storage check failed');
+ // Offline snapshots predate the new optional family reminder time. Apply
+ // the additive change in memory; the ordinary revision-safe write persists it.
+ if(prev && !sqlite.exec("PRAGMA table_info('ReminderSetting')")[0]?.values.some(row=>row[1]==='reminderTime')){
+   sqlite.run('ALTER TABLE "ReminderSetting" ADD COLUMN "reminderTime" TEXT');
+ }
  if(memory)memory.close();
  memory=sqlite;
  setDatabase(sqlite);
@@ -163,7 +168,7 @@ async function run({path,method='GET',data={},header={}}){
     if(a[2]==='inventory'&&['equip','disable'].includes(a[4]))return econ.equip(parent,a[3],a[4]==='equip');
  }
  if(path==='/reminders/status')return reminders.status(parent);
- if(path==='/reminders/enabled'&&post)return reminders.setEnabled(parent,data.enabled);
+ if(path==='/reminders/enabled'&&post)return reminders.setEnabled(parent,data.enabled,data.reminderTime);
  if(path==='/reminders/accept'&&post)return reminders.markAccepted(parent);
  if(path==='/reminders/preview'&&post)return reminders.preview(parent);
  throw new BadRequestException('此功能需要在线家庭服务，当前是本机测试版。');

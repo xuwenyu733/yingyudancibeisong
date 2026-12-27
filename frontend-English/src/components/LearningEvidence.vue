@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
-import { useFamilyPractice, checkDetails } from '../utils/family-practice';
-import type { WeeklyReport } from '../types/api';
+import { computed, ref, watch } from 'vue';
+import { useFamilyPractice, checkDetails, trainingPlan } from '../utils/family-practice';
+import type { SkillFocus, WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
 const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
 watch(() => props.report?.child?.id, reset);
@@ -10,6 +10,25 @@ const timeWindows = computed(() => (props.report?.recallWindows || []).filter(it
 const practicedSkills = computed(() => (props.report?.skills || []).filter(skill => skill.attempted > 0));
 import { homeActivityLabels } from '../utils/room-lesson';
 const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-junior': '花园科学任务', 'garden-transfer': '新情境任务', 'garden-junior-transfer': '新情境科学任务', 'room-water': '给小苗浇水', 'room-share': '和伙伴分享草莓' };
+import { useRouter } from 'vue-router';
+import { capturePracticeProfile, practiceProfileIsCurrent } from '../utils/practice-storage';
+const plan = computed(() => trainingPlan(props.report));
+const issue = ref('');
+const launching = ref(false);
+let profile = capturePracticeProfile();
+watch(() => props.report, () => { profile = capturePracticeProfile(); issue.value = ''; launching.value = false; });
+const router = useRouter();
+function train(focus: SkillFocus) {
+  if (launching.value || !plan.value) return;
+  if (!practiceProfileIsCurrent(profile) || props.report?.child?.id !== profile.childId) {
+    issue.value = '学习档案已切换，请重新打开周报。'; return;
+  }
+  launching.value = true;
+  issue.value = '';
+  void router.push({path:'/study',query:{mode:'review',focus}}).catch(() => {
+    issue.value = '暂时没能打开练习，请稍后再试。';
+  }).finally(() => { launching.value = false; });
+}
 </script>
 
 <template>
@@ -39,7 +58,29 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
       <span class="pace-title">复习节奏</span>
       <span>近 60 天内，最近 {{ report.recallPace.tested }} 次有效小测首答中，独立答对 {{ report.recallPace.correct }} 次。{{ report.recallPace.shortenHardWords ? '反复出错的词会提前复习，连续独立写对后恢复原节奏。' : report.recallPace.tested < 8 ? '还在收集记录，暂按原计划复习。' : '按原计划复习。' }}</span>
     </div>
-    <div v-if="practicedSkills.length" class="skill-line">
+    <div v-if="plan" class="practice-path">
+      <span class="practice-path-title">听、读、拼、写、用</span>
+      <span class="practice-intro">近 7 天的首答记录。点一项练 1～3 个学过的词，先练这项里出错的词。</span>
+      <div class="training-list">
+        <button v-for="row in plan.rows" :key="row.focus" type="button" class="training-button" :disabled="launching" @click="train(row.focus)">
+          <span class="training-name">{{ row.title }}</span>
+          <span class="training-score">{{ row.count }}{{ row.helped ? ' · ' + row.helped : '' }}</span>
+          <span class="training-go">去练习 ›</span>
+        </button>
+      </div>
+      <span class="path-caption">拼块和选择单独统计。听力改看文字后不计入听辨。句子填词不能代表口语能力。</span>
+      <span v-if="issue" class="path-caption" role="status">{{ issue }}</span>
+      <span class="practice-path-title">未来 7 天 · 已排复习词数</span>
+      <div class="training-range">
+        <div v-for="day in plan.schedule" :key="day.day" class="training-day">
+          <span class="training-day-count">{{ day.count }}</span>
+          <div class="training-day-bar" :class="{empty:!day.count}" :style="{ height: day.height }" aria-hidden="true"></div>
+          <span>{{ day.label }}</span>
+        </div>
+      </div>
+      <span class="practice-intro">{{ plan.forecast }}这里只列已安排的词，之后的练习会改变排期。</span>
+    </div>
+    <div v-if="!plan && practicedSkills.length" class="skill-line">
       <span>记得较稳的词 / 累计练过的词</span>
       <span v-for="skill in practicedSkills" :key="skill.skill">{{ labels[skill.skill] }} {{ skill.secure }} / {{ skill.attempted }} 词</span>
     </div>
@@ -102,4 +143,21 @@ const roomActivities = { ...homeActivityLabels, garden: '花园任务', 'garden-
 .recall-window .recall-due{color:#744407;font-weight:650;background:#fff7e0;padding:7px 9px;border-radius:10px}
 .evidence .recall-pace{padding:12px 14px;border-left:4px solid #65b899;background:#f6faf8;border-radius:6px 12px 12px 6px}
 .recall-pace .pace-title{display:block;font-size:15px;font-weight:750;color:#155642;margin-bottom:3px}
+
+.practice-path {display:grid;gap:10px;min-width:0;margin-top:8px}
+.practice-path-title {display:block;font-size:17px;font-weight:750;color:#144b41}
+.practice-intro,.path-caption {font-size:13px;color:#46625a;line-height:1.6}
+.training-list {display:grid;gap:6px;min-width:0}
+.training-button {box-sizing:border-box;display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;min-height:52px;width:100%;max-width:100%;margin:0;padding:9px 12px;border-radius:12px;border:1px solid #cce5db;background:#f3faf6;text-align:left;color:#114c42;font-size:15px;line-height:1.45}
+.training-button::after {border:none}
+.training-button:focus-visible {outline:3px solid #996200;outline-offset:1px}
+.training-button:active {background:#d6efe6}
+.training-name {font-weight:750}
+.training-score {display:block;color:#3d635b;font-size:13px}
+.training-go {grid-column:2;grid-row:1/3;color:#075f51;font-size:14px;font-weight:700;white-space:nowrap}
+.training-range {margin-top:5px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;align-items:end}
+.training-day {display:grid;justify-items:center;gap:4px;min-width:0;font-size:12px;color:#46625a}
+.training-day-count {font-size:14px;font-weight:700;color:#165544}
+.training-day-bar {width:min(68%,18px);border-radius:6px;background:#318269}
+.training-day-bar.empty {background:#c1d7ce}
 </style>

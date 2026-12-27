@@ -1,7 +1,32 @@
-import type { WeeklyReport } from '../contracts/api';
+import type { SkillFocus, WeeklyReport } from '../contracts/api';
 import { computed, ref } from '@client/utils/reactivity';
 
 type CheckWindow = NonNullable<WeeklyReport['recallWindows']>[number];
+
+const activities: Record<SkillFocus, string> = {
+  listenSkill: '听 · 辨词义', readSkill: '读 · 看单词', buildSkill: '拼 · 选词拼块',
+  writeSkill: '写 · 默写听写', useSkill: '用 · 句子填词',
+};
+
+export function trainingPlan(report: WeeklyReport | null) {
+  const upcoming = report?.upcoming;
+  if (!upcoming?.hasLearned || !report?.training?.length) return;
+  const rows = report.training.filter(row=>Object.prototype.hasOwnProperty.call(activities,row.focus)).map(row => {
+    const title = activities[row.focus];
+    const count = row.attempted ? '答对 ' + row.correct + ' / ' + row.attempted : '还未练习';
+    return { ...row, title, count, helped:row.supported ? '含提示 ' + row.supported + ' 次' : '' };
+  });
+  const week = upcoming.days.slice(0,7);
+  const peak = week.reduce((n,v) => Math.max(n,v.count),1);
+  const schedule = week.map((v,i) => ({ ...v, label:i === 0 ? '明天' : String(Number(v.day.slice(-2))) + '日',
+    height: (v.count ? Math.max(4, Math.round(32*v.count/peak)) : 2) + 'px' }));
+  const load = upcoming.carry ? '今天还可能顺延 ' + upcoming.carry + ' 词。' : '';
+  const rhythm = upcoming.recommended < upcoming.target
+    ? (upcoming.adaptive ? '今天按复习量建议学 ' : '若给复习留时间，今天可先学 ') +
+      upcoming.recommended + ' 个新词，原目标 ' + upcoming.target + ' 个不变。'
+    : '今日新词目标 ' + upcoming.target + ' 个。';
+  return {rows,schedule,forecast:load+rhythm};
+}
 
 // Use the server's time window, rendered in the same calendar as the planner.
 export function checkDetails(item: CheckWindow) {

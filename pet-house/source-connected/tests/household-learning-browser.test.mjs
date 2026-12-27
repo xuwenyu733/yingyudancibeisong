@@ -131,10 +131,37 @@ test('phone-size real household actions reuse the one pet, actual pot, and priva
     await dismiss;
     assert.equal(await page.evaluate(()=>actions.length),1);
 
+    await page.evaluate(()=>mountRoom());
+    await page.evaluate(()=>{room.api.setLamp(false);panel.openLesson('home-lounge');});
+    const lounge = page.locator('.room-language');
+    await lounge.getByRole('button',{name:'轻量场景'}).click();
+    for(const choice of ['sofa','lamp']){
+      await lounge.getByRole('button',{name:'看中文提示'}).click();
+      await lounge.locator('[data-choice="'+choice+'"]').tap();
+      await lounge.getByRole('button',{name:choice==='sofa'?'下一步':'看任务小结',exact:true}).tap();
+    }
+    const reader=lounge.locator('.room-language-reading');
+    await reader.getByText('和伙伴读个小故事',{exact:true}).tap();
+    assert.equal(await reader.locator('[lang=en]').count(),3);
+    await reader.getByText('Turn on the lamp.',{exact:true}).tap();
+    await reader.getByText('把台灯打开。',{exact:true}).waitFor();
+    await lounge.getByRole('button',{name:'点亮小屋的台灯'}).tap();
+    await page.locator('.room-life-shade').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>room.api.getState().lampOn),true);
+    // Repeating an instruction should not turn the light off or spend points.
+    assert.equal(await page.evaluate(()=>room.api.previewHouseholdPractice('lamp')&&room.api.getState().lampOn),true);
+    assert.equal(await page.evaluate(()=>room.api.hasHouseholdPractice('read')),false);
+    assert.equal(await page.evaluate(()=>room.api.previewHouseholdPractice('bedtime')),true);
+    await page.getByText(/Good night! 晚安！/).first().waitFor();
+    assert.equal(await page.evaluate(()=>room.api.previewHouseholdPractice('cheer')),true);
+    assert.deepEqual(await page.evaluate(()=>({points:room.api.getShop().balance,
+      owned:room.api.getShop().pets.owned,active:room.api.getShop().pets.active})),baseline);
+    assert.equal(await page.evaluate(()=>evidence.filter(record=>record.activity==='home-lounge').length),1);
+
     await page.evaluate(()=>mountRoom(true));
-    assert.deepEqual(await page.evaluate(()=>['water','share'].map(kind=>[
+    assert.deepEqual(await page.evaluate(()=>['water','share','read','bedtime','lamp','cheer'].map(kind=>[
       room.api.hasHouseholdPractice(kind),room.api.previewHouseholdPractice(kind),
-    ])),[[false,false],[false,false]]);
+    ])),Array.from({length:6},()=>[false,false]));
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 });

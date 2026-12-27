@@ -11,7 +11,7 @@ type WordSnapshot = { id:string; unitId:string; meaning:string; usageCue?:string
 type UnknownFields = Record<string, unknown>;
 const formats = ['read','listen','spell','write','context','dictation','tiles'];
 const packs = ['garden-v1','science-v1','balcony-v1','garden-to-kitchen-v1','plant-notes-v1','plant-evidence-v1'];
-const focusValues = ['','today','recall','recall30','mistakes','dictation','tiles','unitTest','learned','units','rewrite'];
+const focusValues = ['','today','recall','recall30','mistakes','dictation','tiles','unitTest','learned','units','rewrite','listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
 
 function invalid(): never { throw new BadRequestException('这份续学进度不完整，请在原设备上继续。'); }
 export function changed(): never { throw new ConflictException('另一台设备已更新这组练习。'); }
@@ -53,6 +53,7 @@ function validatedRoute(route:string, mode:string, words:WordSnapshot[]) {
   const [, direction, unit, focus, ids, group, pack] = match;
   if ((focus === 'unitTest') !== isUnitTest(mode) || (isUnitTest(mode) && (mode !== 'unit-test:' + unit || direction !== 'normal' || ids || group || pack))) invalid();
   if ((focus === 'recall' || focus === 'recall30' || mode === 'recall' || mode === 'recall30') && mode !== focus) invalid();
+  if (focus.endsWith('Skill') && (direction !== 'review' || mode !== 'review' || unit || ids || group || pack)) invalid();
   if (unit && words.some(w=>w.unitId !== unit)) invalid();
   if (ids && (ids.split(',').length > 40 || ids.split(',').some(id=>!id || id.length>128))) invalid();
   if (pack && !packs.slice(2).includes(pack)) invalid();

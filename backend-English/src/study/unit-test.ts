@@ -115,6 +115,7 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
   const total = questions.length, correct = total - wrongs.length, day = shanghaiDate(now);
   const result = {
     day, total, correct, accuracy: Math.round(100 * correct / total), mode: 'review' as const,
+    unitSubmittedAt: now.toISOString(),
     unitTest: { unitId, title, wrongs }, independentCorrect: correct, earnedPoints: 0, retryWords: wrongs.length,
     dailyLimit, studiedToday: await db.studyAttempt.count({ where: { childId: row.childId, day, diagnosticOnly: false, recallAssessment: false } }),
   };

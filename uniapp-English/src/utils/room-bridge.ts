@@ -1,3 +1,4 @@
+import { BASE_URL as learningBase } from '../api/http';
 import type { RoomActivity } from './room-lesson';
 import { capturePracticeProfile, practiceProfileIsCurrent, requirePracticeProfile, selectedPracticeChild } from './practice-storage';
 import { usePlayerStore } from "../stores/player";
@@ -78,17 +79,17 @@ function roomApiBase() {
   return origin;
 }
 
-export function changeRoomChat(data: { username: string; password: string; childId: string; enabled?: boolean; visitsEnabled?: boolean }) {
+export function changeRoomChat(data: { username: string; password: string; childId: string; enabled?: boolean; visitsEnabled?: boolean; sharingEnabled?: boolean; clearChat?: boolean; chatCleared?:boolean }) {
   const profile = capturePracticeProfile();
   const { token } = profile.session;
   if (!token) return Promise.reject(new Error("请先登录学习账号，再修改小屋好友设置"));
-  return new Promise<{ enabled: boolean; visitsEnabled?: boolean }>((resolve, reject) => {
+  return new Promise<{ enabled: boolean; visitsEnabled?: boolean; sharingEnabled?: boolean; clearChat?: boolean; chatCleared?:boolean }>((resolve, reject) => {
     uni.request({
-      url: roomApiBase() + "/api/v1/room-access/guardian",
+      url: learningBase + "/auth/guardian/room",
       method: "POST", timeout: 8000, data,
-      header: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      header: { "Content-Type": "application/json", Authorization: "Bearer " + token, "X-Learning-Child": data.childId },
       success(response) {
-        const preferences = readGuardianPreference(response.statusCode, response.data);
+        const preferences = readGuardianPreference(response.statusCode === 201 ? 200 : response.statusCode, response.data);
         if (preferences) resolve(preferences);
         else reject(new Error(roomResponseMessage(response.data, "无法读取小屋好友设置")));
       },

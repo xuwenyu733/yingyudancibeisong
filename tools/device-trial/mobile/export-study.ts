@@ -1,3 +1,4 @@
+import { sealArchive } from './protected-archive';
 import { ref } from 'vue';
 import { request } from '../api/http';
 import type { useGuardianPage } from '../utils/use-guardian-page';
@@ -6,7 +7,7 @@ type Archive = { format: 'wordquest.review.v1'; count: number; nickname: string 
 
 // Pass the snapshot only to an explicit OS file-creation dialog or the
 // browser download action. Never send it to a remote service from this build.
-function saveFile(archive: Archive) {
+function saveFile(archive: Awaited<ReturnType<typeof sealArchive>>) {
   const json = JSON.stringify(archive);
   const native = (window as Window & { DevicePhotos?: { saveStudy?: (s: string) => boolean } }).DevicePhotos;
   if (native?.saveStudy) {
@@ -26,18 +27,23 @@ function saveFile(archive: Archive) {
 }
 
 export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage>) {
+  const passcode=ref(''),repeatPasscode=ref('');
   const exporting = ref(false);
   const exportMessage = ref('');
-  const clearExport = () => { exportMessage.value = ''; exporting.value = false; };
+  const clearExport = () => { passcode.value=repeatPasscode.value=''; exportMessage.value = ''; exporting.value = false; };
   function exportStudy() {
     const page = guardian();
     const profile = page.start();
     if (!profile?.childId || exporting.value) return;
+    if (passcode.value.trim().length < 10 || passcode.value !== repeatPasscode.value) {
+      exportMessage.value='请设置至少 10 位独立迁移口令，并核对两次输入。';return;
+    }
+    const secret=passcode.value;
     clearExport();
     exporting.value = true;
     uni.showModal({
       title: '导出当前孩子的学习记录？',
-      content: '仅包含昵称、教材、目标和已完成练习的复习进度。请由家长保管文件，导出不会删除本机记录。',
+      content: '包含昵称、年级、教材、目标和复习进度。请将口令与文件分开保管，遗忘无法找回。核对迁入成功后及时删除副本。',
       confirmText: '导出',
       cancelText: '取消',
       fail() { if (page.current(profile)) exporting.value = false; },
@@ -48,14 +54,16 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
           const data = await request<Archive>('/children/offline-export',{learningChildId:profile.childId});
           if (!page.current(profile)) return;
           if (!data || data.format !== 'wordquest.review.v1') throw Error();
-          exportMessage.value = data.nickname + ' · ' + data.count + ' 个学过的词。' + saveFile(data);
+          const sealed=await sealArchive(data,secret);
+          if (!page.current(profile)) return;
+          exportMessage.value = data.nickname + ' · ' + data.count + ' 个学过的词。' + saveFile(sealed);
         } catch {
-          if (page.current(profile)) exportMessage.value = '没能导出这份文件。原档案还在，请检查设备空间后重试。';
+          if (page.current(profile)) exportMessage.value = '无法加密或导出文件。原档案还在，请使用新版应用或安全网页，并检查存储空间。';
         } finally {
           if (page.current(profile)) exporting.value = false;
         }
       },
     });
   }
-  return { exporting, exportMessage, exportStudy, clearExport };
+  return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport };
 }

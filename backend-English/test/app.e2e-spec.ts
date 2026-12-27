@@ -138,9 +138,9 @@ describe('AppController (e2e)', () => {
   it('shares a draft and one immutable receipt across family devices without handing over sibling data', async () => {
     const api=request(app.getHttpServer());
     const credentials={username:'sync-'+randomBytes(4).toString('hex'),password:randomBytes(12).toString('hex')};
-    const a=reply.family(await api.post('/api/auth/family/register').set('User-Agent','Windows NT 10.0').send(credentials).expect(201)).token;
+    const a=reply.family(await api.post('/api/auth/family/register').set('User-Agent','Windows NT 10.0').send({...credentials,guardianConsent:'children-v1'}).expect(201)).token;
     const b=reply.family(await api.post('/api/auth/family/login').set('User-Agent','iPhone').send(credentials).expect(201)).token;
-    const other=reply.family(await api.post('/api/auth/family/register').send({...credentials,username:credentials.username+'z'}).expect(201)).token;
+    const other=reply.family(await api.post('/api/auth/family/register').send({guardianConsent:'children-v1',...credentials,username:credentials.username+'z'}).expect(201)).token;
     const as=(token:string)=>({
       post:(path:string)=>api.post('/api'+path).auth(token,{type:'bearer'}),
       get:(path:string)=>api.get('/api'+path).auth(token,{type:'bearer'}),
@@ -229,7 +229,7 @@ describe('AppController (e2e)', () => {
   it('imports validated offline review data once into a separate child, without credits or false study evidence', async()=>{
     const api=request(app.getHttpServer()),db=app.get(PrismaService);
     const credentials={username:'old-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
-    const auth=reply.family(await api.post('/api/auth/family/register').send(credentials).expect(201));
+    const auth=reply.family(await api.post('/api/auth/family/register').send({...credentials,guardianConsent:'children-v1'}).expect(201));
     const post=(path:string)=>api.post('/api'+path).auth(auth.token,{type:'bearer'});
     const sibling=reply.child(await post('/children').send({nickname:'原有档案',grade:1,textbookId:'pep-g1a-v1'}).expect(201));
     const word=await db.word.findFirstOrThrow({where:{retired:false}});
@@ -262,7 +262,7 @@ describe('AppController (e2e)', () => {
   it('carries the current vocabulary library within the ordinary request limit, keeping the other family isolated',async()=>{
     const api=request(app.getHttpServer()),db=app.get(PrismaService);
     const credentials={username:'max-'+randomBytes(5).toString('hex'),password:randomBytes(15).toString('hex')};
-    const auth=reply.family(await api.post('/api/auth/family/register').send(credentials).expect(201));
+    const auth=reply.family(await api.post('/api/auth/family/register').send({...credentials,guardianConsent:'children-v1'}).expect(201));
     const words=await db.word.findMany({where:{retired:false},select:{id:true,spelling:true,meaning:true}});
     const child={id:randomUUID(),grade:1,nickname:'完整档案',textbookId:'pep-g1a-v1',newWordsPerDay:30,paceWithReviews:true};
     const createdAt=new Date(Date.now()-86400000),nextReviewAt=new Date(Date.now()+86400000*59);
@@ -272,7 +272,7 @@ describe('AppController (e2e)', () => {
     const payload={...credentials,archive:JSON.stringify(file)};
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(100*1024);
     const submit=(token:string)=>api.post('/api/children/offline-import').auth(token,{type:'bearer'}).send(payload);
-    const alien=reply.family(await api.post('/api/auth/family/register').send({...credentials,username:'alt-'+randomBytes(5).toString('hex')}).expect(201));
+    const alien=reply.family(await api.post('/api/auth/family/register').send({guardianConsent:'children-v1',...credentials,username:'alt-'+randomBytes(5).toString('hex')}).expect(201));
     await submit(alien.token).expect(403);
     expect(await db.child.count({where:{parentId:alien.user.id}})).toBe(0);
     const {childId}= reply.imported(await submit(auth.token).expect(201));
@@ -288,7 +288,7 @@ describe('AppController (e2e)', () => {
     const child = reply.child(await api.post('/api/children').auth(original.token, { type: 'bearer' })
       .send({ nickname: '已有档案', grade: 3 }).expect(201));
     const credentials = { username: 'e2e-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex') };
-    await api.post('/api/auth/family/bind').auth(original.token, { type: 'bearer' }).send(credentials).expect(201);
+    await api.post('/api/auth/family/bind').auth(original.token, { type: 'bearer' }).send({...credentials,guardianConsent:'children-v1'}).expect(201);
     const migrated = reply.family(await api.post('/api/auth/family/login').send(credentials).expect(201));
     expect(migrated.user.id).toBe(original.user.id);
     const result = reply.children(await api.get('/api/children').auth(migrated.token, { type: 'bearer' }).expect(200));
@@ -559,7 +559,7 @@ describe('AppController (e2e)', () => {
 
   it('commits a practice one time and rolls back a practice with an invalid final answer', async () => {
     const api = request(app.getHttpServer());
-    const auth = reply.family(await api.post('/api/auth/family/register').send({
+    const auth = reply.family(await api.post('/api/auth/family/register').send({guardianConsent:'children-v1',
       username: 'e2e-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex'),
     }).expect(201));
     const post = (path: string) => api.post('/api' + path).auth(auth.token, { type: 'bearer' });
@@ -1316,9 +1316,9 @@ describe('AppController (e2e)', () => {
     const api = request(app.getHttpServer());
     const credentials = () => ({ username: 'lab-' + randomBytes(6).toString('hex'), password: randomBytes(12).toString('hex') });
     const family = credentials(), other = credentials();
-    const first = reply.family(await api.post('/api/auth/family/register').send(family).expect(201)).token;
+    const first = reply.family(await api.post('/api/auth/family/register').send({...family,guardianConsent:'children-v1'}).expect(201)).token;
     const second = reply.family(await api.post('/api/auth/family/login').send(family).expect(201)).token;
-    const outsider = reply.family(await api.post('/api/auth/family/register').send(other).expect(201)).token;
+    const outsider = reply.family(await api.post('/api/auth/family/register').send({...other,guardianConsent:'children-v1'}).expect(201)).token;
     const [childA, childB] = [
       reply.child(await api.post('/api/children').auth(first, { type: 'bearer' }).send({ nickname: '甲', grade: 2 }).expect(201)),
       reply.child(await api.post('/api/children').auth(second, { type: 'bearer' }).send({ nickname: '乙', grade: 7 }).expect(201)),
@@ -1330,7 +1330,8 @@ describe('AppController (e2e)', () => {
     }));
     await api.get('/api/children').auth(outsider, { type: 'bearer' }).set('X-Learning-Child', childA.id).expect(404);
     await api.post('/api/study/sessions').auth(outsider, { type: 'bearer' }).send({ sessionId: group.sessionId, answers }).expect(404);
-    await api.post('/api/children/' + childB.id + '/current').auth(second, { type: 'bearer' }).expect(201);
+    const approved = reply.grant(await api.post('/api/auth/guardian/unlock').auth(second, { type: 'bearer' }).send(family).expect(201));
+    await api.post('/api/children/' + childB.id + '/current').auth(second, { type: 'bearer' }).set('X-Guardian-Grant',approved.grant).expect(201);
     await api.post('/api/study/sessions').auth(first, { type: 'bearer' }).send({ sessionId: group.sessionId, answers }).expect(201);
     const db = app.get(PrismaService);
     expect(await db.studyAttempt.count({ where: { childId: childA.id } })).toBe(answers.length);
@@ -1340,7 +1341,7 @@ describe('AppController (e2e)', () => {
   it('consumes a recovery code once and revokes the previous learning sessions', async () => {
     const api = request(app.getHttpServer());
     const family = { username: 'recovery-' + randomBytes(5).toString('hex'), password: randomBytes(16).toString('hex') };
-    const login = reply.family(await api.post('/api/auth/family/register').send(family).expect(201));
+    const login = reply.family(await api.post('/api/auth/family/register').send({...family,guardianConsent:'children-v1'}).expect(201));
     const recovery = reply.recovery(await api.post('/api/auth/family/recovery-code').auth(login.token, { type: 'bearer' }).send(family).expect(201));
     const reset = { username: family.username, password: randomBytes(16).toString('hex'), recoveryCode: recovery.recoveryCode };
     const restored = reply.family(await api.post('/api/auth/family/reset').send(reset).expect(201));
@@ -1857,7 +1858,7 @@ describe('AppController (e2e)', () => {
       });
       key = reply.admin(await api.post('/api/admin/auth/login').send({ username, password }).expect(201)).token;
       parent = reply.family(await api.post('/api/auth/family/register')
-        .send({ username: parentName + '-' + randomUUID().slice(0, 6), password: randomUUID() }).expect(201)).token;
+        .send({guardianConsent:'children-v1', username: parentName + '-' + randomUUID().slice(0, 6), password: randomUUID() }).expect(201)).token;
       await admin('textbooks').send(book).expect(201);
       await admin('textbooks').send({ ...book, id: altBook }).expect(201);
       await admin('units').send(unit).expect(201);

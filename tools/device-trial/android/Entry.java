@@ -269,10 +269,10 @@ public final class Entry extends Activity {
   }
   public final class PhotoExport {
     @JavascriptInterface public boolean saveStudy(String json){
-      if(json==null||json.length()>100000||!json.startsWith("{\"format\":\"wordquest.review.v1\",")||
+      if(json==null||json.length()>136000||!json.startsWith("{\"format\":\"wordquest.secure.v2\",")||
           !saving.compareAndSet(false,true))return false;
       byte[] data=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-      if(data.length>100000){saving.set(false);return false;}
+      if(data.length>136000){saving.set(false);return false;}
       pending=data;
       runOnUiThread(()->{
         try{

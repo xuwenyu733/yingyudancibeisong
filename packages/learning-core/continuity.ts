@@ -11,7 +11,8 @@ import { syncPendingPractice } from './practice-submission';
 import { practiceRecap, validPracticeReceipt } from './practice-recap';
 
 type Stamp = { sessionId: string; version: number; updatedAt: string; finishedAt: string | null; route: string; editId: string };
-type Index = { childId: string; open: Stamp[]; recent: Stamp[] };
+type Plan = { textbookId:string|null; newWordsPerDay:number; paceWithReviews:boolean };
+type Index = { childId: string; open: Stamp[]; recent: Stamp[]; plan?: Plan };
 type Detail = Stamp & { childId: string; state: PracticeDraft; packet: PracticePacket; result?: SessionResult };
 type Ack = Pick<Stamp, 'sessionId' | 'version' | 'updatedAt'>;
 export type SyncStatus = 'ready' | 'saved' | 'changed' | 'settled' | 'offline' | 'local' | 'skipped';
@@ -184,7 +185,11 @@ export async function beforeSubmit(profile: PracticeProfile, route: string, draf
   return draft.sync?.version ?? 0;
 }
 
-export type ContinuityResult = { status:SyncStatus; settled:boolean };
+export type ContinuityResult = { status:SyncStatus; settled:boolean; plan?:Plan };
+export function changedPlan(plan?: Plan, displayed?: Partial<Plan> | null) {
+  return !!plan && !!displayed && (plan.textbookId !== displayed.textbookId ||
+    plan.newWordsPerDay !== displayed.newWordsPerDay || plan.paceWithReviews !== displayed.paceWithReviews);
+}
 export async function refreshContinuity(profile: PracticeProfile, track?: string): Promise<ContinuityResult> {
   const result: ContinuityResult = {status:'skipped',settled:false};
   if (!active(profile)) return result;
@@ -192,6 +197,7 @@ export async function refreshContinuity(profile: PracticeProfile, track?: string
   try {
     const index = await request<Index>(base);
     if (!active(profile) || profile.childId !== index.childId) return result;
+    result.plan = index.plan;
     result.status = 'ready';
     const prefix = draftKey('',profile.childId);
     const routes = track ? [track] : keys().filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length));
@@ -242,7 +248,7 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
     revision++;
     label('');
   }
-  function start(profile:PracticeProfile, updated:(settled:boolean)=>void) {
+  function start(profile:PracticeProfile, updated:(settled:boolean,manual:boolean,plan?:Plan)=>void | Promise<void>) {
     stop();
     if (!active(profile)) return false;
     const serial = revision;
@@ -266,9 +272,12 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
           if (!current()) return;
           result.settled ||= submitted;
         }
+        if (visible() && result.status !== 'skipped') await updated(result.settled, manual && !offline(), result.plan);
+        if (!current()) return;
         label(result.status === 'changed' ? '有新进度，点继续查看' :
           result.status === 'offline' || result.status === 'local' || hasPending() ? '重试同步' : '同步进度');
-        if (visible() && result.status !== 'skipped') updated(result.settled);
+      } catch {
+        if (current()) label('重试同步');
       } finally {
         busy = false;
         if (current() && visible()) {

@@ -23,11 +23,13 @@ import { StudyQueries } from './study-queries';
 import { readStoredResult, readStudyQuestions } from './saved-practice';
 import { closeCheckpoint } from './checkpoint-state';
 import { chooseExercises } from './exercise-plan';
+import { isSkillFocus, trainingPacket } from './skill-training';
 import { DataStore } from '../store/data.store';
 import { SubmitSessionDto } from './dto/submit-session.dto';
 import { ContextEvidenceDto, ROOM_LESSON_STEPS } from './dto/context-evidence.dto';
 import { endOfShanghaiDay, Rating } from './srs';
 import { recentPace } from './recall-pace';
+import { recentUnitTest, unitExposures } from './unit-exposure';
 import { dailyRecommendation } from './review-pace';
 
 import {
@@ -210,6 +212,16 @@ export class StudyService {
     const child = await this.currentChild(parent);
     if (!child) throw new BadRequestException('请先创建孩子档案');
     if (dto.focus === 'units' && (!dto.unitId || dto.mode === 'review')) throw new BadRequestException('请选择要学习的单元。');
+    if (isSkillFocus(dto.focus)) {
+      if (dto.mode !== 'review' || dto.unitId || dto.wordIds || dto.group !== undefined) {
+        throw new BadRequestException('请从专项练习重新选择一种练习。');
+      }
+      const drill = await trainingPacket(this.prisma, child.id, dto.focus, now);
+      if (!drill.words.length) throw new BadRequestException(dto.focus === 'useSkill'
+        ? '近期学过的词还没有可练的完整例句，先学几个词或试试“写”。'
+        : '先完成一组单词学习，再来练习。');
+      return this.savePractice(child, 'review', drill.title, drill.words);
+    }
     if (dto.focus === 'unitTest') {
       if (!dto.unitId || dto.wordIds !== undefined || dto.group !== undefined || dto.mode === 'review') {
         throw new BadRequestException('请从单元入口开始完整测试。');
@@ -413,6 +425,7 @@ export class StudyService {
         where: { id: { in: ids } }, select: { id: true, retired: true },
       })).map(word => [word.id, word]));
       const reviews = new Map((await db.reviewState.findMany({ where: scope })).map(row => [row.wordId, row]));
+      const units = assessmentDays ? await unitExposures(db, child.id, questions.map(item => item.unitId)) : undefined;
       const skills = assessmentDays ? [] : await db.wordSkillState.findMany({ where: scope });
       const pace = !assessmentDays && [...reviews.values()].some(r => r.lapses >= 2 && r.box >= 3 && r.nextReviewAt <= endOfShanghaiDay(day))
         ? await recentPace(db,child.id,now) : undefined;
@@ -436,7 +449,7 @@ export class StudyService {
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = reviews.get(word.id) ?? null;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
-          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning, word.exercise === 'write')
+          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning, word.exercise === 'write', word.exercise !== 'tiles')
           : answer.answer.trim() === word.meaning.trim();
         if (answer.readingFallback && !['listen', 'dictation', 'tiles'].includes(word.exercise)) throw new BadRequestException('本题无需切换为看词');
         const readingFallback = answer.readingFallback ?? false;
@@ -489,7 +502,8 @@ export class StudyService {
             where: { childId: child.id, wordId: word.id, diagnosticOnly: true },
             orderBy: { createdAt: 'desc' }, select: { createdAt: true },
           });
-          const exposureGap = exposureGapSeconds(now, existing.lastStudiedAt ?? existing.createdAt, previousAssessment, preserved?.createdAt);
+          const exposureGap = exposureGapSeconds(now, existing.lastStudiedAt ?? existing.createdAt,
+            previousAssessment, preserved?.createdAt, recentUnitTest(units?.get(word.id), now));
           const late = now.getTime() >= window.close;
           if (late) outsideWindow++;
           if (correct) reviewedHits++;

@@ -10,7 +10,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual, randomUUID } from
 import { Prisma } from '@prisma/client';
 import { hashPassword, verifyPassword } from '../admin/password';
 import { PrismaService } from '../prisma/prisma.service';
-import { FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
+import { CONSENT_VERSION, FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
 import { FamilyLoginLimit } from './family-login-limit';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
@@ -71,18 +71,32 @@ export class AuthService {
     const credential = await this.prisma.familyCredential.findUnique({ where: { username }, include: { parent: true } });
     const valid = verifyPassword(dto.password, credential?.secret ?? this.unknownPassword);
     if (!credential || !valid) throw new UnauthorizedException('家庭账号或密码不正确');
+    if (credential.consentVersion !== CONSENT_VERSION || !credential.consentedAt) {
+      const accepted = await this.prisma.familyCredential.updateMany({
+        where: { username, parentId: credential.parentId, secret: credential.secret }, data: this.consent(dto),
+      });
+      if (!accepted.count) throw new ConflictException('账号已更新，请重新登录');
+    }
     return this.familySession(credential.parent, agent);
+  }
+
+  private consent(dto: FamilyLoginDto) {
+    if (dto.guardianConsent !== CONSENT_VERSION) {
+      throw new ForbiddenException('请监护人阅读并同意儿童个人信息保护规则。');
+    }
+    return { consentVersion: CONSENT_VERSION, consentedAt: new Date() };
   }
 
   async createFamily(dto: FamilyLoginDto, address: string, parent?: ParentUser, agent = '') {
     this.familyLimit.take('create:' + address, 12);
+    const consent = this.consent(dto);
     const username = dto.username.toLowerCase();
     const secret = hashPassword(dto.password);
     try {
-      if (parent?.openid.startsWith('browser_')) {
+      if (parent) {
         // Only a successful trial conversion retires the old anonymous sessions.
         const bound = await this.prisma.$transaction(async (db) => {
-          await db.familyCredential.create({ data: { username, secret, parentId: parent.id } });
+          await db.familyCredential.create({ data: { username, secret, parentId: parent.id, ...consent } });
           return db.parent.update({
             where: { id: parent.id },
             data: { authRevision: { increment: 1 } },
@@ -91,9 +105,7 @@ export class AuthService {
         return this.familySession(bound, agent);
       }
       const credential = await this.prisma.familyCredential.create({
-        data: parent
-          ? { username, secret, parentId: parent.id }
-          : { username, secret, parent: { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
+        data: { username, secret, ...consent, parent: { create: { id: randomUUID(), openid: 'family_' + randomUUID(), nickname: '学习家长' } } },
         include: { parent: true },
       });
       return this.familySession(credential.parent, agent);
@@ -141,9 +153,14 @@ export class AuthService {
     const secret = hashPassword(dto.password);
     const recoveryDigest = createHash('sha256').update(dto.recoveryCode.toLowerCase()).digest('hex');
     return this.prisma.$transaction(async (db) => {
+      // Do not consume a one-time recovery code before an older family has
+      // confirmed the current notice. Password, consent and reset are atomic.
+      const current = await db.familyCredential.findFirst({where:{username,recoveryDigest}});
+      if (!current) throw new UnauthorizedException('家庭账号或恢复码不正确');
+      const consent = current.consentVersion===CONSENT_VERSION && current.consentedAt ? {} : this.consent(dto);
       const consumed = await db.familyCredential.updateMany({
         where: { username, recoveryDigest },
-        data: { secret, recoveryDigest: null },
+        data: { secret, recoveryDigest: null, ...consent },
       });
       if (!consumed.count) throw new UnauthorizedException('家庭账号或恢复码不正确');
       const family = await db.familyCredential.findUniqueOrThrow({ where: { username } });
@@ -194,6 +211,13 @@ export class AuthService {
     return { revoked:true };
   }
 
+  async cleanupPending(parent:ParentUser) {
+    const pending = await this.prisma.familyCredential.findUnique({
+      where:{parentId:parent.id},select:{erasureScope:true},
+    });
+    return pending?.erasureScope === 'family' || pending?.erasureScope === 'child:' + parent.currentChildId;
+  }
+
   async signOut(parent: ParentUser) {
     if (parent.deviceId) await this.prisma.familyDevice.updateMany({
       where:{ id:parent.deviceId, parentId:parent.id, revokedAt:null },data:{revokedAt:new Date()},
@@ -203,7 +227,13 @@ export class AuthService {
 
   async loginByWechatCode(code: string) {
     const { openid, mode } = await this.resolveOpenid(code);
-    return this.session(await this.store.getOrCreateParent(openid), mode);
+    const parent = await this.store.getOrCreateParent(openid);
+    if (await this.prisma.familyCredential.findUnique({ where:{parentId:parent.id} })) {
+      throw new ForbiddenException('已绑定家庭，请改用家庭账号登录。');
+    }
+    const receipt = { version:CONSENT_VERSION, acceptedAt:new Date() };
+    await this.prisma.wechatConsent.upsert({where:{parentId:parent.id},create:{parentId:parent.id,...receipt},update:receipt});
+    return this.session(parent, mode);
   }
 
   async loginFromBrowser(previousKey?: string) {
@@ -245,6 +275,18 @@ export class AuthService {
       if (!device) throw new UnauthorizedException('该设备已退出，请重新登录。');
       if (now.getTime()-device.lastSeenAt.getTime()>300000) {
         await this.prisma.familyDevice.updateMany({where:{id:payload.sid,revokedAt:null},data:{lastSeenAt:now}});
+      }
+    }
+    if (!payload.sid && !parent.openid.startsWith('browser_') &&
+        !(await this.prisma.wechatConsent.findFirst({where:{parentId:parent.id,version:CONSENT_VERSION}}))) {
+      throw new UnauthorizedException('请重新登录，由监护人确认儿童个人信息保护规则。');
+    }
+    if (payload.sid) {
+      const consent = await this.prisma.familyCredential.findUnique({
+        where:{parentId:parent.id},select:{ consentVersion:true, consentedAt:true },
+      });
+      if (consent?.consentVersion !== CONSENT_VERSION || !consent.consentedAt) {
+        throw new UnauthorizedException('请重新登录，由监护人确认儿童个人信息保护规则。');
       }
     }
     const loggedIn = payload.sid ? { ...parent, deviceId:payload.sid } : parent;

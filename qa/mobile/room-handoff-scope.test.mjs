@@ -112,6 +112,7 @@ function fixture(platform = 'APP-PLUS') {
   };
   const playerModule = { usePlayerStore:() => player };
   const bridge = run(roomBridge,{
+    '../api/http':{BASE_URL:'https://learning.qa-wordquest.net/api'},
     './practice-storage':practice,'../stores/player':playerModule,'./room-entry-contract':contracts,
   });
   const lifecycle = Object.fromEntries(['onShow','onHide','onLoad','onReady'].map(name =>
@@ -192,7 +193,9 @@ test('guardian confirmations from a previous profile cannot resolve into the res
   client.choose('child-a');
   const request = client.requests.shift();
   assert.equal(request.data.childId,'child-a');
-  request.success({ statusCode:200, data:{enabled:false, visitsEnabled:false} });
+  assert.equal(request.url,'https://learning.qa-wordquest.net/api/auth/guardian/room');
+  assert.equal(request.header['X-Learning-Child'],'child-a');
+  request.success({ statusCode:201, data:{enabled:false, visitsEnabled:false} });
   await assert.rejects(saving,/档案已切换/);
 });
 

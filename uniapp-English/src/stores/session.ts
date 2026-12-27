@@ -19,10 +19,14 @@ export const useSessionStore = defineStore("session", () => {
   function logout() {
     // Dispatch with the old bearer before invalidating local callbacks.
     if (familyDeviceSession()) void request('/auth/logout', { method:'POST' }).catch(() => undefined);
+    endLocal()
+  }
+
+  function endLocal() {
     setLearningToken("");
     token.value = "";
     uni.reLaunch({ url: "/pages/auth/login" });
   }
 
-  return { token, hydrate, setToken, logout };
+  return { token, hydrate, setToken, logout, endLocal };
 });

@@ -10,7 +10,7 @@
 
 ## 运行前准备
 
-- Node 24、项目内三个服务和前端依赖、OpenSSL。先备份已有 SQLite 和 MySQL 库，保留原登录密钥和小屋身份命名空间。在专用预览配置中部署学习库迁移，给已完成 1.6.4 升级的 pet_room 执行 `npm --prefix pet-house/backend run migrate:room-device`。新库按项目的 schema 初始化。不要将测试库指向个人档案。
+- Node 24、项目内三个服务和前端依赖、OpenSSL。先备份已有 SQLite 和 MySQL 库，保留原登录密钥和小屋身份命名空间。在专用预览配置中部署学习库迁移，给已完成 1.6.4 升级的 pet_room 依次执行 `npm --prefix pet-house/backend run migrate:room-device`、`npm --prefix pet-house/backend run migrate:room-privacy`，同时验证学习服务的 `PRIVACY_ROOM_ORIGIN` 和小屋回调地址。新库按项目的 schema 初始化。不要将测试库指向个人档案。
 - 先启动只监听回环的学习服务和登录保护的小屋、PC 和普通 H5 预览。手机服务不需要直连 MySQL。使用单独的构建目录，下面的手机构建会覆盖当前工作副本的 H5 产物。
 - 连接配置、签名目录、密钥、照片和数据库备份应在代码与所有 Web 根目录之外。以下示例在 Windows PowerShell 中运行，路径与网卡名按本机填写。配置文件为 UTF-8 无 BOM。
 
@@ -44,7 +44,22 @@ node tools/family-lan/start.mjs $cfg
 
 同一台电脑保留同一个 private 目录。停止家庭通道用 `node tools/family-lan/stop.mjs $cfg`。首次在本机生成独立 CA 和配对密钥。更换 Wi-Fi 后按新地址重启。手机端只可访问已配对的业务路由，浏览器配对有效期七天，家庭设备登录最长三十天。测试结束可关闭手机通道，局域网与防火墙策略由网络所有者管理。
 
-已有受检预览计划的工作站可在配置中增加 previewLauncher 和 previewPlan 两个绝对路径。使用 `node tools/family-lan/desktop.mjs $cfg start` 复用或恢复原服务。stop 只停止已验证的手机通道。backup 只供原预览计划使用，在 private 下生成 SQLite 在线备份和本机 MySQL 导出。两个库独立取快照，备份时请暂停答题和装修。备份不含签名、家庭 CA 或启动密钥，务必单独保管这些原始材料。
+已有受检预览计划的工作站可在配置中增加 previewLauncher 和 previewPlan 两个绝对路径。使用 `node tools/family-lan/desktop.mjs $cfg start` 复用或恢复原服务。stop 只停止已验证的手机通道。
+
+## 加密备份及还原演练
+
+1. 暂停答题和装修，运行 `node tools/family-lan/desktop.mjs $cfg backup`。两个数据库独立取快照，无跨库事务。只有备份成功且完整性校验通过后才会执行保留策略。
+2. 记录命令返回的两个路径。在 `private/backups-v2` 下保存整个 `snapshot-v2-…` 目录，在 `private/backup-keys-v2` 下保存同名的独立随机密钥文件。请分别复制到不同的安全位置，保留目录名。不要打包或分享整个 private 目录。能读取两个路径的本机用户仍可能还原数据，操作系统账户和磁盘也需妥善保护。丢失密钥无法恢复。备份不含设备安装签名、家庭 CA、配对密钥或服务器凭据。
+3. 异机使用 Node 24 和本项目的备份工具即可核对副本。下方命令中的 `$archive` 是备份目录路径，`$key` 是配套密钥文件路径，`$newFolder` 必须是已有父目录下**尚不存在**的全新目录。
+
+```powershell
+node tools/family-lan/backup.mjs verify $archive $key
+node tools/family-lan/backup.mjs restore $archive $key $newFolder
+```
+
+工具使用 Node 内置 AES-256-GCM 分别验证清单和两份密文。verify 不写解密文件。restore 核对内容后输出 `learning.db`、`room.sql` 和 `restore.json`，并检查 SQLite 表及外键。还原不会连接生产库、执行 SQL 或覆盖原档案。解密文件含私人信息，必须限制访问。请另用隔离 MySQL 实例测试导入，核对 restore.json 的身份命名空间和表数后再安排业务恢复。旧版启动密钥和签名需从原来的安全位置单独找回。
+
+每次成功备份后，保留最近 30 天的新版副本，且至少保留 3 份有效副本。更老的已验证副本与对应密钥会配对清理。旧明文 `snapshot-…`、异常文件、损坏或缺钥的副本不自动清理。原有明文备份仍需单独保护。制作过程中有短暂的私有明文暂存，正常结束和异常退出路径会清理；断电或强制结束后请在停止备份进程并确认归属后检查 `private/.capture-…` 残留。单独运行 `node --test tools/family-lan/sealed-backup.test.mjs` 可使用临时合成数据验证还原、拒绝覆盖和过期清理。
 
 ## 构建安装版与回归
 

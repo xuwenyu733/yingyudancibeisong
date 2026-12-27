@@ -1,6 +1,6 @@
 import { createRequestId } from './request-id.mjs';
 import {
-  ROOM_LESSONS, ROOM_LESSON_STEPS, advanceRoomLesson, answerRoomLesson, createRoomLessonState, currentRoomLessonStep,
+  ROOM_LESSONS, ROOM_LESSON_STEPS, ROOM_READ_ALONGS, advanceRoomLesson, answerRoomLesson, createRoomLessonState, currentRoomLessonStep,
   isRoomLesson, markRoomLessonHint, parseRoomLessonState, roomLessonEvidence, roomLessonKey,
 } from './room-language-lesson.mjs';
 
@@ -116,6 +116,21 @@ export function createRoomLanguageView({
     revealControl(speak);
   }, finishActions);
 
+  const reading = node('details', null, done, 'room-language-reading');
+  function showReading() {
+    reading.replaceChildren();
+    reading.open = false;
+    const lines = ROOM_READ_ALONGS[activity];
+    reading.hidden = !lines;
+    if (!lines) return;
+    node('summary', '和伙伴读个小故事', reading);
+    node('p', '试着读给伙伴听，点英文可看中文。自由练习，不计成绩。', reading);
+    for (const [text, meaning] of lines) {
+      const hint = node('details', null, reading);
+      node('summary', text, hint).lang = 'en';
+      node('p', meaning, hint);
+    }
+  }
   function persist() {
     if (!storageKey) { saveFailed = true; return; }
     try { win.localStorage.setItem(storageKey, JSON.stringify(state)); saveFailed = false; }
@@ -402,6 +417,7 @@ export function createRoomLanguageView({
         recall.setAttribute('aria-expanded','true');
         node('p', '', item, 'room-language-review-status').setAttribute('role','status');
       });
+      showReading();
       onProgress?.('complete');
       return;
     }

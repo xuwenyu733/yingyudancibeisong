@@ -34,7 +34,7 @@ export function reviewMistake(item: RecapWord) {
   if (item.usageCue && item.answerCue) {
     return item.userAnswer.trim() + '（' + item.answerCue + '）。本题用 ' + item.spelling + '（' + item.usageCue + '）。';
   }
-  const tip = item.userAnswer && item.userAnswer !== '—' && spellingFeedback(item.userAnswer, item.spelling, true);
+  const tip = item.userAnswer && item.userAnswer !== '—' && spellingFeedback(item.userAnswer, item.spelling, true, true);
   return tip || (item.usageCue ? '本题用 ' + item.spelling + '（' + item.usageCue + '）。' : '');
 }
 
@@ -67,7 +67,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
     const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
-      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write') : response.answer.trim() === word.meaning.trim();
+      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles') : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
       if (evidence === 'hint') first.hinted++;
@@ -102,7 +102,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
   const courseId = draft.courseId ?? (isSampleCourseId(draft.preparedLesson) ? draft.preparedLesson : undefined);
   const assessmentDays = result.assessmentDays ?? (result.assessment ? 7 : undefined);
   return {sessionId:draft.sessionId,childId:draft.childId,completedAt:draft.finishedAt || Date.now(),
-    result,dailyPractice:draft.dailyPractice,roomActivity:courseRoomActivity(draft.words, assessmentDays, courseId),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
+    result,dailyPractice:draft.dailyPractice,roomActivity:courseRoomActivity(draft.words, assessmentDays, courseId, draft.grade),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
 }
 
 export function checkedFirstEvidence(recap: PracticeRecap | null, correct: number) {

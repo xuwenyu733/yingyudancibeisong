@@ -1,3 +1,4 @@
+import { sealedFormat, unsealArchive } from './protected-archive';
 import { ref } from '@client/utils/reactivity';
 import { request } from '@client/api/http';
 import { errorMessage } from '@client/utils/format';
@@ -19,7 +20,44 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
   const choosingArchive = () => picking;
   // Keep the chooser alive until Android delivers a selection or cancellation.
   let fileInput: HTMLInputElement | undefined;
+  const lockedFile = ref('');
+  const filePassword = ref('');
+  function preview(f: ReturnType<typeof JSON.parse>) {
+    // Never submit the original file. Only a v1 archive with the expected
+    // fields can reach the preview, and an adult must confirm the import.
+    if (!f || f.format !== 'wordquest.review.v1' || typeof f.nickname !== 'string' ||
+        !f.nickname.trim() || f.nickname.length>12 || !Number.isInteger(f.grade) || f.grade<1 || f.grade>9 ||
+        !Number.isInteger(f.count) || f.count<0 || f.count>5100 || typeof f.words !== 'string' ||
+        !/^[a-zA-Z0-9+/]*={0,2}$/.test(f.words) || f.words.length!==4*Math.ceil(f.count*14/3) ||
+        typeof f.source !== 'string' || !/^[a-f0-9]{64}$/.test(f.source) ||
+        typeof f.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(f.checksum) ||
+        typeof f.textbookId !== 'string' || !/^[\w.-]{1,128}$/.test(f.textbookId) ||
+        typeof f.paceWithReviews !== 'boolean' || !Number.isInteger(f.newWordsPerDay) ||
+        f.newWordsPerDay<1 || f.newWordsPerDay>30 || Object.keys(f).length!==10) throw Error();
+    const { format, source, nickname, grade, textbookId, newWordsPerDay, paceWithReviews, count, words, checksum } = f;
+    const archive = JSON.stringify({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words,checksum});
+    transfer.value = {nickname,grade,count,archive};
+  }
+
+  async function unlockArchive() {
+    const page=guardian(), owner=page.start(), seq=pick;
+    if (!owner || !lockedFile.value || importing.value) return;
+    importing.value=true;
+    const secret=filePassword.value;
+    filePassword.value='';
+    try {
+      const text=await unsealArchive(lockedFile.value,secret);
+      if(seq!==pick||!page.current(owner))return;
+      preview(JSON.parse(text));
+      lockedFile.value='';
+      transferMessage.value='已在本机解锁。请确认孩子与接收账号。';
+    } catch {
+      if(seq===pick&&page.current(owner))transferMessage.value='解锁失败。请检查口令、文件完整性及本机安全连接。';
+    } finally { if(seq===pick)importing.value=false; }
+  }
+
   function clearTransfer() {
+    filePassword.value = lockedFile.value = '';
     ++pick;
     picking = false;
     fileInput?.remove();
@@ -52,23 +90,16 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       done();
       if (!file || pick !== seq || !page.current(owner)) return;
       try {
-        if (!/\.json$/i.test(file.name) || file.size < 120 || file.size > 100000) throw Error();
+        if (!/\.json$/i.test(file.name) || file.size < 120 || file.size > 136000) throw Error();
         const f = JSON.parse(await file.text());
         if (pick !== seq || !page.current(owner)) return;
-        // Never submit the original file. Only a v1 archive with the expected
-        // fields can reach the preview, and an adult must confirm the import.
-        if (!f || f.format !== 'wordquest.review.v1' || typeof f.nickname !== 'string' ||
-            !f.nickname.trim() || f.nickname.length>12 || !Number.isInteger(f.grade) || f.grade<1 || f.grade>9 ||
-            !Number.isInteger(f.count) || f.count<0 || f.count>5100 || typeof f.words !== 'string' ||
-            !/^[a-zA-Z0-9+/]*={0,2}$/.test(f.words) || f.words.length!==4*Math.ceil(f.count*14/3) ||
-            typeof f.source !== 'string' || !/^[a-f0-9]{64}$/.test(f.source) ||
-            typeof f.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(f.checksum) ||
-            typeof f.textbookId !== 'string' || !/^[\w.-]{1,128}$/.test(f.textbookId) ||
-            typeof f.paceWithReviews !== 'boolean' || !Number.isInteger(f.newWordsPerDay) ||
-            f.newWordsPerDay<1 || f.newWordsPerDay>30 || Object.keys(f).length!==10) throw Error();
-        const { format, source, nickname, grade, textbookId, newWordsPerDay, paceWithReviews, count, words, checksum } = f;
-        const archive = JSON.stringify({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words,checksum});
-        transfer.value = {nickname,grade,count,archive};
+        if (f?.format===sealedFormat) {
+          lockedFile.value=JSON.stringify(f);
+          transferMessage.value='在本设备输入导出时设置的迁移口令。口令不会上传。';
+        } else {
+          preview(f);
+          transferMessage.value='这是旧版未加密文件，请妥善保管，迁入并核对后再删除文件。';
+        }
       } catch {
         if (pick === seq && page.current(owner)) transferMessage.value = '请使用旧离线版从家长中心导出的学习文件（.json）。';
       }
@@ -105,7 +136,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       if(page.current(owner)) importing.value = false;
     }
   }
-  return { choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword };
+  return { lockedFile, filePassword, unlockArchive, choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword };
 }
 
 export function useFirstTransfer(onImported: () => void) {

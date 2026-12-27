@@ -123,6 +123,7 @@ export interface ReviewStateRecord {
 
 export interface ReminderSettingRecord {
   parentId: string;
+  reminderTime: string | null;
   enabled: boolean;
   accepted: boolean;
   acceptedAt: string | null;

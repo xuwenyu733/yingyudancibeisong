@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import PrivacyCenter from '../components/PrivacyCenter.vue'
+import PrivacyNotice from '../components/PrivacyNotice.vue'
+const privacyPanel = ref<InstanceType<typeof PrivacyCenter> | null>(null)
+const bindingConsent=ref(false)
+function confirmRoomPrivacy(chat:boolean) {
+  const warning='当前孩子为“'+(current.value?.nickname || '当前档案')+'”。'+(chat?'永久清空该孩子与所有朋友的双方对话？清空后不会自动关闭私聊。':'关闭分享并撤下已分享的装修码和展厅作品？私人相册会保留。')
+  if(window.confirm(warning))void setRoomChat(undefined,undefined,chat?undefined:false,chat||undefined)
+}
+
 import { bookLabel, isStudyBook } from '../utils/learning-copy'
 import { weeklyAccuracy } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
@@ -13,8 +22,10 @@ import {
   previewReminder,
   selectChild,
   setReminderEnabled,
+  setReminderTime,
   updateChildTextbook,
 } from '../api'
+import { request } from '../api/http'
 import { useSessionStore } from '../stores/session'
 import type {
   Child,
@@ -24,7 +35,7 @@ import type {
 } from '../types/api'
 import { resolveAvatar } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
-import { useDailyGoal } from '../utils/daily-goal';
+import { useDailyGoal, notifyPlanChange } from '../utils/daily-goal';
 import { useFamilyDevices } from '../utils/family-devices';
 import { useGuardianPage } from '../utils/use-guardian-page'
 import { learningSessionIsCurrent } from '../utils/learning-session'
@@ -47,24 +58,18 @@ const loginName = ref('')
 const loginPassword = ref('')
 const binding = ref(false)
 const bindingMessage = ref('')
-async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
+async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean, sharingEnabled?: boolean, clearChat?: boolean) {
   const profile = scope.start();
   if (!profile || binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
   const childId = currentId.value;
   binding.value = true;
   bindingMessage.value = '';
   try {
-    const base = new URL(import.meta.env.VITE_ROOM_API_BASE || import.meta.env.VITE_ROOM_URL || location.origin);
-    if (!import.meta.env.VITE_ROOM_API_BASE && !import.meta.env.VITE_ROOM_URL) base.port = '8899';
-    if (!/^https?:$/.test(base.protocol) || base.username || base.password) throw new Error('仓鼠屋服务器地址未正确配置');
-    const response = await fetch(new URL('/api/v1/room-access/guardian', base), {
-      method: 'POST', signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + profile.session.token },
-      body: JSON.stringify({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled }),
+    const result = await request<{enabled:boolean;visitsEnabled?:boolean;sharingEnabled?:boolean;chatCleared?:boolean}>('/auth/guardian/room',{
+      method:'POST',learningChildId:childId,data:{username:loginName.value.trim(),password:loginPassword.value,childId,enabled,visitsEnabled,sharingEnabled,clearChat},
     });
-    const result = await response.json();
-    if (!response.ok || typeof result.enabled !== 'boolean') throw new Error(result.message || '无法读取小屋好友设置');
-    if (scope.current(profile)) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+    if (typeof result.enabled !== 'boolean') throw new Error('无法读取小屋好友设置');
+    if (scope.current(profile)) bindingMessage.value = (result.chatCleared?'已清空私聊。':'') + (typeof result.sharingEnabled === 'boolean' ? (result.sharingEnabled?'好友分享已允许。':'好友分享已关闭。'):'') + '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
   } catch (error) {
     if (scope.current(profile)) bindingMessage.value = errorMessage(error);
   } finally {
@@ -90,10 +95,11 @@ async function getRecoveryCode() {
 async function connectFamily() {
   const profile = scope.start();
   if (!profile || connected.value || binding.value) return;
+  if (!bindingConsent.value) { bindingMessage.value = '请监护人阅读并同意儿童个人信息保护规则。'; return; }
   binding.value = true;
   bindingMessage.value = '';
   try {
-    const result = await bindFamily(loginName.value.trim(), loginPassword.value);
+    const result = await bindFamily(loginName.value.trim(), loginPassword.value, bindingConsent.value);
     if (!learningSessionIsCurrent(profile.session)) return;
     if (!result.token || !profile.account || result.user?.id !== profile.account) throw new Error('无法确认家庭账号，请重新登录。');
     const wasShown = scope.current(profile);
@@ -121,7 +127,7 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-const { chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
+const { lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
   closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
@@ -188,9 +194,12 @@ async function onTextbookChange(event: Event) {
   errorText.value = ''
   notice.value = ''
   try {
-    await updateChildTextbook(currentId.value, id)
+    const saved = await updateChildTextbook(currentId.value, id)
     if (!scope.current(profile)) return
+    if (!current.value || saved.id !== currentId.value || saved.textbookId !== id) throw new Error('未确认教材，请重新选择。')
     textbookId.value = id
+    current.value.textbookId = id
+    notifyPlanChange()
     notice.value = '学习词书已保存'
   } catch (error) {
     if (!scope.current(profile)) return
@@ -217,6 +226,27 @@ async function onToggle(event: Event) {
   } finally { if (scope.current(profile)) busy.value = false }
 }
 
+async function onTime(event: Event) {
+  const profile = scope.start()
+  const picker = event.target as HTMLSelectElement
+  const time = picker.value
+  if (!profile || busy.value || !reminder.value) return
+  busy.value = true
+  reminderPreview.value = ''
+  errorText.value = ''
+  try {
+    const saved = await setReminderTime(time)
+    if (!scope.current(profile)) return
+    if ((saved.reminderTime ?? '') !== time) throw new Error('提醒时间未确认，请稍后重试。')
+    reminder.value = saved
+    reminderPreview.value = '已保存全家提醒时间。' + (saved.enabled ? '' : '每日提醒仍处于关闭状态。')
+  } catch (error) {
+    if (!scope.current(profile)) return
+    picker.value = reminder.value?.reminderTime ?? ''
+    reminderPreview.value = errorMessage(error)
+  } finally { if (scope.current(profile)) busy.value = false }
+}
+
 async function testSend() {
   const profile = scope.start()
   if (!profile || testing.value || busy.value) return
@@ -234,8 +264,9 @@ async function testSend() {
   }
 }
 
-function logout() {
-  session.logout()
+function logout() { privacyPanel.value?.logout() }
+function finishLogout() {
+  session.endLocal()
   void router.push('/login')
 }
 </script>
@@ -379,7 +410,14 @@ function logout() {
           <input type="checkbox" :checked="reminder?.enabled" :disabled="busy || !reminder" @change="onToggle" />
         </label>
 
-        <p class="muted">{{ reminder?.mode === 'mock' ? '本机只演示提醒，不会发送微信消息。' : '微信提醒需要在小程序中授权。' }}</p>
+        <label class="toggle reminder-time">提醒时间（北京时间）
+          <select class="field compact" aria-label="提醒时间" :disabled="busy || !reminder" :value="reminder?.reminderTime || ''" @change="onTime">
+            <option value="">按系统安排</option>
+            <option v-for="time in ['19:00','19:30','20:00','20:30','21:00']" :key="time" :value="time">{{ time }}</option>
+          </select>
+        </label>
+        <p class="muted">全家共用。到点后还有孩子未练习，每天最多提醒一次。</p>
+        <p class="muted">{{ reminder?.mode === 'mock' ? '当前仅支持预览，不会发送微信消息。' : '需在小程序授权并由服务端定时检查。' }}</p>
         <div class="row auth">
           <span v-if="reminder?.mode === 'wechat'" class="muted">微信通知{{ reminder?.accepted ? '已授权' : '待授权' }}</span>
           <button class="btn line small" :disabled="testing || busy || !reminder" @click="testSend">
@@ -421,6 +459,11 @@ function logout() {
       <span class="device-heading">把旧离线版的学习记录带过来</span>
       <span class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</span>
       <button type="button" class="btn line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
+      <div v-if="lockedFile" class="device-fields">
+        <input v-model="filePassword" class="field" type="password" autocomplete="off" aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+        <button type="button" class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
+        <button type="button" class="btn line" @click="clearTransfer">取消</button>
+      </div>
       <div v-if="transfer" class="device-fields">
         <span>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</span>
         <span class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</span>
@@ -438,15 +481,19 @@ function logout() {
         <p v-else class="muted">给当前家庭绑定可在电脑和手机登录的账号。孩子档案和小屋随家庭保留。</p>
         <label>家庭账号 <input v-model.trim="loginName" class="field" required maxlength="32" autocomplete="username" /></label>
         <label>{{ connected ? '家庭密码' : '设置密码' }} <input v-model="loginPassword" class="field" required minlength="10" maxlength="128" type="password" :autocomplete="connected ? 'current-password' : 'new-password'" /></label>
+        <PrivacyNotice v-if="!connected" v-model="bindingConsent" />
         <button v-if="!connected" class="btn line" :disabled="binding">绑定当前家庭</button>
         <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
-        <div v-if="currentId">
-          <p class="muted">管理当前孩子的小屋私聊与朋友参观，请先填写已有的家庭账号和密码。</p>
+        <div v-if="connected && currentId">
+          <p class="muted">家长验证后可修改小屋权限。好友分享最多 7 天，关闭即撤下。私聊最多 30 天，关闭后无法读写，清空记录请单独操作。</p>
           <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat()">查看好友权限</button>
           <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(true)">开启私聊</button>
           <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(false)">关闭私聊</button>
           <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, true)">允许朋友参观</button>
           <button class="btn line" type="button" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, false)">暂停朋友参观</button>
+          <button type="button" class="btn line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, undefined, true)">开启好友分享</button>
+          <button type="button" class="btn line" :disabled="binding || !loginName || loginPassword.length < 10" @click="confirmRoomPrivacy(false)">关闭并撤下分享</button>
+          <button type="button" class="btn line" :disabled="binding || !loginName || loginPassword.length < 10" @click="confirmRoomPrivacy(true)">清空孩子全部私聊</button>
         </div>
         <p v-if="bindingMessage" role="status">{{ bindingMessage }}</p>
       </form>
@@ -454,6 +501,7 @@ function logout() {
 
     <button class="btn line" @click="logout">退出登录</button>
     </template>
+    <PrivacyCenter ref="privacyPanel" :connected="connected" :child-id="currentId" :nickname="current?.nickname" :ids="children.map(c=>c.id)" @end="finishLogout" />
   </section>
 </template>
 
@@ -670,6 +718,8 @@ details.family-practice summary {cursor:pointer;min-height:44px;line-height:1.5;
 .stat:nth-child(3) .icon {background:#f3eafb;}
 .stat .num {color:#116653;font-size:clamp(25px,2vw,35px);}
 .toggle input {accent-color:var(--brand);width:22px;height:22px;}
+.reminder-time { flex-wrap:wrap; gap:8px; }
+.reminder-time select { width:auto; max-width:100%; }
 @media(max-width:820px){.stats-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
 .stats-row .stat {display:flex;flex-direction:column;gap:3px;padding:12px 2px;border-radius:16px;}
 .stat .num{font-size:23px;}.stat .icon{width:34px;height:34px;font-size:19px;border-radius:11px;}.stat .muted{font-size:12px;}

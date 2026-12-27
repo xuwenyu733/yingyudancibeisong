@@ -97,7 +97,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
   const economyService=createEconomyClient({fetcher:access.fetcher,getRoom:()=>roomController,getTransport:()=>transport});
   const life=createLifeClient({fetcher:access.fetcher,getRoom:()=>roomController,getTransport:()=>transport});
   lifePanel=createLifePanel({client:life,lessonAccountKey:access.identity.accountKey,lessonChildId:access.childId,allowHouseholdPractice:true,onLessonEvidence:lessonEvidence,getApi:()=>roomController?.api,onWarehouse:()=>document.querySelector('.pet-room-view .room-shop__storage-trigger')?.click(),onInvite:()=>friends.open('friends'),onDesign:async code=>{const opened=await roomController?.api.openDesignPanel('copy');if(!opened?.ok)return;const input=document.querySelector('.design-overlay input[aria-label="4位装修码"]');if(input){input.value=code;for(const button of document.querySelectorAll('.design-overlay button'))if(button.textContent==='查看装修')button.click();}}});
-  const designs={publish:async roomId=>{const saved=await transport?.flush();if(!saved?.ok)throw new Error('请先同步装修再发布');return request('publish',{roomId});},get:code=>request(code)};
+  const designs={alias:()=>client.identity.name,revoke:roomId=>request('revoke',{roomId}),publish:async roomId=>{const saved=await transport?.flush();if(!saved?.ok)throw new Error('请先同步装修再发布');return request('publish',{roomId});},get:code=>request(code)};
    demoRoom=startDemo({onlineAccount:access.identity.accountKey,roomCanvas:canvas,demo:false,initialPoints:0,pointsLabel:'小屋积分',designService:designs,economyService,
     extraApi:{openSyncBackups:()=>showDatabaseBackups({storageKey:access.identity.accountKey,getApi:()=>roomController?.api,flush:()=>transport.flush(),beforeRestore:()=>transport.verifyCurrent()}),getAvailableAgeModes:()=>capabilities.juniorStyle?['kindergarten','primary','junior']:['kindergarten','primary'],getSocialIdentity:()=>client.identity,openFriends:()=>friends.open(),inviteFriends:()=>friends.open('friends'),openLife:tab=>lifePanel.open(tab),getLifeState:()=>life.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
     openStorage:async input=>{const prepared=preparedStorage;preparedStorage=null;transport=await prepared||await connectStorage(input);return transport;},
@@ -127,7 +127,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
      if(type==='recovery-shown'){if(embedded)notifyHost?.('room-recovery-shown',{});return;}
      if(type==='context-lost'){graphics.show('lost');return;}
      if(type==='context-restored'){graphics.restored();return;}
-     if(type==='profile-change'){const name=api?.getProfile?.().profile?.name?.slice(0,20);if(name&&name!==client.identity.name)try{await client.post('name',{name});}catch{}}
+     // Personal profile edits never change or transmit the public alias.
     },
    });
   }

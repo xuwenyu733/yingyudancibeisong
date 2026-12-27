@@ -118,3 +118,9 @@
 .room-language-review-status {color:var(--ui-muted,#356451);}
 .room-language-review-status:empty {display:none;}
 .room-language-done-actions button {flex:1 1 auto;}
+.room-language-reading{border-radius:16px;border:1px solid #ceded1;background:var(--ui-soft,#f2f9f3);padding:0 14px}
+.room-language-reading summary{cursor:pointer;line-height:1.5;min-height:44px;padding:10px 0;font-weight:700;color:var(--ui-strong,#215d50);overflow-wrap:anywhere}
+.room-language-reading details{border-top:1px solid #d1e1d6}
+.room-language-reading p{color:var(--ui-muted,#355b50);font-size:14px;padding:0 0 10px}
+.room-language-reading summary[lang=en]{font-size:16px}
+.room-language-reading summary:focus-visible{outline:3px solid var(--ui-accent,#247760);outline-offset:2px}

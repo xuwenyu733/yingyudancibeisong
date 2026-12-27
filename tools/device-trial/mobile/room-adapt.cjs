@@ -20,7 +20,7 @@ change(phone+'room-navigation.js',s=>s.replace("if(typeof api.openDesignPanel===
 change(phone+'estate-house.js',s=>s.replace("if(actions){const row=doc.createElement('div');row.className='design-open-buttons';","if(actions&&designService){const row=doc.createElement('div');row.className='design-open-buttons';"));
 change(phone+'life-ui.js',s=>s.replace("const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');","")
  .replace(/button\(row,'发布展厅',.*?;button\(row,'下载',/,"button(row,'下载',")
- .replace("已发布的展厅作品不会一起删除。","")
+ .replace("如已发布，也将从好友展厅撤下。","")
  .replace("相册作品默认只有自己可查看。","相册仅保存在这台设备上。")
  .replace("['gallery','好友展厅'],","").replace("['photo','memories','gallery']","['photo','memories']")
  .replace("button(toolbar,'邀请朋友参观',()=>{close();onInvite?.();});","")

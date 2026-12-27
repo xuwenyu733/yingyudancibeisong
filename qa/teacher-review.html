@@ -29,7 +29,7 @@ input[type=file]{position:absolute;width:1px;height:1px;min-height:0;opacity:0;p
 <label>词书<select id="book"></select></label>
 <label>单元<select id="unit"></select></label>
 <label>搜索<input id="q" type="search" placeholder="输入单词、中文或例句"></label>
-<label>筛选<select id="filter"><option value="">全部词目</option><option value="flags">待排查的缺项</option><option value="forms">短语在句中的变化</option><option value="readings">本课录音参考读法</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
+<label>筛选<select id="filter"><option value="">全部词目</option><option value="sample">每单元重点抽查 1 词</option><option value="pending-sample">未完成的抽查</option><option value="case">大小写不同义</option><option value="flags">待排查的缺项</option><option value="forms">短语在句中的变化</option><option value="readings">本课录音参考读法</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
 </section>
 <div class="top"><strong id="summary" role="status"></strong><div class="flex"><button id="prev">上一页</button><button id="next">下一页</button></div></div>
 <div id="notice" role="status"></div><div id="items"></div>
@@ -101,13 +101,17 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
 const statusNames={todo:'未标注',draft:'待确认',ok:'已确认',issue:'需修改'};
 function update(){
  const all=[...notes.values()],marked=all.filter(x=>x.status!=='draft').length;
+ const samples=rows.filter(x=>x.sample), reviewed=samples.filter(x=>['issue','ok'].includes(notes.get(x.id)?.status)).length;
  $('progress').textContent=new Set(rows.map(x=>x.book)).size+' 册 · '+rows.length+' 词次 · 已标注 '+marked+' 条，其中需修改 '+all.filter(x=>x.status==='issue').length+' 条';
+ $('progress').textContent+=' · 重点抽查已标注 '+reviewed+' / '+samples.length+' 条';
  $('bar').max=rows.length;$('bar').value=marked;
 }
 function card(row){
  const item=node('article'),state=node('strong'),voice=node('small');voice.setAttribute('role','status');
  const header=node('div',null,'top');header.append(node('small',row.book+' · '+row.unit+' · 第 '+row.position+' 词'),state);
  item.append(header,node('h2',row.spelling+'   '+(row.phonetic||'')),node('p',row.meaning));
+ if(row.sample)item.append(node('small','单元抽查 · 优先检查读音、辨析或例句，抽查不代表全册已校对。'));
+ if(row.casePair)item.append(node('small','请核对大小写对应的词义与读音。','warn'));
  if(row.flags.length)item.append(node('small','请复核 · '+row.flags.join('、'),'warn'));
  if(row.usageCue)item.append(node('small','辨析提示 · '+row.usageCue));
  if(row.recordingPhonetic)item.append(node('small','本课录音的参考读法，请对照录音复核。'));
@@ -139,7 +143,8 @@ function render(){
  const list=rows.filter(x=>{
   const status=notes.get(x.id)?.status||'todo';
   return (!book||x.book===book)&&(!unit||x.unitId===unit)&&(!q||searchIndex.get(x.id).some(text=>text.includes(q)))
-    && (!filter||(filter==='flags'?x.flags.length:filter==='forms'?x.exampleForm:filter==='readings'?x.recordingPhonetic:filter===status));
+    && (!filter||(filter==='sample'?x.sample:filter==='pending-sample'?x.sample&&!['issue','ok'].includes(status):
+      filter==='case'?x.casePair:filter==='flags'?x.flags.length:filter==='forms'?x.exampleForm:filter==='readings'?x.recordingPhonetic:filter===status));
  });
  if(q){
   function rank(x){

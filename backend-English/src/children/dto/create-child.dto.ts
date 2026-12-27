@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -32,6 +33,10 @@ export class CreateChildDto {
   @Min(1)
   @Max(30)
   newWordsPerDay?: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  paceWithReviews?: boolean;
 
   @IsOptional()
   @IsString()

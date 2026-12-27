@@ -7,6 +7,7 @@ import {createRoomUsageService} from './room-usage-service.mjs';
 import {createRoomEntryService} from './room-entry-service.mjs';
 import QRCode from 'qrcode';
 import {createRoomLifeService} from './room-life-service.mjs';
+import {privacyTables} from './room-privacy.mjs';
 import {createDesignService} from './design-service.mjs';
 import {createServer} from 'node:http';
 import {readFile,stat,realpath} from 'node:fs/promises';
@@ -45,24 +46,25 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   const juniorStyle=ageChecks.some(row=>String(row.CHECK_CLAUSE).replaceAll("\\'","'").includes("'junior'"));
   const managedChat=tables.has('room_chat_policy')&&tables.has('room_chat_reports');
   const managedVisits=tables.has('room_visit_policy');
+  const managedSharing=privacyTables.every(table=>tables.has(table));
   const notices=createVisitNotices();
-  const social=config.socialEnabled?createSocialService(pool,{onVisitChange:notices.wake,repository,validate,sourceRoot,managedChat,managedVisits,requireChatPolicy:process.env.NODE_ENV==='production',requireVisitPolicy:process.env.NODE_ENV==='production'}):null;
+  const social=config.socialEnabled?createSocialService(pool,{onVisitChange:notices.wake,managedSharing,repository,validate,sourceRoot,managedChat,managedVisits,requireChatPolicy:process.env.NODE_ENV==='production',requireVisitPolicy:process.env.NODE_ENV==='production'}):null;
   if(social&&!tables.has('social_accounts')){await pool.end();throw new Error('数据库需要好友升级，请先备份并运行 npm run migrate:social');}
   if(social){const [identityColumns]=await pool.execute("SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='social_accounts' AND COLUMN_NAME='password_hash'");if(identityColumns[0]?.IS_NULLABLE!=='YES'){await pool.end();throw new Error('需要免登录数据库升级，请先备份并运行升级好友数据库.cmd');}}
   if(social&&config.designCodesEnabled&&!tables.has('social_room_designs')){await pool.end();throw new Error('请先备份，再运行升级装修码数据库.cmd');}
   let designs=null;
   if(social&&config.designCodesEnabled){
     const [columns]=await pool.execute("SELECT CHARACTER_MAXIMUM_LENGTH AS size FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='social_room_designs' AND COLUMN_NAME='design_code'");
-    designs=await createDesignService(pool,{repository,validate,sourceRoot,extendedCodes:Number(columns[0]?.size)>=25});
+    designs=await createDesignService(pool,{repository,validate,sourceRoot,managedSharing,withGallery:tables.has('room_life_posts'),extendedCodes:Number(columns[0]?.size)>=25});
   }
   const learningWeb=new URL(config.learningWebOrigin || (external && config.publicOrigin) || 'http://127.0.0.1:5174');
   if(!/^https?:$/.test(learningWeb.protocol)||learningWeb.username||learningWeb.password||learningWeb.href!==learningWeb.origin+'/')throw new Error('学习网页地址须为 HTTP 或 HTTPS 源地址');
   if(config.roomAccessEnabled&&(!social||!['room_usage_days','room_usage_sessions','room_entry_tickets'].every(name=>tables.has(name)))){await pool.end();throw new Error('请先备份并安装仓鼠屋在线记录与身份桥接表，启动不会自动修改数据库');}
   const usage=config.roomAccessEnabled?createRoomUsageService(pool,{clock:roomClock}):null;
   if(config.lifeEnabled&&usage&&!['room_life_accounts','room_life_requests','room_life_photos','room_life_posts','room_life_reactions','room_life_favorites'].every(name=>tables.has(name))){await pool.end();throw new Error('请先备份并运行升级小屋生活数据库.cmd；启动不会自动建表');}
-  const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,clock:roomClock}):null;
-  const economy=life?await createEconomicAuthority(pool,{repository,validate,sourceRoot,clock:roomClock,learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,learningFetcher,persistentCursor:tables.has('room_learning_sync')}):null;
-  const entry=usage?createRoomEntryService(pool,{learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,deviceBindings:tables.has('room_device_bindings'),fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
+  const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,managedSharing,clock:roomClock}):null;
+  const economy=life?await createEconomicAuthority(pool,{repository,validate,sourceRoot,managedSharing,clock:roomClock,learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,learningFetcher,persistentCursor:tables.has('room_learning_sync')}):null;
+  const entry=usage?createRoomEntryService(pool,{tables,onErased:key=>social.forgetRoom(key),learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,deviceBindings:tables.has('room_device_bindings'),fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
   const socialConfig={...config,sourceRoot,sourceModuleUrl:pathToFileURL(resolve(sourceRoot,'estate-state.mjs')).href};
   const socialRepository={...repository,pool};
   if(!tables.has('room_world_saves')){await pool.end();throw Object.assign(new Error('数据库尚未安装世界存档表。请先备份，再由管理员显式运行 npm run migrate:worlds；启动不会自动修改数据库'),{code:'SCHEMA_MIGRATION_REQUIRED'});}
@@ -70,7 +72,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));};
   async function body(req,max=MAX_BODY){let size=0,chunks=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(new Error('请求内容太大'),{status:413});chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
   const admission=createRequestAdmission({now:admissionClock});
-  const maintenance=social?createSessionMaintenance(pool,{tickets:!!entry,life:!!life,clock:roomClock,onError:()=>console.warn('过期记录清理暂未完成，将在下一轮重试')}):null;
+  const maintenance=social?createSessionMaintenance(pool,{privacy:managedSharing,chats:tables.has('social_messages'),designs:tables.has('social_room_designs'),tickets:!!entry,life:!!life,clock:roomClock,onError:()=>console.warn('过期记录清理暂未完成，将在下一轮重试')}):null;
   const server=createServer(async(req,res)=>{
     const releases=[];
     try{
@@ -124,9 +126,8 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
           guard('guardian:'+address,{max:12,concurrency:1});
           const data=await body(req,2048);
-          if(!data||Object.getPrototypeOf(data)!==Object.prototype||Object.keys(data).some(k=>!['username','password','childId','enabled','visitsEnabled'].includes(k))||
-             typeof data.username!=='string'||!/^[a-z0-9][a-z0-9_.-]{3,31}$/i.test(data.username)||typeof data.password!=='string'||data.password.length<10||data.password.length>128||
-             typeof data.childId!=='string'||!/^[a-zA-Z0-9_-]{1,160}$/.test(data.childId)||(data.enabled!==undefined&&typeof data.enabled!=='boolean')||(data.visitsEnabled!==undefined&&typeof data.visitsEnabled!=='boolean'))return json(res,400,{ok:false,message:'请填写家庭账号和密码，并选择孩子'});
+          // The entry service validates the action and credentials together so
+          // callers cannot combine legacy family credentials with an erasure.
           return json(res,200,await entry.guardian(req.headers.authorization,data));
         }
         if(path==='/api/v1/room-access/ticket'&&req.method==='POST'){
@@ -166,9 +167,10 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         if(!designs)return json(res,503,{ok:false,code:'DESIGNS_OFFLINE',message:'装修分享尚未连接，请连接数据库后刷新'});
         const me=await getIdentity();
         try{
-          if(path==='/api/v1/designs/publish'&&req.method==='POST'){
+          if((path==='/api/v1/designs/publish'||path==='/api/v1/designs/revoke')&&req.method==='POST'){
             if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
             const data=await body(req,2048);if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>key!=='roomId'))return json(res,400,{ok:false,message:'发布请求格式无效'});
+            if(path==='/api/v1/designs/revoke')return json(res,200,await designs.revoke(me,data.roomId));
             const published=await designs.publish(me,data.roomId);
             const shareUrl=new URL('/partner',learningWeb);
             shareUrl.searchParams.set('design',published.code);
@@ -190,7 +192,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
           guard('assets:global',{max:600,concurrency:4});
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON存档'});
           const input=await body(req);if(Object.keys(input).some(k=>!['baseRevision','entries'].includes(k)))throw new Error('存档请求含未知字段');
-          const result=await repository.save(namespace,input.baseRevision,input.entries,{protectAssets:!!social});return json(res,result.ok?200:409,result);
+          const result=await repository.save(namespace,input.baseRevision,input.entries,{protectAssets:!!social,requiresIdentity:!!social});return json(res,result.ok?200:409,result);
         }
         return json(res,405,{ok:false,message:'不支持此存档操作'});
       }

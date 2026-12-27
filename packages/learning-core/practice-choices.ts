@@ -54,7 +54,8 @@ const soundGroups = [
 ];
 const sounds = new Map(soundGroups.flatMap(group => group.split(' ').map(s => [s, group] as const)));
 export function needsSoundCue(word: Pick<Word, 'spelling' | 'meaning'>) {
-  return !!word.spelling && sounds.has(word.spelling.trim().toLowerCase()) &&
+  const target = word.spelling?.trim().toLowerCase();
+  return !!target && (sounds.has(target) || ['may','china','miss','bill','rose','green','brown','candy'].includes(target)) &&
     !!word.meaning && !/[a-z]/i.test(word.meaning);
 }
 export function dictationCue(word: Pick<Word, 'spelling' | 'meaning'>) {

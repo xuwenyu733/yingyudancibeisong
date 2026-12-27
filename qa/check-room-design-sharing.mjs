@@ -79,10 +79,29 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     page.on('request', request => {
       if (matches(request, 'POST', publishPath)) publishes.push(request);
     });
+    const api='http://127.0.0.1:'+Number(process.env.QA_LEARNING_PORT||3023)+'/api';
+    const username='qa-'+randomBytes(9).toString('hex'),password=randomBytes(18).toString('hex');
+    const signup=await context.request.post(api+'/auth/family/register',{data:{username,password,guardianConsent:'children-v1'}});
+    assert.equal(signup.status(),201,'Expected a fresh family for the room sharing journey');
+    const {token}=await signup.json();
     await page.goto(base);
-    await page.getByText('本机体验', { exact: true }).first().click();
+    const fields=page.locator('.family-form input:visible');
+    await fields.nth(0).fill(username);
+    await fields.nth(1).fill(password);
+    await page.getByText('进入学习',{exact:true}).first().click();
     await page.locator(mobile ? '#child-nickname input' : '#child-nickname').fill(name + suffix);
+    const created=page.waitForResponse(r=>matches(r.request(),'POST','/api/children')&&r.ok());
     await page.getByText(/创建档案，开始冒险/).click();
+    const {id:childId}=await (await created).json();
+    const guardian=async data=>{
+      const res=await context.request.post(api+'/auth/guardian/room',{
+        data:{username,password,childId,...data},headers:{Authorization:'Bearer '+token},
+      });
+      assert.equal(res.status(),201,'Room policy lookup failed');
+      return res.json();
+    };
+    assert.equal((await guardian({})).sharingEnabled,false);
+    assert.equal((await guardian({sharingEnabled:true})).sharingEnabled,true);
     await page.getByText('我的伙伴', { exact: true }).filter({ visible: true }).first().waitFor();
     await page.goto(base + (mobile ? '/#/pages/pet/index' : '/partner'));
     const enter = mobile
@@ -97,7 +116,10 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     await room.waitForURL(url => url.searchParams.has('host'), { waitUntil: 'commit', timeout: 40_000 });
     await waitForRoom(page, room, mobile ? 'H5' : 'PC');
     await room.locator('[data-room-action="friends"]').waitFor({ timeout: 40_000 });
-    return { page, room, publishes };
+    const identity=await room.evaluate(()=>window.HamsterRoom.getSocialIdentity());
+    assert.match(identity.name,/^森林伙伴[A-F0-9]{4}$/);
+    assert.notEqual(identity.name,name+suffix);
+    return {page,room,publishes,identity};
   }
 
   async function save({ page, room }) {
@@ -133,6 +155,25 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
     const pc = await open(pcUrl, false, '装修电脑');
     const h5 = await open(mobileUrl, true, '装修手机');
     await checkSmallShop(h5);
+    async function openFriends(actor) {
+      await waitForRoom(actor.page,actor.room,'Friends');
+      await actor.room.evaluate(()=>{window.HamsterRoom.openFriends();});
+      const dialog=actor.room.getByRole('dialog', exact('朋友和聊天'));
+      await dialog.waitFor();
+      return dialog;
+    }
+    const request=await openFriends(pc);
+    await request.getByRole('textbox',exact('朋友的账号ID')).fill(h5.identity.publicId);
+    await request.getByRole('button',exact('搜索ID')).click();
+    const pending=pc.page.waitForResponse(r=>matches(r.request(),'POST','/api/v1/social/request')&&r.ok());
+    await request.getByRole('button',exact('添加朋友')).click();
+    await pending;
+    await request.getByRole('button',exact('关闭')).click();
+    const incoming=await openFriends(h5);
+    const accepted=h5.page.waitForResponse(r=>matches(r.request(),'POST','/api/v1/social/respond')&&r.ok());
+    await incoming.getByRole('button',exact('同意')).click();
+    await accepted;
+    await incoming.getByRole('button',exact('关闭')).click();
     for (const [label, author, reader] of [['PC', pc, h5], ['H5', h5, pc]]) {
       await waitForRoom(author.page, author.room, label);
       const baseline = author.publishes.length;
@@ -140,6 +181,8 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       assert.equal(author.publishes.length, baseline, 'Normal save published a design');
       const share = await openDesign(author);
       await share.getByText('尚未生成', { exact: true }).waitFor();
+      await share.getByText(/分享预览 · 森林伙伴/).waitFor();
+      await share.getByText(/仅当前好友持码/).waitFor();
       assert.equal(author.publishes.length, baseline, 'Opening the share dialog published a design');
       const publication = author.page.waitForResponse(response => matches(response.request(), 'POST', publishPath));
       await share.getByRole('button', exact('发布 / 更新装修码')).click();
@@ -162,10 +205,30 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       await lookup.getByRole('button', exact('查看装修')).click();
       const result = await fetchDesign;
       assert(result.ok(), 'Second account could not read the explicitly published design');
-      assert.equal((await result.json()).revision, published.revision);
+      const shared=await result.json();
+      assert.equal(shared.revision,published.revision);
+      assert.equal(shared.authorName,author.identity.name);
+      assert(!JSON.stringify(shared).includes(suffix+' · '));
       await lookup.getByText(/请核对后确认复制/).waitFor();
       await lookup.getByRole('button', exact('关闭装修码')).click();
-      console.log(label + ': normal save sent zero publish requests, explicit share sent one, and the other account previewed the unchanged revision.');
+      await waitForRoom(author.page,author.room,label);
+      const removal=await openDesign(author);
+      author.page.once('dialog',dialog=>dialog.accept());
+      const revoked=author.page.waitForResponse(r=>matches(r.request(),'POST','/api/v1/designs/revoke'));
+      await removal.getByRole('button',exact('撤回本层装修码')).click();
+      assert((await revoked).ok());
+      await removal.getByText(/已撤回本层装修码/).waitFor();
+      await removal.getByRole('button',exact('关闭装修码')).click();
+      await waitForRoom(reader.page,reader.room,'previous reader');
+      const previous=await openDesign(reader);
+      await previous.getByRole('button',exact('输入装修码')).click();
+      await previous.getByRole('textbox',exact('4位装修码')).fill(published.code);
+      const refused=reader.page.waitForResponse(r=>matches(r.request(),'GET','/api/v1/designs/'+published.code));
+      await previous.getByRole('button',exact('查看装修')).click();
+      assert.equal((await refused).status(),404);
+      await previous.getByText(/没有可用的装修码/).waitFor();
+      await previous.getByRole('button',exact('关闭装修码')).click();
+      console.log(label + ': normal save sent zero publish requests, explicit share sent one, and the friend previewed the unchanged revision. The revoked code was refused.');
     }
   } finally {
     await Promise.all(contexts.map(context => context.close()));

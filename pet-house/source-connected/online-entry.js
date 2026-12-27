@@ -16,7 +16,7 @@ async function designRequest(path,body){
  const response=await fetch('/api/v1/designs/'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
  const result=await response.json();if(!response.ok||!result.ok)throw result;return result;
 }
-const designService={publish:async roomId=>{const synced=await transport?.flush();if(!synced?.ok)throw new Error('当前装修尚未同步，请连接恢复后再生成装修码');return designRequest('publish',{roomId});},get:code=>designRequest(code)};
+const designService={alias:()=>client.identity.name,revoke:roomId=>designRequest('revoke',{roomId}),publish:async roomId=>{const synced=await transport?.flush();if(!synced?.ok)throw new Error('当前装修尚未同步，请连接恢复后再生成装修码');return designRequest('publish',{roomId});},get:code=>designRequest(code)};
 function onlineHouse(identity){
  try{carryLocalHouse(storage,localKey,identity.accountKey);}catch{localHouse();return;}
  rememberDirectHome(storage,identity.accountKey);
@@ -26,8 +26,8 @@ function onlineHouse(identity){
  window.addEventListener('pagehide',event=>{if(!event.persisted){visitors.dispose();panel.dispose();}},{once:true});
  startDemo({onlineAccount:identity.accountKey,designService,extraApi:{getSocialIdentity:()=>client.identity,openFriends:()=>panel.open()},
   openStorage:async({storageKey,storage})=>{if(storageKey!==identity.accountKey)throw new Error('小屋存档编号不一致');transport=await openDatabaseStorage({storageKey,storage,onStatus:showStatus,fetcher:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(options.method==='PUT'?20000:4000)})});return transport;},
-  onGameEvent:async(type,api)=>{if(type==='profile-change'){const name=api?.getProfile?.().profile?.name?.slice(0,20);if(name&&name!==client.identity.name)try{await client.post('name',{name});}catch{}}},
-  onReady:async room=>{const profile=room.api.getProfile?.();if(profile?.ok){if(!profile.profile.name)await room.api.setProfileName(identity.name);else if(profile.profile.name!==identity.name)try{await client.post('name',{name:profile.profile.name.slice(0,20)});}catch{}}},
+  // A public identity must not inherit a personal display name.
+  onReady:async room=>{const profile=room.api.getProfile?.();if(profile?.ok){if(!profile.profile.name)await room.api.setProfileName(identity.name);}},
  });
 }
 try{

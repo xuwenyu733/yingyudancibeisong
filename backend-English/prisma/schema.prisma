@@ -21,12 +21,24 @@ model Parent {
   reminderLogs   ReminderLog[]
   familyLogin    FamilyCredential?
   devices        FamilyDevice[]
+  wechatConsent  WechatConsent?
+}
+
+model WechatConsent {
+  parentId    String @id
+  version     String
+  acceptedAt  DateTime
+  parent      Parent @relation(fields: [parentId], references: [id], onDelete: Cascade)
 }
 
 model FamilyCredential {
   username String @id
   secret   String
   recoveryDigest String?
+  consentVersion String?
+  consentedAt    DateTime?
+  erasureScope   String?
+  roomClearedIds String?
   parentId String @unique
   parent   Parent @relation(fields: [parentId], references: [id], onDelete: Cascade)
 }
@@ -382,6 +394,7 @@ model ReviewState {
 
 model ReminderSetting {
   parentId    String    @id
+  reminderTime String?
   enabled     Boolean   @default(false)
   accepted    Boolean   @default(false)
   acceptedAt  DateTime?

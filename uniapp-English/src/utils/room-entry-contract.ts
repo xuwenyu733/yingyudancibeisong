@@ -15,9 +15,10 @@ export function readRoomTicket(status: number, value: unknown) {
 }
 
 export function readGuardianPreference(status: number, value: unknown) {
-  const { enabled, visitsEnabled } = record(value);
+  const { enabled, visitsEnabled, sharingEnabled, chatCleared } = record(value);
   if (status !== 200 || typeof enabled !== 'boolean') return;
-  return { enabled, ...(typeof visitsEnabled === 'boolean' ? { visitsEnabled } : {}) };
+  return { enabled, ...(typeof visitsEnabled === 'boolean' ? { visitsEnabled } : {}),
+    ...(typeof sharingEnabled === 'boolean' ? { sharingEnabled } : {}), ...(chatCleared === true ? {chatCleared:true} : {}) };
 }
 
 export function roomSessionStillSelected(

@@ -89,9 +89,11 @@ test('furnitureLine 命中已知家具/否则通用', () => {
 });
 
 test('bedtimeStory 返回三段温馨晚安短句', () => {
-  for (const seed of [1, 2, 99, 2026]) {
+  for (const seed of [-99, 0, 1, 2, 3, 4, 5, 6, 7, 99, 2026]) {
     const lines = bedtimeStory(seed);
     assert.equal(lines.length, 3);
+    assert.equal(new Set(lines).size, 3);
+    assert.deepEqual(lines, bedtimeStory(seed));
     for (const line of lines) assert.ok(typeof line === 'string' && line.length > 4);
   }
 });

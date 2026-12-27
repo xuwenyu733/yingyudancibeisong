@@ -164,6 +164,13 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
       try {
         await go(desktop ? 'partner' : 'pet/index');
         const button = page.locator('.checkin-row .btn');
+        // press('Enter') can target BODY before a disabled native button becomes
+        // focusable. Wait for the actual state, never retry the check-in.
+        await page.waitForFunction(() => {
+          const button = document.querySelector('.checkin-row .btn');
+          return button && !button.matches(':disabled,[disabled],[aria-disabled="true"]') &&
+            button.textContent.trim() === '签到';
+        });
         await activate(button);
         await page.getByText('已签到',{exact:true}).waitFor();
         lateWallet.resolve();

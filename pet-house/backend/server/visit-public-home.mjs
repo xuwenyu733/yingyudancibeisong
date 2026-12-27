@@ -56,6 +56,7 @@ export function createVisitPublicHomes(pool,{repository,validate,sourceRoot,now=
   if(weight<=50000){cache.set(accountKey,{revision:home.revision,home,until:now()+30000,weight});cacheWeight+=weight;}return home;
  }
  const publicHome=accountKey=>loadHome(accountKey);
+ publicHome.forget=forget;
  publicHome.many=async accountKeys=>{
   const keys=[...new Set(accountKeys)];if(keys.length>12)throw new RangeError('来访人数超过公开快照上限');if(!keys.length)return new Map();
   const [rows]=await pool.execute('SELECT namespace,revision FROM sys_save_slots WHERE namespace IN ('+keys.map(()=>'?').join(',')+')',keys),revisions=new Map(rows.map(row=>[row.namespace,Number(row.revision)||0])),result=new Map();

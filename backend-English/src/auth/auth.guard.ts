@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, ForbiddenException } from '@nestjs/common';
 import { ParentUser } from '../domain/types';
 import { AuthService } from './auth.service';
 
@@ -15,6 +15,7 @@ export class AuthGuard implements CanActivate {
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
     request.user = await this.authService.verify(token, request.headers['x-learning-child']);
     if (request.user.deviceId && request.headers['x-room-binding'] === '1') {
+      if (await this.authService.cleanupPending(request.user)) throw new ForbiddenException('小屋清理中，请家长先完成删除。');
       const response = context.switchToHttp().getResponse<{setHeader(name:string, value:string):void}>();
       response.setHeader('Cache-Control', 'no-store');
       response.setHeader('X-Room-Binding', this.authService.roomCheckProof(request.user.deviceId));

@@ -41,7 +41,7 @@ defineExpose({ reload: loadMissions, dismiss });
           <span class="task-copy">{{ missions ? checkInMessage(missions.checkIn) : missionLoading ? '正在查询签到进度…' : '签到进度暂时不可用' }}</span>
         </div>
         <button type="button" class="btn mini" :disabled="busy || !missions || missions.checkIn.done" @click="doCheckIn">
-          {{ pending === 'check' ? '签到中…' : missions?.checkIn.done ? '已签到' : '签到' }}
+          {{ pending === 'check' ? '签到中…' : missionLoading ? '读取中…' : missions?.checkIn.done ? '已签到' : '签到' }}
         </button>
       </div>
     </div>

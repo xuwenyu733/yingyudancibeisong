@@ -174,19 +174,20 @@
       <text class="section-title">学习提醒</text>
       <view class="switch-row">
         <text class="switch-label">每日提醒</text>
-        <switch color="#2eb086" :checked="reminder?.enabled" :disabled="updating" @change="onToggle" />
+        <switch :key="reminderReset" color="#2eb086" :checked="reminder?.enabled" :disabled="updating || !reminder" @change="onToggle" />
       </view>
-      <!-- 本机记录的时间用于家长自己查看 -->
       <view class="time-row">
-        <text class="switch-label">本机记录的提醒时间</text>
-        <OptionPicker label="提醒时间" :range="timeOptions" :value="timeIndex" @change="onTime">
+        <text class="switch-label">提醒时间（北京时间）</text>
+        <OptionPicker label="提醒时间" :disabled="updating || !reminder" :range="timeOptions" :value="timeIndex" @change="onTime">
           <view class="select-field time-select">
-            <text class="select-text">{{ reminderTime }}</text>
+            <text class="select-text">{{ timeOptions[timeIndex] }}</text>
             <text class="chevron">▾</text>
           </view>
         </OptionPicker>
       </view>
-      <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '本机只演示提醒，不会发送微信消息。' : '微信提醒需在小程序中授权，记录时间不会改变推送时间。' }}</text>
+      <text v-if="legacyTime && !reminder?.reminderTime" class="muted tip-line">旧版曾在本机记录 {{ legacyTime }}，重新选择后保存到家庭。</text>
+      <text class="muted tip-line">全家共用。到点后还有孩子未练习，每天最多提醒一次。</text>
+      <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '当前仅支持预览，不会发送微信消息。' : '需在小程序授权并由服务端定时检查。' }}</text>
       <view class="auth-row">
         <!-- #ifdef MP-WEIXIN -->
         <button v-if="reminder?.mode === 'wechat'" class="auth-left" @click="subscribe">
@@ -236,6 +237,11 @@
       <text class="device-heading">把旧离线版的学习记录带过来</text>
       <text class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</text>
       <button class="btn btn-line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
+      <view v-if="lockedFile" class="device-fields">
+        <input v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+        <button class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
+        <button class="btn btn-line" @click="clearTransfer">取消</button>
+      </view>
       <view v-if="transfer" class="device-fields">
         <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
         <text class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</text>
@@ -254,15 +260,19 @@
         <text v-else class="muted">给当前家庭绑定账号，之后可以在电脑和手机继续学习。</text>
         <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" :placeholder="connected ? '家庭账号' : '设置家庭账号'" />
         <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" :placeholder="connected ? '家庭密码' : '设置至少 10 个字符的密码'" />
+        <PrivacyNotice v-if="!connected" v-model="bindingConsent" />
         <button v-if="!connected" class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
         <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
-        <view v-if="currentId" class="family-practice">
-          <text class="muted">管理当前孩子的小屋私聊与朋友参观，请先填写已有的家庭账号和密码。</text>
+        <view v-if="connected && currentId" class="family-practice">
+          <text class="muted">家长验证后可修改小屋权限。好友分享最多 7 天，关闭即撤下。私聊最多 30 天，关闭后无法读写，清空记录请单独操作。</text>
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat()">查看好友权限</button>
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(true)">开启私聊</button>
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(false)">关闭私聊</button>
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, true)">允许朋友参观</button>
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, false)">暂停朋友参观</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="setRoomChat(undefined, undefined, true)">开启好友分享</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="confirmRoomPrivacy(false)">关闭并撤下分享</button>
+          <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="confirmRoomPrivacy(true)">清空孩子全部私聊</button>
         </view>
         <text v-if="bindingMessage" role="status" selectable>{{ bindingMessage }}</text>
       </view>
@@ -270,10 +280,21 @@
     <button class="btn btn-line logout" @click="logout">退出登录</button>
     <BrandBar :child-text="childText" />
     </template>
+    <PrivacyCenter ref="privacyPanel" :connected="connected" :child-id="currentId" :nickname="current?.nickname" :ids="privacyIds" @end="finishLogout" />
   </view>
 </template>
 
 <script setup lang="ts">
+import { guardianOpen } from '../../utils/guardian-access';
+import PrivacyCenter from '../../components/PrivacyCenter.vue'
+import PrivacyNotice from '../../components/PrivacyNotice.vue'
+const privacyPanel = ref<InstanceType<typeof PrivacyCenter> | null>(null)
+const bindingConsent=ref(false)
+function confirmRoomPrivacy(chat:boolean) {
+  const warning='当前孩子为“'+(current.value?.nickname || '当前档案')+'”。'+(chat?'永久清空该孩子与所有朋友的双方对话？清空后不会自动关闭私聊。':'关闭分享并撤下已分享的装修码和展厅作品？私人相册会保留。')
+  uni.showModal({title:'请家长确认',content:warning,success:r=>{ if(r.confirm)void setRoomChat(undefined,undefined,chat?undefined:false,chat||undefined) }})
+}
+
 import OptionPicker from "../../components/OptionPicker.vue";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { weeklyAccuracy } from '../../utils/weekly-poster';
@@ -291,6 +312,7 @@ import {
   previewReminder,
   selectChild,
   setReminderEnabled,
+  setReminderTime,
   updateChildTextbook,
 } from "../../api";
 import { useSessionStore } from "../../stores/session";
@@ -304,11 +326,12 @@ import BrandBar from "../../components/BrandBar.vue";
 import { ensureLogin } from "../../utils/auth";
 import { errorMessage, gradeLabel } from "../../utils/format";
 import { learningSessionIsCurrent } from "../../utils/learning-session";
-import { useDailyGoal } from '../../utils/daily-goal';
+import { useDailyGoal, notifyPlanChange } from '../../utils/daily-goal';
 import { useFamilyDevices } from '../../utils/family-devices';
 import { useGuardianPage } from "../../utils/use-guardian-page";
 
 const children = ref<Child[]>([]);
+const privacyIds = computed(()=>children.value.map(c=>c.id));
 const switching = ref(false);
 const selectionError = ref('');
 const notice = ref("");
@@ -325,15 +348,15 @@ const loginName = ref("");
 const loginPassword = ref("");
 const binding = ref(false);
 const bindingMessage = ref("");
-async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean) {
+async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean, sharingEnabled?: boolean, clearChat?: boolean) {
   const profile = scope.start();
   if (!profile || binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
   const childId = currentId.value;
   binding.value = true;
   bindingMessage.value = '';
   try {
-    const result = await changeRoomChat({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled });
-    if (scope.current(profile)) bindingMessage.value = '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
+    const result = await changeRoomChat({ username: loginName.value.trim(), password: loginPassword.value, childId, enabled, visitsEnabled, sharingEnabled, clearChat });
+    if (scope.current(profile)) bindingMessage.value = (result.chatCleared?'已清空私聊。':'') + (typeof result.sharingEnabled === 'boolean' ? (result.sharingEnabled?'好友分享已允许。':'好友分享已关闭。'):'') + '私聊' + (result.enabled ? '已开启。' : '已关闭。') + (typeof result.visitsEnabled === 'boolean' ? (' 朋友参观' + (result.visitsEnabled ? '已允许。' : '已暂停。')) : '');
   } catch (error) {
     if (scope.current(profile)) bindingMessage.value = errorMessage(error);
   } finally {
@@ -359,10 +382,11 @@ async function getRecoveryCode() {
 async function connectFamily() {
   const profile = scope.start();
   if (!profile || connected.value || binding.value) return;
+  if (!bindingConsent.value) { bindingMessage.value = '请监护人阅读并同意儿童个人信息保护规则。'; return; }
   binding.value = true;
   bindingMessage.value = '';
   try {
-    const result = await bindFamily(loginName.value.trim(), loginPassword.value);
+    const result = await bindFamily(loginName.value.trim(), loginPassword.value, bindingConsent.value);
     if (!learningSessionIsCurrent(profile.session)) return;
     if (!result.token || !profile.account || result.user?.id !== profile.account) throw new Error('无法确认家庭账号，请重新登录。');
     const wasShown = scope.current(profile);
@@ -377,14 +401,15 @@ async function connectFamily() {
 }
 
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
-const timeOptions = ["19:00", "19:30", "20:00", "20:30", "21:00"];
-const reminderTime = ref("20:00");
-// The time is a local note for this family, separate from WeChat scheduling.
+const timeOptions = ["按系统安排", "19:00", "19:30", "20:00", "20:30", "21:00"];
+const reminderReset = ref(0);
+const legacyTime = ref("");
+// Never silently turn an older local note into a family-wide notification.
 function readTime(account: string) {
   try {
     const value = account && uni.getStorageSync("wq_reminder_time:" + account);
-    return timeOptions.includes(value) ? value : "20:00";
-  } catch { return "20:00"; }
+    return timeOptions.indexOf(value) > 0 ? value : "";
+  } catch { return ""; }
 }
 
 const current = computed(() => children.value.find((item) => item.id === currentId.value));
@@ -403,7 +428,7 @@ const childText = computed(() =>
   current.value ? `${current.value.nickname} · ${gradeLabel(current.value.grade)}` : "还没有孩子档案",
 );
 const timeIndex = computed(() =>
-  Math.max(0, timeOptions.findIndex((item) => item === reminderTime.value)),
+  Math.max(0, timeOptions.findIndex((item) => item === reminder.value?.reminderTime)),
 );
 const dailyRows = computed(() => {
   if (report.value?.daily?.length) return report.value.daily;
@@ -418,7 +443,7 @@ function barHeight(count: number) {
   return `${Math.max(8, Math.round((count / maxCount.value) * 140))}rpx`;
 }
 
-const { choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
+const { choosingArchive, lockedFile, filePassword, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
   closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
@@ -432,7 +457,7 @@ const scope = useGuardianPage(() => {
   children.value = [];
   currentId.value = null;
   books.value = [];
-  reminderTime.value = "20:00";
+  legacyTime.value = "";
   report.value = reminder.value = null;
 }, async (family, profile) => {
   children.value = family.items;
@@ -445,7 +470,7 @@ const scope = useGuardianPage(() => {
   report.value = weekly;
   resetGoal(current.value);
   reminder.value = reminderStatus;
-  reminderTime.value = readTime(profile.account);
+  legacyTime.value = readTime(profile.account);
   books.value = textbookResult.items;
 });
 const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
@@ -478,6 +503,7 @@ function closeChildSheet() { hideChildSheet(true); }
 
 
 function onChildSheetKey(event: KeyboardEvent) {
+  if (guardianOpen.value) return;
   // #ifdef H5
   const sheet = document.getElementById('switch-child-sheet');
   if (!sheet || !childSheetOpen.value || event.isComposing || event.defaultPrevented) return;
@@ -530,10 +556,12 @@ async function onTextbook(event: { detail: { value: string | number } }) {
   if (!profile || !child || !book || updating.value) return;
   updating.value = true;
   try {
-    await updateChildTextbook(child.id, book.id);
+    const saved = await updateChildTextbook(child.id, book.id);
     if (!scope.current(profile)) return;
-    await load();
-    if (scope.start()?.childId === child.id) uni.showToast({ title: "教材已更新", icon: "success" });
+    if (saved.id !== child.id || saved.textbookId !== book.id) throw new Error("未确认教材，请重新选择。");
+    child.textbookId = saved.textbookId;
+    notifyPlanChange();
+    uni.showToast({ title: "教材已更新", icon: "success" });
   } catch (error) {
     if (scope.current(profile)) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally { if (scope.current(profile)) updating.value = false; }
@@ -550,21 +578,29 @@ async function onToggle(event: Event | {detail:{value:boolean}}) {
   } catch (error) {
     if (!scope.current(profile)) return;
     uni.showToast({ title: errorMessage(error), icon: "none" });
-    await load();
+    reminderReset.value++;
+    const latest = await fetchReminder().catch(() => undefined);
+    if (latest && scope.current(profile)) reminder.value = latest;
   } finally { if (scope.current(profile)) updating.value = false; }
 }
 
-function onTime(event: { detail: { value: string | number } }) {
+async function onTime(event: { detail: { value: string | number } }) {
   const profile = scope.start();
-  const time = timeOptions[Number(event.detail.value)];
-  if (!profile?.account || !time) return;
+  const index = Number(event.detail.value);
+  if (!profile || updating.value || !reminder.value || !timeOptions[index]) return;
+  const time = index ? timeOptions[index] : '';
+  updating.value = true;
   try {
-    uni.setStorageSync("wq_reminder_time:" + profile.account, time);
-    if (readTime(profile.account) !== time) throw new Error();
-    reminderTime.value = time;
-  } catch {
-    uni.showToast({ title:"时间没能存到本机，请清理空间后重试", icon:"none" });
-  }
+    const saved = await setReminderTime(time);
+    if (!scope.current(profile)) return;
+    if ((saved.reminderTime ?? '') !== time) throw new Error("提醒时间未确认，请稍后重试。");
+    reminder.value = saved;
+    legacyTime.value = "";
+    try { uni.removeStorageSync("wq_reminder_time:" + profile.account); } catch { /* Optional old preference. */ }
+    uni.showToast({ title:saved.enabled ? "全家提醒时间已保存" : "时间已保存，提醒尚未开启", icon:"none" });
+  } catch (error) {
+    if (scope.current(profile)) uni.showToast({ title:errorMessage(error), icon:"none" });
+  } finally { if (scope.current(profile)) updating.value = false; }
 }
 
 async function subscribe() {
@@ -631,8 +667,9 @@ function goReport() {
 function goHome() {
   uni.switchTab({ url: "/pages/home/index" });
 }
-function logout() {
-  session.logout();
+function logout() { privacyPanel.value?.logout() }
+function finishLogout() {
+  session.endLocal();
 }
 
 let selectingFile = false;
@@ -648,6 +685,7 @@ onShow(() => {
   watchGoal();
 });
 function leaveParent() {
+  privacyPanel.value?.leave(); bindingConsent.value=false;
   selectingFile = false;
   unwatchGoal();
   hideChildSheet(false);

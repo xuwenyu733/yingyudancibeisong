@@ -56,8 +56,10 @@ try {
   } else if(command==='backup') {
     await startComputer(config);
     const result=await backupPreview(config);
-    console.log('已备份电脑端学习和小屋数据库，文件含个人信息，请勿分享。');
+    console.log('已加密备份电脑端学习和小屋数据库，完整性校验通过。');
     console.log(result.dir);
+    console.log('请将密钥文件另存到安全位置，切勿和备份一起转发。',result.keyFile);
+    if(result.cleanup.preserved)console.log('部分旧备份无法安全清理，已保留。');
   } else if(command==='start') {
     await startComputer(config);
     await startMobile(config);

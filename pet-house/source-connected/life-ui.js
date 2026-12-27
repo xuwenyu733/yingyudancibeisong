@@ -89,8 +89,9 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     title.textContent='小屋英语情境课';
     summary.textContent='示范道具随时可用，可以暂停继续';
     const lesson=ROOM_LESSONS[chosenLesson],kind=lesson.household;
-    const household=allowHouseholdPractice&&kind&&getApi()?.hasHouseholdPractice?.(kind)===true
-      ? {label:kind==='water'?'给这一层的盆栽浇水':'和自己的伙伴分享一口',run:()=>practiceInRoom(kind)}
+    const labels={water:'给这一层的盆栽浇水',share:'和自己的伙伴分享一口',lamp:'点亮小屋的台灯',read:'和伙伴去阅读架看书',bedtime:'和自己的伙伴说晚安',cheer:'和伙伴一起庆祝'};
+    const household=allowHouseholdPractice&&labels[kind]&&getApi()?.hasHouseholdPractice?.(kind)===true
+      ? {label:labels[kind],run:()=>practiceInRoom(kind)}
       : undefined;
     const onPostcard=allowHouseholdPractice&&lesson.photoPhrase?()=>openLessonPostcard(lesson.photoPhrase):undefined;
     lessonView=createRoomLanguageView({container:body,activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard,
@@ -350,7 +351,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    el('span','相册作品默认只有自己可查看。',toolbar);
    const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');
    if(!photos.length){body.classList.add('life-one');card('相册还没有作品','拍摄、加上标题和边框，然后保存到相册。');return;}
-   photos.forEach(p=>{const n=card(p.title),image=el('img',null,n,'life-photo-thumb');image.src=p.image;image.alt=p.title;const row=el('div',null,n,'life-actions');button(row,'发布展厅',()=>confirm('作品和装修码会在好友展厅展示。确认发布吗？')&&perform({type:'publish',photoId:p.id,title:p.title,theme:theme.value},async()=>{const api=getApi();if(api.publishDesign){const published=await api.publishDesign(p.roomId);if(!published.ok)throw new Error(published.message);}}));button(row,'下载',()=>void download(p.image,p.title));button(row,'删除',()=>confirm('删除这张相册作品？已发布的展厅作品不会一起删除。')&&perform({type:'photo-delete',id:p.id}));});return;
+   photos.forEach(p=>{const n=card(p.title),image=el('img',null,n,'life-photo-thumb');image.src=p.image;image.alt=p.title;const row=el('div',null,n,'life-actions');button(row,'发布展厅',()=>confirm('确认向好友展示「'+p.title+'」？画面、标题、好友化名及已分享的同层装修码可见 7 天，请确认没有真实姓名或联系方式。')&&perform({type:'publish',photoId:p.id,title:p.title,theme:theme.value}));button(row,'下载',()=>void download(p.image,p.title));button(row,'删除',()=>confirm('删除这张相册作品？如已发布，也将从好友展厅撤下。')&&perform({type:'photo-delete',id:p.id}));});return;
   }
   body.classList.add('life-photo-editor');const preview=el('div',null,body,'life-photo-preview');editorCanvas=el('canvas',null,preview);editorCanvas.setAttribute('aria-label','明信片预览');
   const controls=el('div',null,body,'life-photo-controls'),poses=select(controls,'仓鼠动作',[['front','自然站立'],['tilt','可爱歪头'],['hop','跳起来']],pose);poses.addEventListener('change',()=>{pose=poses.value;if(photoImage)storePhotoDraft();},{signal:renderEvents.signal});

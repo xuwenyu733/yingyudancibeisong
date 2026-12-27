@@ -1,3 +1,4 @@
+import { askGuardian, guardianEpoch, guardianHeaders, protectedSetting } from '../utils/guardian-access';
 import { requestDeadline, responseMessage } from '../utils/request-policy';
 import { capturePracticeProfile } from '../utils/practice-storage';
 import { LearningSessionChangedError, learningSessionIsCurrent, setLearningToken } from '../utils/learning-session';
@@ -26,6 +27,7 @@ function resolveApiBase() {
 export const BASE_URL = resolveApiBase();
 
 interface RequestOptions {
+  guardianRetried?: boolean;
   method?: "GET" | "POST";
   data?: Record<string, unknown>;
   auth?: boolean;
@@ -45,7 +47,9 @@ export class ApiResponseError extends Error {
 
 export function request<T>(path: string, options: RequestOptions = {}) {
   const auth = options.auth !== false
-  const { session, childId: selectedChild } = capturePracticeProfile();
+  const owner = capturePracticeProfile();
+  const started = guardianEpoch();
+  const { session, childId: selectedChild } = owner;
   const childId = auth ? options.learningChildId ??
     (path !== '/study/sessions' && path !== '/study/context-evidence' ? selectedChild : '') : '';
   const token = session.token;
@@ -65,6 +69,7 @@ export function request<T>(path: string, options: RequestOptions = {}) {
       header: {
         "Content-Type": "application/json",
         ...(auth && token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(auth ? guardianHeaders(path) : {}),
         ...(childId ? { 'X-Learning-Child': childId } : {}),
       },
       success: (res) => {
@@ -86,6 +91,14 @@ export function request<T>(path: string, options: RequestOptions = {}) {
           window.location.replace('/connect');
         }
         // #endif
+        if (auth && res.statusCode === 403 && protectedSetting(path) && !options.guardianRetried &&
+            (res.data as {code?:string} | null)?.code === 'GUARDIAN_REQUIRED') {
+          askGuardian(path,started,owner).then(() => {
+            if (!learningSessionIsCurrent(session)) throw new LearningSessionChangedError();
+            return request<T>(path, { ...options, guardianRetried:true });
+          }).then(resolve,reject);
+          return;
+        }
         if (auth && res.statusCode === 401) {
           setLearningToken("");
           uni.reLaunch({ url: "/pages/auth/login" });

@@ -26,5 +26,16 @@ test('credits each child equally, reports missing checkpoints and separates room
   assert.equal(result[0].roomVsAdaptive.d7.deltaPoints,10);
   assert.equal(result[0].arms['adaptive-room'].measures.d7.missed,1);
   assert.equal(result[0].roomVsAdaptive.transfer,null);
+  assert.equal(result[0].arms['adaptive-room'].measures.d7.coveragePercent,50);
+  assert.equal(result[0].arms['adaptive-room'].pairedDays.changePoints,null);
+  assert.ok(result[0].cautions.length);
+  const complete = summarize(people,[
+    {id:'P-0003',d7:{correct:4,total:10},d30:{correct:3,total:5},activeMinutes:0},
+    {id:'P-0004',d7:{correct:8,total:10}},
+  ]);
+  assert.deepEqual(complete[0].arms['adaptive-room'].pairedDays,{participants:1,missingEither:1,changePoints:20});
+  assert.equal(complete[0].arms['adaptive-room'].timedParticipants,1);
+  assert.equal(complete[2].arms['adaptive-room'].measures.d7.coveragePercent,null);
+  assert(!JSON.stringify(complete).includes('P-000'));
   assert.throws(()=>summarize(people,[{id:'P-0001',d7:{correct:9,total:8}}]),/首答成绩/);
 });

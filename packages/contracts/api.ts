@@ -13,7 +13,8 @@ export interface Child {
   paceWithReviews?: boolean;
 }
 
-export type PracticeFocus = 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
+export type SkillFocus = 'listenSkill' | 'readSkill' | 'buildSkill' | 'writeSkill' | 'useSkill';
+export type PracticeFocus = SkillFocus | 'today' | 'recall' | 'recall30' | 'mistakes' | 'dictation' | 'tiles' | 'unitTest' | 'learned' | 'units' | 'rewrite';
 export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
 export interface PracticeWord extends Word {
@@ -201,6 +202,8 @@ export interface ReviewLoad {
 }
 
 export interface WeeklyReport {
+  training?: Array<{ focus: SkillFocus; attempted: number; correct: number; supported: number }>;
+  upcoming?: { days: Array<{ day: string; count: number }>; carry: number; dailyLimit: number; recommended: number; target: number; adaptive: boolean; hasLearned: boolean };
   reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
   familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
@@ -222,6 +225,8 @@ export interface WeeklyReport {
 }
 
 export interface ReminderStatus {
+  reminderTime?: string | null;
+  unstudiedCount?: number;
   enabled: boolean;
   accepted: boolean;
   studiedToday: boolean;

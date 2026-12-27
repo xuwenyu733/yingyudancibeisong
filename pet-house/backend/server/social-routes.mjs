@@ -35,6 +35,7 @@ export async function socialRoute({req,res,path,url,service,body,json,config,rep
  else if(path==='/api/v1/social/respond'){if(typeof data.accept!=='boolean')throw fail(400,'申请处理选项无效');result=await service.respond(me,data.peerId,data.accept);}
  else if(path==='/api/v1/social/remove')result=await service.remove(me,data.peerId);
  else if(path==='/api/v1/social/block'){if(typeof data.block!=='boolean')throw fail(400,'屏蔽选项无效');result=await service.block(me,data.peerId,data.block);}
+ else if(path==='/api/v1/social/clear-chat')result=await service.clearChat(me,data.peerId);
  else if(path==='/api/v1/social/messages')result=await service.send(me,data);
  else if(path==='/api/v1/social/report')result=await service.report(me,data);
  else if(path==='/api/v1/social/invite')result=await service.invite(me,data.peerId);

@@ -4,6 +4,9 @@ import { ParentUser, toPublicChild } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { PrismaService } from '../prisma/prisma.service';
 import { recentPace } from '../study/recall-pace';
+import { weeklyTraining } from '../study/skill-training';
+import { dailyRecommendation } from '../study/review-pace';
+import { recentUnitTest, unitExposures } from '../study/unit-exposure';
 import { ASSESSMENT_DAYS, ASSESSMENT_WINDOW_MS, DAY_MS, LEARNING_SKILLS } from '../study/learning-evidence';
 
 const emptyWindow = (days: (typeof ASSESSMENT_DAYS)[number]) => ({
@@ -57,7 +60,7 @@ export class ReportsService {
     const weekly = await this.prisma.studyAttempt.findMany({
       where: { childId: child.id, day: { gte: period.start, lte: period.end }, diagnosticOnly: false },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: { day: true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
+      select: { day: true, exercise: true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
     });
     // Assessments and room activities have their own denominators. Keep the
     // practice totals consistent with today's plan and the parent chart.
@@ -71,11 +74,31 @@ export class ReportsService {
       } else firstAttempts.unknown++;
     }
     const cohort = { childId: child.id, word: { retired: false }, createdAt: { lte: new Date(now.getTime() - 7 * DAY_MS) } };
-    const [reviewLoad, eligible, assessed] = await Promise.all([
+    const forecastDays = Array.from({ length: 7 }, (_, i) => addDays(today, i + 1));
+    const [reviewLoad, eligible, assessed, planned, firstLearned] = await Promise.all([
       this.store.reviewLoad(child, today),
       this.prisma.reviewState.count({ where: cohort }),
       this.prisma.reviewState.count({ where: { ...cohort, recallAssessedAt: { not: null } } }),
+      this.prisma.reviewState.findMany({
+        where: { childId: child.id, word: { retired:false }, nextReviewAt: {
+          gte: new Date(forecastDays[0] + 'T00:00:00+08:00'),
+          lt: new Date(addDays(today,8) + 'T00:00:00+08:00'),
+        } }, select: { nextReviewAt: true },
+      }),
+      this.prisma.reviewState.findFirst({ where: {childId:child.id,word:{retired:false}}, select:{wordId:true} }),
     ]);
+    const buckets = new Map<string, number>();
+    for (const row of planned) {
+      const key = shanghaiDate(row.nextReviewAt);
+      buckets.set(key, (buckets.get(key) ?? 0) + 1);
+    }
+    const cap = this.store.resolveDailyNewLimit(child);
+    const upcoming = {
+      days: forecastDays.map(day => ({ day, count: buckets.get(day) ?? 0 })),
+      dailyLimit: reviewLoad.reviewLimit, carry: Math.max(0,reviewLoad.due + reviewLoad.reviewed - reviewLoad.reviewLimit),
+      recommended: dailyRecommendation(cap,reviewLoad.introduced,reviewLoad.capacity,true),
+      target:cap, adaptive:!!child.paceWithReviews, hasLearned:!!firstLearned,
+    };
     // Keep historical seven-day cards compatible while showing new, audited
     // assessment windows in a separate breakdown.
     const recalls = weekly.filter(item =>
@@ -86,7 +109,8 @@ export class ReportsService {
     const [samples, skillCounts, secureCounts, contextCounts, recallPace] = await Promise.all([
       this.prisma.studyAttempt.findMany({
         where: { ...scope, diagnosticOnly: false, recallAssessment: true, assessmentCohortDay: { gte: period.start, lte: period.end } },
-        select: { wordId: true, assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true, exposureGapSeconds:true, answerSupport:true },
+        select: { wordId: true, createdAt: true, word: { select: { unitId: true } },
+          assessmentDays: true, correct: true, assisted: true, recentExposure: true, outsideWindow: true, exposureGapSeconds:true, answerSupport:true },
       }),
       this.prisma.wordSkillState.groupBy({ by: ['skill'], where: scope, _count: { _all: true } }),
       this.prisma.wordSkillState.groupBy({
@@ -98,6 +122,10 @@ export class ReportsService {
       }),
       recentPace(this.prisma, child.id, now),
     ]);
+    const papers = await unitExposures(this.prisma, child.id, samples.map(s => s.word.unitId));
+    for (const s of samples) {
+      if (recentUnitTest(papers.get(s.wordId), s.createdAt)) s.recentExposure = true;
+    }
     const recallWindows = await Promise.all(ASSESSMENT_DAYS.map(async days => {
       const cohort = await this.prisma.reviewState.findMany({
         where: {
@@ -193,7 +221,7 @@ export class ReportsService {
 
     return {
       child: toPublicChild(child),
-      period, reviewLoad, recallPace,
+      period, reviewLoad, recallPace, training:weeklyTraining(inRange), upcoming,
       delayedRecall: { total: recalls.length, correct: recalled, accuracy: recalls.length ? Math.round(recalled / recalls.length * 100) : null },
       recallCoverage: { assessed, eligible },
       recallWindows,

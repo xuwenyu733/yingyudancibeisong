@@ -145,7 +145,7 @@ export async function registerLearningCloseout(check, dependencies) {
     await page.locator('.wrong-row').getByText(privateMeaning,{exact:true}).waitFor();
     await page.getByText('完成，回到首页',{exact:true}).tap();
     await page.locator('uni-tabbar').getByRole('button',{name:'家长中心'}).tap();
-    await page.getByRole('button',{name:'退出登录'}).tap();
+    await page.getByRole('button',{name:'退出登录'}).tap();    await page.getByText('仅限私人设备 · 保留本机记录退出',{exact:true}).tap();
     await page.locator('#family-username input').fill('fixture-b');
     await page.locator('#family-password input').fill('synthetic-password-only');
     await page.getByRole('button',{name:'进入学习',exact:true}).tap();
