@@ -94,7 +94,7 @@
       </view>
 
       <view id="hub-anchor">
-        <LearningHub v-if="task?.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
+        <LearningHub v-if="task?.child" ref="hub" :key="task.child.id" :plan="task" :books="books" :drafts="localChoices" @resume="continuePractice"
           :status="routeStatus" :mistakes="wrongCount" :mistakes-failed="wrongFailed" @retry-mistakes="retrySection('wrong')" @start="startFromHub" @retry="loadRoute" />
       </view>
       <view class="card route">
@@ -163,7 +163,7 @@
 
 <script setup lang="ts">
 import { streakMessage, activityHeight, studyMinutes } from "../../utils/learning-copy";
-import { batchHint, dailyHeading, pacedGoal, studyAction, compactHeading } from '../../utils/today-plan';
+import { batchHint, dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
 import { practiceHome } from '../../utils/practice-home';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { changedPlan, createContinuityMonitor } from '../../utils/continuity';

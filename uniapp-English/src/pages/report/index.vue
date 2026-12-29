@@ -225,6 +225,7 @@ function localPosterSaver() {
   if (!['https://appassets.androidplatform.net','http://127.0.0.1:39862'].includes(location.origin)) return;
   const native=(window as Window & {DevicePhotos?:{savePoster?:(url:string)=>Promise<string>|boolean}}).DevicePhotos;
   if (typeof native?.savePoster==='function')return (path:string)=>native.savePoster!(path);
+  return undefined;
 }
 // #endif
 

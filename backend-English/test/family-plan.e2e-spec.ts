@@ -119,7 +119,7 @@ describe('Family plans, pacing and shared reminders', () => {
     const secondDevice = reply.family(await api().post('/api/auth/family/login').send(auth).expect(201)).token;
     expect(reply.reminder(await get('reminders/status',secondDevice).expect(200)).reminderTime).toBe('19:30');
     const reminder = app.get(RemindersService);
-    const batch = (time:string) => reminder.runDailyCheck(() => new Date(day + 'T'+time+':00+08:00'),true);
+    const batch = (time:string) => reminder.runDailyCheck(() => new Date(day + 'T'+time+':00+08:00'));
     expect(await batch('19:29')).toMatchObject({mock:0,skipped:1});
     expect(await batch('19:30')).toMatchObject({mock:1,sent:0});
     expect(await batch('22:00')).toMatchObject({mock:0,skipped:1});
@@ -155,7 +155,7 @@ describe('Family plans, pacing and shared reminders', () => {
     try {
       process.env={...env, WECHAT_APPID:'fixture',WECHAT_SECRET:'fixture',WECHAT_SUBSCRIBE_TEMPLATE_ID:'fixture',WECHAT_DEV_LOGIN:'0'};
       await db.parent.update({where:{id:parentId},data:{openid:'reminder-'+randomUUID()}});
-      const result=await new RemindersService(store).runDailyCheck(()=>new Date(shanghaiDate()+'T21:00:00+08:00'),true);
+      const result=await new RemindersService(store).runDailyCheck(()=>new Date(shanghaiDate()+'T21:00:00+08:00'));
       expect(result.failed).toBe(0);
       expect(sent).toHaveLength(0);
       expect(await store.getReminder(parentId)).toMatchObject({enabled:true,accepted:true,version:original.version+2});
@@ -183,7 +183,7 @@ describe('Family plans, pacing and shared reminders', () => {
     try {
       await db.parent.update({where:{id:parentId},data:{openid:'synthetic-'+randomUUID()}});
       Object.assign(process.env,{WECHAT_APPID:'synthetic',WECHAT_SECRET:'synthetic',WECHAT_DEV_LOGIN:'0',WECHAT_SUBSCRIBE_TEMPLATE_ID:'synthetic'});
-      const run = () => app.get(RemindersService).runDailyCheck(() => new Date(shanghaiDate()+'T21:30:00+08:00'),true);
+      const run = () => app.get(RemindersService).runDailyCheck(() => new Date(shanghaiDate()+'T21:30:00+08:00'));
       const beforeClosing=reply.reminder(await get('reminders/status').expect(200));
       const disabled=reply.reminder(await post('reminders/enabled').send({enabled:false}).expect(201));
       await post('reminders/accept').send({expectedVersion:beforeClosing.version}).expect(409);

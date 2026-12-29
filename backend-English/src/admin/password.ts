@@ -2,6 +2,13 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 
 const KEYLEN = 64;
 
+// Applies to newly set admin credentials only. Keep existing sign-in compatible.
+export function validNewAdminPassword(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  const length = Array.from(value).length;
+  return length >= 15 && length <= 128;
+}
+
 export const DEV_ADMIN_CREDENTIALS = [
   { username: 'superadmin', password: 'SuperAdmin123!', role: 'SUPER_ADMIN' },
   { username: 'admin', password: 'Admin123!', role: 'ADMIN' },

@@ -187,7 +187,7 @@
       <text v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</text>
       <view v-else class="trail-body">
         <view class="chart">
-          <view v-for="(item, index) in dailyRows" :key="item.date" class="chart-col">
+          <view v-for="item in dailyRows" :key="item.date" class="chart-col">
             <text class="bar-num">{{ item.count }}</text>
             <view class="chart-bar" :style="{ height: barHeight(item.count) }" />
             <text class="day">{{ item.date.startsWith("empty-") ? "—" : item.date.slice(5) }}</text>

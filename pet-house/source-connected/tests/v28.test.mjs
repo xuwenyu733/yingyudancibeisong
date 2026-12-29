@@ -105,7 +105,7 @@ test('v2.8: 动态注册的家具缺失仍严格拒绝（购买回滚语义不�
 });
 
 test('v2.8: floor-pot 浇水目标不受移动/旋转影响（fitWater 动态）', async () => {
-  const { fitWater, resolveWaterApproach } = await import('../seats.mjs');
+  const { fitWater } = await import('../seats.mjs');
   const root = new Group(); root.name = 'floor-pot';
   root.position.fromArray([2.40, 0, 0.90]); root.rotation.y = Math.PI / 2;
   const fitted = fitWater(root, 'floor-pot');

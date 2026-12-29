@@ -123,6 +123,7 @@ function rejectedEvidence(error: unknown, attemptId: string): RoomEvidenceReject
         typeof message === 'string' && /^(?:childId|attemptId|activity|version|startedAt|completedAt|steps)(?:\.[A-Za-z0-9]+)*\s/.test(message))))) {
     return { attemptId, status, reason: 'invalid-evidence' };
   }
+  return undefined;
 }
 
 export function recordRoomEvidence(value: unknown, childId: string, expected?: RoomActivity) {

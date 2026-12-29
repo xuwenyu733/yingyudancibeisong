@@ -162,7 +162,6 @@ watch(username,next=>{ if(uncertain.value && accountPending.value && next.trim()
 
 const entry = useFamilyEntry()
 const { uncertain } = entry
-function dismissAttempt() { entry.clear(); errorText.value=''; }
 function onConfirm(event: { isComposing?:boolean; detail?: { value?:string } }) {
   if (loading.value || event.isComposing) return
   if (typeof event.detail?.value === 'string') password.value = event.detail.value

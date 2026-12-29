@@ -136,7 +136,7 @@ export function createWallHanging(sku,materials){
 export function createFloorFinish(sku,width,depth,materials){
   const item=FLOOR_CATALOG.find(p=>p.sku===sku);if(!item)throw new RangeError(`未知地砖：${sku}`);
   if(!Number.isFinite(width)||!Number.isFinite(depth)||width<=0||depth<=0||width>80||depth>80)throw new TypeError('地砖需要有效的房间宽深');
-  const b=geometryBuilder(materials),{box,oval,line,star}=b,c=item.colors,root=new THREE.Group();root.name='room-floor-finish';Object.assign(root.userData,{floorFinish:true,sku,width,depth});
+  const b=geometryBuilder(materials),{box,star}=b,c=item.colors,root=new THREE.Group();root.name='room-floor-finish';Object.assign(root.userData,{floorFinish:true,sku,width,depth});
   box([width,.008,depth],[0,.039,0],c[1],0);
   const countX=Math.max(1,Math.ceil(width/.95)),countZ=Math.max(1,Math.ceil(depth/.95)),sx=width/countX,sz=depth/countZ;
   for(let ix=0;ix<countX;ix++)for(let iz=0;iz<countZ;iz++){

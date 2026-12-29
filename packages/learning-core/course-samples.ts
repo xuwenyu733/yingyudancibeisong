@@ -138,4 +138,5 @@ export function courseRoomActivity(words: ReadonlyArray<RoomTerm>, assessmentDay
     if (activity === 'garden-junior' && !(grade && grade >= 7)) continue;
     return activity;
   }
+  return undefined;
 }

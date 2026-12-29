@@ -226,7 +226,8 @@ export class CreateAdminDto {
   username!: string;
 
   @IsString()
-  @MinLength(6)
+  @MinLength(15, { message: '管理员新密码至少要有 15 个字符' })
+  @MaxLength(128, { message: '管理员新密码最多可用 128 个字符' })
   password!: string;
 
   @IsIn(['ADMIN','SUPER_ADMIN','EDITOR','SUPPORT'])
@@ -236,7 +237,8 @@ export class CreateAdminDto {
 export class UpdateAdminDto {
   @IsOptional()
   @IsString()
-  @MinLength(6)
+  @MinLength(15, { message: '管理员新密码至少要有 15 个字符' })
+  @MaxLength(128, { message: '管理员新密码最多可用 128 个字符' })
   password?: string;
 
   @IsOptional()

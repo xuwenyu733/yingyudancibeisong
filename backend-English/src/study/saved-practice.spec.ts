@@ -12,6 +12,17 @@ describe('existing study files', () => {
     expect(readStoredResult(JSON.stringify(score))).toEqual(score);
     expect(readStudyQuestions(JSON.stringify(words))).toEqual(words);
   });
+  it('checks saved mistakes for unit tests and memory assessments, preserving valid legacy entries',()=>{
+    const row={wordId:'w1',spelling:'paper',meaning:'纸'};
+    for (const section of [(wrongs:unknown[])=>({unitTest:{unitId:'u1',title:'旧单元',wrongs}}),
+      (wrongs:unknown[])=>({assessmentWrongs:wrongs})]) {
+      const score={...valid,correct:0,...section([row])};
+      expect(readStoredResult(JSON.stringify(score))).toEqual(score);
+      for(const broken of [null,{},false,{...row,wordId:2},{...row,meaning:{}},{...row,spelling:null},{...row,userAnswer:[]}]) {
+        expect(()=>readStoredResult(JSON.stringify({...score,...section([broken])}))).toThrow(ConflictException);
+      }
+    }
+  });
   it.each(['not-json','null','{"correct":2,"total":1,"day":"2026-01-02"}'])('gives a controlled response for a damaged receipt %s', value => {
     expect(()=>readStoredResult(value)).toThrow(ConflictException);
   });

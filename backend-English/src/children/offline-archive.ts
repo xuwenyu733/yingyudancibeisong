@@ -15,7 +15,7 @@ export const keyFor=(word:WordKey)=>sha([word.id,word.spelling,word.meaning]).sl
 
 export function makeOfflineArchive(child:Profile, progress:Progress[], wrongs:{wordId:string;wrongCount:number}[]) {
   if(!child.textbookId || !/^[\w.-]{1,128}$/.test(child.textbookId))throw new BadRequestException('请先选择可用词书再导出，原设备记录已保留。');
-  if(!child.nickname.trim() || child.nickname.length>12 || /[<>\u0000-\u001f\u007f]/.test(child.nickname))throw new BadRequestException('请先改用 1–12 字的普通昵称再导出。');
+  if(!child.nickname.trim() || child.nickname.length>12 || /[<>\p{Cc}]/u.test(child.nickname))throw new BadRequestException('请先改用 1–12 字的普通昵称再导出。');
   if(progress.length>maxWords)throw new BadRequestException('这份档案超过当前迁移容量，原进度已保留。');
   const mistakes = new Map(wrongs.map(w=>[w.wordId,w.wrongCount]));
   const bytes=Buffer.alloc(progress.length*width);

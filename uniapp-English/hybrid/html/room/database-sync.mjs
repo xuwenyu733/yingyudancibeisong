@@ -21,7 +21,6 @@ export async function openDatabaseStorage({storageKey,storage=globalThis.localSt
   const owns=key=>typeof key==='string'&&(key===storageKey||key.startsWith(storageKey+'-'))&&key!==metaKey;
   const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&[Object.prototype,null].includes(Object.getPrototypeOf(value));
   const integer=n=>Number.isSafeInteger(n)&&n>=0;
-  const copy=value=>JSON.parse(JSON.stringify(value));
   const canonical=value=>JSON.stringify(Object.keys(value).sort().map(k=>[k,value[k]]));
   // Change detection only, not an authentication or security hash.
   function fingerprint(value){const text=canonical(value);let a=2166136261,b=5381;for(let i=0;i<text.length;i++){const n=text.charCodeAt(i);a=Math.imul(a^n,16777619);b=Math.imul(b,33)^n;}return text.length+':'+(a>>>0).toString(16)+':'+(b>>>0).toString(16);}

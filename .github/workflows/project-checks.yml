@@ -173,6 +173,7 @@ jobs:
           npm ci --prefix admin-English
           npm ci --prefix uniapp-English
           npm ci --prefix pet-house/backend
+      - run: node qa/check-client-scripts.mjs
       - run: |
           npm run prisma:generate --prefix backend-English
           npm run build --prefix backend-English
@@ -191,7 +192,8 @@ jobs:
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
       - run: npx playwright install --with-deps chromium webkit
       - run: node --test qa/admin-journeys.test.mjs
-      - run: node --test qa/family-privacy.mjs
+      - run: node --test qa/family-privacy.mjs qa/family-review.mjs
+      - run: node --test qa/mobile/offline-shell-cases.mjs
       - run: node --test tools/family-lan/*.test.mjs
       - name: Check recall activities against the published catalog
         run: |
@@ -199,14 +201,14 @@ jobs:
           node qa/build-recall-review.mjs --check
       - name: WebKit mobile gestures and recovery
         run: |
-          node --test qa/family-privacy.mjs
+          node --test qa/family-privacy.mjs qa/family-review.mjs
           node --test --test-name-pattern="optional recall" qa/mobile/profile-continuity.test.mjs
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-webkit-swipe.json"
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-webkit-closeout.json"
           QA_H5_SPLIT_SCREEN=1 QA_H5_VIEWPORT_CASE='split-|tablet-full' node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-webkit-tablet.json"
         env:
           QA_H5_ENGINE: 'webkit'
-      - run: node --test qa/mobile/offline-audio-browser.test.mjs qa/mobile/device-continuity.test.mjs qa/mobile/device-transfer-browser.test.mjs
+      - run: node --test qa/mobile/offline-audio-browser.test.mjs qa/mobile/course-media-integrity.test.mjs qa/mobile/device-continuity.test.mjs qa/mobile/device-transfer-browser.test.mjs
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
       - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"

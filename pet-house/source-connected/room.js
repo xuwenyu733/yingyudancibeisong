@@ -21,7 +21,7 @@ import { resolveQuality,resolveRoomStorage,resolveAssetURL,createDisposer,roomEr
 import { artById } from './studio-art.mjs';
 import { furnitureHintLabel } from './furniture-hints-ui.js';
 import { SEATS, resolveSeatApproach } from './seats.mjs';
-import { WATER_TARGETS, fitWater, resolveWaterApproach } from './seats.mjs';
+import { WATER_TARGETS, resolveWaterApproach } from './seats.mjs';
 import { placementOrder } from './placement.mjs';
 import { applyStudyPlacement } from './placement-assist.mjs';
 import { createEconomy, furnitureProduct, inventoryCatalog, SHOP_CATALOG, ROOM_TIERS, BUILTIN_STORAGE, STORAGE_CATALOG } from './economy.mjs';
@@ -31,7 +31,7 @@ import {createRoomSurround} from './room-surround.mjs';
 import {createFurnitureActivities,furnitureActivityKind,planFurnitureActivity} from './furniture-activity.mjs';
 import {createShopFurniture} from './inventory-models.mjs';
 import {giftProduct,giftSku,giftCatalog,giftPreview} from './gift-catalog.mjs';
-import {FLOOR_CATALOG,WALL_CATALOG,WALL_PAINTS} from './surface-catalog.mjs';
+import {FLOOR_CATALOG,WALL_PAINTS} from './surface-catalog.mjs';
 import {createWallHanging,createFloorFinish,applyWallPaint} from './surface-models.mjs';
 import {createAchievementDisplays,emblemDataUrl} from './achievement-display.mjs';
 import { createProfile, BADGES, BADGE_TIERS, checkInReward, previousDay, buildMonthCalendar, badgeHint, buildStats, xpForLevel, xpNeededBetween } from './profile.mjs';
@@ -52,7 +52,7 @@ import {createCreativeScene} from './creative-scene.js';
 import {createPlayScene} from './play-scene.js';
 import {createMovingCeremony} from './moving-ceremony.js';
 import {PET_BODY_RADIUS,petNavigationBounds,insidePetBounds} from './pet-boundary.mjs';
-import {humMelody,xylophoneNote,nextHoliday,dailyFeature,roomMood,comfortAfterFails,petApology,gentleMissedMessage,collectionProgress,isFreshThisWeek,furnitureLine,bedtimeStory,guestNote,friendEntrance,readFriendsNotesToday,markFriendNote,seasonalWish,weeklyChallenge,hiddenAchievements,previewCalendar,monthlyFable,cheerLine,attachmentLevel,potGrowth,seasonWindow,achievementStory,hiddenCritter,milestoneMoments,growthPage,fadeOutNotes} from './companion-extra.mjs';
+import {humMelody,xylophoneNote,nextHoliday,dailyFeature,roomMood,gentleMissedMessage,collectionProgress,furnitureLine,bedtimeStory,guestNote,friendEntrance,readFriendsNotesToday,markFriendNote,seasonalWish,weeklyChallenge,hiddenAchievements,previewCalendar,monthlyFable,cheerLine,attachmentLevel,seasonWindow,achievementStory,milestoneMoments,growthPage,fadeOutNotes} from './companion-extra.mjs';
 
 const mountedRooms=new WeakMap();
 /**
@@ -211,7 +211,10 @@ export function mountRoom(options={}) {
       storageKey};
   }
   function updateStatus(){
-    canvas.dataset.petState=actor?.state||lifecycle;canvas.dataset.lampOn=String(lampOn);canvas.dataset.lifecycle=lifecycle;
+    const petState=actor?.state||lifecycle,lamp=String(lampOn);
+    if(canvas.dataset.petState!==petState)canvas.dataset.petState=petState;
+    if(canvas.dataset.lampOn!==lamp)canvas.dataset.lampOn=lamp;
+    if(canvas.dataset.lifecycle!==lifecycle)canvas.dataset.lifecycle=lifecycle;
     renderHint?.();
     safeCall(options.onState,getState());
   }
@@ -1140,7 +1143,7 @@ function prepareDecoration() {
   function gracefulDemoSpot(positions){
     // 错误示范（清单77）：从候选位中挑一个不挡伙伴、在边界内的，让宠物走过去示意"放这儿"。
     if(!actor)return;
-    for(const [x,_y,z] of positions){if(Number.isFinite(x)&&Number.isFinite(z)&&insidePetBounds(x,z)){actor.walkTo({x,z});fx?.say('伙伴走给你看：这儿好像能放得下哦～',3600);return;}}
+    for(const [x,,z] of positions){if(Number.isFinite(x)&&Number.isFinite(z)&&insidePetBounds(x,z)){actor.walkTo({x,z});fx?.say('伙伴走给你看：这儿好像能放得下哦～',3600);return;}}
   }
   function placeOwnedShopItem(sku,applyLedger,requestId,{allowUnowned=false,placement=null}={}){
     const account=economy.getState(),product=furnitureProduct(sku)||giftProduct(sku);

@@ -2,7 +2,7 @@
 import { beijingTime as shortTime } from '../beijing-time'
 import { useSessionStore } from '../stores/session'
 import { statusLabel } from '../order-status'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { fetchOrders } from '../api'
 import type { OrderRow } from '../types'
 
@@ -11,14 +11,33 @@ const rows = ref<OrderRow[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
-const q = ref<string>(typeof history.state?.family === 'string' ? history.state.family : '')
+const fromReview = history.state?.fromReview === true || typeof history.state?.family === 'string'
+if (typeof history.state?.family === 'string') {
+  const state = { ...history.state, fromReview: true }
+  delete state.family
+  history.replaceState(state, '')
+}
+const q = ref(fromReview ? session.takeReviewFamily() : '')
+const reviewScope = ref(fromReview)
+const needsSearch = ref(fromReview && !q.value)
 const status = ref('')
 const loading = ref(false)
 const error = ref('')
 
 let until: string | undefined
 let requestId = 0
+watch([q, status], () => {
+  requestId++
+  rows.value = []
+  page.value = 1
+  total.value = 0
+  until = undefined
+  error.value = ''
+  loading.value = false
+  needsSearch.value = true
+}, { flush: 'sync' })
 async function load(target = page.value) {
+  if (reviewScope.value && !q.value.trim()) return
   const id = ++requestId
   loading.value = true
   error.value = ''
@@ -34,6 +53,7 @@ async function load(target = page.value) {
     until = res.until
     page.value = target
     rows.value = res.items
+    needsSearch.value = false
     total.value = res.total
   } catch (e) {
     if (id !== requestId) return
@@ -48,11 +68,19 @@ function search() {
   void load(1)
 }
 
+function showAllFamilies() {
+  reviewScope.value = false
+  history.replaceState({ ...history.state, fromReview: false }, '')
+  search()
+}
+
 function changePage(delta: number) {
   if (!loading.value) void load(Math.max(1, page.value + delta))
 }
 
-onMounted(() => load())
+onMounted(() => {
+  if (!needsSearch.value) void load()
+})
 </script>
 
 <template>
@@ -81,7 +109,10 @@ onMounted(() => load())
           <option value="closed">已关闭</option>
         </select>
         <button class="btn ghost sm" type="button" @click="search">搜索</button>
-        <span class="hint">共 {{ total }}{{ loading ? ' · 加载中' : '' }}</span>
+        <button v-if="reviewScope && !q.trim()" class="btn ghost sm" type="button" @click="showAllFamilies">
+          查看全部家庭订单
+        </button>
+        <span class="hint" role="status">{{ loading ? '正在查询…' : needsSearch ? '待查询' : '共 ' + total }}</span>
       </div>
       <div class="table-wrap" tabindex="0">
         <table>
@@ -125,8 +156,10 @@ onMounted(() => load())
               <td>{{ o.paidAt ? shortTime(o.paidAt) : '—' }}</td>
               <td>{{ shortTime(o.createdAt) }}</td>
             </tr>
-            <tr v-if="!rows.length">
-              <td colspan="7" class="hint">暂无订单</td>
+            <tr v-if="!rows.length && !loading && !error">
+              <td colspan="7" class="hint">
+                {{ needsSearch ? (reviewScope && !q.trim() ? '请从核对申请重新打开，或输入新的查询条件。' : '条件已变化，请点击搜索。') : '暂无订单' }}
+              </td>
             </tr>
           </tbody>
         </table>

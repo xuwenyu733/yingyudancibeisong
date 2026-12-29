@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createProfile, previousDay, buildStats, BADGES, MAX_LEVEL } from '../profile.mjs';
+import { createProfile, previousDay, buildStats, MAX_LEVEL } from '../profile.mjs';
 import { createEconomy, SHOP_CATALOG } from '../economy.mjs';
 import { exportArchive, importArchive, ARCHIVE_FORMAT } from '../archive.mjs';
 import { registerMigration, migrateState, migrationPlan } from '../migrations.mjs';
@@ -15,7 +15,6 @@ import { createMockServer } from '../server-proto/mock-server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = file => fs.readFileSync(path.join(here, '..', file), 'utf8');
-const byId = id => BADGES.find(item => item.id === id);
 
 // ============ 补签卡（B1） ============
 test('B1: 补签只允许“昨天”，且不发经验/积分', () => {
@@ -330,18 +329,32 @@ test('E1: 随机操作序列不崩溃、余额/等级/记录量守恒', () => {
   const profile = createProfile({ storageAdapter: null });
   const economy = createEconomy({ storageAdapter: null, initialBalance: 100000 });
   let seed = 20261105;
-  const rand = max => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % max; };
+  // Multiplying in double precision discarded low bits and left two kinds
+  // of action entirely untested. Use the high bits of a repeatable 32-bit run.
+  const rand = max => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return Math.floor((seed / 0x100000000) * max);
+  };
+  const seen = new Set();
   const dates = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
   let checkedIns = 0, spends = 0;
   for (let step = 0; step < 400; step += 1) {
     const op = rand(6);
+    seen.add(op);
     try {
       if (op === 0) { const r = profile.checkIn(dates[rand(dates.length)]); if (r.ok && !r.unchanged) checkedIns += 1; }
-      else if (op === 1) { const d = dates[rand(dates.length)]; const r = profile.makeUp(d, '2026-11-05'); if (r.ok && !r.unchanged) checkedIns += 1; }
+      else if (op === 1) {
+        const today = dates[rand(dates.length)], d = previousDay(today);
+        const original = profile.getState();
+        assert.throws(() => profile.makeUp(today, today), {code:'MAKEUP_NOT_YESTERDAY'});
+        assert.deepEqual(profile.getState(), original);
+        const r = profile.makeUp(d, today);
+        if (r.ok && !r.unchanged) checkedIns += 1;
+      }
       else if (op === 2) { economy.creditLearning({ eventId: `evt-${step}`, learned: rand(101), reviewed: rand(20) }); }
       else if (op === 3) { economy.purchase(SHOP_CATALOG[rand(SHOP_CATALOG.length)].sku, { requestId: `req-${step}` }); }
       else if (op === 4) { const r = economy.spend({ eventId: `sp-${step}`, points: 1 + rand(500) }); if (r.ok) spends += 1; }
-      else { const r = economy.expand({ requestId: `exp-${step}` }); }
+      else { economy.expand({ requestId: `exp-${step}` }); }
     } catch (error) { assert.fail(`fuzz 崩溃 at step ${step}: ${error.message}`); }
     // 不变量：余额非负、等级合法、记录量有界
     const account = economy.getState();
@@ -349,12 +362,13 @@ test('E1: 随机操作序列不崩溃、余额/等级/记录量守恒', () => {
     assert.ok(account.roomLevel >= 0 && account.roomLevel <= 2, '房级合法');
     assert.ok(account.claims.learning.length <= 10000);
     assert.ok(account.claims.rewards.length <= 10000);
-    assert.ok(account.claims.spends.length <= 10000);
+    assert.equal(account.claims.spends.length, spends);
     const pref = profile.getState();
     assert.ok(pref.xp >= 0 && pref.level >= 1 && pref.level <= MAX_LEVEL);
-    assert.ok(pref.totalCheckIns >= checkedIns === false || pref.totalCheckIns >= 0);
+    assert.equal(pref.totalCheckIns, checkedIns);
   }
   // 统计自洽：totalCheckIns 等于成功签到+补签次数
+  assert.equal(seen.size, 6);
   const pref = profile.getState();
   assert.equal(pref.totalCheckIns, checkedIns);
   assert.ok(economy.getState().balance >= 0);

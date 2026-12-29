@@ -2035,8 +2035,9 @@ describe('AppController (e2e)', () => {
         await get('orders',editor).expect(403);
         await post('words/import/publish',editor).send({}).expect(403);
         const snapshot=await get('catalog-snapshot',editor).expect(200);
-        expect(snapshot.body.format).toBe('wq-catalog-v1');
-        expect(snapshot.body.items[0]).not.toHaveProperty('childId');
+        const catalog=reply.snapshot(snapshot);
+        expect(catalog.format).toBe('wq-catalog-v1');
+        expect(catalog.items[0]).not.toHaveProperty('childId');
         await patch(row.id).send({role:'SUPPORT'}).expect(200);
         await get('me',editor).expect(401);
         const first=reply.admin(await logIn(name,password).expect(201)).token;
@@ -2048,7 +2049,7 @@ describe('AppController (e2e)', () => {
         await get('me',first).expect(401);
         await get('me',other).expect(401);
         const audits=await get('audits?outcome='+encodeURIComponent('拒绝')).expect(200);
-        expect(audits.body.items.some((x:{username:string})=>x.username===name)).toBe(true);
+        expect(reply.audits(audits).items.some(x=>x.username===name)).toBe(true);
         expect(audits.text).not.toContain(password);
         await get('audit-retention').expect(200);
       }finally{await db.adminUser.deleteMany({where:{username:name}})}
@@ -2114,6 +2115,26 @@ describe('AppController (e2e)', () => {
         expect((await db.shopItem.findUniqueOrThrow({ where: { id } })).active).toBe(true);
       } finally {
         await db.shopItem.update({ where: { id }, data: { active: item.active, price, roomAction } });
+      }
+    });
+
+    it('enforces the same length limits for new and reset administrator passwords', async () => {
+      const name='staff-' + randomUUID();
+      const db=app.get(PrismaService);
+      const draft={username:name,role:'EDITOR'};
+      try {
+        const invalid=[' '.repeat(16),randomUUID().slice(0,14),'x'.repeat(129),'🍀'.repeat(8)];
+        for (const password of invalid) await post('admins').send({...draft,password}).expect(400);
+        const first=randomUUID().slice(0,15);
+        await post('admins').send({...draft,password:first}).expect(201);
+        const row=await db.adminUser.findUniqueOrThrow({where:{username:name}});
+        for (const password of invalid) await patch(row.id).send({password}).expect(400);
+        await logIn(name,first).expect(201);
+        const updated=randomUUID().repeat(4).slice(0,128);
+        await patch(row.id).send({password:updated}).expect(200);
+        await logIn(name,updated).expect(201);
+      } finally {
+        await db.adminUser.deleteMany({where:{username:name}});
       }
     });
 

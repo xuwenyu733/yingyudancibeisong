@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import vm from 'node:vm';
 import * as THREE from '../vendor/three/three.module.js';
 import {MovementController} from '../movement.mjs';
-import {PET_BODY_RADIUS,petNavigationBounds,insidePetBounds} from '../pet-boundary.mjs';
+import {PET_BODY_RADIUS,insidePetBounds} from '../pet-boundary.mjs';
 import {createPath} from '../navigation.mjs';
 import {SEATS,fitSeat,resolveSeatApproach,WATER_TARGETS,fitWater,resolveWaterApproach} from '../seats.mjs';
 import {createFurnitureCollider,toPathObstacles} from '../colliders.mjs';

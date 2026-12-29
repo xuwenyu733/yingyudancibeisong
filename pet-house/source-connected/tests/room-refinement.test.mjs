@@ -27,6 +27,23 @@ function placement({validAt=3,throwAt=0}={}){
  const manager={snapshot:()=>structuredClone(current),previewTransform(id,patch){current.furniture[id]=structuredClone(patch);return true;},validate(){checks++;if(checks===throwAt)throw Error('validation failed');return {valid:checks>=validAt};},restore(value){current=structuredClone(value);return true;}};
  return {manager,before,get checks(){return checks;}};
 }
+test('placement stops after a failed rollback and retains the original validation error',async()=>{
+ for(const restoreThrows of [true,false]){
+  const f=placement({throwAt:1});let attempts=0;
+  f.manager.restore=()=>{attempts++;if(restoreThrows)throw Error('restore failed');return false;};
+  await assert.rejects(findPlacementSuggestion({...f,id:'chair',width:8,depth:8}),error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.match(error.message,/原位置恢复失败/);
+   assert.equal(error.errors[0].message,'validation failed');
+   assert.equal(error.errors[1].message,restoreThrows?'restore failed':error.message);
+   return true;
+  });
+  assert.equal(attempts,1);
+  assert.equal(f.checks,1);
+ }
+ const f=placement({validAt:1});f.manager.restore=()=>false;
+ await assert.rejects(findPlacementSuggestion({...f,id:'chair',width:8,depth:8}),/原位置恢复失败/);
+});
 test('space suggestion leaves layout unchanged until explicitly committed',async()=>{
  const f=placement();const patch=await findPlacementSuggestion({...f,id:'chair',width:8,depth:8});assert(patch);assert.notDeepEqual(patch.position,[0,0,0]);assert.deepEqual(f.manager.snapshot(),f.before);
 });
@@ -42,7 +59,7 @@ test('unavailable candidate reports no result without moving furniture',async()=
  const f=placement({validAt:999});assert.equal(await findPlacementSuggestion({...f,id:'chair',width:8,depth:8,yieldTask:async()=>{}}),null);assert.deepEqual(f.manager.snapshot(),f.before);assert(f.checks<=180);
 });
 test('temporary placement markers preserve all furniture transforms and release GPU resources',()=>{
- const scene=new Scene(),chair=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial());chair.position.set(1,0,1);scene.add(chair);const before=chair.matrix.clone(),markers=createPlacementMarkers(scene,new Map([['chair',chair]]));
+ const scene=new Scene(),chair=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial());chair.position.set(1,0,1);scene.add(chair);const markers=createPlacementMarkers(scene,new Map([['chair',chair]]));
  markers.suggest('chair',{position:[2,0,3]});assert.equal(scene.children.length,2);assert.deepEqual(chair.position.toArray(),[1,0,1]);const mark=scene.children[1];let freed=0;mark.geometry.addEventListener('dispose',()=>freed++);mark.material.addEventListener('dispose',()=>freed++);markers.clear();assert.equal(freed,2);assert.equal(scene.children.length,1);markers.dispose();chair.geometry.dispose();chair.material.dispose();
 });
 test('story and tea choices have distinct content and invalid IDs fall back safely',()=>{

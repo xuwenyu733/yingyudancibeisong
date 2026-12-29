@@ -7,6 +7,7 @@
     "review:recall": "node qa/build-recall-review.mjs",
     "build:room-models": "node qa/build-room-geometry.mjs && npm --prefix uniapp-English run sync:room",
     "verify:core": "node --test qa/architecture.test.mjs && node qa/check-course-assets.mjs",
+    "verify:scripts": "node qa/check-client-scripts.mjs",
     "dev:server": "npm run start:dev --prefix backend-English",
     "dev:frontend": "npm run dev --prefix frontend-English",
     "dev:admin": "npm run dev --prefix admin-English",

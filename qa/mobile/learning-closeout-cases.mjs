@@ -51,7 +51,7 @@ async function answerWithRechecks(page) {
 }
 
 export async function registerLearningCloseout(check, dependencies) {
-  const {child,older,normalToday} = dependencies;
+  const {older,normalToday} = dependencies;
   const packet = practiceFixture(dependencies);
   const receipt = settlement();
   const payloads = [];

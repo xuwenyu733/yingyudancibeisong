@@ -21,6 +21,7 @@ export function createChildRequestTracker(storage: {
       const attempt = JSON.parse(storage.read(key) || 'null') as StoredAttempt | null;
       if (attempt && typeof attempt.checksum === 'string' && uuid.test(attempt.requestId)) return attempt;
     } catch { /* No locally stored attempt can be read. */ }
+    return undefined;
   }
 
   function checksum(form: ChildForm) {

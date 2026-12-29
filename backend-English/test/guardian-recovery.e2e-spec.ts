@@ -82,7 +82,7 @@ describe('Guardian interrupted erasure (e2e)', () => {
       process.env={...env,NODE_ENV:'production'};
       await api.post('/api/auth/browser').send({}).expect(503);
       await list(testLogin.token).expect(401);
-      await list(dev.body.token as string).expect(401);
+      await list(reply.wechat(dev).token).expect(401);
       await list(linked.token).expect(200);
     } finally { process.env=env; }
   });
@@ -116,7 +116,7 @@ describe('Guardian interrupted erasure (e2e)', () => {
       await login().expect(503);
       expect(await db.parent.count({where:{openid}})).toBe(0);
       const response=await login().expect(201);
-      await api.get('/api/children').auth(response.body.token as string,{type:'bearer'}).expect(200);
+      await api.get('/api/children').auth(reply.wechat(response).token,{type:'bearer'}).expect(200);
       expect(await db.parent.count({where:{openid}})).toBe(1);
     } finally {mock.mockRestore();process.env=env;}
   });
@@ -157,7 +157,7 @@ describe('Guardian interrupted erasure (e2e)', () => {
     const {user,api,child,post}=await family();
     const second=reply.child(await post('children').send({nickname:'同机乙',grade:2}).expect(201));
     const bind=async(id:string)=>(await api.get('/api/children').auth(user.token,{type:'bearer'})
-      .set('X-Learning-Child',id).set('X-Room-Binding','1').expect(200)).headers['x-room-binding'] as string;
+      .set('X-Learning-Child',id).set('X-Room-Binding','1').expect(200)).headers['x-room-binding'];
     const check=(proof:string)=>api.post('/api/auth/room-status').set('Authorization','RoomCheck '+proof).send({});
     const firstRoom=await bind(child.id),secondRoom=await bind(second.id);
     const previousRelease=app.get(AuthService).roomCheckProof(firstRoom.split('.')[0]);

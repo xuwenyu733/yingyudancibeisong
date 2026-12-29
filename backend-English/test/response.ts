@@ -52,6 +52,10 @@ export const reply = {
     return body;
   },
   error: fields<{ message: string }>({ message: 'string' }),
+  wechat: fields<Payload<AuthController['wechat']>>({token:'string'}),
+  ticket: fields<{ticket:string}>({ticket:'string'}),
+  snapshot: fields<Payload<AdminController['snapshot']>>({format:'string',items:'array'}),
+  audits: fields<Payload<AdminController['audits']>>({items:'array'}),
   validation: fields<{ message: string[] }>({ message: 'array' }),
   browser: fields<Payload<AuthController['browser']>>({
     token: 'string',

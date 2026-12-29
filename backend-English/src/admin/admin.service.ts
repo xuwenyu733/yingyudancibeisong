@@ -15,7 +15,7 @@ import {
   UpsertWordDto,
   WalletCreditDto,
 } from './dto/admin.dto';
-import { hashPassword, isPublishedAdminPassword } from './password';
+import { hashPassword, isPublishedAdminPassword, validNewAdminPassword } from './password';
 import { createHash } from 'crypto';
 import { Prisma as Db } from '@prisma/client';
 import { DAILY_TASKS, SHOP_CATALOG, TEXTBOOKS, UNITS } from '../data/seed';
@@ -1067,6 +1067,9 @@ export class AdminService {
   }
 
   private assertNewAdminPassword(password: string) {
+    if (!validNewAdminPassword(password)) {
+      throw new BadRequestException('请设置 15 至 128 个字符的独立密码，不能只包含空白。');
+    }
     if (process.env.NODE_ENV === 'production' && isPublishedAdminPassword(password)) {
       throw new BadRequestException('请使用独立密码，正式环境禁止使用开发演示密码');
     }

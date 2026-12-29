@@ -24,6 +24,7 @@ function installedClip(id: string) {
   if (port && /^\d{4,5}$/.test(port) && +port >= 1024 && +port <= 65535 && /^[a-f0-9]{24}$/.test(id)) {
     return 'http://127.0.0.1:' + port + '/voice/' + id + '.mp3';
   }
+  return undefined;
 }
 
 // Only cache complete content-addressed school recordings. Never persist a
@@ -66,6 +67,7 @@ async function verifiedAudio(response: Response | undefined, id: string) {
     if (bytes.byteLength !== limit) return;
   }
   if ((await clipDigest(bytes)) === id) return bytes;
+  return undefined;
 }
 
 async function downloadClip(url: string, id: string, signal: AbortSignal) {
@@ -306,6 +308,7 @@ async function recoveryClip(id: string, bytes?: ArrayBuffer, keep?: Set<string>)
   } catch (error) {
     if (bytes && (error as Error)?.name === 'QuotaExceededError') throw error;
   }
+  return undefined;
 }
 
 // Only mirror a group after this browser has actually rejected a verified Blob.
@@ -756,11 +759,14 @@ export function playBrowserAudio(
     };
     audio.onerror = failed;
     let position = 0;
+    let watching = false;
     const checkStall = () => {
-      if (!active || media !== audio || !started || audio.ended) return;
+      if (!active || media !== audio || !started || audio.ended || watching) return;
       window.clearTimeout(timer);
+      watching = true;
       position = audio.currentTime;
       timer = window.setTimeout(() => {
+        watching = false;
         if (!active || media !== audio || audio.ended) return;
         if (audio.currentTime > position) {
           checkStall();
@@ -771,7 +777,12 @@ export function playBrowserAudio(
     };
     audio.onwaiting = audio.onstalled = checkStall;
     audio.ontimeupdate = audio.onplaying = () => {
-      if (media === audio && started) window.clearTimeout(timer);
+      // A buffering player may emit timeupdate without advancing. Repeated
+      // waiting events must not keep pushing back recovery indefinitely.
+      if (media === audio && watching && audio.currentTime > position) {
+        watching = false;
+        window.clearTimeout(timer);
+      }
     };
     audio.onpause = () => {
       // A failed start may send pause before error or play() rejection.

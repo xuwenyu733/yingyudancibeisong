@@ -65,15 +65,6 @@ export function createAchievementDisplays({ scene, THREE, doc, textureLoader, un
       }
     });
   };
-  const plaque = (texture, { width = 0.52, height = 0.68 } = {}) => {
-    const root = new THREE.Group();
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(width + 0.09, height + 0.09, 0.045), new THREE.MeshLambertMaterial({ color: 0x8a6d3f }));
-    const art = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
-    art.position.z = 0.035;
-    root.add(frame); root.add(art);
-    record(root);
-    return root;
-  };
   const plan = achievementPlan({ unlocked, badgeUnlockedAt, gender });
   const pending = [];
   // 成就墙：背墙两排，左右避开拱窗视野与默认挂画位。

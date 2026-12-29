@@ -13,7 +13,7 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
   try{stopLocal();}finally{stopping=false;}
  }
  const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
- const nav=()=>getNavigation(),route=(from,to)=>createPath(from,to,{...nav(),cellSize:.18});
+ const nav=()=>getNavigation();
  const ownerState=()=>{const a=getActor();return {position:{x:a?.root.position.x||0,z:a?.root.position.z||0},yaw:a?.root.rotation.y||0,busy:!!getBusy(),seatId:a?.state==='seated'&&a.desiredSeated?a.seatId:null};};
  function path(from,to,action){const navigation=nav(),center=action?.facing||snapshot?.owner?.position||getActor()?.root.position;return createPath(from,to,{...navigation,cellSize:.18,obstacles:[...navigation.obstacles||[],...(action?.kind==='greet'&&finite(center)?[{minX:center.x-.6,maxX:center.x+.6,minZ:center.z-.6,maxZ:center.z+.6}]:[])]});}
  function planAction(action,from){

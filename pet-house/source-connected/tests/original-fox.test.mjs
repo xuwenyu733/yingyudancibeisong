@@ -232,7 +232,7 @@ test('setWatering raises both arms forward like holding a can and resets cleanly
 });
 
 test('sit and stand include the extra anticipation, gather and settle stages at expected times',t=>{
-  const {model,pose}=fixture(t);
+  const {pose}=fixture(t);
   pose.sit();
   advance(pose,.50);assert.equal(pose.stage,'沉髋蓄力');near(pose.amount,.24);
   advance(pose,.43);assert.equal(pose.stage,'抱膝收敛');near(pose.amount,.70);

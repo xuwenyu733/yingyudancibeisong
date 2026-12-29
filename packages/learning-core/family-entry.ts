@@ -23,6 +23,7 @@ function read(): Attempt | undefined {
         Number.isFinite(value.at) && Date.now()>=value.at && Date.now()-value.at<15*60_000) return value;
     try {if(typeof sessionStorage!=='undefined')sessionStorage.removeItem(key)}finally{localRemove(key)}
   } catch { /* Allow sign-in when tab storage is unavailable. */ }
+  return undefined;
 }
 export function useFamilyEntry() {
   const uncertain = ref<Action|''>(read()?.action ?? '');

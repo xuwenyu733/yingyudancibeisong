@@ -50,7 +50,7 @@ export function createPetCharacter(sku='apricot-fox',options={}){
   function shape(name,parent,points,depth,material,position=[0,0,0]){const outline=new Shape();points.forEach(([x,y],i)=>i?outline.lineTo(x,y):outline.moveTo(x,y));outline.closePath();const geometry=new ExtrudeGeometry(outline,{depth,bevelEnabled:false,curveSegments:8});geometries.add(geometry);return mesh(name,parent,geometry,material,position);}
   function star(name,parent,radius,material,position){const points=Array.from({length:10},(_,i)=>{const a=Math.PI/2+i*Math.PI/5,r=i%2?radius*.47:radius;return [Math.cos(a)*r,Math.sin(a)*r];});return shape(name,parent,points,.012,material,position);}
   const torso=joint('Torso',rig),head=joint('Head',torso),arms=[],ears=[],feet=[],eyeLids=[];
-  let tail=null,footHeight=.055,bodyLean=0;
+  let tail=null,bodyLean=0;
   function makeFoot(side,position,scale,material=mat.fur){const suffix=side<0?'L':'R',pivot=joint(`FootJoint_${suffix}`,rig,position),paw=oval(`Paw_${suffix}`,pivot,material,[0,0,0],scale);feet.push({side,pivot,base:position.slice(),half:scale[1],paw});return pivot;}
   function makeArm(side,position,scale,material=mat.fur){const suffix=side<0?'L':'R',pivot=joint(`Shoulder_${suffix}`,torso,position);oval(`ForePaw_${suffix}`,pivot,material,[0,-scale[1]*.65,0],scale);arms.push({side,pivot,base:position.slice()});return pivot;}
   function eye(name,parent,x,y,z,size=.025){
@@ -105,7 +105,7 @@ export function createPetCharacter(sku='apricot-fox',options={}){
     line('Collar',torso,[[-.145,.481,.090],[0,.452,.162],[.145,.481,.090]],.014,mat.accent);oval('Bell',torso,mat.gold,[0,.426,.168],[.031,.033,.022],true);line('BellSlit',torso,[[0,.410,.190],[0,.425,.191]],.0025,mat.shade);
   }else if(sku==='cocoa-bear'){
     // Broad bear: full round torso and head, heavy short paws and separate cream muzzle.
-    footHeight=.064;oval('BroadBody',torso,mat.fur,[0,.344,-.012],[.277,.266,.194]);oval('Belly',torso,mat.cream,[0,.317,.166],[.166,.167,.032]);
+    oval('BroadBody',torso,mat.fur,[0,.344,-.012],[.277,.266,.194]);oval('Belly',torso,mat.cream,[0,.317,.166],[.166,.167,.032]);
     head.position.set(0,.716,.010);oval('HeadShell',head,mat.fur,[0,0,0],[.271,.244,.204]);
     for(const side of [-1,1]){
       const ear=joint(`EarJoint_${side}`,head,[side*.201,.160,-.012]);ears.push({side,pivot:ear,angle:0});oval(`Bear_OuterEar_${side}`,ear,mat.fur,[0,0,0],[.090,.091,.055]);oval(`Bear_InnerEar_${side}`,ear,mat.ear,[0,0,.047],[.052,.054,.013]);
@@ -119,12 +119,12 @@ export function createPetCharacter(sku='apricot-fox',options={}){
     oval('ScarfDrape',torso,mat.accent,[.111,.420,.171],[.044,.104,.021]);oval('ScarfStitch',torso,mat.gold,[.111,.349,.190],[.028,.006,.004],true);
   }else{
     // Penguin: a single egg body, integrated white facial bib, flat flippers and true webbed feet.
-    footHeight=.039;bodyLean=.02;oval('HeadShell',torso,mat.fur,[0,.463,-.005],[.279,.437,.223]);
+    bodyLean=.02;oval('HeadShell',torso,mat.fur,[0,.463,-.005],[.279,.437,.223]);
     oval('WhiteBelly',torso,mat.cream,[0,.367,.191],[.193,.264,.037]);
     for(const side of [-1,1]){
       oval(`FaceBib_${side}`,torso,mat.cream,[side*.084,.680,.184],[.128,.159,.042]);eye(side<0?'L':'R',torso,side*.089,.695,.224,.024);blush(side,torso,[side*.148,.627,.213],[.034,.018,.008]);
       const arm=joint(`Shoulder_${side<0?'L':'R'}`,torso,[side*.237,.569,-.003]);
-      const flipper=shape(`Penguin_Flipper_${side}`,arm,[[0,.037],[side*.080,-.023],[side*.099,-.164],[side*.054,-.238],[side*.002,-.171]],.051,mat.shade,[0,0,-.025]);arms.push({side,pivot:arm,base:arm.position.toArray()});
+      shape(`Penguin_Flipper_${side}`,arm,[[0,.037],[side*.080,-.023],[side*.099,-.164],[side*.054,-.238],[side*.002,-.171]],.051,mat.shade,[0,0,-.025]);arms.push({side,pivot:arm,base:arm.position.toArray()});
       const pivot=joint(`FootJoint_${side<0?'L':'R'}`,rig,[side*.123,.039,.080]);
       const web=shape(`Paw_${side<0?'L':'R'}`,pivot,[[-.086,-.076],[-.091,.077],[-.037,.060],[0,.095],[.040,.062],[.090,.079],[.080,-.075]],.030,mat.nose,[0,-.039,0]);web.rotation.x=-Math.PI/2;
       feet.push({side,pivot,base:pivot.position.toArray(),half:.039,paw:web});

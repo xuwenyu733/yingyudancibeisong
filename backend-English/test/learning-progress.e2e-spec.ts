@@ -20,6 +20,7 @@ import { applyRating } from '../src/study/srs';
 import { forgettingRisk } from '../src/study/forgetting-risk';
 import { makeContextPrompt } from '../src/study/learning-evidence';
 import { toPublicWord } from '../src/common/word';
+import * as calendar from '../src/common/day';
 import { transferPrompt } from '../src/study/transfer-prompt';
 import { type SkillFocus } from '../src/study/skill-training';
 
@@ -48,14 +49,14 @@ describe('child learning evidence across an isolated SQLite store', () => {
     for(const key of ['samples.db','samples.db-journal','samples.db-wal','samples.db-shm']) rmSync(join(root,key),{force:true});
     rmdirSync(root);
   });
-  async function learner(days:number) {
+  async function learner(days:number,known=words.length) {
     const id = randomUUID();
     const parent = await db.parent.create({data:{
       id,openid:id,nickname:'测试家庭',currentChildId:id,
       children:{create:{id,grade:book.grade,nickname:'测试档案',textbookId:book.id}},
     }});
     const past = new Date(Date.now() - (days+0.2)*DAY_MS);
-    await db.reviewState.createMany({data:words.map(w=>({
+    await db.reviewState.createMany({data:words.slice(0,known).map(w=>({
       childId:id,wordId:w.id,createdAt:past,lastStudiedAt:past,nextReviewAt:new Date(Date.now()+DAY_MS),
     }))});
     return parent;
@@ -114,6 +115,140 @@ describe('child learning evidence across an isolated SQLite store', () => {
     const changes=await wallet.listLedger(p.id,2);
     const lower=await wallet.listLedger(p.id,2,changes[1].id);
     expect(new Set([...changes,...lower].map(r=>r.id)).size).toBe(4);
+  });
+
+  async function beginnerMission() {
+    const p=await learner(3,1),wallet=new WalletService(db);
+    const service=new MissionService(db,wallet),task=randomUUID();
+    await db.dailyTaskDef.create({data:{id:task,key:task,title:'复习答对三次',desc:'模拟',metric:'review_correct',target:3,reward:20,sort:100}});
+    const status=async()=> (await service.status(p.id)).tasks.find(t=>t.id===task);
+    const review=async (i=0)=>{
+      const pack=await study.start(p,{mode:'review',focus:'rewrite',wordIds:[words[i].id]});
+      const input={sessionId:pack.sessionId,answers:[{wordId:words[i].id,answer:words[i].spelling}]};
+      await study.submit(p,input);
+      await study.submit(p,input);
+    };
+    const learn=async (deferred=false)=>{
+      const pack=await study.start(p,{mode:'normal',focus:'units',unitId:unit.id});
+      expect(pack.words).toHaveLength(2);
+      const finishedAt=Date.now()-DAY_MS;
+      if(deferred)await db.practiceSession.update({where:{id:pack.sessionId},data:{createdAt:new Date(finishedAt-1000)}});
+      const result=await study.submit(p,{sessionId:pack.sessionId,answers:pack.words.map(w=>({
+        wordId:w.id,answer:['listen','read'].includes(w.exercise)?w.meaning:w.spelling,
+      })),...(deferred?{finishedAt}:{})});
+      if(deferred)expect(result).toMatchObject({day:calendar.shanghaiDate(new Date(finishedAt)),submittedDay:calendar.shanghaiDate()});
+    };
+    return {p,wallet,service,task,status,review,learn};
+  }
+
+  it.each([false,true])('keeps earned review progress after learning new words (offline receipt %s)',async deferred=>{
+    const {p,wallet,service,task,status,review,learn}=await beginnerMission();
+    await review();await review();await review();
+    expect(await status()).toMatchObject({progress:3,claimable:true});
+    await learn(deferred);
+    expect(await status()).toMatchObject({progress:3,claimable:true});
+    const day=calendar.shanghaiDate(),before=await wallet.getBalance(p.id);
+    const claim=()=>service.claimTask(p.id,task,day);
+    const pair=await Promise.all([claim(),claim()]);
+    expect(pair.filter(r=>!r.already)).toHaveLength(1);
+    await db.dailyTaskDef.update({where:{id:task},data:{active:false,title:'旧任务',target:8,reward:99}});
+    expect(await status()).toMatchObject({target:3,reward:20,progress:3,claimed:true,claimable:false,title:'复习答对三次'});
+    const nextDay=calendar.addDays(day,1);
+    const clock=jest.spyOn(calendar,'shanghaiDate').mockReturnValue(nextDay);
+    try {
+      expect(await claim()).toMatchObject({day,already:true,reward:20});
+      await db.dailyTaskDef.update({where:{id:task},data:{active:true,target:3}});
+      expect(await status()).toMatchObject({progress:0,claimed:false,claimable:false});
+      await review();await review();
+      expect(await status()).toMatchObject({progress:1,claimable:false});
+      await expect(service.claimTask(p.id,task,nextDay)).rejects.toThrow('还差 2 次');
+    } finally {clock.mockRestore();}
+    const ledger=await db.walletLedger.findMany({where:{childId:p.id,eventId:{startsWith:'task:'}}});
+    expect(ledger).toMatchObject([{delta:20,balanceAfter:before+20}]);
+  });
+
+  it('preserves partial progress but requires distinct answers after the threshold, even on a different client',async()=>{
+    const {p,service,task,status,review,learn}=await beginnerMission();
+    await review();await review();
+    expect(await status()).toMatchObject({progress:2,claimable:false});
+    await learn();await review();await review();
+    const other=new MissionService(db,new WalletService(db));
+    expect((await other.status(p.id)).tasks.find(t=>t.id===task)).toMatchObject({progress:2,claimable:false});
+    await expect(service.claimTask(p.id,task)).rejects.toThrow('还差 1 次');
+    await review(1);
+    expect(await status()).toMatchObject({progress:3,claimable:true});
+    expect(await other.claimTask(p.id,task)).toMatchObject({already:false,reward:20});
+  });
+
+  it('keeps claimed rewards visible without trusting damaged or incomplete saved task terms',async()=>{
+    const {p,service,task,status}=await beginnerMission();
+    const day=calendar.shanghaiDate();
+    const where={childId_taskId_day:{childId:p.id,taskId:task,day}};
+    const prior=await db.dailyTaskDef.findUniqueOrThrow({where:{id:task}});
+    await db.dailyTaskClaim.create({data:{childId:p.id,taskId:task,day,reward:20}});
+    await db.dailyTaskDef.update({where:{id:task},data:{title:'当前名称',reward:88,target:6}});
+    for (const snapshot of [null,'{','null',JSON.stringify({def:{id:task}}),
+      JSON.stringify({def:{...prior,title:{}}}),JSON.stringify({def:{...prior,target:-1}}),
+      JSON.stringify({def:{...prior,id:'different'}})]) {
+      await db.dailyTaskClaim.update({where,data:{snapshot}});
+      expect(await status()).toMatchObject({title:'当前名称',target:6,progress:6,reward:20,claimed:true,claimable:false});
+    }
+    await db.dailyTaskDef.update({where:{id:task},data:{active:false}});
+    expect(await status()).toMatchObject({title:'当前名称',reward:20,claimed:true});
+    expect(await service.claimTask(p.id,task,day)).toMatchObject({already:true,reward:20});
+    expect(await db.walletLedger.count({where:{childId:p.id}})).toBe(0);
+  });
+
+  it('retains imported misses until mastery without inflating the weekly report or a sibling’s history',async()=>{
+    const p=await learner(3,1);
+    const wordId=words[0].id, childId=p.id;
+    const siblingId=randomUUID();
+    await db.child.create({data:{id:siblingId,parentId:p.id,nickname:'同户乙',grade:book.grade,textbookId:book.id}});
+    const sibling={...p,currentChildId:siblingId};
+    const where={childId_wordId:{childId,wordId}};
+    const due=new Date(Date.now()-DAY_MS);
+    // Offline imports retain pending misses and the memory stage, not a
+    // synthetic answer history. The weekly figures must only use new attempts.
+    await db.reviewState.update({where,data:{fromArchive:true,exposureUnknown:true,lapses:4,nextReviewAt:due,lastStudiedAt:null}});
+    await db.reviewState.create({data:{childId:siblingId,wordId,fromArchive:true,lapses:2,nextReviewAt:due}});
+    await db.wrongWord.createMany({data:[{childId,wordId,wrongCount:4},{childId:siblingId,wordId,wrongCount:2}]});
+    const review=async (correct:boolean)=>{
+      const pack=await study.start(p,{mode:'review',focus:'rewrite',wordIds:[wordId]});
+      const dto={sessionId:pack.sessionId,answers:[{wordId,answer:correct?words[0].spelling:'—'}]};
+      await study.submit(p,dto);
+      await study.submit(p,dto);
+    };
+    expect((await study.wrongWords(p)).items[0].wrongCount).toBe(4);
+    expect((await reports.weekly(p)).wrongTop).toHaveLength(0);
+    await review(false);
+    expect((await study.wrongWords(p)).items[0].wrongCount).toBe(5);
+    expect((await study.review(p)).mistakeWords?.[0].wrongCount).toBe(5);
+    expect((await reports.weekly(p)).wrongTop).toMatchObject([{wrongCount:1}]);
+    await db.reviewState.update({where,data:{nextReviewAt:due}});
+    await review(true);
+    expect((await study.wrongWords(p)).items[0].wrongCount).toBe(5);
+    await db.reviewState.update({where,data:{nextReviewAt:due}});
+    await review(true);
+    expect((await study.wrongWords(p)).items).toHaveLength(0);
+    await review(false);
+    expect((await study.wrongWords(p)).items[0].wrongCount).toBe(1);
+    expect((await reports.weekly(p)).wrongTop).toMatchObject([{wrongCount:2}]);
+    expect((await study.wrongWords(sibling)).items[0].wrongCount).toBe(2);
+    expect((await reports.weekly(sibling)).wrongTop).toHaveLength(0);
+  });
+
+  it('leaves a damaged unit receipt untouched when a family reopens it',async()=>{
+    const p=await learner(3);
+    const open=()=>study.start(p,{mode:'normal',focus:'unitTest',unitId:unit.id});
+    const pack=await open();
+    const input={sessionId:pack.sessionId,answers:pack.words.map(w=>({wordId:w.id,answer:'—'}))};
+    const score=await study.submit(p,input);
+    const broken=JSON.stringify({...score,unitTest:{unitId:unit.id,title:unit.title,wrongs:[null]}});
+    const where={id:pack.sessionId};
+    const original=await db.practiceSession.update({where,data:{result:broken}});
+    await expect(open()).rejects.toMatchObject({status:409});
+    await expect(study.submit(p,input)).rejects.toMatchObject({status:409});
+    expect(await db.practiceSession.findUniqueOrThrow({where})).toEqual(original);
   });
 
   it('restores the review allowance, omits unused audio choices, and retains the seventeenth checkpoint',async()=>{

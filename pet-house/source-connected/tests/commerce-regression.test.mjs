@@ -35,7 +35,7 @@ test('earned gift follows the real placement, transform, storage and reload path
  const room=await fixture(t),companion=room.context.companionStore,reward={id:'secret-star',name:'星光礼物',kind:'star',at:'2026-10-29T01:02:03Z',expiresAt:null},sku=giftSku(reward),id=`shop-${sku}`;
  assert.equal(companion.replace({...companion.getState(),rewards:[reward]}).ok,true);assert.equal(room.economy.grantGift(sku,'gift:star').ok,true);
  const balance=room.economy.getState().balance;assert.equal((await room.unstoreFurniture(sku,'gift:place')).ok,true);assert.ok(room.furniture.get(id));
- const before=room.manager.snapshot(),root=room.furniture.get(id);assert.equal(room.manager.previewTransform(id,{rotation:[0,Math.PI/2,0]}),true);assert.equal(room.manager.commit(before),true);
+ const before=room.manager.snapshot();assert.equal(room.manager.previewTransform(id,{rotation:[0,Math.PI/2,0]}),true);assert.equal(room.manager.commit(before),true);
  assert.equal(companion.customize(id,{color:'#ee9abb',sticker:'heart'}).ok,true);assert.equal((await room.storeFurniture(sku,'gift:store')).ok,true);assert.equal(room.furniture.has(id),false);
  const reloaded=await fixture(t,{storage:room.storage});assert.equal(reloaded.economy.getState().stored.includes(sku),true);assert.equal(reloaded.context.companionStore.getState().furnitureStyles[id].sticker,'heart');
  assert.equal((await reloaded.unstoreFurniture(sku,'gift:again')).ok,true);assert.equal(reloaded.economy.getState().balance,balance);

@@ -118,6 +118,7 @@ export function choiceContrast(picked: string, field: 'spelling' | 'meaning',
     if (names.size === 1) return [...names][0];
     if (names.size > 1) return;
   }
+  return undefined;
 }
 
 // Stable across refresh and devices. A different seed per word avoids a fixed

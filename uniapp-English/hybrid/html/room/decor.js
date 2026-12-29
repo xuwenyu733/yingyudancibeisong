@@ -66,7 +66,7 @@ function buildShelf(ctx){const s=ctx.group('plant-shelf',[-3.67,0,-2.54]),box=ct
   }
   plant([0,2.20,0],1.10);
   ctx.cylinder(s,.10,.17,.33,[.12,1.46,0],ctx.palette.cream,14);
-  const stem=ctx.cylinder(s,.015,.015,.37,[.12,1.77,0],0x90a66b,7);
+  ctx.cylinder(s,.015,.015,.37,[.12,1.77,0],0x90a66b,7);
   const blossom=new THREE.Mesh(new THREE.SphereGeometry(.095,8,6),ctx.mat(0xf2bf68));blossom.position.set(.12,1.99,0);s.add(blossom);
   l([.14,.22,.32],[.30,1.31,0],0x9d7bb0,.035);l([.11,.16,.28],[.26,1.40,0],0xe8b7c2,.03);
   return s;
@@ -99,7 +99,7 @@ function buildFence(ctx){const f=ctx.group('front-fence',[3.76,0,1.35]),box=ctx.
 const BUILTIN_BUILDERS={rug:buildRug,'lamp-cabinet':buildCabinet,'plant-shelf':buildShelf,'wall-pictures':buildPictures,'floor-pot':buildPot,'ottoman-a':ctx=>buildOttoman(ctx,'ottoman-a',0xf6df90),'ottoman-b':ctx=>buildOttoman(ctx,'ottoman-b',0xdce59b),'front-fence':buildFence};
 // 把单个根的零件按材质合并（与 buildDecor 尾部相同），返回根已更新世界矩阵。
 function mergeRoot(root){
-  const meshes=[];root.updateMatrixWorld(true);const inverse=root.matrixWorld.clone().invert(),batches=new Map();
+  root.updateMatrixWorld(true);const inverse=root.matrixWorld.clone().invert(),batches=new Map();
   root.traverse(mesh=>{if(!mesh.isMesh)return;let geometry=mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld));if(geometry.index){const nonIndexed=geometry.toNonIndexed();geometry.dispose();geometry=nonIndexed;}if(!batches.has(mesh.material))batches.set(mesh.material,[]);batches.get(mesh.material).push(geometry);});
   root.clear();
   for(const [material,geometries] of batches){const combined=mergeGeometries(geometries,false);if(!combined)throw new Error('装饰几何合并失败');geometries.forEach(geometry=>geometry.dispose());const compact=mergeVertices(combined);combined.dispose();const mesh=new THREE.Mesh(compact,material);mesh.castShadow=true;mesh.receiveShadow=true;root.add(mesh);}
@@ -126,10 +126,6 @@ export function buildDecor(scene, materials, {room=DEFAULT_ROOM,palette=DEFAULT_
     if(!geometryCache.has(key))geometryCache.set(key,new RoundedBoxGeometry(...size,1,Math.min(radius,...size.map(v=>v/2))));
     const mesh = new THREE.Mesh(geometryCache.get(key),mat(color));
     mesh.position.fromArray(position); mesh.castShadow=true; mesh.receiveShadow=true; parent.add(mesh); return mesh;
-  }
-  function cylinder(parent,r1,r2,height,position,color,segments=20) {
-    const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,height,segments),mat(color));
-    mesh.position.fromArray(position); mesh.castShadow=true; parent.add(mesh); return mesh;
   }
   const shell=group('room-shell');
   shell.userData.wallSides=['back','left'];shell.userData.openSides=['right','front'];
@@ -177,7 +173,6 @@ export function buildDecor(scene, materials, {room=DEFAULT_ROOM,palette=DEFAULT_
     const bush=new THREE.Mesh(new THREE.SphereGeometry(.27+Math.sin(j)*.05,12,8),mat(j%2?0xb7ce7b:0xa4bd6b));
     bush.scale.set(1,.8,.14); bush.position.set(-1.05+j*.35,.20+Math.sin(j*2)*.08,.045); windowRoot.add(bush);
   }
-  const shelf=items.get('plant-shelf'); // 花架由 storable 统一构建（含其上的盆栽/书本）
 
   // 窗两侧轻纱帘：与原图色块一致，只有外观。
   for(const s of [-1,1]) box(windowRoot,[.14,hh+.4,.05],[s*(radius+.16),hh/2-.05,.06],0xfff1d2,.025);

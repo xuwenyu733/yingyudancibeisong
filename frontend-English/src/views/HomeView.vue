@@ -415,7 +415,7 @@ function openRecap() {
         </aside>
       </div>
 
-      <LearningHub v-if="task.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
+      <LearningHub v-if="task.child" ref="hub" :key="task.child.id" :plan="task" :books="books" :drafts="localChoices" @resume="continuePractice"
         :status="routeStatus" :mistakes="wrongCount" :mistakes-failed="wrongFailed" @retry-mistakes="retrySection('wrong')" @start="startFromHub" @retry="loadRoute" />
 
       <button v-if="weekFailed" :disabled="!!retrying" class="btn line" @click="retrySection('week')">周报暂未读到，点此重新读取</button>

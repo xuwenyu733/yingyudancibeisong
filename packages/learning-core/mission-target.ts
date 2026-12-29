@@ -33,7 +33,9 @@ export function taskStudy(plan: TodayTask, reviewOnly: boolean, books?: Textbook
     const day=plan.day?Math.floor(Date.parse(plan.day+'T00:00:00Z')/86400000):0;
     const batches=[preferred,...learned.filter(u=>u!==preferred)].flatMap(unit=>
       Array.from({length:Math.ceil((unit.learnedCount??0)/20)},(_,i)=>({unit,i})));
-    const {unit,i}=batches[Number.isFinite(day)?day%batches.length:0];
+    const index=Number.isFinite(day)?((day%batches.length)+batches.length)%batches.length:0;
+    const {unit,i}=batches[index];
     return {mode:'review',focus:'learned',unitId:unit.id,...(i?{group:String(i)}:{})};
   }
+  return undefined;
 }

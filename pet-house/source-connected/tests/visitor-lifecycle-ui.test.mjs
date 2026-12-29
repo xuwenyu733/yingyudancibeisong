@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {resolve,extname,sep} from 'node:path';
+import {resolve,extname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 let playwright;try{playwright=await import(process.env.PET_ROOM_PLAYWRIGHT_MODULE?pathToFileURL(resolve(process.env.PET_ROOM_PLAYWRIGHT_MODULE)).href:'playwright');}catch{}
 const root=fileURLToPath(new URL('../',import.meta.url));

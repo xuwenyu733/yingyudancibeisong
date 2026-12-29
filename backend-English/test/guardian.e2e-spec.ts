@@ -78,9 +78,9 @@ describe('Guardian privacy (e2e)', () => {
     await post('auth/guardian/review').expect(403);
     const {grant}=reply.grant(await post('auth/guardian/unlock').send(login).expect(201));
     const submit=()=>post('auth/guardian/review').set('X-Guardian-Grant',grant).expect(201);
-    const ticket=(await submit()).body.ticket as string;
+    const ticket=reply.ticket(await submit()).ticket;
     expect(ticket).toMatch(/^[0-9a-f]{32}$/);
-    expect((await submit()).body.ticket).toBe(ticket);
+    expect(reply.ticket(await submit()).ticket).toBe(ticket);
     const admin=app.get(AdminService);
     expect((await admin.privacyTickets()).some(x=>x.reviewTicket===ticket)).toBe(true);
     await admin.acknowledgePrivacy(ticket);

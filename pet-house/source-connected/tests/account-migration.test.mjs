@@ -10,7 +10,6 @@ import {
 } from '../account-session.mjs';
 import { buildTransfer, exportAccountTransfer, parseTransfer, describeTransfer, restoreTransfer } from '../account-migration.mjs';
 import {createEstateStore, ESTATE_SUFFIX} from '../estate-state.mjs';
-import { restoreArchive } from '../archive.mjs';
 
 function memory(){return {values:new Map(),writes:[],getItem(k){return this.values.get(k)??null;},setItem(k,v){this.writes.push([k,v]);this.values.set(k,v);},removeItem(k){this.values.delete(k);}};}
 const COMPANION_SUFFIX='-companion-v1';

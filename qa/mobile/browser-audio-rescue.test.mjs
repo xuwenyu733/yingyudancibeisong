@@ -296,6 +296,34 @@ test('a stopped recording, a stall and a user interruption are distinguishable',
  const stop=go();await Promise.resolve();a.onstalled();stop();
  assert.equal(timers.size,0);
 });
+test('unchanged playback events keep the original stall deadline until audio really advances', async t=>{
+  player(t);
+  const timers=new Map(),events=[];
+  let serial=0, audio;
+  window.setTimeout=(fn,delay)=>{timers.set(++serial,{fn,delay});return serial};
+  window.clearTimeout=id=>timers.delete(id);
+  globalThis.Audio=class {
+    constructor(){audio=this;this.currentTime=0.02}
+    play(){return Promise.resolve()}
+    pause(){}
+  };
+  const start=()=>playBrowserAudio({spelling:'hello',audioUrl:'/test.mp3'},
+    ()=>events.push('failed'),()=>events.push('started'),1,source);
+  start();await Promise.resolve();
+  audio.onwaiting();
+  const deadline=serial;
+  audio.ontimeupdate();audio.onplaying();audio.onstalled();
+  assert.equal(serial,deadline);
+  assert.equal(timers.get(deadline)?.delay,4000);
+  timers.get(deadline).fn();
+  assert.deepEqual(events,['started','failed']);
+  const cancel=start();await Promise.resolve();
+  audio.onwaiting();audio.currentTime=0.2;audio.ontimeupdate();
+  assert.equal(timers.size,0);
+  audio.onstalled();cancel();
+  assert.equal(timers.size,0);
+  assert.deepEqual(events,['started','failed','started']);
+});
 test('two overlapping preparations share one download and report the unbundled word',async t=>{
  player(t);window.navigator.onLine=true;let fetches=0;let stored;
  window.fetch=async()=>{fetches++;await sleep(40);return response()};

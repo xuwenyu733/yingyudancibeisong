@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { beijingTime as shortTime } from '../beijing-time'
 import { statusLabel } from '../order-status'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { fetchDashboard, fetchOrders, reviews, acknowledge, type ReviewTicket } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { DashboardStats, OrderRow } from '../types'
 
 const session = useSessionStore()
+const router = useRouter()
+async function openFamilyOrders(id: string) {
+  if (!session.isSuper || !id) return
+  const cancelSelection = session.selectReviewFamily(id)
+  try {
+    const failed = await router.push({ path: '/orders', state: { fromReview: true } })
+    if (failed) cancelSelection()
+  } catch {
+    if (cancelSelection()) reviewError.value = '未能打开历史订单，请重试。'
+  }
+}
 const stats = ref<DashboardStats | null>(null)
 const orders = ref<OrderRow[]>([])
 const error = ref('')
@@ -43,6 +55,13 @@ const stage = ref(''),
   checked = ref(''),
   status = ref('')
 const outcomes = ['待补充资料，请联系服务管理员', '已核对，仍需保留历史订单', '已核对，请重新检查注销条件']
+const needsSearch = ref(false)
+watch([q, stage], () => {
+  tickets.value = []
+  reviewError.value = checked.value = status.value = ''
+  page.value = 1
+  needsSearch.value = true
+}, { flush: 'sync' })
 const evidenceTypes: Record<string, string> = {
   choice: '选择辨认',
   independent: '独立写出',
@@ -67,6 +86,7 @@ async function refreshReviews(ticket?: string, outcome?: string, requested = pag
     }
     const result = await reviews(requested, q.value.trim(), stage.value)
     tickets.value = Array.isArray(result) ? result : []
+    needsSearch.value = false
     page.value = requested
     checked.value = shortTime(new Date().toISOString())
   } catch {
@@ -164,13 +184,13 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refresh))
       </div>
       <p v-if="reviewError" class="err" role="alert">{{ reviewError }}</p>
       <p role="status">{{ status }}</p>
-      <p class="hint" v-if="!reviewError && !busy && !tickets.length">本页没有核对申请</p>
+      <p class="hint" v-if="!reviewError && !busy && !tickets.length">{{ needsSearch ? '请点「读取申请」查看新条件下的结果。' : '本页没有核对申请' }}</p>
       <div v-for="t in tickets" :key="t.reviewTicket" class="toolbar">
         <span
           >申请 {{ t.reviewTicket.slice(-8) }} · {{ shortTime(t.reviewOpenedAt) }} · 家庭尾号
           {{ t.parentId.slice(-6) }}</span
         >
-        <router-link :to="{ path: '/orders', state: { family: t.parentId } }">核对此家庭订单</router-link>
+        <button type="button" class="btn ghost" :disabled="busy" @click="openFamilyOrders(t.parentId)">核对此家庭订单</button>
         <span v-if="t.reviewSeenAt"
           >经办 {{ t.reviewOwner || '未标注' }} · {{ t.reviewOutcome || '已受理' }}</span
         >

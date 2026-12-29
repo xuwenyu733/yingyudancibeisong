@@ -230,7 +230,7 @@ export class AuthService {
 
   async alias(parent:ParentUser,id:string,value:unknown){
     if(!parent.deviceId)throw new ForbiddenException('请先登录家庭账号。');
-    if(typeof value!=='string'||value.trim().length>16||/[<>\u0000-\u001f]/.test(value))throw new BadRequestException('请用不超过 16 字的普通设备别称。');
+    if(typeof value!=='string'||value.trim().length>16||/[<>\p{Cc}]/u.test(value))throw new BadRequestException('请用不超过 16 字的普通设备别称。');
     const changed=await this.prisma.familyDevice.updateMany({where:{id,parentId:parent.id,revision:parent.authRevision,revokedAt:null,expiresAt:{gt:new Date()}},data:{alias:value.trim()||null}});
     if(!changed.count)throw new NotFoundException('该次登录已失效，请刷新。');
     return {alias:value.trim()};

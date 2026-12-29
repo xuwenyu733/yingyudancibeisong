@@ -36,6 +36,13 @@
 .card-audio-status { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; }
 .card-audio-status.ready { color:#156149; }
 .card-audio-status .hub-link { background:#ebf9f2; border-radius:12px; padding:0 12px; }
+.focus-panel { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.focus-panel .hub-search { flex-basis:100%; }
+.focus-panel .hub-link { max-width:100%; background:#edf7f3; border-radius:12px; padding:6px 12px; white-space:normal; }
+.recall-card.highlight-word { outline:2px solid #136256; outline-offset:2px; }
+.select-word { border-radius:10px; color:#0b6351; background:#e2f4ea; font-size:14px; min-height:44px; margin:4px 8px 8px; }
+.select-word[aria-pressed="true"] { background:#106454; color:white; }
+.trail-option[disabled] { opacity:.6; }
 .recall-due { padding:0 12px 6px; color:#415e61; font-size:12px; line-height:1.5; }
 .recall-foot { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:0 6px 6px; }
 .recall-foot .recall-voice { flex:1 0 auto; }
@@ -48,7 +55,7 @@
 .example-open .example-play { color:#fff; background:#11735d; }
 @media(min-width:760px){
   .recall-card.example-open { display:grid; grid-template-columns:minmax(214px,1fr) minmax(0,2fr); grid-template-rows:auto auto auto; align-content:center; }
-  .example-open .hub-word,.example-open .recall-due,.example-open .recall-foot { grid-column:1; }
+  .example-open .hub-word,.example-open .select-word,.example-open .recall-due,.example-open .recall-foot { grid-column:1; }
   .example-open .card-example { grid-area:1/2/4/3; justify-content:center; margin:12px; padding:5px 0 5px 18px; border-top:0; border-left:1px solid #cde6d9; }
   .example-open .hub-tip { grid-column:1/-1; }
 }

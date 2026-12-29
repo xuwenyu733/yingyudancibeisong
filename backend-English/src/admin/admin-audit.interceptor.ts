@@ -122,7 +122,7 @@ export class AdminAuditInterceptor implements NestInterceptor, OnModuleInit {
       this.draining = false;
     }
   }
-  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+  intercept(context: ExecutionContext, next: CallHandler<unknown>): Observable<unknown> {
     const req = context.switchToHttp().getRequest<Input>();
     const method = (req.method || 'GET').toUpperCase();
     const path = (req.originalUrl || req.url || '').split('?')[0];

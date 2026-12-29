@@ -7,7 +7,7 @@ import { exampleSegments } from './learning-drills';
 import { studyDay } from './study-day';
 import { errorMessage } from '@client/utils/format';
 import { voiceStorageStats } from './browser-audio';
-import { capturePracticeProfile, practiceProfileIsCurrent, rememberWordSelection } from './practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, rememberWordSelection, type PracticeReturn } from './practice-storage';
 import { bookLabel, isStudyBook, matchesBook, voicePackLabel, canRetryVoicePack } from './learning-copy';
 import type { Textbook, TodayTask, UnitView, Word } from '../contracts/api';
 
@@ -15,10 +15,11 @@ export type HubPanel = 'learned' | 'dictation' | 'tiles' | 'unitTest' | 'units';
 export type HubQuery = { mode: 'normal' | 'review'; focus?: HubPanel | 'mistakes'; unitId?: string; group?: string; selection?:string };
 export type HubProps = {
   plan: TodayTask; books: Textbook[]; mistakes?: number;
+  drafts?: readonly PracticeReturn[];
   status: 'loading' | 'ready' | 'failed';
 };
 
-export function useLearningHub(props: HubProps, start: (query: HubQuery) => void) {
+export function useLearningHub(props: HubProps, start: (query: HubQuery) => void, resume: (draft: PracticeReturn) => void) {
   const profile = capturePracticeProfile();
   const active = ref<HubPanel>();
   const bookId = ref('');
@@ -169,6 +170,8 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     catch{pickNotice.value='选词暂未保存，请确认档案和设备可用空间。'}
   }
   const absent=computed(()=>{
+    // The download status must not reveal a covered card's spelling.
+    if (cover.value && reverse.value) return [];
     const missing=cardPack.value?.missing||[]
     return batch.value.flatMap(w=>[w.audioUrl&&missing.includes(w.audioUrl)?w.spelling+' 发音':'',w.exampleAudioUrl&&missing.includes(w.exampleAudioUrl)?w.spelling+' 例句':''].filter(Boolean))
   })
@@ -219,13 +222,42 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const groupLabels = computed(() => Array.from({ length: Math.ceil(words.value.length / 20) },
     (_, i) => '第 ' + (20 * i + 1) + '–' + Math.min(20 * (i + 1), words.value.length) + ' 词'));
   const remaining = computed(() => Math.max(0, (unit.value?.wordCount ?? 0) - (unit.value?.learnedCount ?? 0)));
-  const nextCount = computed(() => Math.min(remaining.value, props.plan.newRemaining ?? props.plan.dailyLimit, (props.plan.child?.grade??3)<=2?5:(props.plan.child?.grade??3)<=6?8:10));
+  const batchLimit = computed(() => {
+    const grade = props.plan.child?.grade ?? 3;
+    return grade <= 2 ? 5 : grade <= 6 ? 8 : 10;
+  });
+  const nextCount = computed(() => Math.min(remaining.value, props.plan.newRemaining ?? props.plan.dailyLimit, batchLimit.value));
   const test = computed(() => unit.value?.unitTest);
   const canTest = computed(() => !!unit.value && ready(unit.value));
   const testLabel = computed(() => test.value?.status === 'done' ? '查看测试成绩'
     : test.value?.status === 'started' ? '继续单元测试' : '开始单元测试');
   const due = computed(() => props.plan.reviewDue ?? 0);
-  const wrong = computed(() => Math.min(40, props.mistakes ?? 0));
+  const wrong = computed(() => props.mistakes ?? 0);
+  // Opening a review resumes its exact saved route before requesting a new packet.
+  // The current queue may now have different words or even be empty.
+  function reviewDraft(focus?: HubQuery['focus'], unitId?: string, groupId?: string) {
+    return props.drafts?.find(({query}) => query.mode === 'review' && query.focus === focus &&
+      query.unitId === unitId && query.group === groupId &&
+      !query.course && !query.retestDraft && !query.alternate);
+  }
+  function resumeText(entry: PracticeReturn, name: string) {
+    if (entry.waiting) return '查看上次' + name + '的提交状态';
+    return '继续上次' + name + (entry.retry ? ' · 加练' : ' · 第 ' + entry.position + ' / ' + entry.total + ' 题');
+  }
+  const dueDraft = computed(() => reviewDraft());
+  const wrongDraft = computed(() => reviewDraft('mistakes'));
+  const dueLabel = computed(() => dueDraft.value ? resumeText(dueDraft.value, '到期复习') : due.value > batchLimit.value
+    ? '今天到期 ' + due.value + ' 词，先复习 ' + batchLimit.value + ' 词'
+    : due.value ? '复习今天到期的 ' + due.value + ' 词' : '');
+  const wrongLabel = computed(() => wrongDraft.value ? resumeText(wrongDraft.value, '错词专练') : wrong.value > 20
+    ? '只练错词 · 先练 20 词（共 ' + wrong.value + ' 词）'
+    : wrong.value ? '只练错词（' + wrong.value + ' 词）' : '');
+  const unitDraft = computed(() => drill.value && unit.value
+    ? reviewDraft(active.value, unit.value.id, group.value ? String(group.value) : undefined) : undefined);
+  const drillLabel = computed(() => {
+    const name = active.value === 'learned' ? '复习' : active.value === 'dictation' ? '听写' : '拼词';
+    return unitDraft.value ? resumeText(unitDraft.value, name) : '开始' + name + ' · ' + batch.value.length + ' 个词';
+  });
   const reviewLeft = computed(() => props.plan.reviewRemaining ?? 40);
   // A local practice game: no extra attempt, score or changes to the study plan.
   const trail = ref<Word[]>([]);
@@ -351,11 +383,14 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     loading.value = true;
     try {
       const result = await fetchLearnedWords(id);
-      if (request === serial && valid() && id === unit.value?.id && profile.childId === result.childId) {
-        words.value = result.items;
-        if(same)group.value=Math.min(priorGroup,Math.max(0,Math.ceil(words.value.length/20)-1));
-        prepareCards();
+      if (request !== serial || !valid() || id !== unit.value?.id) return;
+      if (profile.childId !== result.childId || !Array.isArray(result.items)) {
+        error.value = '还没读到当前档案的词卡，请重试。';
+        return;
       }
+      words.value = result.items;
+      if(same)group.value=Math.min(priorGroup,Math.max(0,Math.ceil(words.value.length/20)-1));
+      prepareCards();
     } catch (cause) {
       if (request === serial && valid()) error.value = errorMessage(cause);
     } finally { if (request === serial) loading.value = false; }
@@ -365,6 +400,8 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     stopCardVoice();
     cancelPack();
     if (kind === 'due' || kind === 'mistakes') {
+      const previous = kind === 'due' ? dueDraft.value : wrongDraft.value;
+      if (previous) return resume(previous);
       if (kind === 'due' ? due.value : wrong.value) start({ mode: 'review', focus: kind === 'due' ? undefined : 'mistakes' });
       return;
     }
@@ -375,11 +412,13 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     } else if (kind === 'unitTest') {
       if (canTest.value) start({ mode: 'normal', focus: 'unitTest', unitId: id });
     } else if (batch.value.length && active.value === kind && !loading.value) {
+      if (unitDraft.value) return resume(unitDraft.value);
       start({ mode: 'review', focus: kind, unitId: id, group: group.value ? String(group.value) : undefined });
     }
   }
   return { lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
-    search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
+    search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong, dueLabel, wrongLabel,
+    dueDraft, wrongDraft, unitDraft, drillLabel,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
     flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
     exampleId, exampleParts, toggleExample, feedbackFor,

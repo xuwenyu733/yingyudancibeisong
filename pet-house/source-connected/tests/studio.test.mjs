@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.js';
-import {groupTransforms,STUDIO_STEPS} from '../studio-art.mjs';
+import {groupTransforms} from '../studio-art.mjs';
 import {defaultCompanion,validateCompanion,createCompanionStore,COMPANION_SUFFIX} from '../companion-state.mjs';
 import {createEstateStore} from '../estate-state.mjs';
 import {snapshotRoom,validateRoomSnapshot} from '../room-world.mjs';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
 const desktop = 'frontend-English/public/course-packs';
@@ -42,4 +42,13 @@ for (const lesson of manifest.lessons) {
 const prompts = ["sit-down","light-up","bed-time","soft-pillow","wear-hat","wear-shoes","find-book","shelf-book","take-basket","choose-apple","say-hello","serve-plate","rain-ready","sun-ready","birthday-cake","birthday-gift", 'water', 'pick', 'put', 'share', 'dry', 'compare', 'record', 'explain', 'transfer-water', 'transfer-put'];
 for (const key of prompts) await verifyPair(roomAudio, appRoomAudio, 'room-' + key + '.mp3');
 assert.equal((await readdir(roomAudio)).filter(name => /^room-.*\.mp3$/.test(name)).length, prompts.length);
+const imageIndex = 'packages/learning-core/course-images.json';
+const images = Object.fromEntries([...hashes.keys()].filter(key =>
+  key.startsWith(desktop + '/') && key.endsWith('.webp')
+).sort().map(key => [key.slice(desktop.length + 1), hashes.get(key)]));
+if (process.argv.includes('--write-images')) {
+  await writeFile(imageIndex, JSON.stringify(images, null, 2) + '\n', 'utf8');
+}
+assert.deepEqual(JSON.parse(await readFile(imageIndex, 'utf8')), images,
+  '校对两端课包图片后，运行 node qa/check-course-assets.mjs --write-images 更新离线校验清单。');
 console.log('Validated two versioned course packs, ' + hashes.size + ' mirrored media files, and stable seed IDs.');

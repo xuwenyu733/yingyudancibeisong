@@ -245,6 +245,131 @@ test('批量导入草稿只跟随所属单元，返回时可继续编辑', async
 
 const go=(p,r)=>p.goto(url+'/'+r)
 const click=(p,text)=>p.getByRole('button',{name:text,exact:true}).first().click();
+for(const [route,label] of [['orders','查询订单'],['audits','搜索审计记录']]){
+ test(route+' discards other households immediately and while a stale request completes',async t=>{
+  const hold=Promise.withResolvers();
+  t.after(hold.resolve);
+  const {p}=await fixture(t,async({path,send,q})=>{
+    if(path!==route)return false;
+    if(q==='甲')await hold.promise;
+    if(q==='错误')await send({message:'测试未连接'},503);
+    else await send({...empty,total:42,items:[{id:'qa',action:'记录'+(q||'原户'),parentNickname:'记录'+(q||'原户'),status:'paid',amount:88,createdAt:'2026-12-27T12:00:00Z'}]});
+    return true;
+  });
+  await go(p,route);
+  await p.getByText('记录原户',{exact:true}).waitFor();
+  const field=p.getByRole('textbox',{name:label});
+  const request=p.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  await field.fill('甲');await field.press('Enter');await request;
+  const response=p.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  await field.fill('乙');hold.resolve();await (await response).finished();
+  await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  assert.doesNotMatch(await p.locator('tbody').innerText(),/记录原户|记录甲/);
+  assert.ok(await p.getByText('下一页',{exact:true}).isDisabled());
+  await field.press('Enter');await p.getByText('记录乙',{exact:true}).waitFor();
+  await field.fill('错误');await field.press('Enter');
+  await p.getByText('测试未连接',{exact:true}).waitFor();
+  assert.doesNotMatch(await p.locator('tbody').innerText(),/记录乙/);
+ });
+}
+test('family order review uses a one-time in-memory selection and never reopens it on reload',async t=>{
+ const parentId='qa-private-parent-458143',queries=[];
+ const {p}=await fixture(t,async({path,send,q})=>{
+   if(path==='privacy-reviews')await send([{parentId,reviewTicket:'qa-11223344',reviewOpenedAt:'2026-12-27T00:00:00Z'}]);
+   else if(path==='orders'){queries.push(q);await send(empty)}
+   else return false;
+   return true;
+ });
+ await go(p,'dashboard');
+ await p.getByText('核对此家庭订单',{exact:true}).click();
+ await p.getByRole('textbox',{name:'查询订单'}).waitFor();
+ await p.waitForLoadState('networkidle');
+ assert.equal(queries.at(-1),parentId);
+ assert.ok(!(await p.evaluate(()=>JSON.stringify(history.state))).includes(parentId));
+ assert.ok(!p.url().includes(parentId));
+ const count=queries.length;
+ await p.reload();
+ await p.getByText(/请从核对申请重新打开/).waitFor();
+ assert.equal(await p.getByRole('textbox',{name:'查询订单'}).inputValue(),'');
+ assert.equal(queries.length,count);
+ await p.getByLabel('按订单状态筛选').selectOption('paid');
+ await p.waitForLoadState('networkidle');
+ assert.equal(queries.length,count);
+ const allOrders=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/admin/orders'));
+ await p.getByRole('button',{name:'查看全部家庭订单'}).click();
+ await allOrders;
+ assert.deepEqual(queries,[parentId,null]);
+});
+test('two quick family reviews during lazy loading resolve to the last requested household only',async t=>{
+  const queries=[],first=Promise.withResolvers(),release=Promise.withResolvers();
+  t.after(release.resolve);
+  const {p}=await fixture(t,async({path,send,q})=>{
+   if(path==='privacy-reviews')await send(['family-A-123456','family-B-987654'].map(parentId=>({
+      parentId,reviewTicket:'ticket-'+parentId,reviewOpenedAt:'2026-12-27T00:00:00Z'
+    })));
+    else if(path==='orders'){queries.push(q);await send(empty)}
+    else return false;
+    return true;
+  });
+  await go(p,'dashboard');
+  await p.route('**/OrdersView-*.js',async route=>{
+    first.resolve();await release.promise;await route.continue();
+  });
+  const buttons=p.getByRole('button',{name:'核对此家庭订单',exact:true});
+  try{
+    await buttons.first().click();
+    await first.promise;
+    await buttons.nth(1).click();
+  }finally{release.resolve()}
+  await p.getByRole('textbox',{name:'查询订单'}).waitFor();
+  await p.waitForLoadState('networkidle');
+  assert.deepEqual(queries,['family-B-987654']);
+  assert.equal(await p.getByRole('textbox',{name:'查询订单'}).inputValue(),'family-B-987654');
+});
+test('new admin credentials are cleared on loss of visibility and after failed writes',async t=>{
+ const {p}=await fixture(t,async({path,send,request})=>{
+   if(path==='admins'&&request.method()==='GET')await send([who('qa-owner'),who('other')]);
+   else if(path==='admins'||path.startsWith('admins/'))await send({message:'暂时无法保存'},409);
+   else return false;
+   return true;
+ });
+ await go(p,'admins');
+ const username=p.locator('#admin-create input').first(),secret=p.locator('#admin-create input[type=password]');
+ await username.fill('member');await secret.fill('sixsix');
+ assert.equal(await secret.evaluate(el=>el.checkValidity()),false);
+ await secret.fill('example-fixture-for-creation');await click(p,'创建管理员');
+ await p.getByText('暂时无法保存',{exact:true}).waitFor();
+ assert.equal(await secret.inputValue(),'');
+ await secret.fill('another-temporary-fixture');
+ await click(p,'修改密码');
+ const reset=p.locator('dialog input');
+ await reset.fill('a-different-temporary-fixture');
+ await p.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))});
+ assert.equal(await secret.inputValue(),'');
+ assert.equal(await reset.inputValue(),'');
+ await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+ await reset.fill('example-fixture-for-reset');
+ await click(p,'保存密码');
+ await p.locator('dialog [role=alert]').waitFor();
+ assert.equal(await reset.inputValue(),'');
+});
+test('changing your own administrator password requires a fresh login and clears the old identity',async t=>{
+  const {p}=await fixture(t,async({path,send,request})=>{
+    if(path==='admins')await send([who('qa-owner')]);
+    else if(path==='admins/qa-owner' && request.method()==='PATCH')await send(who('qa-owner'));
+    else return false;
+    return true;
+  });
+  await go(p,'admins');
+  await click(p,'修改密码');
+  await p.locator('dialog input').fill('test-only-credential-change');
+  await click(p,'保存密码');
+  await p.getByText('密码已更新，请使用新密码登录。',{exact:true}).waitFor();
+  assert.equal(await p.evaluate(()=>localStorage.getItem('wq_admin_token')||sessionStorage.getItem('wq_admin_token')),null);
+  await p.goto(url+'/users');
+  await p.getByRole('button',{name:'进入后台'}).waitFor();
+  assert.equal(new URL(p.url()).pathname,'/login');
+});
 test('orders pager on failed load',async t=>{
  const {p}=await fixture(t,async({path,send,request})=>{
   if(path!=='orders')return false;

@@ -9,7 +9,7 @@ import {furnitureActivityKind} from './furniture-activity.mjs';
 /** Preview meshes never enter the layout registry or the wallet. Only confirm uses the existing transaction. */
 export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMaterial,furniture,getManager,getSize,getPetPosition=()=>null,getCatalog,getState,getShop,prepare,purchase,notify,say,schedule,reducedMotion=false,onInteract=null}){
  const win=canvas.ownerDocument.defaultView,abort=new win.AbortController(),listen={signal:abort.signal,capture:true};
- let trial=null,disposed=false,busy=false,drag=null,themeId='',ornaments=null,interaction=null,elapsed=0,beginSerial=0;
+ let trial=null,disposed=false,busy=false,drag=null,themeId='',ornaments=null,interaction=null,beginSerial=0;
  const ray=new THREE.Raycaster(),pointer=new THREE.Vector2(),point=new THREE.Vector3();
  function release(root){if(!root)return;root.removeFromParent();const geometries=new Set(),materials=new Set();root.traverse(n=>{if(n.geometry)geometries.add(n.geometry);if(n.userData.studioMaterial)for(const m of [].concat(n.material||[]))materials.add(m);});for(const g of geometries)g.dispose();for(const m of materials)m.dispose();}
  function localMaterial(color){return new THREE.MeshToonMaterial({color,transparent:true,opacity:.8,depthWrite:false});}
@@ -136,7 +136,7 @@ export function createStudioScene({THREE,scene,camera,canvas,uiRoot,solidMateria
  }
  function pick(cast){const hit=cast.intersectObjects([...furniture.values()].filter(r=>r.name!=='room-shell'),true)[0];if(!hit)return false;let root=hit.object;while(root&&!furniture.has(root.name))root=root.parent;if(!root||!furnitureActivityKind(root.name))return false;return onInteract?onInteract(root.name):interact(root.name);}
  function frame(dt){
-  if(disposed||!Number.isFinite(dt)||dt<0)return;elapsed+=dt;if(!interaction)return;
+  if(disposed||!Number.isFinite(dt)||dt<0)return;if(!interaction)return;
   if(getManager()?.editing||furniture.get(interaction.id)!==interaction.target||!interaction.target.parent){clearInteraction();return;}
   interaction.time+=dt;const page=Math.min(2,Math.floor(interaction.time/2));if(interaction.choice?.pages&&page!==interaction.page){interaction.page=page;say(interaction.choice.pages[page]);}if(interaction.time>6.5){clearInteraction();return;}interaction.prop?.animate(interaction.time,reducedMotion);
   if(!reducedMotion&&interaction.kind==='light')interaction.root.children[0].scale.setScalar(1+Math.sin(interaction.time*1.4)*.06);

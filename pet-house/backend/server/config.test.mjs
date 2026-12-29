@@ -41,7 +41,7 @@ test('explicit admin initialization creates a restricted runtime account selecte
   const runtime=await loadConfig({defaultDirectory:dir,env:{}});assert.equal(runtime.configFile,appFile);assert.equal(runtime.sourceRoot,sourceRoot);assert.equal(runtime.password,connections[1].password);
 });
 test('social mode is on by default and can be disabled explicitly',async t=>{
-  const dir=await workspace(t),file=join(dir,'mysql.local.json'),base={...config,username:undefined};
+  const dir=await workspace(t),file=join(dir,'mysql.local.json');
   // 未声明 socialEnabled：默认开启（与“默认开启，显式关闭”一致）
   await writeFile(file,JSON.stringify({...config}));
   assert.equal((await loadConfig({configFile:file,env:{}})).socialEnabled,true);

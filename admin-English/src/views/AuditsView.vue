@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { beijingTime as shortTime } from '../beijing-time'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { fetchAudits, retention } from '../api'
 import type { AuditRow } from '../types'
 
@@ -55,7 +55,22 @@ const error = ref('')
 
 let until: string | undefined
 let requestId = 0
+const needsSearch = ref(false)
+watch([q, start, end, method, outcome, action], () => {
+  requestId++
+  rows.value = []
+  total.value = 0
+  page.value = 1
+  until = undefined
+  error.value = ''
+  loading.value = false
+  needsSearch.value = true
+}, { flush: 'sync' })
 async function load(target = page.value) {
+  if (start.value && end.value && start.value > end.value) {
+    error.value = '起始日不能晚于结束日，请调整日期。'
+    return
+  }
   const id = ++requestId
   loading.value = true
   error.value = ''
@@ -75,6 +90,7 @@ async function load(target = page.value) {
     until = res.until
     page.value = target
     rows.value = res.items
+    needsSearch.value = false
     total.value = res.total
   } catch (e) {
     if (id !== requestId) return
@@ -133,7 +149,7 @@ onMounted(() => load())
           @keyup.enter="search"
         />
         <button class="btn ghost sm" type="button" @click="search">搜索</button>
-        <span class="hint">共 {{ total }}{{ loading ? ' · 加载中' : '' }}</span>
+        <span class="hint" role="status">{{ loading ? '正在查询…' : needsSearch ? '待查询' : '共 ' + total }}</span>
       </div>
       <div class="table-wrap" tabindex="0">
         <table>
@@ -160,8 +176,8 @@ onMounted(() => load())
               <td>{{ row.ip || '—' }}</td>
               <td style="white-space: normal; min-width: 180px">{{ details(row.detail) }}</td>
             </tr>
-            <tr v-if="!rows.length">
-              <td colspan="8" class="hint">暂无审计记录</td>
+            <tr v-if="!rows.length && !loading && !error">
+              <td colspan="8" class="hint">{{ needsSearch ? '条件已变化，请点击搜索。' : '暂无审计记录' }}</td>
             </tr>
           </tbody>
         </table>

@@ -40,13 +40,22 @@ export function readStudyQuestions(text:string) {
   return words as (SavedWord & { unitId:string; timeWindowClosesAt?:string })[];
 }
 
+function hasSavedMistakes(value:unknown): boolean {
+  return Array.isArray(value) && value.every((row:unknown)=>
+    object(row) && typeof row.wordId==='string' && !!row.wordId &&
+    typeof row.spelling==='string' && typeof row.meaning==='string' &&
+    ['userAnswer','exercise','usageCue','answerCue','audioUrl'].every(key=>
+      row[key]==null || typeof row[key]==='string'));
+}
+
 export function readStoredResult(text: string): StoredResult {
   const score = parse(text);
   if (!object(score) || typeof score.day !== 'string' ||
       typeof score.correct !== 'number' || !Number.isSafeInteger(score.correct) ||
       typeof score.total !== 'number' || !Number.isSafeInteger(score.total) ||
       score.total < 1 || score.correct < 0 || score.correct > score.total) return unavailable();
-  if (score.unitTest != null && (!object(score.unitTest) || !Array.isArray(score.unitTest.wrongs))) return unavailable();
+  if (score.unitTest != null && (!object(score.unitTest) || !hasSavedMistakes(score.unitTest.wrongs))) return unavailable();
+  if (score.assessmentWrongs != null && !hasSavedMistakes(score.assessmentWrongs)) return unavailable();
   return score as StoredResult;
 }
 

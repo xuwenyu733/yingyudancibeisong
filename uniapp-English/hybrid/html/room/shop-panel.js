@@ -354,7 +354,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   const expandButton=el('button','room-shop__primary room-shop__expand','扩建小屋',expansion);expandButton.type='button';expandButton.dataset.shopAction='expand';
   // v2.10：已解锁档位可随意切换大小（换回原来的小房子也免费）。未解锁档位用扩建按钮解锁。
   const switchBox=el('div','room-shop__switch-box',undefined,expansion);
-  const switchLabel=el('p','room-shop__switch-label','切换小屋大小（已解锁档位免费切换）',switchBox);
+  el('p','room-shop__switch-label','切换小屋大小（已解锁档位免费切换）',switchBox);
   const switchRow=el('div','room-shop__switch-row',undefined,switchBox);
   const switchHint=el('p','room-shop__switch-hint','换回小房子前请先收回仓库里放不下的家具。',switchBox);
   // Keep the paid upgrade next to free size switches, ahead of the large
@@ -601,15 +601,32 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   }
   async function act(operation,after){
     if(disposed)return;const reason=blocked();if(reason){feedback={text:reason,tone:'neutral'};render();return;}
+    const origin=activeElementFor(root),tab=activeTab,generation=styleGeneration;
+    const keyboard=opened&&origin?.matches?.('button:focus-visible')&&dialog.contains(origin);
+    const listing=keyboard&&origin.closest('.room-shop__grid');
+    const enabledButtons=()=>listing?[...listing.querySelectorAll('.room-shop__buy:enabled')].filter(b=>b.getClientRects().length):[];
+    const position=enabledButtons().indexOf(origin);
     const beforeItems=new Set(Object.keys(api.getLayout?.()?.furniture||{}));lastPlaced=null;
     const v=views.get(activeTab);
     if(v&&shop().storageKey)shopReturn.set(doc,{key:shop().storageKey,tab:activeTab,top:body.scrollTop,search:v.search.value,sort:v.sort.value,unowned:v.unowned.checked});
     pending=true;feedback={text:'正在为小屋安排，请稍候…',tone:'neutral'};render();
+    // Disabling a focused button normally moves focus outside the modal.
+    // Hold it here while saving so Escape and Tab remain available.
+    if(keyboard&&origin.disabled)dialog.focus({preventScroll:true});
     try{const result=await operation();if(disposed)return;if(!result||typeof result.ok!=='boolean')throw new Error('小屋暂时没有返回结果，请稍后再试一次。');after?.(result);
     if(result.ok)lastPlaced=Object.keys(api.getLayout?.()?.furniture||{}).find(key=>!beforeItems.has(key))||null;
     feedback={text:result.message||(result.ok?'好啦！快来看看我们小屋的新变化～':'这次没能完成，积分和小家具都还好好地在原处。'),tone:result.ok?'success':'error'};}
     catch(error){if(!disposed)feedback={text:error?.message||'暂时未能完成操作，请稍后重试。',tone:'error'};}
-    finally{if(!disposed){pending=false;refresh();}}
+    finally{if(!disposed){
+      pending=false;refresh();
+      if(keyboard&&opened&&styleGeneration===generation&&activeTab===tab&&activeElementFor(root)===dialog){
+        const available=enabledButtons();
+        const adjacent=available[Math.min(position,available.length-1)];
+        const target=origin.isConnected&&!origin.disabled&&origin.getClientRects().length?origin:
+          !adjustPlaced.hidden&&!adjustPlaced.disabled?adjustPlaced:adjacent||tabs.get(activeTab);
+        target?.focus();
+      }
+    }}
   }
   function setStyleState(state){
     if(state)wrapper.dataset.styleState=state;else delete wrapper.dataset.styleState;

@@ -39,7 +39,7 @@ export function migrateState(version, state, target = CURRENT_VERSION) {
   let current = JSON.parse(JSON.stringify(state));
   const applied = [];
   for (const key of verdict.plan) {
-    const [from, to] = key.split('->').map(Number);
+    const [, to] = key.split('->').map(Number);
     try {
       current = migrations.get(key)(current);
     } catch (error) {

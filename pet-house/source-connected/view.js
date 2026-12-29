@@ -82,13 +82,22 @@ export function createRoomView(container,{controls=true,roomCanvas}={}) {
   if(!controls){get('decorate').remove();get('decoration-panel').remove();get('storage-strip').remove();get('edit-feedback').remove();}
   const win=container.ownerDocument.defaultView;
   const responsive=observeRoomViewport(root);
+  const status=get('scene-status'),roomArea=get('room-area');
   let hiddenTimer=0,disposed=false;
   return {root,canvas:get('room'),controlsRoot:controls?root:null,
     updateState(state){if(!disposed){
       const graphicsLost=state.lifecycle==='context-lost';
       if(graphicsLost){root.dataset.roomGraphics='lost';get('room').setAttribute('aria-disabled','true');}
       else if(root.dataset.roomGraphics){delete root.dataset.roomGraphics;get('room').removeAttribute('aria-disabled');}
-      get('scene-status').textContent=JSON.stringify(state);if(state.shop?.width){const area=`${state.shop.roomName} · ${(state.shop.width*state.shop.depth).toFixed(1)} ㎡`;if(get('room-area').textContent!==area)get('room-area').textContent=area;}
+      // Keep the full snapshot on the API. A diagnostic DOM node should not
+      // contain account keys, inventory or a changing per-frame metrics dump.
+      const {lifecycle,ready,petState,lampOn,decoration}=state;
+      const summary=JSON.stringify({lifecycle,ready,petState,lampOn,decoration});
+      if(status.textContent!==summary)status.textContent=summary;
+      if(state.shop?.width){
+        const area=`${state.shop.roomName} · ${(state.shop.width*state.shop.depth).toFixed(1)} ㎡`;
+        if(roomArea.textContent!==area)roomArea.textContent=area;
+      }
     }},
     ready(){if(disposed)return;win.clearTimeout(hiddenTimer);const loading=get('loading');loading.classList.remove('error');loading.style.opacity='0';hiddenTimer=win.setTimeout(()=>{if(!disposed)loading.hidden=true;},300);},
     error(error){if(disposed)return;win.clearTimeout(hiddenTimer);const loading=get('loading');loading.hidden=false;loading.style.opacity='1';loading.classList.add('error');loading.textContent=`房间暂时无法打开：${error?.message||'未知错误'}。请检查WebGL2支持与资源路径，通过本地服务预览。`;},

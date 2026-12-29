@@ -1,7 +1,7 @@
 import {validateRoomSnapshot} from './room-world.mjs';
-import {furnitureProduct,SHOP_CATALOG,BUILTIN_STORAGE,ROOM_TIERS} from './economy.mjs';
+import {furnitureProduct,BUILTIN_STORAGE,ROOM_TIERS} from './economy.mjs';
 import {giftProduct} from './gift-catalog.mjs';
-const builtin=new Set(BUILTIN_STORAGE.map(item=>item.id)),catalog=new Map(SHOP_CATALOG.map(item=>[item.sku,item]));
+const builtin=new Set(BUILTIN_STORAGE.map(item=>item.id));
 // Only visible decoration is public. Never share profiles, photos, wallets or extra storage.
 export function createPublishedDesign(input){
  const saved=validateRoomSnapshot(input),level=saved.scene.roomLevel,stored=saved.scene.stored.filter(id=>builtin.has(id));

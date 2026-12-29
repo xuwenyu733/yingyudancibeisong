@@ -81,7 +81,7 @@ export class RemindersService {
     return { parentId: parent.id, day: shanghaiDate(), status: 'mock', reason: '仅预览，未发送。' + (!enabled?'提醒已关闭，开启后才会按设置检查。':mode==='mock'?'此账号仅支持预览。':!accepted?'需先在小程序授权。':'') + reason };
   }
 
-  async runDailyCheck(clock: () => Date = () => new Date(), scheduled = false) {
+  async runDailyCheck(clock: () => Date = () => new Date()) {
     const started=clock(), day=shanghaiDate(started);
     const {checked,rows}=await this.store.reminderBatch(day,shanghaiTime(started));
     const summary={day,checked,sent:0,skipped:checked-rows.length,failed:0,mock:0,unscanned:0};
@@ -92,7 +92,7 @@ export class RemindersService {
         const setting=rows[index++];
         try {
           const parent=await this.store.findParent(setting.parentId);
-          const state=parent?await this.sendForParent(parent,day,clock,scheduled):'skipped';
+          const state=parent?await this.sendForParent(parent,day,clock):'skipped';
           summary[state]++;
         } catch {
           summary.failed++;
@@ -105,7 +105,7 @@ export class RemindersService {
     return summary;
   }
 
-  private async sendForParent(parent: ParentUser, day: string, clock: () => Date, scheduled: boolean): Promise<'skipped' | 'mock' | 'failed' | 'sent'> {
+  private async sendForParent(parent: ParentUser, day: string, clock: () => Date): Promise<'skipped' | 'mock' | 'failed' | 'sent'> {
     const setting = await this.store.getReminder(parent.id);
     if (!setting?.enabled || setting.lastSentDay === day) return 'skipped';
     const start = setting.reminderTime ?? '20:00';

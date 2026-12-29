@@ -24,6 +24,7 @@ function locate(words: string[], target: string) {
   const parts = target.split(' ').map(plain);
   const start = words.findIndex((_, i) => parts.every((part,j) => words[i+j] === part));
   if (start !== -1) return { start, end: start+parts.length };
+  return undefined;
 }
 
 const determiner = /^(?:the|a|an|my|your|our|his|its|their|some|every|each|many|much|another|any)$/;

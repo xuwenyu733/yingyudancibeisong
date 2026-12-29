@@ -150,7 +150,10 @@ function buy(item: ShopGoods) {
     uni.navigateTo({url:"/pages/bag/index?item="+encodeURIComponent(item.id)});
     return;
   }
-  if (item.price === 0) return redeem(item, profile);
+  if (item.price === 0) {
+    void redeem(item, profile);
+    return;
+  }
   if (item.price > player.points) return;
   offer.value = { id: item.id, price: item.price, profile };
   // #ifdef H5

@@ -78,7 +78,7 @@ export function authoredSlot(word:{spelling:string;example:string;exampleForm?:{
   const candidates=[...phrase.matchAll(/\b[a-z]+\b/ig)].filter(m=>fixed.has(m[0].toLowerCase())).sort((a,b)=>b[0].length-a[0].length);
   const match=candidates[0];
   if(!match)return;
-  const offset=word.example.indexOf(phrase)+match.index!;
+  const offset=word.example.indexOf(phrase)+match.index;
   return {contextAnswer:match[0],prompt:word.example.slice(0,offset)+'_____'+word.example.slice(offset+match[0].length)};
 }
 

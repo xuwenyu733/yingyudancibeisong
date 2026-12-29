@@ -6,7 +6,18 @@ export async function findPlacementSuggestion({manager,id,width,depth,cancelled=
  candidates.sort((a,b)=>a.d-b.d);let count=0;
  for(const candidate of candidates.slice(0,180)){
   if(cancelled())return null;let valid=false;
-  try{valid=manager.previewTransform(id,{position:candidate.position})&&manager.validate().valid;}finally{if(!manager.restore(before))throw new Error('原位置恢复失败，请结束装修后重试');}
+  let previewFailure;
+  try{valid=manager.previewTransform(id,{position:candidate.position})&&manager.validate().valid;}
+  catch(error){previewFailure={error};}
+  // Always roll back before trying another candidate. A second failure must
+  // not conceal the exception raised by preview or validation.
+  const message='原位置恢复失败，请结束装修后重试';
+  try{if(!manager.restore(before))throw new Error(message);}
+  catch(error){
+   if(previewFailure)throw new AggregateError([previewFailure.error,error],message);
+   throw error;
+  }
+  if(previewFailure)throw previewFailure.error;
   if(valid)return {position:candidate.position};
   if(++count%8===0)await yieldTask();
  }return null;

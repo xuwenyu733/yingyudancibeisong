@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { DailyTaskDef, Prisma } from '@prisma/client';
 import {
   BadRequestException,
   Injectable,
@@ -7,6 +7,33 @@ import {
 import { addDays, shanghaiDate } from '../common/day';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from './wallet.service';
+
+type Progress = {
+  attempts: number;
+  correct: number;
+  known: number;
+  distinct: number;
+  knownAtRepeats: number[];
+};
+
+function isRecord(value:unknown): value is Record<string,unknown> {
+  return typeof value==='object' && value!==null && !Array.isArray(value);
+}
+
+// A legacy snapshot may be partial or malformed. Only restore display terms
+// belonging to this task. The claim row always owns the actual reward.
+function receiptTerms(snapshot:string|null|undefined, current:DailyTaskDef): DailyTaskDef {
+  if (!snapshot) return current;
+  let saved:unknown;
+  try { saved=JSON.parse(snapshot); } catch { return current; }
+  if (!isRecord(saved) || !isRecord(saved.def)) return current;
+  const {id,key,title,desc,metric,target}=saved.def;
+  if (id!==current.id || typeof key!=='string' || !key.trim() ||
+      typeof title!=='string' || !title.trim() || typeof desc!=='string' ||
+      typeof metric!=='string' || !['attempts','study_count','correct','review_correct'].includes(metric) ||
+      typeof target!=='number' || !Number.isSafeInteger(target) || target<1 || target>2147483647) return current;
+  return {...current,key,title,desc,metric,target};
+}
 
 @Injectable()
 export class MissionService {
@@ -25,20 +52,15 @@ export class MissionService {
       : await this.previewStreak(childId, day);
     const rewardPreview = this.checkInReward(streak);
 
+    // A disabled definition is still needed for the child's own receipt,
+    // especially for older versions that did not store a snapshot.
+    const receiptScope={childId,day};
     const defs = await this.prisma.dailyTaskDef.findMany({
-      where: { active: true },
+      where: { OR:[{active:true},{claims:{some:receiptScope}}] },
+      include:{claims:{where:receiptScope, select:{snapshot:true,reward:true}}},
       orderBy: { sort: 'asc' },
     });
-    const claims = await this.prisma.dailyTaskClaim.findMany({
-      where: { childId, day },
-    });
-    const claimed = new Map(claims.map((row) => [row.taskId,row]));
-    // Once granted, use historical terms even if the task is later edited or hidden.
-    for(const row of claims) {
-      if(!row.snapshot || defs.some(d=>d.id===row.taskId))continue;
-      try{ const original=JSON.parse(row.snapshot); if(original.def?.id===row.taskId)defs.push(original.def); }catch{/* old receipt */}
-    }
-    const progressMap = await this.computeProgress(childId, day);
+    const progressMap = await this.prisma.$transaction(db=>this.computeProgress(childId, day, db));
 
     return {
       childId,
@@ -50,21 +72,24 @@ export class MissionService {
         reward: checkIn?.reward ?? rewardPreview,
         rewardPreview,
       },
-      tasks: defs.map((def) => {
-        const claim=claimed.get(def.id);
-        if(claim?.snapshot) {
-          try{const snap=JSON.parse(claim.snapshot);if(snap.def?.id===def.id)def=snap.def;}catch{/* reward always comes from the receipt */}
-        }
+      tasks: defs.map((current) => {
+        const claim=current.claims[0];
+        const def=receiptTerms(claim?.snapshot,current);
         const done=!!claim;
-        const distinct=def.metric==='review_correct' && progressMap.known>=def.target;
         const progress = done?def.target:this.readProgress(progressMap, def.metric,def.target);
         const complete = done||progress >= def.target;
+        let desc=def.desc;
+        if(def.metric==='review_correct'&&!done){
+          if(progressMap.known<def.target) desc='学过的词还少，按实际答对题次计。';
+          else if(progress>progressMap.distinct) desc=complete?'之前答对的次数也算，已完成。':'之前的进度已保留，接下来请复习不同的词。';
+          else desc='每个复习词今天只记一次。';
+        }
         return {
           id: def.id,
           key: def.key,
           metric: def.metric,
           title: def.title,
-          desc:def.metric==='review_correct'&&!done ? (distinct?'每个复习词今天只记一次。':'学过的词还少，按实际答对题次计。'):def.desc,
+          desc,
           target: def.target,
           reward: claim?.reward ?? def.reward,
           progress: Math.min(progress, def.target),
@@ -138,33 +163,52 @@ export class MissionService {
   }
 
   private readProgress(
-    map:Record<'attempts'|'correct'|'review_correct'|'known'|'distinct',number>,
+    map:Progress,
     metric: string,target:number,
   ) {
-    if(metric==='review_correct' && map.known>=target)return map.distinct;
+    if (metric==='review_correct') {
+      return map.distinct + map.knownAtRepeats.filter(known=>known<target).length;
+    }
     if (metric === 'study_count') return map.attempts; // Already saved by the original admin form.
-    if (metric === 'attempts' || metric === 'correct' || metric === 'review_correct') {
+    if (metric === 'attempts' || metric === 'correct') {
       return map[metric];
     }
     return 0;
   }
 
-  private async computeProgress(childId: string, day: string, db: Prisma.TransactionClient = this.prisma) {
+  private async computeProgress(childId: string, day: string, db: Prisma.TransactionClient): Promise<Progress> {
     // Use the mode saved with each answer. A later review state cannot tell
     // whether that particular attempt introduced the word or reviewed it.
     const rows = await db.studyAttempt.findMany({
       where: { childId, day, recallAssessment:false, diagnosticOnly:false },
-      select: { correct:true, rating:true, review:true,wordId:true },
+      select: { correct:true, rating:true, review:true,wordId:true,createdAt:true },
+      orderBy: { createdAt:'asc' },
     });
     const known=await db.reviewState.count({where:{childId,word:{retired:false}}});
     const seen=new Set<string>();
     let correct = 0;
-    let reviewCorrect = 0;
+    const repeats: Date[] = [];
     for (const row of rows) {
       if (!row.correct && row.rating < 2) continue;
       correct += 1;
-      if (row.review) {reviewCorrect += 1;seen.add(row.wordId);}
+      if (row.review) {
+        if (seen.has(row.wordId)) repeats.push(row.createdAt);
+        seen.add(row.wordId);
+      }
     }
-    return { attempts:rows.length, correct, review_correct:reviewCorrect,known,distinct:seen.size };
+    // Keep credit earned with a small vocabulary. Reconstruct how many
+    // words were available at each repeat, not at the eventual claim. Use
+    // receipt times: a late offline lesson can have an earlier study day.
+    const later = repeats.length ? await db.studyAttempt.findMany({
+      where:{childId,review:false,recallAssessment:false,diagnosticOnly:false,
+        createdAt:{gt:repeats[0]},word:{retired:false}},
+      distinct:['wordId'],select:{createdAt:true},orderBy:{createdAt:'asc'},
+    }) : [];
+    let introduced = 0;
+    const knownAtRepeats = repeats.map(time=>{
+      while (introduced<later.length && later[introduced].createdAt<=time) introduced++;
+      return Math.max(0,known-(later.length-introduced));
+    });
+    return {attempts:rows.length,correct,known,distinct:seen.size,knownAtRepeats};
   }
 }

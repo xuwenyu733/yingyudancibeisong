@@ -48,6 +48,10 @@ type PracticeWord = PublicStudyWord & {
   freshContext?: boolean;
 };
 
+function practiceBatchSize(grade: number) {
+  return grade <= 2 ? 5 : grade <= 6 ? 8 : 10;
+}
+
 @Injectable()
 export class StudyService {
   constructor(
@@ -168,7 +172,7 @@ export class StudyService {
       reviewBacklog: Math.max(0, totalDue - reviewWords.length),
       reviewRemaining: reviewSlots,
       // A parent's daily goal is a total, not a single unbroken round.
-      newBatchSize: Math.min(newWords.length, child.grade <= 2 ? 5 : child.grade <= 6 ? 8 : 10),
+      newBatchSize: Math.min(newWords.length, practiceBatchSize(child.grade)),
       streak: await this.store.streak(child.id, day),
     };
   }
@@ -241,7 +245,7 @@ export class StudyService {
       }
       const { waiting } = await unitCoverage(this.prisma,child.id,dto.unitId);
       if (!waiting.length) throw new BadRequestException('本单元的未测词已经全部练过了。');
-      const selected = waiting.slice(0, child.grade <= 2 ? 5 : child.grade <= 6 ? 8 : 10);
+      const selected = waiting.slice(0, practiceBatchSize(child.grade));
       const load = await this.store.reviewLoad(child, shanghaiDate(now));
       return this.savePractice(child, EXTRA_PREFIX + dto.unitId, '补练未测词 · 不改测试成绩',
         selected.map(w=>({...toPublicWord(w),queueKind:'review',box:0,nextReviewAt:null,exercise:'write',skill:'spelling'})),
@@ -302,7 +306,9 @@ export class StudyService {
       title = words.length ? `先复习 ${words.length} 个词` : '到期复习';
     } else if (mode === 'review' && !dto.focus && dto.wordIds !== undefined) {
       words = await this.queries.retest(child.id, dto.wordIds, dto.unitId);
-      title = '错词重练';
+      // This request also comes from learned cards and can contain words
+      // answered correctly. Only the explicit mistakes queue means wrong.
+      title = '选词复习';
     } else if (mode === 'review') {
       const onlyMistakes = dto.focus === 'mistakes';
       const picked = !!dto.unitId || !!dto.wordIds?.length;
@@ -344,7 +350,7 @@ export class StudyService {
       title = `先复习 ${words.length} 个词`;
     }
 
-    const limit = child.grade<=2 ? 5 : child.grade<=6 ? 8 : 10;
+    const limit = practiceBatchSize(child.grade);
     const quickBatch = dto.focus==='units' || mode==='review' && !dto.focus && !dto.wordIds?.length && !dto.unitId;
     const selected = words.slice(0, quickBatch ? limit : 40);
     const ids = selected.filter(word => word.queueKind === 'review').map(word => word.id);

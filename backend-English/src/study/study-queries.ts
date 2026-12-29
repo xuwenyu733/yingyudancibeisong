@@ -108,7 +108,7 @@ export class StudyQueries {
       where: { childId, word: { retired: false } },
       orderBy: { wordId: 'asc' },
       select: { wrongCount: true, word: { include: {
-        reviewStates: { where: { childId }, select: { box: true, nextReviewAt: true, lastExerciseCorrect: true, lapses: true } },
+        reviewStates: { where: { childId }, select: { box: true, nextReviewAt: true, lastExerciseCorrect: true, lapses: true, fromArchive: true } },
         _count: { select: { attempts: { where: { childId, diagnosticOnly: false, recallAssessment: false, correct: false } } } },
       } } },
     });
@@ -116,9 +116,10 @@ export class StudyQueries {
       const state = word.reviewStates[0];
       const misses = word._count.attempts;
       // Older clients recorded a synthetic first miss at box 1 or 2. Correct
-      // it on read. Retain imported entries without corroborating history.
-      if (!misses && state?.lastExerciseCorrect === true && !state.lapses) return [];
-      return [{ ...toPublicWord(word), wrongCount: misses ? Math.min(wrongCount, misses) : wrongCount,
+      // it on read only for ordinary records. A migrated notebook keeps its
+      // outstanding misses without creating attempts in this family's reports.
+      if (!state?.fromArchive && !misses && state?.lastExerciseCorrect === true && !state.lapses) return [];
+      return [{ ...toPublicWord(word), wrongCount: !state?.fromArchive && misses ? Math.min(wrongCount, misses) : wrongCount,
         box: state?.box ?? 1, nextReviewAt: state?.nextReviewAt.toISOString() ?? null }];
     }).sort((a,b) => b.wrongCount - a.wrongCount);
   }

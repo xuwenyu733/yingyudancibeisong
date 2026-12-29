@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
@@ -7,6 +7,20 @@ const session = useSessionStore()
 const router = useRouter()
 const username = ref('')
 const password = ref('')
+function hidePassword() {
+  password.value = ''
+}
+function onVisibility() {
+  if (document.hidden) hidePassword()
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', hidePassword)
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', hidePassword)
+})
 const route = useRoute()
 const temporary = ref(true)
 const error = ref(
@@ -50,6 +64,7 @@ async function submit() {
         </div>
       </div>
       <h1>登录</h1>
+      <p role="status" v-if="route.query.changed === '1'">密码已更新，请使用新密码登录。</p>
       <p>使用管理账号查看词库、订单和学习数据</p>
       <form @submit.prevent="submit">
         <label>

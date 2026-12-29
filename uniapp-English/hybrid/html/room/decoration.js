@@ -36,7 +36,21 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   const togglePanel=$('toggle-decoration-panel'),panelBody=$('decoration-panel-body');
   const undoBtn=$('undo-decoration'),redoBtn=$('redo-decoration');
   const organizer=$('decoration-organizer'),collectAll=$('collect-all-furniture'),resetLayout=$('reset-room-layout'),organizerConfirm=$('organizer-confirm');
-  let organizerAction=null;
+  let organizerAction=null,persistedChanges=false;
+  function keyboardControl(){
+    const focused=activeElementFor(uiRoot);
+    return focused?.matches?.(':focus-visible')&&uiRoot.contains(focused)?focused:null;
+  }
+  function restoreKeyFocus(from,to){
+    if(!from||disposed)return;
+    const focused=activeElementFor(uiRoot);
+    // Awaiting the pet or saving a change must not pull focus from other controls.
+    if(!focused||focused===from||focused===doc.body||focused===uiRoot.getRootNode?.().host)to?.focus?.({preventScroll:true});
+  }
+  function visibleEntry(){
+    const dock=uiRoot.querySelector('[data-room-action="decorate"]');
+    return dock?.getClientRects?.().length?dock:entry;
+  }
   const filterButtons=[...uiRoot.querySelectorAll('[data-room-control="strip-filter"]')];
   let stripFilter='all';
   const ray=new THREE.Raycaster(),pointer=new THREE.Vector2(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),-.09);
@@ -227,6 +241,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   function itemId(key) {return storageMeta.get(key)?.furnitureId||(furniture.has(key)?key:`shop-${key}`);}
   async function enter() {
     if(disposed||active||pending||trading)return false;
+    const opener=keyboardControl();
     const token=++generation;
     pending=true;entry.disabled=true;entry.textContent='等待伙伴站稳…';
     say('伙伴站稳后进入装修模式');onEvent('decoration-pending');
@@ -235,15 +250,16 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     const timeout=new Promise(resolve=>{waitTimer=win.setTimeout(()=>{timedOut=true;resolve(false);},8000);});
     try{ready=await Promise.race([prepare(),canceled,timeout]);}catch{ready=false;}finally{win.clearTimeout(waitTimer);}
     if(token!==generation)return false;pending=false;cancelPending=null;
-    if(!ready){entry.disabled=false;entry.textContent='装修';if(timedOut)say('伙伴暂时没有就位，请重试装修',true);else feedback.hidden=true;return false;}
+    if(!ready){entry.disabled=false;entry.textContent='装修';if(timedOut)say('伙伴暂时没有就位，请重试装修',true);else feedback.hidden=true;restoreKeyFocus(opener,visibleEntry());return false;}
     try{session=manager.snapshot();if(manager.beginEdit&&manager.beginEdit()===false)throw new Error('装修会话暂时不可用');}
-    catch{session=null;entry.disabled=false;entry.textContent='装修';say('暂时无法进入装修，请稍后重试',true);return false;}
-    active=true;entry.hidden=true;panel.hidden=false;uiRoot.dataset.roomDecorating='true';setCollapsed(collapsed);
+    catch{session=null;entry.disabled=false;entry.textContent='装修';say('暂时无法进入装修，请稍后重试',true);restoreKeyFocus(opener,visibleEntry());return false;}
+    persistedChanges=false;active=true;entry.hidden=true;panel.hidden=false;uiRoot.dataset.roomDecorating='true';setCollapsed(collapsed);
     canvas.setAttribute('aria-label','装修中的房间。双指缩放视野，单指拖动家具。底部家具栏可点击选中或向上拖入。R旋转，Esc取消当前拖动或装修。');
     refreshStorageStrip(); // v2.8.2 进入装修即显示底部「我的仓库」卡片条
     // The persistent inspector and gallery already explain the gesture.
     // A second floating hint here would hide the save actions on phones.
-    feedback.hidden=true;fillInspector();onEvent('decoration-mode',{active:true});return true;
+    feedback.hidden=true;fillInspector();onEvent('decoration-mode',{active:true});
+    restoreKeyFocus(opener,canvas);return true;
   }
   function cancelDrag(message='已取消这次拖动') {
     touchHold.cancel();
@@ -270,6 +286,8 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if(trading){say('家具正在处理中，请稍候再完成装修');return false;}
     if(pending){generation++;pending=false;cancelPending?.(false);cancelPending=null;entry.disabled=false;entry.textContent='装修';feedback.hidden=true;return true;}
     if(!active)return false;
+    const from=keyboardControl();
+    const returnToEntry=from&&(from===canvas||panel.contains(from)||storageStrip?.contains(from));
     if(blueprint&&save){say('请先确认或取消组合预览，再保存装修。');return false;}if(blueprint)cancelBlueprint();
     cancelGestures();
     cancelDockDrag(false);
@@ -287,7 +305,10 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if(storageStrip)storageStrip.hidden=true;delete uiRoot.dataset.roomDecorating;
     if(canvasLabel===null)canvas.removeAttribute('aria-label');else canvas.setAttribute('aria-label',canvasLabel);
     entry.hidden=false;entry.disabled=false;entry.textContent='装修';
-    say(save?(persistLayout?'布局已保存到本机':'布局已应用'):'已取消本次装修');onEvent('decoration-mode',{active:false,saved:save,changed});return true;
+    say(save?(persistLayout?'布局已保存到本机':'布局已应用'):persistedChanges?'已取消位置调整，配色和收纳仍保留':'已取消本次装修');
+    onEvent('decoration-mode',{active:false,saved:save,changed});
+    if(returnToEntry)restoreKeyFocus(from,visibleEntry());
+    return true;
   }
   function pointerDown(e) {
     if(previewBlocked())return;
@@ -323,33 +344,39 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     clearSuggestion();
     if(selection.size>1){transformGroup({angle:Math.PI/2});return;}
     const root=furniture.get(selected),before=manager.snapshot();
-    if(root.userData.wallHanging){const {width,depth}=getRoomSize(),left=Math.abs(root.rotation.y-Math.PI/2)<.1;manager.previewTransform(selected,wallPatch({x:left?root.position.z:root.position.x,y:root.position.y,z:left?root.position.z:root.position.x,wallSide:left?'back':'left'}));}
+    if(root.userData.wallHanging){const left=Math.abs(root.rotation.y-Math.PI/2)<.1;manager.previewTransform(selected,wallPatch({x:left?root.position.z:root.position.x,y:root.position.y,z:left?root.position.z:root.position.x,wallSide:left?'back':'left'}));}
     else manager.previewTransform(selected,{rotation:[0,root.rotation.y+Math.PI/2,0]});
     const valid=manager.commit(before);if(valid)history.push(cloneForHistory(before));
     if(valid)onEvent('furniture-rotated',{id:selected});
     fillInspector();say(valid?'转好啦！这个角度也可爱～':'转身有点挤，先回到刚才的方向吧',!valid);
   }
+  function finishStorageAction(token,from){
+    if(disposed||token!==generation)return;
+    trading=false;fillInspector();refreshStorageStrip();
+    // The active filter can hide an item as soon as it changes location.
+    if(from)restoreKeyFocus(from,!from.disabled&&from.getClientRects().length?from:canvas);
+  }
   async function storeSelected() {
     if(blueprint){say('请先确认或取消组合预览。');return;}
     if(disposed||trading||!active||!selected||locked(selected)||drag||gestureSession||dockDrag||typeof onStoreItem!=='function')return;
-    const id=selected,label=furnitureLabel(id);
+    const id=selected,label=furnitureLabel(id),from=keyboardControl();
     const token=generation;trading=true;fillInspector();refreshStorageStrip();
     try{const result=await onStoreItem(id);if(disposed||token!==generation)return;
-      if(result?.ok){select(null);clearHistory();say(`已把${label}收回仓库，可随时从仓库重新摆放`);}
+      if(result?.ok){persistedChanges=true;select(null);clearHistory();say(`已把${label}收回仓库，可随时从仓库重新摆放`);}
       else say(result?.message||'暂时无法收回仓库，请稍后重试',true);
     }catch{if(!disposed&&token===generation)say('暂时无法收回仓库，请稍后重试',true);}
-    finally{if(!disposed&&token===generation){trading=false;fillInspector();refreshStorageStrip();}}
+    finally{finishStorageAction(token,from);}
   }
   async function placeFromStorage(key,placement=null) {
     if(blueprint){say('请先确认或取消组合预览。');return;}
     if(disposed||trading||!active||drag||typeof onUnstoreItem!=='function')return;
-    const meta=storageMeta.get(key),label=meta?.name||furnitureLabel(itemId(key));
+    const meta=storageMeta.get(key),label=meta?.name||furnitureLabel(itemId(key)),from=placement?null:keyboardControl();
     const token=generation;trading=true;fillInspector();refreshStorageStrip();
     try{const result=await onUnstoreItem(key,placement||undefined);if(disposed||token!==generation)return;
-      if(result?.ok){clearHistory();const id=itemId(key);if(furniture.has(id))select(id);say(`已摆放${label}，可继续拖动或旋转`);}
+      if(result?.ok){persistedChanges=true;clearHistory();const id=itemId(key);if(furniture.has(id))select(id);say(`已摆放${label}，可继续拖动或旋转`);}
       else say(result?.message||'暂时无法摆回房间，请稍后重试',true);
     }catch{if(!disposed&&token===generation)say('暂时无法摆回房间，请稍后重试',true);}
-    finally{if(!disposed&&token===generation){trading=false;fillInspector();refreshStorageStrip();}}
+    finally{finishStorageAction(token,from);}
   }
   function refreshStorageStrip() {
     if(disposed||!storageStrip||!storageRow)return;
@@ -542,7 +569,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   async function changeFinish(operation){
     if(previewBlocked())return;
     if(disposed||!active||trading||drag||gestureSession||dockDrag)return;trading=true;fillInspector();
-    try{const result=await operation();if(!disposed)say(result?.ok?'配色已保存，收起地毯可查看完整地砖':result?.message||'配色暂未保存',!result?.ok);}catch{if(!disposed)say('配色暂未保存，请重试',true);}finally{if(!disposed){trading=false;fillInspector();}}
+    try{const result=await operation();if(result?.ok)persistedChanges=true;if(!disposed)say(result?.ok?'配色已保存，收起地毯可查看完整地砖':result?.message||'配色暂未保存',!result?.ok);}catch{if(!disposed)say('配色暂未保存，请重试',true);}finally{if(!disposed){trading=false;fillInspector();}}
   }
   if($('wall-colors')&&typeof onWallColor==='function')for(const paint of WALL_PAINTS){const button=doc.createElement('button');button.type='button';button.dataset.wallColor=paint.id;button.style.background=`#${paint.color.toString(16).padStart(6,'0')}`;button.title=paint.name;button.setAttribute('aria-label',paint.name);button.addEventListener('click',()=>changeFinish(()=>onWallColor(paint.id)),options);$('wall-colors').append(button);}
   $('custom-wall-color')?.addEventListener('change',e=>{if(typeof onWallColor==='function')void changeFinish(()=>onWallColor(e.target.value));},options);

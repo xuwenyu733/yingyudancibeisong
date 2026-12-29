@@ -7,7 +7,6 @@ import { createEconomy } from '../economy.mjs';
 import { readBackups, addBackup, removeBackup, MAX_BACKUPS } from '../backup.mjs';
 import { applyCatalogView, wishTargetOf } from '../shop-tools.mjs';
 import { achievementPlan } from '../achievement-display.mjs';
-import { stripFilterMatch } from '../strip-thumb.mjs';
 import { createEditHistory } from '../edit-history.mjs';
 import { BADGES } from '../profile.mjs';
 

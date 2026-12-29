@@ -65,4 +65,5 @@ export function readRoomHostMessage(hostId: string, value: unknown) {
       event === 'room-access-exit' || event === 'host-exit') {
     return { event, detail };
   }
+  return undefined;
 }

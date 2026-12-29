@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { beijingTime } from '../beijing-time'
 import { createAdmin, fetchAdmins, updateAdmin } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { AdminUser } from '../types'
 
 const session = useSessionStore()
+const router = useRouter()
+function validPassword(value: string) {
+  const length = Array.from(value).length
+  return !!value.trim() && length >= 15 && length <= 128
+}
+const requirements = '新密码应为 15 至 128 个字符，不能只包含空白。'
 const rows = ref<AdminUser[]>([])
 const error = ref('')
 const message = ref('')
@@ -61,7 +68,10 @@ async function create() {
     document.querySelector<HTMLInputElement>('#admin-create input')?.focus()
     return
   }
-  if (form.value.password.length < 6) return
+  if (!validPassword(form.value.password)) {
+    error.value = requirements
+    return
+  }
   creating.value = true
   message.value = ''
   error.value = ''
@@ -73,6 +83,7 @@ async function create() {
   } catch (e) {
     error.value = e instanceof Error ? e.message : '创建失败'
   } finally {
+    form.value.password = ''
     creating.value = false
   }
 }
@@ -103,6 +114,21 @@ const newPassword = ref('')
 const passwordError = ref('')
 const updatingPassword = ref(false)
 
+function concealPasswords() {
+  form.value.password = newPassword.value = ''
+}
+function onVisibility() {
+  if (document.hidden) concealPasswords()
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', concealPasswords)
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', concealPasswords)
+})
+
 function openPasswordDialog(row: AdminUser) {
   selectedAdmin.value = row
   passwordError.value = ''
@@ -111,16 +137,26 @@ function openPasswordDialog(row: AdminUser) {
 }
 
 async function resetPassword() {
-  if (!selectedAdmin.value || updatingPassword.value || newPassword.value.length < 6) return
+  if (!selectedAdmin.value || updatingPassword.value) return
+  if (!validPassword(newPassword.value)) {
+    passwordError.value = requirements
+    return
+  }
+  const account = selectedAdmin.value.id
   updatingPassword.value = true
   passwordError.value = ''
   try {
-    await updateAdmin(selectedAdmin.value.id, { password: newPassword.value })
+    await updateAdmin(account, { password: newPassword.value })
     message.value = '密码已更新'
     passwordDialog.value?.close()
+    if (account === meId.value) {
+      session.logout()
+      await router.replace({ path: '/login', query: { changed: '1' } })
+    }
   } catch (e) {
     passwordError.value = e instanceof Error ? e.message : '修改失败，请重试'
   } finally {
+    newPassword.value = ''
     updatingPassword.value = false
   }
 }
@@ -141,12 +177,14 @@ async function resetPassword() {
           >新密码<input
             type="password"
             v-model="newPassword"
+            :disabled="updatingPassword"
             required
-            minlength="6"
+            minlength="15"
             autocomplete="new-password"
             autofocus
-            placeholder="至少 6 个字符"
+            placeholder="15 至 128 个字符"
         /></label>
+        <p class="hint" v-if="selectedAdmin?.id === meId">更新后请使用新密码重新登录。</p>
         <p v-if="passwordError" class="err" role="alert">{{ passwordError }}</p>
         <div class="toolbar">
           <button class="btn ghost" type="button" :disabled="updatingPassword" @click="passwordDialog?.close()">
@@ -184,9 +222,9 @@ async function resetPassword() {
             v-model="form.password"
             type="password"
             required
-            minlength="6"
+            minlength="15"
             autocomplete="new-password"
-            placeholder="至少 6 个字符"
+            placeholder="15 至 128 个字符"
         /></label>
         <label>
           角色

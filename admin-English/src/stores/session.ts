@@ -9,6 +9,23 @@ export const useSessionStore = defineStore('session', () => {
   const token = ref(storedToken())
   const user = ref<AdminUser | null>(null)
   const notice = ref('')
+  // Transfer a review selection within this operator's in-memory session.
+  // Browser history only carries a marker, never the family identifier.
+  let reviewFamily: { id: string } | undefined
+  function selectReviewFamily(id: string) {
+    const selection = { id }
+    reviewFamily = isSuper.value ? selection : undefined
+    return () => {
+      if (reviewFamily !== selection) return false
+      reviewFamily = undefined
+      return true
+    }
+  }
+  function takeReviewFamily() {
+    const id = reviewFamily?.id ?? ''
+    reviewFamily = undefined
+    return isSuper.value ? id : ''
+  }
 
   const isSuper = computed(() => user.value?.role === 'SUPER_ADMIN')
   const isLoggedIn = computed(() => Boolean(token.value))
@@ -16,6 +33,8 @@ export const useSessionStore = defineStore('session', () => {
   async function login(username: string, password: string, temporary = true) {
     const res = await api.login(username, password)
     saveLogin(res.token, temporary)
+    reviewFamily = undefined
+    notice.value = ''
     token.value = res.token
     user.value = res.user
   }
@@ -25,6 +44,8 @@ export const useSessionStore = defineStore('session', () => {
     try {
       cleared = endLogin(token.value)
     } finally {
+      reviewFamily = undefined
+      notice.value = ''
       token.value = ''
       user.value = null
       if (!cleared) {
@@ -62,5 +83,7 @@ export const useSessionStore = defineStore('session', () => {
     refreshMe,
     flash,
     clearNotice,
+    selectReviewFamily,
+    takeReviewFamily,
   }
 })

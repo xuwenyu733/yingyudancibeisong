@@ -133,7 +133,7 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
   const holidayCard=card(garden);create('strong','','接下来有什么节日？',holidayCard);const holidayText=create('p','companion-holiday-countdown','',holidayCard);
   const moodCard=card(garden);create('strong','','现在小屋的心情',moodCard);const moodText=create('p','companion-room-mood','',moodCard);
   // 今天的心情日记（清单73）：点一个表情记下今天的心情，攒成一周的心情小点点。本机保存，不上传、不改存档。
-  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);const diaryHint=create('p','companion-help','选一个表情，心情只记在这台设备上。',diaryCard);
+  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);create('p','companion-help','选一个表情，心情只记在这台设备上。',diaryCard);
   const diaryRow=create('div','companion-mood-row',null,diaryCard);const diaryStatus=create('p','companion-mood-today','',diaryCard);diaryStatus.setAttribute('role','status');
   const diaryCurve=create('div','companion-mood-curve',null,diaryCard);
   const diaryKey=moodDiaryKey(diaryOwner);

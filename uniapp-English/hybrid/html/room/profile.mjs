@@ -92,7 +92,7 @@ export const BADGES = Object.freeze([
 ]);
 
 export function badgeTest(badge, profile, economy) {
-  const streak = profile.streakDays, total = profile.totalCheckIns, xp = profile.xp, level = profile.level;
+  const streak = profile.streakDays, total = profile.totalCheckIns, level = profile.level;
   const hours = profile.totalStudySeconds / 3600;
   const owned = Array.isArray(economy?.owned) ? [...new Set(economy.owned.filter(sku=>!giftProduct(sku)).map(itemBaseSku))] : [];
   const totalSpent = Number.isSafeInteger(economy?.totalSpent) ? economy.totalSpent : 0;
@@ -185,7 +185,6 @@ export function buildStats(checkInDates, anchorDate) {
   return { monthDays, last30Days, weekly: { days: weekly, checkedDays: weekly.filter(item => item.checked).length } };
 }
 
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const plain = value => value !== null && typeof value === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const natural = value => Number.isSafeInteger(value) && value >= 0;
 const validId = value => typeof value === 'string' && value.length <= 160 && value.trim().length > 0;

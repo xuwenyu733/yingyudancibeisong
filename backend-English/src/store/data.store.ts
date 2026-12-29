@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
 import { bySyllabus, currentCatalogId, installPepCatalog } from '../data/pep-catalog';
 import { randomUUID } from 'crypto';
-import { DEV_ADMIN_CREDENTIALS, hashPassword, isPublishedAdminPassword, verifyPassword } from '../admin/password';
+import { DEV_ADMIN_CREDENTIALS, hashPassword, isPublishedAdminPassword, validNewAdminPassword, verifyPassword } from '../admin/password';
 import {
   DAILY_TASKS,
   LIMITS,
@@ -194,8 +194,8 @@ export class DataStore implements OnModuleInit {
     const replaceLegacy = legacy?.enabled && legacy.role === developmentSuperAdmin.role &&
       verifyPassword(developmentSuperAdmin.password, legacy.passwordHash);
     if (!replaceLegacy && (await this.prisma.adminUser.count()) > 0) return;
-    if (!username || username.length < 3 || !password || password.length < 12 || isPublishedAdminPassword(password)) {
-      throw new Error('初始管理员需要至少 3 个字符的用户名和至少 12 个字符的独立密码');
+    if (!username || username.length < 3 || !validNewAdminPassword(password) || isPublishedAdminPassword(password)) {
+      throw new Error('初始管理员需要至少 3 个字符的用户名和 15 至 128 个字符的独立密码');
     }
     const passwordHash = hashPassword(password);
     if (replaceLegacy) {
@@ -330,9 +330,9 @@ export class DataStore implements OnModuleInit {
       const current=await tx.child.findFirst({where:{parentId,id}});
       const valid=current && current.previousBook===bookId && current.previousGrade===current.grade-1 &&
         currentCatalogId(current.textbookId)===expectedBook && !!current.promotedAt;
-      if(!valid || !await tx.textbook.findFirst({where:{id:bookId,grade:current!.grade-1,units:{some:{words:{some:{retired:false}}}}}}))
+      if(!valid || !await tx.textbook.findFirst({where:{id:bookId,grade:current.grade-1,units:{some:{words:{some:{retired:false}}}}}}))
         throw new ConflictException('未找到可恢复的上次升级，请刷新并核对原教材。');
-      return this.toChild(await tx.child.update({where:{id},data:{grade:current!.grade-1,textbookId:bookId,previousGrade:null,previousBook:null,promotedAt:null}}));
+      return this.toChild(await tx.child.update({where:{id},data:{grade:current.grade-1,textbookId:bookId,previousGrade:null,previousBook:null,promotedAt:null}}));
     });
   }
 
@@ -662,38 +662,6 @@ export class DataStore implements OnModuleInit {
         createdAt: { gte: start, lte: end },
       },
     });
-  }
-
-  async countReviewsDoneToday(
-    childId: string,
-    day = shanghaiDate(),
-  ): Promise<number> {
-    // 今日答题里，非当日新建的 ReviewState 视为复习
-    const attempts = await this.prisma.studyAttempt.findMany({
-      where: { childId, day, recallAssessment: false, diagnosticOnly: false },
-      select: { wordId: true, createdAt: true },
-    });
-    if (attempts.length === 0) return 0;
-    let reviewCount = 0;
-    for (const attempt of attempts) {
-      const state = await this.prisma.reviewState.findUnique({
-        where: {
-          childId_wordId: { childId, wordId: attempt.wordId },
-        },
-        select: { createdAt: true },
-      });
-      if (!state) continue;
-      const createdDay = shanghaiDate(state.createdAt);
-      if (createdDay < day) reviewCount += 1;
-      else if (
-        createdDay === day &&
-        state.createdAt.getTime() < attempt.createdAt.getTime() - 1000
-      ) {
-        // 同日再次出现：算复习
-        reviewCount += 1;
-      }
-    }
-    return reviewCount;
   }
 
   resolveDailyNewLimit(child: ChildProfile): number {

@@ -17,7 +17,7 @@ export class ReminderScheduler implements OnApplicationBootstrap, OnModuleDestro
       const hour = (new Date().getUTCHours() + 8) % 24;
       if (this.running || hour < 19 || hour >= 22) return;
       this.running = true;
-      void this.reminders.runDailyCheck(undefined, true)
+      void this.reminders.runDailyCheck()
         .catch(() => Logger.warn('家庭提醒批次未完成，请检查服务状态', ReminderScheduler.name))
         .finally(() => { this.running = false; });
     };
