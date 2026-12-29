@@ -3,6 +3,11 @@ import type { PracticeDraft } from './practice-storage';
 import { courseRoomActivity, isSampleCourseId } from './course-samples';
 import type { RoomActivity } from './room-lesson';
 
+// The server tracks two daily counters per word: independent recall, and
+// all supported or recognition attempts combined.
+export const repeatedReviewNote =
+  '同一天复习同一个词，独立写对和其他方式答对分开计分。每类第一次 5 分，第二次 2 分，之后不再加分。';
+
 export type CorrectionSupport = 'independent' | 'choice' | 'hint' | 'reading';
 export interface PracticeCorrection { wordId: string; support: CorrectionSupport; exercise?: PracticeExercise }
 export interface RecapWord { unavailable?:boolean;audioUrl?:string;wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; usageCue?: string; answerCue?: string }

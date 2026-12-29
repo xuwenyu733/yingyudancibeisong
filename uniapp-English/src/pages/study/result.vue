@@ -29,7 +29,7 @@
       <text v-if="result?.lateSyncPending" class="muted balance">其中 {{ result.lateSyncPending }} 词在截止后收到。设备显示按时完成，时间待核实，暂不计入按时成绩。</text>
       <text v-if="isAssessment && outside && (result?.outsideWindow || 0) > (result?.lateSyncPending || 0)" class="muted balance">另有 {{ (result?.outsideWindow || 0) - (result?.lateSyncPending || 0) }} 词在截止后提交，周报单独记录。</text>
       <text v-if="result?.changedWords" class="muted balance">词库有更新，{{ result.changedWords }} 题按原题核对，不改变新词进度。</text>
-      <text v-if="result?.reducedRewards" class="muted balance">同一天重复认对同一个旧词或借提示答对，依次得 5、2、0 分。自己独立写对仍得 5 分。</text>
+      <text v-if="result?.reducedRewards" class="muted balance">{{ repeatedReviewNote }}</text>
       <view v-if="result?.coverage" class="unit-coverage">
         <text>单元覆盖 {{ result.coverage.tested + result.coverage.extra }} / {{ result.coverage.total }} 词</text>
         <text class="muted">正式测试 {{ result.coverage.tested }} 词，另外已练 {{ result.coverage.extra }} 词。补练不改原成绩。</text>
@@ -77,7 +77,7 @@
 
 <script setup lang="ts">
 import { useRevisit } from "../../utils/revisit"
-import { validPracticeReceipt } from "../../utils/practice-recap"
+import { repeatedReviewNote, validPracticeReceipt } from "../../utils/practice-recap"
 
 import { returnToReview } from '../../utils/home-section';
 import { useResultAction } from '../../utils/today-plan';

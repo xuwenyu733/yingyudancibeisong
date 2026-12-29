@@ -419,6 +419,22 @@ describe('child learning evidence across an isolated SQLite store', () => {
     expect(await study.submit(p,input)).toEqual(receipt);
     expect(await study.start(p,request)).toMatchObject({completedTest:{total:40,correct:0,coverage:{extra:3,remaining:0}}});
   });
+  it('tracks independent and assisted repeat review rewards separately without duplicating receipts',async()=>{
+    const parent=await learner(3);
+    for(const [focus,points] of [['readSkill',15],['writeSkill',15],['writeSkill',6],['readSkill',6],
+      ['writeSkill',0],['readSkill',0]] as const) {
+      const packet=await study.start(parent,{mode:'review',focus});
+      const entry={sessionId:packet.sessionId,answers:packet.words.map(w=>({
+        wordId:w.id,answer:focus==='writeSkill'?w.spelling:w.meaning,
+      }))};
+      const receipt=await study.submit(parent,entry);
+      expect(receipt.earnedPoints).toBe(points);
+      if(points===15)expect(receipt).not.toHaveProperty('reducedRewards');
+      else expect(receipt).toHaveProperty('reducedRewards',3);
+      expect(await study.submit(parent,entry)).toEqual(receipt);
+    }
+  });
+
   it('continues past sixty ineligible examples and avoids repetitive recognition payouts',async()=>{
     const p=await learner(2);
     const wordId=words[0].id;

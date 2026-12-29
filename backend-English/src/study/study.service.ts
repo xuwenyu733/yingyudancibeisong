@@ -647,8 +647,8 @@ export class StudyService {
         if (correct) {
           if (existing) {
             reviewedHits++;
-            // Distinct first attempts still count. Repeated recognition of
-            // the same word on one Shanghai day earns 5, then 2, then 0.
+            // Independent recall and supported/recognition answers have
+            // separate 5/2/0 counters for the same word on one Shanghai day.
             const repeatsToday = (answerSupport==='independent'?independentlyRewarded:rewarded).get(word.id)??0;
             reviewPoints += repeatsToday === 0 ? 5 : repeatsToday === 1 ? 2 : 0;
             if (repeatsToday > 0) reducedRewards++;

@@ -223,6 +223,26 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  test(label+' repeated independent recall explains the 2-point receipt without promising 5',async t=>{
+    const sessionId=randomUUID();
+    const ctx=await launch(t,mobile,(_,path)=>{
+      if(path==='/study/practice')return {childId:'first',sessionId,grade:3,title:'错词专练',
+        words:[{id:'name',spelling:'name',meaning:'名字',exercise:'write',queueKind:'review'}]};
+      if(path==='/study/sessions')return {correct:1,total:1,mode:'review',earnedPoints:2,balance:94,
+        reducedRewards:1,independentCorrect:1,learned:0,reviewed:1};
+    });
+    const page=await ctx.newPage();
+    await page.goto(study+'?mode=review&focus=writeSkill');
+    await page.locator('.write-box input:visible').first().fill('name');
+    await page.getByText('提交',{exact:true}).first().click();
+    await page.getByText('完成练习',{exact:true}).first().click();
+    await page.getByText('答对 1 / 1',{exact:true}).waitFor();
+    const body=await page.locator('body').innerText();
+    assert.doesNotMatch(body,/独立写对仍得/);
+    assert.match(body,/独立写对.*分开/);
+    assert.match(body,/第一次 5 分，第二次 2 分/);
+    assert.match(body,/\+\s*2\s*商城积分/);
+  });
   test(label+' optional recall remains accessible after consecutive listening choices',async t=>{
     const ctx=await launch(t,mobile,(_,path)=>path==='/study/practice'?{
       sessionId:randomUUID(),childId:'first',grade:3,title:'听力练习',words:[
