@@ -35,7 +35,15 @@ def copyweb(z,prefix):
   if not expected or clips!=expected: raise SystemExit('The web recording list differs from the course catalogue')
   for name in clips:
    if hashlib.sha256(web.read(name)).hexdigest()[:24]!=Path(name).stem: raise SystemExit('Incorrect recording '+name)
-  for i in files:z.writestr(prefix+'Web/'+i.filename,web.read(i),compress_type=i.compress_type)
+  # The app reads packaged recordings via its loopback server. A browser
+  # service worker would incorrectly label the local HTTP entry online-only.
+  native_entry=(project/'assets'/'index.html').read_bytes()
+  if b'/phone-install.js' in native_entry or b'/phone-install.js' not in web.read('index.html'):
+   raise SystemExit('Browser and native installation entries are inconsistent')
+  for i in files:
+   if i.filename in ('phone-worker.js','phone-install.js','app.webmanifest'):continue
+   content=native_entry if i.filename=='index.html' else web.read(i)
+   z.writestr(prefix+'Web/'+i.filename,content,compress_type=i.compress_type)
 with zipfile.ZipFile(out/'WordQuest-Xcode.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
  for p in sorted(app.rglob('*')):
   if p.is_file() and (p.name in {'main.m','LocalFiles.c','LocalFiles.h','Info.plist','project.pbxproj','Contents.json','README.md'} or p.suffix=='.png'):z.write(p,'WordQuest/'+p.relative_to(app).as_posix())

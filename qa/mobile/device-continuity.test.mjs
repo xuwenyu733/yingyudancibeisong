@@ -1,4 +1,7 @@
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import snapshotPlan from '../../tools/device-trial/mobile/snapshot-plan.cjs';
 import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +9,31 @@ import {upgradeSnapshot, needsSnapshotUpgrade} from '../../tools/device-trial/mo
 
 const root=new URL('../../',import.meta.url);
 const read=f=>readFileSync(new URL(f,root),'utf8');
+test('trial fingerprints only its staged textbook, hints and examples without a previous backend dist',t=>{
+  const tree=mkdtempSync(join(tmpdir(),'wq-isolated-plan-'));
+  t.after(()=>rmSync(tree,{recursive:true,force:true}));
+  const api=join(tree,'backend'),local=join(tree,'build','learning');
+  const migration=join(api,'prisma','migrations','202612290001_fixture');
+  mkdirSync(migration,{recursive:true});
+  writeFileSync(join(migration,'migration.sql'),'CREATE TABLE "Fixture" (id TEXT);');
+  const sources=['data/pep-catalog.js','data/pep-v1.json','data/seed.js','data/pep-phonetics.js','common/word.js',
+    'data/pep-scenes-v1.json','data/pep-usage-v1.json','data/pep-example-forms-v1.json','data/lesson-speech-v1.json'];
+  const populate=(dir,value)=>{
+    for(const sub of ['data','common'])mkdirSync(join(dir,sub),{recursive:true});
+    for(const file of sources)writeFileSync(join(dir,file),value);
+  };
+  populate(local,'fixture\n');
+  const first=snapshotPlan(api,local);
+  assert.match(first.catalog,/^[0-9a-f]{64}$/);
+  assert.equal(first.migrations.length,1);
+  populate(join(api,'dist'),'stale');
+  populate(local,'fixture\r\n');
+  assert.deepEqual(snapshotPlan(api,local),first);
+  writeFileSync(join(local,'data/pep-usage-v1.json'),'changed');
+  assert.notEqual(snapshotPlan(api,local).catalog,first.catalog);
+  unlinkSync(join(local,'data/pep-v1.json'));
+  assert.throws(()=>snapshotPlan(api,local),{code:'ENOENT'});
+});
 test('the Android trial filters avatar files before selection and validates the returning request',()=>{
   const entry=read('tools/device-trial/android/Entry.java');
   const picker=entry.slice(entry.indexOf('private boolean chooseAvatar'),entry.indexOf('public final class PhotoExport'));

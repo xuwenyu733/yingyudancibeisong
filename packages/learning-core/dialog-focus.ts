@@ -1,6 +1,24 @@
 // Keep the underlying page and its tab bar outside a modal keyboard loop.
 let prior:HTMLElement | null = null
 let clean: (()=>void) | undefined
+
+// The follow-up button disappears when the second example opens. Preserve
+// keyboard position within this exact card, without moving a pointer user's focus.
+export function comparisonFocusAfterRender() {
+  if (typeof document === 'undefined') return
+  const trigger=document.activeElement
+  if (!trigger?.matches('.compare-toggle.continue:focus-visible')) return
+  const card=trigger.closest('.compare-card')
+  return () => {
+    if (!card?.isConnected || document.hidden ||
+        (document.activeElement!==document.body && document.activeElement!==trigger)) return
+    const title=card.querySelector<HTMLElement>('.question')
+    if (!title?.getClientRects().length) return
+    title.focus({preventScroll:true})
+    title.scrollIntoView({block:'nearest'})
+  }
+}
+
 export function syncGoalDialog(open:boolean,cancel:()=>void) {
   if(typeof document==='undefined')return
   clean?.();clean=undefined

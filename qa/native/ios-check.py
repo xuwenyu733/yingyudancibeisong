@@ -56,6 +56,8 @@ def unpack(archive, destination, paired):
     if not paired:
         require((project/'Web/index.html').exists() and (project/'Web/room/index.html').exists(),
                 'Missing offline web entry')
+        require('/phone-install.js' not in (project/'Web/index.html').read_text('utf-8')
+                and not (project/'Web/phone-worker.js').exists(), 'Browser installer leaked into the native app')
         require((project/'Web/offline-study.js').stat().st_size > 1000, 'Missing offline data engine')
     icons = project/'Assets.xcassets/AppIcon.appiconset'
     images = json.loads((icons/'Contents.json').read_text('utf-8'))['images']
@@ -175,6 +177,12 @@ def check_simulators(stage,offline,paired):
                 'CODE_SIGN_IDENTITY=-','test')
             print('PASS '+kind+': offline entry, creation form, family address, dynamic type and return',flush=True)
         finally:
+            # Expose only test failures, never upload the staging folder or
+            # temporary certificate material. The simulator has no user data.
+            result = stage / (kind + '.xcresult')
+            if result.exists() and sys.exc_info()[0] is not None:
+                subprocess.run(['xcrun','xcresulttool','get','test-results','summary','--path',result],
+                               check=False,timeout=60)
             subprocess.run(['xcrun','simctl','shutdown',device],check=False)
             run('xcrun','simctl','delete',device)
 

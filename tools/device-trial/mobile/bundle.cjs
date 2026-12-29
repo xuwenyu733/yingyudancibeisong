@@ -2,7 +2,10 @@ const {root,server,local}=require('../base.cjs');
 const esbuild=require('esbuild');
 const fs=require('node:fs');
 const path=require('node:path');
-fs.writeFileSync(local('build/snapshot.json'),JSON.stringify(require('./snapshot-plan.cjs')(path.join(root,'backend-English'))));
+const snapshotPlan=require('./snapshot-plan.cjs');
+fs.writeFileSync(local('build/snapshot.json'),JSON.stringify(snapshotPlan(
+  path.join(root,'backend-English'),local('build/learning')
+)));
 const p=local('build/pclient/wasm.js');
 let client=fs.readFileSync(p,'utf-8').replace(/const loader = \(await import\('#wasm-compiler-loader'\)\).default[\s\S]*?return compiler/,"return await globalThis.studyCompiler");
 // Prisma stores the generated client's full Windows paths as JSON literals.

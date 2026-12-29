@@ -74,7 +74,6 @@ static int parsePath(char *p) {
  *d=0;
  if(strstr(p,"..")||strstr(p,"//")||strstr(p,"/."))return 0;
  return !strcmp(p,"/")||!strcmp(p,"/index.html")||!strcmp(p,"/offline-study.js")
-   ||!strcmp(p,"/phone-install.js")||!strcmp(p,"/app.webmanifest")
    ||!strncmp(p,"/room/",6)||!strncmp(p,"/static/",8)||!strncmp(p,"/assets/",8)
    ||!strncmp(p,"/api/pronunciation/",19);
 }

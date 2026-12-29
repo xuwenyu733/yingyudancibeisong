@@ -248,7 +248,11 @@ for (const mobile of [false,true]) {
     await select('尺子');
     await p.getByText(/再试一次。king/).first().waitFor();
     await select('统治者');
-    await press('换个例子试试');
+    await p.locator('.compare-toggle.continue').press('Enter');
+    await p.waitForFunction(()=>document.activeElement?.matches('.compare-card .question'));
+    assert.match(await p.locator('.compare-card .question:focus').innerText(),/draw a line/);
+    await p.keyboard.press('Tab');
+    assert.equal(await p.locator('.compare-option:focus').count(),1);
     await select('尺子');
     await p.getByText(/首次答对 1 题 · 改对 1 题/).first().waitFor();
     await press('收起辨析');

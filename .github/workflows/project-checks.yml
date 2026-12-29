@@ -122,8 +122,11 @@ jobs:
           npm run prisma:generate --prefix backend-English
       - name: Build trial with an empty database and verify embedded files
         run: |
-          npm run build:app --prefix uniapp-English
+          test ! -e backend-English/dist
+          test ! -e uniapp-English/dist
           node tools/device-trial/build.cjs ios
+          test ! -e backend-English/dist
+          test ! -e uniapp-English/dist
       - name: Compile both editions and run iPhone and iPad UI checks
         run: python3 qa/native/ios-check.py tools/device-trial/output/trial-*/delivery/iPhone/WordQuest-Xcode.zip --simulate
 

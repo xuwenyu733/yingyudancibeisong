@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, nextTick } from 'vue'
+import { comparisonFocusAfterRender } from '../utils/dialog-focus'
 import { contrast, contrastChecks } from '../utils/sense-review'
 
 const props = defineProps<{ word: { id?: string; spelling: string; meaning: string; audioUrl?: string } }>()
@@ -20,7 +21,10 @@ function answer(option: string) {
   replies.value[position.value] = [...attempts.value, option]
 }
 function advance() {
-  if (solved.value && position.value + 1 < checks.value.length) position.value++
+  if (!solved.value || position.value + 1 >= checks.value.length) return
+  const focus = comparisonFocusAfterRender()
+  position.value++
+  if (focus) void nextTick(focus)
 }
 </script>
 <template>
@@ -31,7 +35,7 @@ function advance() {
     <view v-if="opened" class="comparison">
       <view v-if="check">
         <view v-if="checks.length > 1" class="step">辨析 {{ position + 1 }} / {{ checks.length }}</view>
-        <view class="question" aria-live="polite">{{ check.prompt }}</view>
+        <view class="question" tabindex="-1" role="heading" aria-level="3" aria-live="polite">{{ check.prompt }}</view>
         <view class="options">
           <button
             v-for="option in check.options" :key="option" class="compare-option"
@@ -71,7 +75,8 @@ function advance() {
   border: 1px solid #cce6d9;
 }
 .step { font-size: 14px; font-weight: 650; color: #366956; }
-.question { font-weight: 650; }
+.question { font-weight: 650; scroll-margin-block: 16px; }
+.question:focus-visible { outline: 2px solid #a85c14; outline-offset: 3px; border-radius: 4px; }
 .options { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .compare-option,
 .compare-toggle {
