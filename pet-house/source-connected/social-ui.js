@@ -22,7 +22,9 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const results=el('details',undefined,chatView);results.hidden=true;el('summary','举报进度',results);const rows=el('ol',undefined,results);
  const reportStatus=el('button','查看我的举报',chatTools);reportStatus.type='button';
  reportStatus.onclick=()=>void action(async()=>{
+  const serial=chatGeneration;
   const result=await client.request('reports');
+  if(disposed||doc.hidden||!opened||view!=='chat'||serial!==chatGeneration)return;
   rows.replaceChildren();
   for(const item of result.items)el('li',new Date(item.createdAt).toLocaleString('zh-CN')+' · 尾号 '+String(item.id).slice(-5)+' · '+({pending:'待处理',reviewed:'已处理',dismissed:'已结案'}[item.state]||'已提交'),rows);
   results.hidden=!result.items.length;results.open=!results.hidden;notice(results.hidden?'暂无举报记录':'最近的处理状态已列出。');
@@ -69,16 +71,22 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const previousPage=el('button','查看更早的消息');previousPage.onclick=()=>void loadMessages(false,true);
  function hideConversation(){
   latestLink.hidden=true;
+  rows.replaceChildren();results.hidden=true;results.open=false;
   if(peerId&&!chatLocked&&!chatChecking)drafts.set(peerId,text.value);
   ++chatGeneration;
   latest='0';messageRows=[];history.replaceChildren();text.value='';hasOlder=false;
   chatChecking=!!peerId;chatControls();
  }
  let chatLocked=false,chatChecking=false,selectedPeer=null;
- function forgetChat(id){
+ function forgetChat(id,{removed=false}={}){
   drafts.delete(id);pendingSends.delete(id);
   if(peerId!==id)return;
-  ++chatGeneration;latest='0';hasOlder=false;messageRows=[];history.replaceChildren();text.value='';chatChecking=false;chatControls();
+  if(removed){
+   peerId=null;selectedPeer=null;chatLocked=false;
+   chatTitle.textContent='先在好友列表选择“聊天”';
+   if(opened&&view==='chat')notice('好友关系已变化，暂时不能继续聊天。');
+  }
+  ++chatGeneration;latest='0';hasOlder=false;latestLink.hidden=true;messageRows=[];history.replaceChildren();text.value='';chatChecking=false;chatControls();
  }
  clearChat.onclick=()=>void action(async()=>{
   const selected=peerId;
@@ -86,7 +94,15 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   clearingFor.add(selected);chatControls();
   try{
    await client.post('clear-chat',{peerId:selected});
-   forgetChat(selected);if(peerId===selected)notice('已清空双方的聊天记录。');
+   const checking=chatChecking;
+   forgetChat(selected);
+   if(peerId===selected){
+    if(checking){
+     chatChecking=true;
+     if(opened&&view==='chat'&&!doc.hidden)retryChat();
+    }
+    notice('已清空双方的聊天记录。');
+   }
   }finally{clearingFor.delete(selected);chatControls();}
  });
  const deniedPeers=new Set();
@@ -99,7 +115,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  }
  const currentChat=(selected,serial)=>!disposed&&selected===peerId&&serial===chatGeneration;
  function chatError(error,selected,serial){
-  const denied=error.status===403||error.code==='CHAT_DISABLED'||error.code==='CHAT_POLICY_REQUIRED';
+  const denied=error.status===401||error.status===403||error.code==='CHAT_DISABLED'||error.code==='CHAT_POLICY_REQUIRED';
   if(!currentChat(selected,serial)){
    // A late denial for another conversation must not expose its saved draft
    // or clear the text the child is writing to a different friend.
@@ -128,7 +144,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     const read=new Set(ids);
     for(const m of messageRows)if(read.has(m.id))m.unread=false;
    }
-  }catch(error){if(error.status===403)chatError(error,selected,serial);}
+  }catch(error){if(error.status===401||error.status===403)chatError(error,selected,serial);}
   finally{reading=false;}
  }
  let scrollTimer;
@@ -137,7 +153,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   scrollTimer=win.setTimeout(()=>{if(peerId)void confirmRendered(peerId,chatGeneration);},100);
  });
  async function loadMessages(initial=false,older=false){
-  if(!opened||view!=='chat'||!peerId||chatLocked||(!initial&&chatChecking))return;
+  if(!opened||doc.hidden||view!=='chat'||!peerId||chatLocked||(!initial&&chatChecking))return;
   const selected=peerId,serial=chatGeneration,first=messageRows[0]?.id;
   if(older&&(!first||!hasOlder||previousPage.disabled))return;
   if(older)previousPage.disabled=true;
@@ -193,7 +209,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   const ids=new Set(users.map(x=>x.publicId));
   for(const [id,record] of friendRows)if(!ids.has(id)){
    if(record.item.contains(doc.activeElement))friendTab.focus({preventScroll:true});
-   record.item.remove();friendRows.delete(id);forgetChat(id);
+   record.item.remove();friendRows.delete(id);forgetChat(id,{removed:true});
   }
   for(const user of users){
    const id=user.publicId;let record=friendRows.get(id);
@@ -211,7 +227,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
       inviteView.replaceChildren();el('p','正在核对邀请…',inviteView);
       tab('invites');notice('邀请已发出，等待对方确认。');await refresh();
      }finally{inviting.delete(id);invite.disabled=false;}
-    });const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{if(!win.confirm('移除这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('remove',{peerId:id});forgetChat(id);signature='';notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{if(!win.confirm('屏蔽这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('block',{peerId:id,block:true});forgetChat(id);signature='';notice('已屏蔽该账号');});
+    });const more=el('details',undefined,item);el('summary','更多',more);button(more,'移除好友',async()=>{if(!win.confirm('移除这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('remove',{peerId:id});forgetChat(id,{removed:true});resetSearch();signature='';void refresh();notice('已移除好友。重新聊天需要双方再次同意。');});button(more,'屏蔽',async()=>{if(!win.confirm('屏蔽这位好友？双方的聊天记录会清空，参观邀请也会结束。'))return;await client.post('block',{peerId:id,block:true});forgetChat(id,{removed:true});resetSearch();signature='';void refresh();notice('已屏蔽该账号');});
    }
    record.user=user;
    const label=user.name+(user.unread?' · '+user.unread+'条新消息':'');
@@ -238,7 +254,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     else{button(item,invitation.state==='accepted'?'再次参观':'接受并参观',async()=>{if(openingVisit||disposed)return;openingVisit=true;const serial=++visitGeneration;try{if(invitation.state==='pending')await client.post('invitation',{id:invitation.id,action:'accept'});if(disposed||serial!==visitGeneration)return;if(visit)await visit.close();onVisiting(true);close(true);visitAbort=new win.AbortController();const next=await openFriendVisit({client,id:invitation.id,doc,signal:visitAbort.signal,isActive:()=>!disposed&&serial===visitGeneration,onClose:message=>{visit=null;onVisiting(false);if(message&&!disposed){notice(message);showVisitNotice(message,false);}}});if(disposed||serial!==visitGeneration)await next.close();else visit=next;signature='';}catch(error){onVisiting(false);if(!disposed&&serial===visitGeneration)open('invites');throw error;}finally{openingVisit=false;}});if(invitation.state==='pending')button(item,'暂不参观',async()=>{await client.post('invitation',{id:invitation.id,action:'decline'});signature='';notice('已婉拒这次邀请');});}
    }
   }
-  if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId)){forgetChat(peerId);peerId=null;selectedPeer=null;chatLocked=false;chatChecking=false;text.value='';messageRows=[];history.replaceChildren();chatControls();notice('好友关系已变化，暂时不能继续聊天。');}else await loadMessages();}
+  if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId))forgetChat(peerId,{removed:true});else await loadMessages();}
  }catch(error){if(opened)notice(error.message);}finally{busy=false;}}
  let searchSerial=0;
  function resetSearch(){++searchSerial;searchResult.replaceChildren();searchButton.disabled=false;}
@@ -317,6 +333,18 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    event.preventDefault();(event.shiftKey?last:first).focus();
   }
  };doc.addEventListener('keydown',escape);tab('friends');
- const ticker=createVisibleTicker({doc,interval:2500,onTick:()=>void refresh(),onVisible:()=>{lastBackgroundPoll=-Infinity;void refresh();}});void refresh();
+ const ticker=createVisibleTicker({
+  doc,interval:2500,onTick:()=>void refresh(),
+  onHidden(){
+   // A parent or either friend may withdraw access while this window is away.
+   // Drop rendered history now, and invalidate every in-flight history page.
+   if(opened&&view==='chat')hideConversation();
+  },
+  onVisible(){
+   lastBackgroundPoll=-Infinity;
+   if(opened&&view==='chat'&&!chatLocked)retryChat();
+   void refresh();
+  },
+ });void refresh();
  return {open,close,dispose(){disposed=true;win.clearTimeout(scrollTimer);visitAbort?.abort();++visitGeneration;++chatGeneration;ticker.dispose();doc.removeEventListener('keydown',escape);void visit?.close();panel.remove();trigger.remove();inviteToast.remove();}};
 }

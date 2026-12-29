@@ -78,6 +78,58 @@ test('old device snapshot migrates once without losing settled records, changed 
   }finally{fresh.db.close();old.db.close()}
 });
 
+test('a stalled browser install can be retried and old readiness messages cannot hide the new error',async()=>{
+  const events={},timers=new Map(),label={style:{},replaceChildren(msg){this.text=msg;this.button=null},
+    append(button){this.button=button},remove(){this.isConnected=false}};
+  const document={createElement:tag=>tag==='div'?label:{},createTextNode:x=>x,body:{prepend(node){node.isConnected=true}}};
+  const calls=[];
+  const worker={postMessage:message=>calls.push(message)};
+  const pending=Promise.withResolvers();
+  let attempts=0;
+  const serviceWorker={register:async()=>++attempts===1?pending.promise:{update:async()=>{}},
+    ready:Promise.resolve(),controller:worker,addEventListener:(key,fn)=>events[key]=fn};
+  new Function('navigator','document','location','setTimeout','clearTimeout',read('tools/device-trial/mobile/phone-install.js'))(
+    {serviceWorker},document,{protocol:'https:'},(f,ms)=>{timers.set(f,ms);return f},f=>timers.delete(f));
+  const tick=()=>{for(const f of [...timers.keys()]){timers.delete(f);f()}};
+  tick();
+  assert.equal(label.button?.textContent,'重新准备');
+  await label.button.onclick();
+  assert.deepEqual(calls,['trial-status']);
+  events.message({source:worker,data:{kind:'trial-status',ready:true}});
+  assert.match(label.text,/已备好/);
+  pending.reject(new Error('old attempt'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(label.text,/已备好/);
+  events.message({source:worker,data:{kind:'trial-status',ready:false}});
+  events.message({source:{},data:{kind:'trial-status',ready:true}});
+  tick();
+  assert.equal(label.isConnected,true);
+  assert.equal(label.button?.textContent,'重新准备');
+});
+
+test('trial still loads online pages and audio ranges when the browser cache is temporarily unavailable',async()=>{
+  for(const mode of ['open','match','keys']){
+    const events={},requests=[];
+    const fail=async()=>{throw new Error('cache unavailable')};
+    const caches={
+      open:mode==='open'?fail:async()=>({match:mode==='match'?fail:async()=>undefined,put:fail}),
+      keys:fail
+    };
+    const network=async (path,opts)=>{
+      requests.push([path,opts.credentials]);
+      return new Response('abcdef',{headers:{'Content-Type':path.endsWith('.mp3')?'audio/mpeg':'text/html'}});
+    };
+    new Function('self','location','caches','cacheName','essential','fetch',read('tools/device-trial/mobile/phone-worker.js'))(
+      {addEventListener(k,v){events[k]=v}},{origin:'https://example.test'},caches,'wordquest-static-test',[],network);
+    const get=(path,headers)=>{let answer;events.fetch({request:new Request('https://example.test'+path,{headers}),respondWith(r){answer=r}});return answer};
+    assert.equal(await (await get('/room/?roomHostId=example')).text(),'abcdef');
+    const clip=await get('/api/pronunciation/hello.mp3',{Range:'bytes=1-3'});
+    assert.equal(clip.status,206);
+    assert.equal(await clip.text(),'bcd');
+    assert.deepEqual(requests,[['/room/index.html','omit'],['/api/pronunciation/hello.mp3','omit']]);
+  }
+});
+
 test('device trial caches one room shell, both root paths and offline MP3 byte ranges',async()=>{
   const events={};
   const scope='https://web.example.test';
@@ -276,6 +328,7 @@ test('trial album keeps the eight photos and bilingual metadata outside ordinary
   const file=read('tools/device-trial/mobile/on-device.js')
   const slot=new Map(),writes=[]
   const vault={
+    revision:name=>Number((slot.get(name)||'').split('\n')[0]),
     read:name=>slot.get(name)||'',
     write(name,version,value){
       const current=Number(this.read(name).split('\n')[0])
@@ -304,6 +357,14 @@ test('trial album keeps the eight photos and bilingual metadata outside ordinary
   assert.equal(writes.at(-1)[0],'life-alpha')
   assert.ok(writes.at(-1)[1]<100)
   assert.equal(vault.read('album-alpha'),original)
+  // A page that has already read the album must not revive a removed photo.
+  await client.service.act({type:'photo-delete',id:'pic4'})
+  const afterDelete=await again.service.refresh()
+  assert.equal(afterDelete.photos.length,7)
+  assert.equal(afterDelete.photos.some(photo=>photo.id==='pic4'),false)
+  assert.equal(afterDelete.state.ticks,1)
+  await again.service.act({type:'photo-save',draftId:'replacement',title:'新作品',image:'data:image/jpeg;base64,QQ=='})
+  assert.equal((await client.service.refresh()).photos[0].title,'新作品')
 })
 
 test('trial room nickname stays in the matching current profile and frame',async()=>{
@@ -313,11 +374,16 @@ test('trial room nickname stays in the matching current profile and frame',async
   const open=await loadTrial('phone-room',{
     capturePracticeProfile:()=>owner,request:async()=>({child:{id:'alpha',nickname:'示例昵称',grade:3}}),
     requirePracticeProfile:()=>{},roomHostSequence:0,location:{href:'https://test.invalid/'},
-    buildRoomUrl:()=>({url:'/room/index.html',pendingIds:[]}),practiceProfileIsCurrent:()=>current,
+    buildRoomUrl:()=>({url:'/room/index.html',pendingIds:['item'],pendingPayload:'[{"eventId":"item"}]'}),practiceProfileIsCurrent:()=>current,
     window:Object.assign(host,{addEventListener:(_,method)=>{leave=method}})
   },'buildAuthenticatedRoomUrl')
   const result=await open()
   assert.ok(!decodeURIComponent(result.url).includes('示例昵称'))
+  const url=new URL(result.url),hidden=new URLSearchParams(url.hash.slice(1))
+  for(const key of ['childId','grade','pending'])assert.equal(url.searchParams.has(key),false)
+  assert.equal(hidden.get('childId'),'alpha')
+  assert.equal(hidden.get('grade'),'3')
+  assert.deepEqual(JSON.parse(hidden.get('pending')),[{eventId:'item'}])
   assert.equal(host.questTrialDisplay(result.hostId),'示例昵称')
   assert.equal(host.questTrialDisplay('other'),'')
   current=false

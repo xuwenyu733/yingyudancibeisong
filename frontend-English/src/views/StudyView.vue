@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import RecallCard from "../components/RecallCard.vue"
 import SenseReview from "../components/SenseReview.vue"
 import { targetMeaning } from "../utils/sense-review"
 import { practiceFocus, practiceGroup } from '../utils/learning-drills';
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isCourseId } from '../utils/course-packs';
 import { readWordSelection, resolveRetest } from '../utils/practice-storage';
@@ -27,6 +28,26 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
   })
 })
 const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
+const recalling = ref(false)
+const extraKey = computed(() => {
+  const group = draft.value
+  if (!group?.picked || !word.value || assessment.value || group.unitTest || group.waitingForSync ||
+      group.settlementUnconfirmed || group.syncedResult || paused.value || progressChanged.value ||
+      saving.value || loading.value || saveFailed.value) return ''
+  return group.sessionId + ':' + group.cursor + ':' + word.value.id
+})
+watch(extraKey, () => { recalling.value = false }, { flush: 'sync' })
+function toggleRecall(open: boolean) {
+  if (open && (!extraKey.value || !practice.checkProfile())) return
+  stopSpeaking()
+  recalling.value = open
+}
+function listenAgain(example: boolean) {
+  if (recalling.value && extraKey.value && practice.checkProfile()) {
+    if (example) replayExample()
+    else replay()
+  }
+}
 const letters = ['A', 'B', 'C', 'D']
 function choiceState(option: string) {
   const picked = draft.value?.picked
@@ -133,6 +154,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', practice.visibilityChanged)
   window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkOnReturn); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
 function back() {
+  if (recalling.value) { toggleRecall(false); return }
   if (origin) {
     const to = origin === 'tasks' ? '/partner/tasks' : '/partner'
     if (window.history.state?.back?.split('?')[0] === to) router.back()
@@ -145,7 +167,7 @@ function back() {
 <template>
   <div class="study">
     <header class="bar">
-      <button class="exit" :disabled="saving" type="button" @click="back">← 返回</button>
+      <button class="exit" :disabled="saving" type="button" @click="back">← {{ recalling ? '返回本题' : '返回' }}</button>
       <div v-if="!paused && !progressChanged && draft" class="track">
         <div class="progress"><span :style="{ width: progress.percent + '%' }" /></div>
         <span>{{ progress.label }}</span>
@@ -177,6 +199,7 @@ function back() {
       <div v-else-if="loading" class="card" role="status">正在加载本组练习…</div>
       <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
+      <div v-show="!recalling" class="study-source">
       <p v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
         预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
       </p>
@@ -242,7 +265,10 @@ function back() {
         </footer>
         <p v-if="draft.picked && typedExercise" class="own-answer" role="status">你的回答 · {{draft.picked==="—"?"已跳过":draft.picked}}</p>
       <span v-if="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">本题完整句 · {{ completedContext }}</span>
-        <div v-if="draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
+        </div>
+        <RecallCard v-if="extraKey" :key="extraKey" :word="word" :active="recalling" :notice="audioNotice"
+          @toggle="toggleRecall" @listen="listenAgain" />
+        <div v-if="!recalling && draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
           <div v-if="speaking" class="say-card" role="status" aria-live="polite">
             <span v-if="speaking === 1">{{ word.exampleAudioUrl ? '先听一句，跟着读一遍。' : '边看边读一遍。' }}</span>
             <span v-if="speaking === 2">不看英文原句，用「{{ word.spelling }}」说完整句话。</span>

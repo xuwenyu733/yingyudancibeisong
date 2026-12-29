@@ -10,6 +10,9 @@ export const guardianEpoch=()=>epoch;
 export const guardianAction=ref('');
 export const guardianOpen = ref(false);
 export const guardianApproved = ref(false);
+export function guardianApprovalCurrent() {
+  return !!approval && Date.now()<approval.expires && learningSessionIsCurrent(approval.owner);
+}
 let expiry: ReturnType<typeof setTimeout> | undefined;
 export function protectedSetting(path:string) {
   return /^\/children\/[\w-]+\/(current|daily-goal|textbook)$/.test(path) ||
@@ -17,7 +20,7 @@ export function protectedSetting(path:string) {
 }
 
 export function guardianHeaders(path:string):Record<string,string> {
-  if (protectedSetting(path) && approval && Date.now()<approval.expires && learningSessionIsCurrent(approval.owner)) {
+  if (protectedSetting(path) && approval && guardianApprovalCurrent()) {
     return { 'X-Guardian-Grant': approval.value };
   }
   return {};

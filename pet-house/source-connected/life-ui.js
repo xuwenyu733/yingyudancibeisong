@@ -75,11 +75,17 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    }
    const loaded=Math.max(1,gallery?.nextPage||0);resetGallery();
    if(active==='gallery'){
-    try{while(gallery.nextPage<loaded&&gallery.nextPage<gallery.pages)await fetchGalleryPage(gallery);}
-    catch(error){gallery.error=error.message;}
+    const current=gallery;
+    try{while(current===gallery&&!doc.hidden&&current.nextPage<loaded&&current.nextPage<current.pages)await fetchGalleryPage(current);}
+    catch(error){current.error=error.message;}
    }
    render();neighborSaved=neighborAction;return result;
-  }catch(error){if(!disposed){if(error.recoveredState){data=received(error.recoveredState);render();}say(error.message,true);}}
+  }catch(error){if(!disposed){
+    if(error.recoveredState)data=received(error.recoveredState);
+    if(active==='gallery'&&[401,403,404].includes(error.status))refreshGallery();
+    else if(error.recoveredState)render();
+    say(error.message,true);
+  }}
   finally{busy=false;if(!disposed){setBusy();
     if(neighborSaved&&opened&&active==='quests'){
      const row=[...body.querySelectorAll('[data-neighbor-quest]')].find(n=>n.dataset.neighborQuest===action.id);
@@ -97,6 +103,9 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  function render(){
   if(disposed||!opened)return;renderEvents.abort();renderEvents=new win.AbortController();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();const scrollTop=body.scrollTop;
   const neighborsOpen=active==='quests'&&body.querySelector('.life-neighbor-quests')?.open;
+  // Friendship and publication can change on another device. The gallery is
+  // scoped to one visible visit, including requests still fetching more cards.
+  if(active!=='gallery'&&galleryTail)resetGallery();
   galleryTail=null;toolbar.replaceChildren();body.replaceChildren();body.className='life-body';for(const [id,b]of tabButtons)b.setAttribute('aria-selected',String(GROUPS.find(g=>g[0]===id)?.[2].includes(active)));
   panel.dataset.lifePage=active;
   if(active==='lesson'){
@@ -256,7 +265,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   else galleryTail.hidden=true;
  }
  function maybeLoadGallery(){
-  if(!opened||disposed||busy||active!=='gallery'||!galleryTail||gallery.loading||gallery.error||gallery.nextPage>=gallery.pages)return;
+  if(!opened||disposed||doc.hidden||busy||active!=='gallery'||!galleryTail||gallery.loading||gallery.error||gallery.nextPage>=gallery.pages)return;
   if(body.scrollHeight-body.clientHeight-body.scrollTop<=24)void loadMoreGallery();
  }
  async function loadMoreGallery(){
@@ -554,10 +563,17 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   if(disposed)return;restorePreparation();const serial=++loadGeneration;active=TABS.some(x=>x[0]===tab)?tab:'home';body.scrollTop=0;resetGallery();data=null;const hadRoomBeforeLoad=active==='photo'&&currentPhotoRoom();if(hadRoomBeforeLoad)syncPhotoContext(preferredPhrase);sub=active==='kitchen'?'recipes':'plots';returnFocus=doc.activeElement;opened=true;shade.hidden=false;pause(true);exit.focus();render();say('正在同步房间和生活记录…');
   try{const refreshed=await client.refresh({album:active==='photo'});if(disposed||serial!==loadGeneration)return;data=received(refreshed);if(active==='photo')syncPhotoContext(hadRoomBeforeLoad?null:preferredPhrase);render();say(active==='photo'?'已连接私人相册':'生活进度已连接；材料与奖励会自动保存');}catch(error){if(!disposed&&serial===loadGeneration){if(active==='photo'&&photoImage&&photoScope){render();say(photoQuota?'暂时连不上相册。照片还在本页，可以先下载。':'暂时连不上相册。可以继续编辑或下载本机草稿。',true);return;}say(error.message,true);body.replaceChildren();const n=card('暂时没有打开',error.message);button(n,'重新连接',()=>open(active));}}
  }
- function close(){if(disposed)return;if(busy)return say('正在保存，请稍等一下');opened=false;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();++loadGeneration;shade.hidden=true;photoGeneration++;pause(false);returnFocus?.focus?.({preventScroll:true});}
+ function close(){if(disposed)return;if(busy)return say('正在保存，请稍等一下');opened=false;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();++loadGeneration;shade.hidden=true;photoGeneration++;
+  resetGallery();galleryTail=null;toolbar.replaceChildren();body.replaceChildren();data=null;
+  pause(false);returnFocus?.focus?.({preventScroll:true});}
  exit.addEventListener('click',close,listen);shade.addEventListener('keydown',event=>{if(event.defaultPrevented||typingCandidate(event))return;if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){const all=[...panel.querySelectorAll('button,input,select,[tabindex="0"]')].filter(x=>!x.disabled&&x.getClientRects().length);if(!all.length)return;const first=all[0],last=all.at(-1);if(event.shiftKey&&doc.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&doc.activeElement===last){event.preventDefault();first.focus();}}},listen);
  doc.addEventListener('pet-room-interaction',event=>{const {type,detail}=event.detail||{};if(type!=='furniture-trial-end'||detail?.mode!=='craft'||detail.sku!==previewReturn)return;previewReturn=null;if(detail.reason==='return'&&!disposed){void open('craft').then(()=>{if(disposed||!opened||active!=='craft')return;const card=[...body.querySelectorAll('[data-blueprint]')].find(n=>n.dataset.blueprint===detail.sku);card?.scrollIntoView({block:'nearest'});card?.querySelector('button')?.focus({preventScroll:true});});}}, {...listen,capture:true});
- doc.addEventListener('visibilitychange',()=>{if(doc.hidden)stopPhraseAudio();},listen);
+ doc.addEventListener('visibilitychange',()=>{
+  if(doc.hidden)stopPhraseAudio();
+  if(!opened||active!=='gallery')return;
+  if(doc.hidden)refreshGallery();
+  else maybeLoadGallery();
+ },listen);
  win.addEventListener('resize',maybeLoadGallery,listen);
  return {open,openLesson,close,get opened(){return opened;},dispose(){if(disposed)return;const wasOpened=opened;disposed=true;opened=false;++loadGeneration;++photoGeneration;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();events.abort();win.clearInterval(timer);shade.remove();if(wasOpened)pause(false);}};
 }

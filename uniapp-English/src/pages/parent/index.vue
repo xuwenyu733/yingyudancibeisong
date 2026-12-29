@@ -543,6 +543,7 @@ const { choosingArchive, lockedFile, filePassword, credentialRevision, unlockArc
   closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
+  privacyPanel.value?.resetProfile()
   closeDevices();
   clearCredentials()
   changedReminder()

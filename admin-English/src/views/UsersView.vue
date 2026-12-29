@@ -83,11 +83,35 @@ async function copyReceipt() {
   }
 }
 const unsearched = ref(false)
+const parentUnsearched = ref(false)
+const parentSearching = ref(false)
+let parentUntil: string | undefined, childUntil: string | undefined
+let parentsVersion = 0
+let childrenVersion = 0
+const childSearching = ref(false)
+watch(
+  parentQ,
+  () => {
+    parentsVersion++
+    parentUnsearched.value = true
+    parentSearching.value = false
+    parentError.value = ''
+    parentPage.value = 1
+    parentUntil = undefined
+    parents.value = []
+    parentTotal.value = 0
+  },
+  { flush: 'sync' },
+)
 watch(
   childQ,
   () => {
     unsearched.value = true
     childrenVersion++
+    childSearching.value = false
+    childError.value = ''
+    childPage.value = 1
+    childUntil = undefined
     children.value = []
     childTotal.value = 0
     if (!pending.value) creditForm.value.childId = ''
@@ -129,12 +153,9 @@ async function checkHistory(append = false) {
     if (version === receiptVersion) lookupNote.value = '查询失败，请稍后重新查询。'
   }
 }
-let parentUntil: string | undefined, childUntil: string | undefined
-const childSearching = ref(false)
-let parentsVersion = 0
-let childrenVersion = 0
 async function loadParents() {
   const version = ++parentsVersion
+  parentSearching.value = true
   try {
     const res = await fetchParents({
       until: parentUntil,
@@ -145,15 +166,19 @@ async function loadParents() {
     if (version !== parentsVersion) return
     parentUntil = res.until
     parentError.value = ''
+    parentUnsearched.value = false
     parents.value = res.items
     parentTotal.value = res.total
   } catch (error) {
     if (version === parentsVersion) throw error
+  } finally {
+    if (version === parentsVersion) parentSearching.value = false
   }
 }
 
 async function loadChildren() {
   const version = ++childrenVersion
+  childSearching.value = true
   try {
     const res = await fetchChildren({
       until: childUntil,
@@ -170,6 +195,8 @@ async function loadChildren() {
     childTotal.value = res.total
   } catch (error) {
     if (version === childrenVersion) throw error
+  } finally {
+    if (version === childrenVersion) childSearching.value = false
   }
 }
 
@@ -189,6 +216,7 @@ onMounted(reload)
 
 async function searchParents() {
   parentUntil = undefined
+  parentError.value = ''
   parentPage.value = 1
   try {
     await loadParents()
@@ -199,14 +227,12 @@ async function searchParents() {
 
 async function searchChildren() {
   childUntil = undefined
-  childSearching.value = true
+  childError.value = ''
   childPage.value = 1
   try {
     await loadChildren()
   } catch (e) {
     childError.value = e instanceof Error ? e.message : '加载失败'
-  } finally {
-    childSearching.value = false
   }
 }
 
@@ -429,7 +455,9 @@ async function doCredit() {
           @keyup.enter="searchParents"
         />
         <button class="btn ghost sm" type="button" @click="searchParents">搜索</button>
-        <span class="hint">共 {{ parentTotal }}</span>
+        <span class="hint" role="status">{{
+          parentSearching ? '正在查找…' : parentUnsearched ? '输入后请搜索' : '共 ' + parentTotal
+        }}</span>
       </div>
       <div class="table-wrap" tabindex="0">
         <table>
@@ -450,8 +478,8 @@ async function doCredit() {
               <td>{{ p.childrenCount }}</td>
               <td>{{ p.ordersCount }}</td>
             </tr>
-            <tr v-if="!parents.length">
-              <td colspan="5" class="hint">暂无数据</td>
+            <tr v-if="!parents.length && !parentUnsearched && !parentSearching">
+              <td colspan="4" class="hint">暂无数据</td>
             </tr>
           </tbody>
         </table>
@@ -519,7 +547,7 @@ async function doCredit() {
                 </button>
               </td>
             </tr>
-            <tr v-if="!children.length && !unsearched">
+            <tr v-if="!children.length && !unsearched && !childSearching">
               <td :colspan="session.isSuper ? 7 : 6" class="hint">暂无数据</td>
             </tr>
           </tbody>

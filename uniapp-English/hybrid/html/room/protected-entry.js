@@ -26,14 +26,15 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
  window.addEventListener('pagehide',pageHidden);
  function showStatus(value){let badge=document.getElementById('database-sync-status');if(!badge){badge=document.createElement('output');badge.id='database-sync-status';badge.className='social-sync-status';badge.setAttribute('role','status');document.body.append(badge);}badge.replaceChildren();badge.append(document.createTextNode(({synced:'装修已保存',pending:'正在保存装修',offline:'网络中断，装修已保留在本机',conflict:'发现不同版本的存档'})[value.state]||value.message));if(value.state==='conflict'){const retry=document.createElement('button');retry.type='button';retry.textContent='重新进入并检查';retry.onclick=()=>location.reload();badge.append(retry);}badge.dataset.state=value.state;}
  try{
-  access=await connectRoomAccess({apiBase,isActive:()=>!landscape.blocked,onExpired(){
+  access=await connectRoomAccess({apiBase,isActive:()=>!landscape.blocked,onExpired(reason){
    if(disposed)return;
    try{dispose();demoRoom?.dispose();}finally{
     const message=document.createElement('section');message.className='room-entry-message';
     message.setAttribute('role','alert');
-    const title=document.createElement('h1');title.textContent='这台设备已退出家庭登录';
-    const detail=document.createElement('p');detail.textContent='回到学习页重新登录后，可以再进小屋。';
+    const title=document.createElement('h1');title.textContent=reason?.pairingRequired?'这台设备需要重新配对':'这台设备已退出家庭登录';
+    const detail=document.createElement('p');detail.textContent=reason?.pairingRequired?reason.message:'回到学习页重新登录后，可以再进小屋。';
     const back=document.createElement('button');back.type='button';back.textContent='返回学习';back.onclick=exit;
+    if(reason?.pairingRequired&&!embedded){back.textContent='重新配对';back.onclick=()=>location.assign('/');}
     message.append(title,detail,back);
     document.body.replaceChildren(message);back.focus();
    }
@@ -143,8 +144,13 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
  }catch(error){
   if(disposed)return;
   dispose();const app=document.getElementById('app');app.replaceChildren();const box=document.createElement('section');box.className='room-entry-message';const title=document.createElement('h1');title.textContent='从学习页面打开仓鼠屋';const text=document.createElement('p');text.textContent=error.message||'暂时无法连接小屋，请稍后再试';const hint=document.createElement('p');hint.textContent='小屋需要联网核验孩子身份，已有装修会保留。';box.append(title,text,hint);
+  if(error.pairingRequired){
+   title.textContent='这台设备需要重新配对';hint.remove();
+   box.setAttribute('role','alert');
+  }
   if(error.code!==ROOM_ENTRY_REOPEN_REQUIRED){const retry=document.createElement('button');retry.type='button';retry.textContent='重新连接';retry.onclick=()=>location.reload();box.append(retry);}
   if(embedded){const back=document.createElement('button');back.type='button';back.textContent='返回学习';back.onclick=exit;box.append(back);}
+  else if(error.pairingRequired){const back=document.createElement('button');back.type='button';back.textContent='重新配对';back.onclick=()=>location.assign('/');box.append(back);}
   else{
    try{
     const info=await fetch('/api/v1/status',{signal:AbortSignal.timeout(3000)}).then(response=>response.json());

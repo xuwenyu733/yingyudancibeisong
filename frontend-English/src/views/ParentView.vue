@@ -71,8 +71,14 @@ function clearCredentials() {
 // #ifdef H5
 let privacyDelay: ReturnType<typeof setTimeout> | undefined
 function restoreFocus() { clearTimeout(privacyDelay) }
-function loseFocus() { restoreFocus(); privacyDelay = setTimeout(clearCredentials, 30000) }
-function hiddenCredentials() { if (document.hidden) clearCredentials() }
+function concealPrivateFields() {
+  clearCredentials()
+  devicePassword.value = filePassword.value = importPassword.value = ''
+  credentialRevision.value++
+  privacyPanel.value?.conceal()
+}
+function loseFocus() { restoreFocus(); privacyDelay = setTimeout(concealPrivateFields, 30000) }
+function hiddenCredentials() { if (document.hidden) concealPrivateFields() }
 onMounted(() => {
   window.addEventListener('blur', loseFocus)
   window.addEventListener('focus', restoreFocus)
@@ -171,6 +177,7 @@ const { lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchi
   closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
+  privacyPanel.value?.resetProfile()
   closeDevices();
   clearCredentials()
   changedReminder()

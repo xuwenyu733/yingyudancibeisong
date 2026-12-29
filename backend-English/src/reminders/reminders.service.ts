@@ -159,6 +159,7 @@ export class RemindersService {
       `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${encodeURIComponent(token.value)}`,
       {
         method: 'POST',
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -174,13 +175,12 @@ export class RemindersService {
     );
     const data = (await response.json()) as {
       errcode?: number;
-      errmsg?: string;
     };
     if (!response.ok || data.errcode !== 0) {
       if([40001,40014,42001].includes(data.errcode??0) && this.accessToken===token) {
         this.accessToken = undefined;
       }
-      throw new Error(data.errmsg || `微信错误码 ${data.errcode}`);
+      throw new Error('微信提醒未确认送达');
     }
   }
 
@@ -200,16 +200,17 @@ export class RemindersService {
       'https://api.weixin.qq.com/cgi-bin/token' +
         `?grant_type=client_credential&appid=${encodeURIComponent(appId)}` +
         `&secret=${encodeURIComponent(secret)}`,
-      { signal: AbortSignal.timeout(10_000) },
+      { redirect:'error', signal: AbortSignal.timeout(10_000) },
     );
     const data = (await response.json()) as {
       access_token?: string;
       expires_in?: number;
-      errmsg?: string;
+      errcode?: number;
     };
-    if (!response.ok || typeof data.access_token !== 'string' || !data.access_token.trim() ||
+    if (!response.ok || !data || (data.errcode !== undefined && data.errcode !== 0) ||
+        typeof data.access_token !== 'string' || !data.access_token.trim() ||
         (data.expires_in !== undefined && (!Number.isFinite(data.expires_in) || data.expires_in <= 0))) {
-      throw new Error(data.errmsg || '获取 access_token 失败');
+      throw new Error('微信提醒授权暂时无法确认');
     }
     this.accessToken = {
       value: data.access_token,

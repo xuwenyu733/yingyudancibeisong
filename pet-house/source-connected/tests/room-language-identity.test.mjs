@@ -7,7 +7,7 @@ const sessionKey = 'room-private-session:' + origin;
 const identityA = { accountKey: 'learner-one', publicId: 'PET-ONE', name: '孩子一' };
 const identityB = { accountKey: 'learner-two', publicId: 'PET-TWO', name: '孩子二' };
 
-function roomClient({ fragment = '', stored = {}, token, childId, identity,
+function roomClient({ fragment = '', stored = {}, token, childId, identity, paired = false,
   childStatus, redeemStatus, meStatus, failHistory = false, storage = new Map(Object.entries(stored)), gate }) {
   const calls = [];
   const changes = [];
@@ -15,7 +15,7 @@ function roomClient({ fragment = '', stored = {}, token, childId, identity,
   const win = new EventTarget();
   Object.assign(doc, {
     defaultView: win, hidden: false, visibilityState: 'visible',
-    querySelector() { return null; }, getElementById() { return null; },
+    querySelector(selector) { return paired && selector.includes('wq-family-paired') ? {content:'1'} : null; }, getElementById() { return null; },
   });
   Object.assign(win, {
     crypto: globalThis.crypto,
@@ -25,7 +25,7 @@ function roomClient({ fragment = '', stored = {}, token, childId, identity,
       setItem: (key, value) => storage.set(key, value),
       removeItem: (key) => storage.delete(key),
     },
-    location: { pathname: '/index.html', search: '?activity=garden', hash: fragment,
+    location: { origin, pathname: '/index.html', search: '?activity=garden', hash: fragment,
       replace(next) { changes.push(next); } },
     history: { replaceState(_state, _title, next) {
       if (failHistory) throw new Error('WebView history restricted');
@@ -116,6 +116,23 @@ test('temporary ticket service failure preserves the fragment for a deliberate r
   await assert.rejects(client.run(), error => error.code !== ROOM_ENTRY_REOPEN_REQUIRED);
   assert.equal(client.calls.length, 1);
   assert.deepEqual(client.changes, []);
+});
+
+test('missing device pairing during ticket redemption or identity verification requires a fresh entry', async () => {
+  for (const phase of ['redeem','me']) {
+    const client = roomClient({
+      paired:true,fragment:'#roomTicket='+'4'.repeat(64)+'&roomChild=child-a&tag=keep',
+      stored:{[sessionKey]:'b'.repeat(64),[sessionKey+':verified-child']:'{}'},
+      token:'a'.repeat(64),identity:identityA,childId:'child-a',[phase+'Status']:428,
+    });
+    await assert.rejects(client.run(), {code:ROOM_ENTRY_REOPEN_REQUIRED,pairingRequired:true,message:/配对码/});
+    assert.equal(client.calls.length,phase==='redeem'?1:2);
+    assert.deepEqual(client.changes,['/index.html?activity=garden#tag=keep']);
+    assert.equal(client.storage.size,0);
+  }
+  const standalone = roomClient({fragment:'#roomTicket='+'4'.repeat(64),redeemStatus:428});
+  await assert.rejects(standalone.run(),error=>error.code!==ROOM_ENTRY_REOPEN_REQUIRED);
+  assert.deepEqual(standalone.changes,[]);
 });
 
 test('WebView history fallback strips the room ticket and keeps an unrelated fragment', async () => {

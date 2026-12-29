@@ -1,6 +1,7 @@
 import { IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
 
-export const CONSENT_VERSION = 'children-v1';
+import { CONSENT_VERSION } from '../../common/guardian-consent';
+export { CONSENT_VERSION };
 
 export class FamilyLoginDto {
   @IsOptional()

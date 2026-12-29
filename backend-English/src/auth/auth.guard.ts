@@ -23,7 +23,7 @@ export class AuthGuard implements CanActivate {
       if (await this.authService.cleanupPending(request.user)) throw new ForbiddenException('小屋清理中，请家长先完成删除。');
       const response = context.switchToHttp().getResponse<{setHeader(name:string, value:string):void}>();
       response.setHeader('Cache-Control', 'no-store');
-      response.setHeader('X-Room-Binding', this.authService.roomCheckProof(request.user.deviceId));
+      response.setHeader('X-Room-Binding', this.authService.roomCheckProof(request.user.deviceId, request.user.currentChildId));
     }
     return true;
   }

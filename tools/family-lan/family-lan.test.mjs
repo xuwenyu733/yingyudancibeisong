@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rmdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { request } from 'node:https';
@@ -50,6 +50,53 @@ test('配对码一次使用，十分钟换码，重启后只有同一台电脑�
   assert.ok(!pair.authorized({headers:{cookie:req.headers.cookie.slice(0,-1)+'!'}}));
   time+=604800000;
   assert.ok(!pair.authorized(req));
+});
+
+test('移除设备只断开该设备的活动连接，关闭和配对到期都会回收订阅',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let time=1760000000000;
+  const pair=pairing(randomBytes(32),()=>time);
+  function register(client){
+    const result=pair.exchange(pair.fresh().code,client);
+    return {headers:{cookie:result.cookie.split(';')[0]}};
+  }
+  function attach(req){
+    const channel=new EventEmitter();
+    channel.closed=0;
+    channel.destroy=()=>{channel.closed++;channel.emit('close')};
+    assert.ok(pair.authorized(req,channel));
+    return channel;
+  }
+  const owner=register('first'),phone=register('second');
+  const a=attach(owner),b=attach(owner),closed=attach(owner),other=attach(phone);
+  closed.emit('close');
+  pair.forget(pair.list()[0].id);
+  assert.deepEqual([a.closed,b.closed,closed.closed,other.closed],[1,1,0,0]);
+  time+=604800000;
+  t.mock.timers.tick(604800000);
+  assert.equal(other.closed,1);
+  assert.equal(other.listenerCount('close'),0);
+  assert.equal(pair.authorized(phone),false);
+});
+
+test('清单存储失败的设备必须仍可重试解除，新增配对也不能虚报成功',async t=>{
+  const root=await temp(t),file=join(root,'devices.json'),secret=randomBytes(32);
+  const pair=pairing(secret,Date.now,file);
+  const first=pair.exchange(pair.fresh().code,'phone');
+  const req={headers:{cookie:first.cookie.split(';')[0]}};
+  const [device]=pair.list();
+  await mkdir(file+'.tmp');
+  assert.throws(()=>pair.forget(device.id));
+  assert.equal(pair.authorized(req),false);
+  assert.equal(pair.list()[0]?.pendingRemoval,true);
+  const next=pair.fresh().code;
+  assert.equal(pair.exchange(next,'other').status,503);
+  assert.equal(pair.list().length,1);
+  await rmdir(file+'.tmp');
+  assert.ok(pair.forget(device.id));
+  assert.equal(pairing(secret,Date.now,file).authorized(req),false);
+  assert.equal(pair.exchange(next,'other').status,200);
+  assert.equal(pair.list().length,1);
 });
 
 test('错误配对有重试限制，不影响使用新码的其他手机',()=>{
@@ -118,9 +165,11 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   assert.deepEqual(previous.ca,tls.ca);
   assert.notEqual(previous.fingerprint,tls.fingerprint);
   await assert.rejects(createGateway({host:'0.0.0.0'}),/仅允许/);
-  let requests=0, trusted=true;
+  let requests=0, trusted=true, hold;
+  const pending=new Promise(resolve=>{hold=resolve});
   const upstream=createServer((req,res)=>{
     requests++;
+    if(req.url==='/api/study/today?delay=1'){hold(res);return;}
     if(req.url==='/api/v1/designs/current?roomId=room-2')return res.end(JSON.stringify({ok:true,code:null}));
     if(req.url==='/api/v1/designs/publish'||req.url==='/api/v1/designs/current?roomId=room-1')return res.end(JSON.stringify({ok:true,code:'0089',revision:3,name:'草屋',
       shareUrl:'http://127.0.0.1:5213/partner?design=0089',qrImage:'stale-desktop-qr'}));
@@ -199,6 +248,17 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   assert.equal(status.database,undefined);
   trusted=false;
   assert.equal((await get('/api/v1/status',{cookie})).status,503);
+
+  // A phone is removed while its private response is still being prepared.
+  const [phone]=pair.list();
+  const other=pair.exchange(pair.fresh().code,'test-other').cookie.split(';')[0];
+  const slow=get('/api/study/today?delay=1',{cookie}).then(r=>r.body,()=>null);
+  const held=await pending;
+  assert.ok(pair.forget(phone.id));
+  held.end('test child report');
+  assert.equal(await slow,null);
+  assert.equal((await get('/api/study/today',{cookie})).status,428);
+  assert.equal((await get('/api/study/today',{cookie:other})).status,200);
 });
 
 test('independent device list and removal survive pairing service restart',async t=>{

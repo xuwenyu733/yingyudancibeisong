@@ -10,7 +10,10 @@ import {LIFE_CATALOG} from './life-catalog.mjs';
 import {createLifePanel} from './life-ui.js';
 import {BUILTIN_STORAGE,SHOP_CATALOG} from './economy.mjs';
 
-const params=new URLSearchParams(location.search),childId=params.get('childId'),activity=params.get('activity');
+const params=new URLSearchParams(location.search);
+const localProfile=new URLSearchParams(location.hash.slice(1));
+for(const field of ['childId','grade','pending'])if(localProfile.has(field))params.set(field,localProfile.get(field));
+const childId=params.get('childId'),activity=params.get('activity');
 const region=document.getElementById('app');
 const key='local-'+childId;
 const exit=()=>notifyHost('room-access-exit',{});
@@ -114,6 +117,12 @@ function storeForRoom(){
      if(native){
        initialRead??=migrateLegacy().catch(error=>{initialRead=undefined;throw error});
        await initialRead;
+       // A second room can remove a private photo while this view is paused.
+       // Check the small native header instead of transferring all images.
+       const revision=vault.revision?.(albumSlot);
+       if(revision===undefined || revision!==(cachedAlbum?.version||0)){
+         cachedAlbum=nativeRead(albumSlot);
+       }
      }
      const pictures=native?cachedAlbum:await databaseRead(storageId);
      const life=native?nativeRead(lifeSlot):await databaseRead(stateId);

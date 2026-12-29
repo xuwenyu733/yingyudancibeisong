@@ -107,6 +107,63 @@ test('life panel unmount restores controls and stops late async work', {
       assert.equal(count, 0);
     }));
 
+    async function galleryFixture(page) {
+      await page.evaluate(async () => {
+        life.dispose();
+        const {newLifeState} = await import('/life-engine.mjs');
+        window.visibility = visible => {
+          Object.defineProperty(document,'hidden',{value:!visible,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        };
+        window.published = {id:'1',authorName:'好友',title:'好友已撤下的作品',reactions:0,
+          image:'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='};
+        window.requests = 0;
+        window.client = {
+          refresh: async () => ({state:newLifeState(),serverNow:Date.now(),photos:[],albumLoaded:true,activeRoomId:'room-1'}),
+          gallery: async () => ({posts:++requests===1?[published]:[],nextCursor:null}),
+        };
+        window.life = createLifePanel({client,getApi:()=>({setPresentationPaused(){}})});
+        await life.open('gallery');
+      });
+      await page.getByText('好友已撤下的作品',{exact:true}).waitFor();
+    }
+
+    await t.test('returning from another tab never restores a withdrawn gallery entry from cache', () => fixture(async page => {
+      await galleryFixture(page);
+      await page.locator('[data-life-subtab="photo"]').click();
+      await page.locator('[data-life-subtab="gallery"]').click();
+      assert.equal(await page.evaluate(()=>requests),2);
+      assert.equal(await page.locator('.life-photo-thumb').count(),0);
+    }));
+
+    await t.test('a background gallery drops stale images and ignores a late pre-withdrawal result', () => fixture(async page => {
+      await galleryFixture(page);
+      await page.evaluate(()=>visibility(false));
+      assert.equal(await page.locator('.life-photo-thumb').count(),0);
+      assert.equal(await page.evaluate(()=>requests),1);
+      await page.evaluate(()=>{
+        client.gallery=async()=>new Promise(resolve=>{window.finishOld=resolve;});
+        visibility(true);
+      });
+      await page.waitForFunction(()=>!!window.finishOld);
+      await page.evaluate(()=>{
+        visibility(false);
+        client.gallery=async()=>({posts:[],nextCursor:null});
+        visibility(true);
+        finishOld({posts:[published],nextCursor:null});
+      });
+      await page.locator('.life-gallery-tail').filter({hasText:'这里还没有作品'}).waitFor();
+      assert.equal(await page.locator('.life-photo-thumb').count(),0);
+    }));
+
+    await t.test('a denied interaction removes stale gallery contents', () => fixture(async page => {
+      await galleryFixture(page);
+      await page.evaluate(()=>{client.act=async()=>{throw Object.assign(Error('作品已撤下'),{status:404});};});
+      await page.getByRole('button',{name:'为好友已撤下的作品送出好看'}).click();
+      await page.locator('.life-status').filter({hasText:'作品已撤下'}).waitFor();
+      assert.equal(await page.locator('.life-photo-thumb').count(),0);
+    }));
+
     await t.test('repeated open and dispose leaves no controls, timers or paused state', () => fixture(async (page) => {
       const result = await page.evaluate(async () => {
         life.dispose();

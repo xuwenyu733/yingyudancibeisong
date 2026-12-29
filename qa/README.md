@@ -1,5 +1,11 @@
 # 首轮主题课包、试用和复查
 
+## 课后选练复核
+
+在仓库根目录执行 `npm --prefix backend-English run build`，再执行 `npm run review:recall -- <本地空目录>`。打开生成的「逐词优化与试做.html」，可以按词书、题型、练习重点和词条搜索。程序只读取当前教材的公开投影，不查询学生数据库。相同拼写只计一次，相同例句也只计一次。跳过的题面另存一张表，其他主题示例不计入这份统计。
+
+拼写练习只对照书写形式。例句练习按原文核对顺序，相同片段可互换。两种活动都只能在普通答题反馈后进入，不参与首次作答、积分或测评。运行 `node --test qa/recall-round.test.mjs qa/spelling-recall.test.mjs qa/phrase-recall.test.mjs` 核验词库和练习状态。构建电脑端与 H5 后，用 `node --test --test-name-pattern="optional recall" qa/mobile/profile-continuity.test.mjs` 检查两端页面。自动检查不代替教师听校或学生试用。
+
 ## 试用步骤
 
 1. 用隔离环境冻结本轮前的学习流程作为对照。实验组分别使用升级后的练习和升级练习加小屋任务。各组使用同一套目标词、新句子、相近的有效学习时间和相同计分规则。保留本地版本号与课包版本。

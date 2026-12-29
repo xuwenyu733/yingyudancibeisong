@@ -28,7 +28,7 @@ export const BASE_URL = resolveApiBase();
 
 // #ifdef H5
 let pairTask: Promise<boolean> | null = null;
-function pairWithoutLeaving():Promise<boolean> {
+export function pairWithoutLeaving():Promise<boolean> {
   if(pairTask)return pairTask;
   pairTask=new Promise<boolean>(resolve=>{
     uni.showModal({

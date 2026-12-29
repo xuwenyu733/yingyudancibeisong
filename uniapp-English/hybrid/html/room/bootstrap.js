@@ -15,8 +15,42 @@ async function prepareRoomPage(){
   }
   void import('./register-worker.js').catch(()=>{});
 }
-const status=await fetch('/api/v1/status',{cache:'no-store',signal:AbortSignal.timeout(1500)}).then(response=>response.ok?response.json():null).catch(()=>null);
-if(status?.roomAccess){
+// The local gateway can revoke pairing before it even serves the entry
+// modules. Show a usable exit here without relying on another network load.
+const pairingRequired=Symbol();
+async function readRoomStatus(){
+  const paired=document.querySelector('meta[name="wq-family-paired"]')?.content==='1';
+  const sessionKey='room-private-session:'+location.origin;
+  let previousSession;
+  if(paired)try{previousSession=sessionStorage.getItem(sessionKey);}catch{}
+  const response=await fetch('/api/v1/status',{cache:'no-store',signal:AbortSignal.timeout(1500)}).catch(()=>null);
+  if(!paired||response?.status!==428)return response?.ok?response.json().catch(()=>null):null;
+  try{
+    if(previousSession===sessionStorage.getItem(sessionKey)&&!sessionStorage.getItem(sessionKey+':opening')){
+      sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(sessionKey+':verified-child');
+    }
+  }catch{}
+  return pairingRequired;
+}
+const status=await readRoomStatus();
+if(status===pairingRequired){
+  const url=new URL(location.href),fragment=new URLSearchParams(url.hash.slice(1));
+  for(const key of ['roomTicket','roomChild','roomPending','roomWord','pending'])fragment.delete(key);
+  url.hash=fragment.toString();
+  try{history.replaceState(null,'',url);}catch{}
+  const box=document.createElement('section');box.className='room-entry-message';box.setAttribute('role','alert');
+  const title=document.createElement('h1');title.textContent='这台设备需要重新配对';
+  const detail=document.createElement('p');detail.textContent='请回到学习页，让家长用家庭电脑显示的新配对码重新连接。';
+  const back=document.createElement('button'),hostId=params.get('roomHostId');
+  back.type='button';back.textContent=embedded?'返回学习':'重新配对';
+  back.onclick=()=>{
+    if(embedded&&window.parent!==window&&/^[a-z0-9]{1,20}-[a-z0-9]{1,20}$/.test(hostId||'')){
+      window.parent.postMessage({protocolVersion:1,type:'event',event:'room-access-exit',hostId},location.origin);
+    }else location.assign('/');
+  };
+  box.append(title,detail,back);document.getElementById('app').replaceChildren(box);back.focus();
+}else if(status?.roomAccess){
   // An older active worker can still serve cached dependencies on the first online visit after an upgrade.
   const build=new URL(import.meta.url).searchParams;
   const release=build.get('v')?.replaceAll('.','');

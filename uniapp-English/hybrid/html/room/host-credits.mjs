@@ -1,6 +1,9 @@
 const params = new URLSearchParams(location.search);
+// Capture before redeem clears the one-use fragment. Older installed hosts
+// still send their reward list in the search string.
+const pendingPayload = new URLSearchParams((location.hash || '').slice(1)).get('pending') ?? params.get('pending');
 function readPendingFromUrl() {
-  const raw = params.get('pending');
+  const raw = pendingPayload;
   if (!raw) return [];
   try {
     let data;try{data=JSON.parse(raw);}catch{data=JSON.parse(decodeURIComponent(raw));}

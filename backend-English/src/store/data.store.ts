@@ -25,6 +25,7 @@ import {
   WrongRecord,
 } from '../domain/types';
 import { addDays, shanghaiDate } from '../common/day';
+import { CONSENT_VERSION } from '../common/guardian-consent';
 import { capacityForNewWords } from '../study/review-pace';
 import type { Prisma, ReviewState } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -228,10 +229,11 @@ export class DataStore implements OnModuleInit {
 
   async saveParent(parent: ParentUser): Promise<void> {
     // A delayed select must never recreate a family after erasure.
-    await this.prisma.parent.update({
+    const selected = await this.prisma.parent.updateMany({
       where: { id: parent.id, children: { some: { id: parent.currentChildId || '' } } },
       data: { currentChildId: parent.currentChildId },
     });
+    if (!selected.count) throw new ConflictException('孩子档案已变化，请刷新后重新选择。');
   }
 
   async listChildren(parentId: string): Promise<ChildProfile[]> {
@@ -282,6 +284,7 @@ export class DataStore implements OnModuleInit {
   ) {
     if ('textbookId' in data) {
       return this.prisma.$transaction(async db => {
+        await this.requireActiveLearning(parentId, id, db);
         const book = await db.textbook.findFirst({ where: { id: data.textbookId,units:{some:{words:{some:{retired:false}}}} }, select: { grade: true } });
         const prior=await db.child.findFirst({where:{parentId,id}});
         if(prior && data.fromTextbookId!==undefined && (currentCatalogId(prior.textbookId)??'')!==data.fromTextbookId && prior.textbookId!==data.textbookId)
@@ -292,12 +295,16 @@ export class DataStore implements OnModuleInit {
         return this.toChild(await db.child.findUniqueOrThrow({ where: { id } }));
       });
     }
-    const updated = await this.prisma.child.updateMany({ where: { parentId, id, ...expected }, data });
-    return updated.count ? this.findChild(id) : undefined;
+    return this.prisma.$transaction(async db => {
+      await this.requireActiveLearning(parentId, id, db);
+      const updated = await db.child.updateMany({ where: { parentId, id, ...expected }, data });
+      return updated.count ? this.toChild(await db.child.findUniqueOrThrow({where:{id}})) : undefined;
+    });
   }
 
   async promoteChild(parentId:string, id:string, grade:number, expectedBook:string, nextBook:string): Promise<ChildProfile> {
     return this.prisma.$transaction(async db => {
+      await this.requireActiveLearning(parentId, id, db);
       const child = await db.child.findFirst({ where: { id, parentId } });
       if (child?.grade === grade + 1 && child.textbookId === nextBook) return this.toChild(child);
       if (!child || child.grade !== grade || (currentCatalogId(child.textbookId) ?? '') !== expectedBook) {
@@ -319,6 +326,7 @@ export class DataStore implements OnModuleInit {
 
   async undoPromotion(parentId:string,id:string,bookId:string,expectedBook:string) {
     return this.prisma.$transaction(async tx=>{
+      await this.requireActiveLearning(parentId, id, tx);
       const current=await tx.child.findFirst({where:{parentId,id}});
       const valid=current && current.previousBook===bookId && current.previousGrade===current.grade-1 &&
         currentCatalogId(current.textbookId)===expectedBook && !!current.promotedAt;
@@ -722,6 +730,9 @@ export class DataStore implements OnModuleInit {
 
   async saveReminderChoice(parentId:string,fields:{enabled?:boolean;accepted?:boolean;acceptedAt?:Date|null;reminderTime?:string|null},expected?:number) {
     return this.prisma.$transaction(async db=>{
+      if ((fields.enabled || fields.accepted) &&
+          await db.familyCredential.findFirst({where:{parentId,erasureScope:'family'},select:{parentId:true}}))
+        throw new ConflictException('家庭注销中，不能开启学习提醒。');
       const current=await db.reminderSetting.findUnique({where:{parentId}});
       if (expected!==undefined && expected!==(current?.version??0) ||
           fields.accepted===true && current && !current.enabled && expected===undefined)
@@ -775,11 +786,22 @@ export class DataStore implements OnModuleInit {
     return this.toReminder(row);
   }
 
+  // A pending room cleanup keeps a child in the database. It must not
+  // trigger a reminder, but other children can still use the same account.
+  private reminderChildren(day: string, scope?: string | null): Prisma.ChildWhereInput {
+    return {
+      ...(scope?.startsWith('child:') ? { id:{not:scope.slice(6)} } : {}),
+      attempts:{none:{day,diagnosticOnly:false}},
+      practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}},
+    };
+  }
+
   async countUnstudiedChildren(parentId: string, day: string) {
-    return this.prisma.child.count({
-      where: { parentId, attempts: { none: { day, diagnosticOnly: false } },
-        practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}} },
+    const login = await this.prisma.familyCredential.findUnique({
+      where:{parentId},select:{erasureScope:true},
     });
+    if (login?.erasureScope==='family') return 0;
+    return this.prisma.child.count({where:{parentId,...this.reminderChildren(day,login?.erasureScope)}});
   }
 
   async completedUnitToday(childId:string,day:string) {
@@ -792,13 +814,20 @@ export class DataStore implements OnModuleInit {
   // children atomically in case the last learner finished during the scan.
   async claimReminder(parentId: string, day: string, reminderTime: string | null, version: number) {
     return this.prisma.$transaction(async db => {
+      // Recheck the current privacy notice after acquiring delivery credentials.
+      // A WeChat receipt from before family binding cannot replace family consent.
+      const family = await db.familyCredential.findUnique({
+        where:{parentId},select:{consentVersion:true,consentedAt:true,erasureScope:true},
+      });
+      if (family) {
+        if (family.consentVersion!==CONSENT_VERSION || !family.consentedAt || family.erasureScope==='family') return;
+      } else if (!await db.wechatConsent.findFirst({where:{parentId,version:CONSENT_VERSION},select:{parentId:true}})) return;
       const result = await db.reminderSetting.updateMany({
         where: {
           // The time may be identical after the parent revokes and re-enables.
           parentId, enabled: true, accepted: true, reminderTime, version,
           parent: {
-            children: { some: { attempts: { none: { day, diagnosticOnly: false } },
-            practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}} } },
+            children: { some: this.reminderChildren(day,family?.erasureScope) },
             reminderLogs: { none: { day, status: { in: ['sending', 'failed', 'sent'] } } },
           },
           OR: [{ lastSentDay: null }, { lastSentDay: { not: day } }],

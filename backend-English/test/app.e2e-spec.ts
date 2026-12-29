@@ -1015,7 +1015,11 @@ describe('AppController (e2e)', () => {
       expect(reply.reminder(await get('/reminders/status').expect(200))).toMatchObject({
         lastSentDay: null, lastSentAt: null, accepted: true,
       });
-      await db.parent.update({ where:{id:parentId}, data:{openid:'test-' + randomUUID()} });
+      // Move this browser fixture to an opted-in synthetic WeChat family.
+      await db.parent.update({ where:{id:parentId}, data:{
+        openid:'test-' + randomUUID(),
+        wechatConsent:{create:{version:'children-v1',acceptedAt:new Date()}},
+      } });
       const batches = await Promise.all([run(), run()]);
       expect(batches.reduce((sum,r) => sum + reply.batch(r).sent, 0)).toBe(1);
       expect(reply.batch(await run())).toMatchObject({ sent: 0 });

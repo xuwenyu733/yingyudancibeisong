@@ -27,7 +27,6 @@ interface TokenPayload {
 interface WechatSessionResponse {
   openid?: string;
   errcode?: number;
-  errmsg?: string;
 }
 
 @Injectable()
@@ -42,20 +41,40 @@ export class AuthService {
 
   // A room can ask whether this login is still active. This value is never
   // accepted as a learning token and cannot be used to read a child's data.
-  roomCheckProof(id: string) {
-    return id + '.' + createHmac('sha256', this.secret).update('room-status/v1/' + id).digest('hex');
+  roomCheckProof(id: string, childId?: string | null) {
+    // Keep the existing device proof format and never send the child's ID
+    // to room storage. The signed scope distinguishes siblings on one device.
+    const scope = childId ? 'room-status/v2/' + id + '/' + childId : 'room-status/v1/' + id;
+    return id + '.' + createHmac('sha256', this.secret).update(scope).digest('hex');
   }
 
   async checkRoomLogin(header = '') {
     const denied = () => new UnauthorizedException('这次家庭登录已失效，请重新登录。');
     const match = /^RoomCheck ([0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(header);
-    if (!match || !timingSafeEqual(Buffer.from(header.slice(10)), Buffer.from(this.roomCheckProof(match[1])))) throw denied();
+    if (!match) throw denied();
     const device = await this.prisma.familyDevice.findUnique({
       where: { id: match[1] },
-      select: { revokedAt: true, expiresAt: true, revision: true, parent: { select: { authRevision: true } } },
+      select: { revokedAt: true, expiresAt: true, revision: true, parent: { select: {
+        authRevision: true,
+        children: { select: { id: true } },
+        familyLogin: { select: { consentVersion: true, consentedAt: true, erasureScope: true } },
+      } } },
     });
+    // A room that was already open has no learning bearer to recheck. Its
+    // device proof must stop working when the family is being erased too.
+    const consent = device?.parent.familyLogin;
     if (!device || device.revokedAt || device.expiresAt.getTime() <= Date.now() ||
-        device.parent.authRevision !== device.revision) throw denied();
+        device.parent.authRevision !== device.revision ||
+        consent?.consentVersion !== CONSENT_VERSION || !consent.consentedAt ||
+        consent.erasureScope === 'family') throw denied();
+    const received = Buffer.from(header.slice(10));
+    const matches = (childId?: string) =>
+      timingSafeEqual(received, Buffer.from(this.roomCheckProof(match[1], childId)));
+    // Pre-upgrade device-only proofs cannot identify a sibling during a
+    // removal. Require a fresh room entry then, without ending the family login.
+    const active = device.parent.children.some(child =>
+      consent.erasureScope !== 'child:' + child.id && matches(child.id));
+    if (!active && (consent.erasureScope || !matches())) throw denied();
     return { active: true };
   }
 
@@ -288,6 +307,12 @@ export class AuthService {
     if (!parent || parent.authRevision !== (payload.revision ?? 0)) {
       throw new UnauthorizedException('登录已失效，请重新登录');
     }
+    // A deployment can retain the same database and signing secret. A previous
+    // trial bearer must not survive a move to production. A trial converted to
+    // a family has its own device login, even if its original openid remains.
+    if (process.env.NODE_ENV === 'production' && !payload.sid && /^(browser_|dev_)/.test(parent.openid)) {
+      throw new UnauthorizedException('本机体验已结束，请重新登录。');
+    }
     if (payload.sid) {
       const now = new Date();
       const device = await this.prisma.familyDevice.findFirst({
@@ -347,16 +372,19 @@ export class AuthService {
 
     let data: WechatSessionResponse;
     try {
-      const response = await fetch(url);
+      const response = await fetch(url,{redirect:'error',signal:AbortSignal.timeout(10_000)});
+      if (!response.ok) throw new Error();
       data = (await response.json()) as WechatSessionResponse;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
     } catch {
       throw new ServiceUnavailableException('微信登录暂时不可用');
     }
 
-    if (!data.openid) {
-      throw new UnauthorizedException(
-        data.errmsg || '微信登录失败，请重试',
-      );
+    // Provider diagnostics may contain identifiers. They do not belong in
+    // a family response, even if the provider also returned an openid.
+    if ((data.errcode !== undefined && data.errcode !== 0) ||
+        typeof data.openid !== 'string' || !data.openid.trim() || data.openid !== data.openid.trim()) {
+      throw new UnauthorizedException('微信登录失败，请重新打开小程序再试。');
     }
 
     return { openid: data.openid, mode: 'wechat' };

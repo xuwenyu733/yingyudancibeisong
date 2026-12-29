@@ -125,10 +125,14 @@ export function dashboard({ip,port,desktop,mobile,qr,fingerprint,rootExpires,tic
      for(const item of rows){
        const row=document.createElement('p'),stop=document.createElement('button');
        row.textContent='设备 '+item.id.slice(-6)+' · '+new Date(item.since).toLocaleString('zh-CN')+' 配对 · '+new Date(item.expires).toLocaleString('zh-CN')+' 到期 ';
-       stop.textContent='解除配对';stop.onclick=async()=>{
+       if(item.pendingRemoval)row.append('当前连接已断开，但电脑尚未保存。重启前请检查空间并重试。 ');
+       stop.textContent=item.pendingRemoval?'重试解除':'解除配对';stop.onclick=async()=>{
         if(!confirm('解除设备 '+item.id.slice(-6)+' 的配对？其他设备不受影响。'))return;
-        try{const r=await fetch('/forget-device',{method:'POST',headers:{'x-family-device':item.id}});if(!r.ok)throw Error();await refresh(true);}
-        catch{notice.textContent='解除结果未确认，请重新核对设备列表。';}
+         stop.disabled=true;
+         const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);
+         try{const r=await fetch('/forget-device',{method:'POST',headers:{'x-family-device':item.id},signal:ctl.signal});if(!r.ok)throw Error();await refresh(true);}
+         catch{await refresh(true);notice.textContent='解除结果未确认，请重新核对设备列表。';}
+         finally{clearTimeout(timer);stop.disabled=false;}
        };
        row.append(stop);devices.append(row);
      }

@@ -226,7 +226,7 @@ async function refresh() {
   player.hydrate(); hydrateSafeArea(); roomSrc.value = "";
   showTip("正在连接你的小屋…", true);
   try {
-    const entry = await buildAuthenticatedRoomUrl(activity,sharedDesign);
+    const entry = await buildAuthenticatedRoomUrl(activity,sharedDesign,() => serial === roomGeneration && pageActive);
     if (serial !== roomGeneration) return;
     if (!practiceProfileIsCurrent(entry.profile)) throw new Error("档案刚发生切换，请重新打开小屋。");
     handoff = entry;

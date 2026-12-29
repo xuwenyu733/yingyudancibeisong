@@ -103,6 +103,7 @@ async function proxy(req,res,service,port,origin) {
   }
   if (write && !/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')) return fail(res,415,'请从学习页面操作。');
   const payload = write ? await body(req,service==='room' ? 3000000 : 105000).catch(()=>null) : null;
+  if (res.destroyed) return;
   if (write && !payload) return fail(res,413,'内容太大，请缩小后再试。');
   if (write) {
     headers['content-type']='application/json';
@@ -206,12 +207,13 @@ export async function createGateway({host,port,tls,ports,directory,pair}) {
         const data=await body(req,96).then(b=>JSON.parse(b.toString('utf8'))).catch(()=>({}));
         const {status,cookie}=pair.exchange(data?.code,req.socket.remoteAddress);
         if(status===429)res.setHeader('Retry-After','60');
-      if (status!==200) return fail(res,status,status===429?'尝试太多，请等一分钟再试。':'配对码已用过、已过期或不正确，请看电脑上的新码。');
+        if(status===503)return fail(res,503,'电脑未能保存配对，请检查电脑存储空间后重试。');
+        if(status!==200)return fail(res,status,status===429?'尝试太多，请等一分钟再试。':'配对码已用过、已过期或不正确，请看电脑上的新码。');
         res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':cookie}).end('{"ok":true}');
         return;
       }
-      const paired=pair.authorized(req);
-    if(path==='/connection'&&req.method==='GET')return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({paired}));
+      const paired=pair.authorized(req,res);
+      if(path==='/connection'&&req.method==='GET')return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({paired}));
       if (!paired && (path==='/' || path==='/connect' || path==='/index.html') && req.method==='GET') return html(res,pairPage());
       if (!paired) return fail(res,428,'请在家庭电脑上打开配对页，用手机重新配对。');
       if (path==='/connect') return res.writeHead(303,{Location:'/'}).end();
@@ -245,7 +247,7 @@ export async function createGateway({host,port,tls,ports,directory,pair}) {
   server.on('upgrade',(req,socket,head)=>{
     socket.on('error',()=>socket.destroy());
     if (req.method!=='GET' || req.url!=='/api/v1/social/updates' || req.headers.origin!=='https://'+host+':'+port ||
-        !sameOrigin(req,host,port) || !pair.authorized(req)) return socket.destroy();
+        !sameOrigin(req,host,port) || !pair.authorized(req,socket)) return socket.destroy();
     notices(req,socket,head,ports.room);
   });
   server.maxConnections=70;

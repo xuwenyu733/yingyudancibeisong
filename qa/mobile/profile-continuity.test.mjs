@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { resolve, relative, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { chromium, devices } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
+import { phraseRecall } from '../../packages/learning-core/phrase-recall.ts';
 import test from 'node:test';
 
 const origin = 'http://127.0.0.1:49991';
@@ -10,7 +11,7 @@ const token = sub => Buffer.from(JSON.stringify({sub})).toString('base64url') + 
 const headers = {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'*',
   'Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
 const childKey = 'wq-practice-child:alpha';
-const browser = await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined});
+const browser = process.env.QA_H5_ENGINE==='webkit' ? await webkit.launch() : await chromium.launch({executablePath:process.env.QA_CHROMIUM_EXECUTABLE || undefined});
 test.after(() => browser.close());
 
 async function launch(t,mobile,api,withProfile = true) {
@@ -222,6 +223,103 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  test(label+' optional recall supports correction and sentence order without extra submissions',async t=>{
+    const sessionId=randomUUID(),sent=[];
+    const item={id:'seed',spelling:'seed',meaning:'种子',exercise:'write',example:'We plant a seed.',exampleZh:'我们种下一颗种子。'};
+    const ctx=await launch(t,mobile,(req,path)=>{
+      if(path==='/study/practice')return {childId:'first',sessionId,grade:3,title:'花园练习',words:[item]};
+      if(path==='/study/sessions'){
+        sent.push(req.postDataJSON());
+        return {correct:1,total:1,mode:'normal',earnedPoints:10,balance:10,learned:1,reviewed:0};
+      }
+    });
+    const p=await ctx.newPage(), errors=[];
+    p.on('pageerror',err=>errors.push(err.message));
+    if(mobile)await p.setViewportSize({width:320,height:568});
+    const press=sel=>mobile?p.locator(sel).tap():p.locator(sel).click();
+    const shot=async id=>{
+      if(process.env.QA_RECALL_SHOTS)await p.screenshot({path:resolve(process.env.QA_RECALL_SHOTS,label+'-'+id+'.png')});
+    };
+    await p.goto(study);
+    const field=p.locator('.write-box input:visible').first();
+    await field.waitFor();
+    assert.equal(await p.locator('.recall').count(),0);
+    await field.fill(item.spelling);
+    await p.getByText('提交',{exact:true}).first().click();
+    const card=p.locator('.recall-panel');
+    await p.locator('.recall-spelling').waitFor();
+    await shot('entry');
+    if(mobile)await press('.recall-spelling');
+    else await p.locator('.recall-spelling').press('Enter');
+    await card.waitFor();
+    assert.equal(await p.locator('.study-source:visible').count(),0);
+    assert.equal(await card.getByText(item.example,{exact:true}).count(),0);
+    assert.equal(await card.getByText('seed',{exact:true}).count(),0);
+    const options=card.locator('.recall-part');
+    const list=(await options.allTextContents()).map(x=>x.trim());
+    assert.ok(list.includes('e')&&list.includes('ee'));
+    await shot('spelling');
+    await options.nth(list.indexOf('e')).click();
+    await card.locator('.is-wrong').waitFor();
+    await options.nth(list.indexOf('ee')).click();
+    await card.locator('.is-done').waitFor();
+    assert.equal((await card.locator('.is-done').innerText()).trim(),'seed');
+    await press('.recall-done');
+    await press('.recall-phrase');
+    await card.waitFor();
+    const puzzle=phraseRecall(item);
+    assert.deepEqual((await options.allTextContents()).map(x=>x.trim()),puzzle.order.map(i=>puzzle.pieces[i]));
+    await shot('sentence');
+    const tap=async index=>{const option=options.nth(index);if(mobile)await option.tap();else await option.click()};
+    await tap(0);
+    const used=await options.nth(0).boundingBox();
+    const point=[used.x+used.width/2,used.y+used.height/2];
+    if(mobile)await p.touchscreen.tap(...point);else await p.mouse.click(...point);
+    assert.equal(await card.locator('.is-used').count(),1);
+    for(let i=1;i<puzzle.order.length;i++)await tap(i);
+    await card.getByText('从不同处重排',{exact:true}).click();
+    for(let i=await card.locator('.is-used').count();i<puzzle.order.length;i++)await tap(puzzle.order.indexOf(i));
+    await card.locator('.is-done').waitFor();
+    assert.equal((await card.locator('.is-done').innerText()).trim(),item.example);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await shot('completed');
+    await press('.recall-done');
+    assert.equal(sent.length,0);
+    await p.getByText('完成练习',{exact:true}).first().click();
+    await p.getByText('答对 1 / 1',{exact:true}).waitFor();
+    assert.equal(sent.length,1);
+    assert.deepEqual(sent[0].answers,[{wordId:item.id,answer:item.spelling}]);
+    assert.deepEqual(errors,[]);
+  });
+
+  test(label+' optional recall never reveals an assessment answer or restores another profile’s activity',async t=>{
+    for(const assessmentDays of [7,30,undefined]){
+      const sessionId=randomUUID();
+      const ctx=await launch(t,mobile,(_,path)=>path==='/study/practice'?{
+        childId:'first',sessionId,grade:4,assessmentDays,words:[
+          {id:'rain',spelling:'rain',meaning:'雨',exercise:'write',example:'I like the rain.'},
+          {id:'seed',spelling:'seed',meaning:'种子',exercise:'write',example:'This is a seed.'},
+        ]}:undefined);
+      const p=await ctx.newPage();
+      await p.goto(study+(assessmentDays?'?focus=recall'+(assessmentDays===30?'30':''):''));
+      await p.locator('.write-box input:visible').first().fill('rain');
+      await p.getByText('提交',{exact:true}).first().click();
+      await p.getByText('下一题',{exact:true}).first().waitFor();
+      if(assessmentDays){
+        assert.equal(await p.locator('.recall').count(),0);
+      }else{
+        await p.locator('.recall-phrase').click();
+        await p.locator('.recall-panel').waitFor();
+        const sibling=await ctx.newPage();
+        await sibling.goto(origin+'/blank');
+        await sibling.evaluate(key=>localStorage.setItem(key,'second'),childKey);
+        await p.bringToFront();
+        await p.locator('.recall-panel').waitFor({state:'detached'});
+        assert.doesNotMatch(await p.locator('body').innerText(),/I like the rain/);
+      }
+      await p.close();
+    }
+  });
   test(label+' keeps two optional meanings separate without changing the graded answer',async t=>{
     const sessionId=randomUUID();
     const profile={id:'first',nickname:'课堂练习',grade:8};

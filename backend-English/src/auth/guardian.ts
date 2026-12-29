@@ -5,7 +5,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches }
 import { PrismaService } from '../prisma/prisma.service';
 import { ParentUser } from '../domain/types';
 import { AuthService } from './auth.service';
-import { FamilyLoginDto } from './dto/family-login.dto';
+import { CONSENT_VERSION, FamilyLoginDto } from './dto/family-login.dto';
 
 export class EraseDto extends FamilyLoginDto {
   @IsIn(['child', 'family']) scope!: 'child' | 'family';
@@ -143,9 +143,14 @@ export class GuardianService {
     this.handoffs.delete(header);
     if(operation.until<=Date.now() || operation.intent!==this.intent(data))throw deny();
     const {id,deviceId,authRevision}=operation.owner;
+    const deleting = ['family','child:'+data.childId];
     if(!deviceId || !await this.db.familyDevice.findFirst({
       where:{id:deviceId,parentId:id,revision:authRevision,expiresAt:{gt:new Date()},revokedAt:null,
-        parent:{authRevision,children:{some:{id:data.childId}}}},select:{id:true},
+        parent:{authRevision,children:{some:{id:data.childId}},familyLogin:{is:{
+          consentVersion:CONSENT_VERSION,consentedAt:{not:null},
+          ...(data.eraseRoom ? {erasureScope:{in:deleting}} :
+            {OR:[{erasureScope:null},{erasureScope:{notIn:deleting}}]}),
+        }}}},select:{id:true},
     }))throw deny();
     operation.checked=true;
     return { childId:data.childId };
@@ -174,6 +179,7 @@ export class GuardianService {
       throw new ForbiddenException('请先选好要管理的孩子。');
     }
     await this.auth.verifyFamilyCredentials(parent,dto,address);
+    if(await this.auth.cleanupPending(parent))throw new ConflictException('小屋清理中，请先完成删除。');
     const {childId,enabled,visitsEnabled,sharingEnabled,clearChat}=dto;
     if([enabled,visitsEnabled,sharingEnabled,clearChat].filter(v=>v!==undefined).length>1) {
       throw new BadRequestException('请一次只调整一项小屋权限。');
@@ -227,10 +233,18 @@ export class GuardianService {
       const currentIds=await db.child.findMany({where:{parentId:parent.id,...(!family?{id:dto.childId}:{})},select:{id:true},orderBy:{id:'asc'}});
       if(!sameList(currentIds.map(c=>c.id)))throw new ConflictException('孩子名单已变化，请重新核对。');
       const marked=await db.familyCredential.updateMany({
-        where:{parentId:parent.id,parent:{authRevision:parent.authRevision},erasureScope:checkpoint.erasureScope},
+        where:{parentId:parent.id,consentVersion:CONSENT_VERSION,consentedAt:{not:null},
+          parent:{authRevision:parent.authRevision,devices:{some:{id:parent.deviceId,revision:parent.authRevision,revokedAt:null,expiresAt:{gt:new Date()}}}},
+          erasureScope:checkpoint.erasureScope},
         data:{erasureScope:key,erasureSubjects:JSON.stringify(subjects)}
       });
       if(!marked.count)throw new ConflictException('账号状态已变化，请重新登录后再试。');
+      // The external cleanup can be interrupted. Stop reminder delivery in
+      // the same transaction that records withdrawal, before any room call.
+      if(family)await db.reminderSetting.updateMany({
+        where:{parentId:parent.id,OR:[{enabled:true},{accepted:true},{acceptedAt:{not:null}}]},
+        data:{enabled:false,accepted:false,acceptedAt:null,version:{increment:1}},
+      });
       return new Set(verified);
     });
     // Leave time for the gateway to receive an actionable progress response.
@@ -253,7 +267,8 @@ export class GuardianService {
     }
     await this.db.$transaction(async db=>{
       const active = await db.familyCredential.findFirst({where:{parentId:parent.id,erasureScope:key,
-        parent:{authRevision:parent.authRevision,devices:{some:{id:parent.deviceId,revokedAt:null,expiresAt:{gt:new Date()}}}}}});
+        consentVersion:CONSENT_VERSION,consentedAt:{not:null},
+        parent:{authRevision:parent.authRevision,devices:{some:{id:parent.deviceId,revision:parent.authRevision,revokedAt:null,expiresAt:{gt:new Date()}}}}}});
       if (!active) throw new ConflictException('账号状态已变化，请重新登录后确认。');
       if (family) {
         const all = await db.child.findMany({where:{parentId:parent.id},select:{id:true},orderBy:{id:'asc'}});

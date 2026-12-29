@@ -1,7 +1,7 @@
 <template>
   <view ref="studyForm" class="study">
     <view class="bar">
-      <button class="exit" :disabled="saving" @click="back">← 返回</button>
+      <button class="exit" :disabled="saving" @click="back">← {{ recalling ? '返回本题' : '返回' }}</button>
       <text v-if="!paused && !progressChanged && draft" class="muted">{{ progress.label }}</text>
       <text v-if="!paused && !progressChanged" class="tag">{{ title }}</text>
     </view>
@@ -29,6 +29,7 @@
     <view v-else-if="loading" class="card">正在加载本组练习…</view>
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
+      <view v-show="!recalling" class="study-source">
       <view v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
         预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
       </view>
@@ -98,7 +99,10 @@
              leave the native WebView accessibility tree one answer behind. -->
         <view v-if="draft.picked && typedExercise" class="own-answer" role="status">你的回答 · {{draft.picked==="—"?"已跳过":draft.picked}}</view>
       <text v-show="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">本题完整句 · {{ completedContext }}</text>
-        <view v-show="draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
+        </view>
+        <RecallCard v-if="extraKey" :key="extraKey" :word="word" :active="recalling" :notice="audioNotice"
+          @toggle="toggleRecall" @listen="listenAgain" />
+        <view v-show="!recalling && draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
           <view v-if="speaking" class="say-card" role="status" aria-live="polite">
             <text v-if="speaking === 1">{{ word.exampleAudioUrl ? '先听一句，跟着读一遍。' : '边看边读一遍。' }}</text>
             <text v-if="speaking === 2">不看英文原句，用「{{ word.spelling }}」说完整句话。</text>
@@ -121,6 +125,7 @@
 </template>
 
 <script setup lang="ts">
+import RecallCard from "../../components/RecallCard.vue"
 import SenseReview from "../../components/SenseReview.vue"
 import { targetMeaning } from "../../utils/sense-review"
 import { practiceFocus, practiceGroup } from '../../utils/learning-drills';
@@ -128,14 +133,14 @@ import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 // #ifdef APP-PLUS
 import { onBackPress } from '@dcloudio/uni-app';
 // #endif
-import { computed, ref, onUnmounted } from 'vue';
+import { computed, ref, watch, onUnmounted } from 'vue';
 import { usePlayerStore } from '../../stores/player';
 import { isCourseId, type CourseId } from '../../utils/course-packs';
 import { readWordSelection, resolveRetest } from '../../utils/practice-storage';
 import { usePractice } from '../../utils/use-practice';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
-import { nextTick, onMounted, watch } from 'vue';
+import { nextTick, onMounted } from 'vue';
 import { useH5InputLabels } from '../../utils/h5-input-labels';
 import { rememberPracticeResultFocus } from '../../utils/practice-result-focus';
 const studyForm = ref<unknown>(null);
@@ -188,6 +193,26 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   openResult(query);
 });
 const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const recalling = ref(false)
+const extraKey = computed(() => {
+  const group = draft.value
+  if (!group?.picked || !word.value || assessment.value || group.unitTest || group.waitingForSync ||
+      group.settlementUnconfirmed || group.syncedResult || paused.value || progressChanged.value ||
+      saving.value || loading.value || saveFailed.value) return ''
+  return group.sessionId + ':' + group.cursor + ':' + word.value.id
+})
+watch(extraKey, () => { recalling.value = false }, { flush: 'sync' })
+function toggleRecall(open: boolean) {
+  if (open && (!extraKey.value || !practice.checkProfile())) return
+  stopSpeaking()
+  recalling.value = open
+}
+function listenAgain(example: boolean) {
+  if (recalling.value && extraKey.value && practice.checkProfile()) {
+    if (example) replayExample()
+    else replay()
+  }
+}
 const nextLabel = computed(() => {
   const current = draft.value;
   if (saving.value) return '保存中…';
@@ -278,6 +303,7 @@ onMounted(() => {
     } else if (keyboard && event.target.closest('.choice, .write-box .btn')) moveAfterActivation('answer');
   }
   function onConfirm(event: KeyboardEvent) {
+    if (event.key === 'Escape' && recalling.value) { toggleRecall(false); return }
     if (event.key === 'Enter' && !event.isComposing && !event.repeat &&
         event.target instanceof HTMLInputElement && event.target.closest('.write-box')) moveAfterActivation('answer');
   }
@@ -310,6 +336,7 @@ function watchBrowserExit() {
 
 // #ifdef APP-PLUS
 onBackPress(() => {
+  if (recalling.value) { toggleRecall(false); return true }
   if (permittedExit || completed) return false;
   if (saving.value) return true;
   if (!unsaved()) return false;
@@ -382,6 +409,7 @@ onShow(() => {
   else practice.checkOnReturn();
 });
 onHide(() => {
+  recalling.value = false
   visible = false;
   practice.showPractice(false);
   stopListening();
@@ -411,6 +439,7 @@ function cleanup() {
 onUnload(cleanup);
 onUnmounted(cleanup);
 function back() {
+  if (recalling.value) { toggleRecall(false); return }
   const origin = taskOrigin;
   if (origin) return askToLeave(() => returnToTasks(origin, () => { permittedExit = false; }));
   askToLeave(() => uni.switchTab({

@@ -24,7 +24,9 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
   await self.clients.claim();
 })()));
 self.addEventListener('message',event=>{
-  if(event.data==='trial-status')event.waitUntil(caches.open(cacheName).then(complete).then(ready=>event.source?.postMessage({kind:'trial-status',ready})));
+  if(event.data==='trial-status')event.waitUntil(
+    Promise.resolve().then(()=>caches.open(cacheName)).then(complete).catch(()=>false)
+      .then(ready=>event.source?.postMessage({kind:'trial-status',ready})));
 });
 function partial(bytes,header,type){
   const size=bytes.byteLength;
@@ -42,24 +44,26 @@ function partial(bytes,header,type){
   }});
 }
 async function localFile(request,path){
-  const audio=/\.mp3$/i.test(path),cache=await caches.open(audio?voices:cacheName);
-  let response=await cache.match(path);
-  if(!response){
-    if(!audio){
+  const audio=/\.mp3$/i.test(path);
+  let cache,response;
+  try {
+    cache=await caches.open(audio?voices:cacheName);
+    response=await cache.match(path);
+    if(!response&&!audio){
       const old=(await caches.keys()).filter(k=>k.startsWith(staticRoot)&&k!==cacheName).at(-1);
       if(old)response=await (await caches.open(old)).match(path);
     }
-    if(!response){
-      response=await fetch(path,{credentials:'omit'});
-      if(response.status===200&&(!audio||/^audio\//.test(response.headers.get('content-type')||''))){
-        try{
-          await cache.put(path,response.clone());
-          if(audio){
-            const keys=await cache.keys();
-            for (const key of keys.slice(0,-250))await cache.delete(key);
-          }
-        }catch{ /* A full device must still be able to play online. */ }
-      }
+  }catch{ /* Private mode or temporary cache failure. Try the online copy. */ }
+  if(!response){
+    response=await fetch(path,{credentials:'omit'});
+    if(cache&&response.status===200&&(!audio||/^audio\//.test(response.headers.get('content-type')||''))){
+      try{
+        await cache.put(path,response.clone());
+        if(audio){
+          const keys=await cache.keys();
+          for (const key of keys.slice(0,-250))await cache.delete(key);
+        }
+      }catch{ /* A full device must still be able to play online. */ }
     }
   }
   if(response.status===200&&request.headers.has('range')){

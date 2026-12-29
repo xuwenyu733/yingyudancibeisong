@@ -2,8 +2,8 @@
 import { nextTick, ref, watch, onUnmounted, computed } from 'vue'
 import { request } from '../api/http'
 import { errorMessage } from '../utils/format'
-import { guardianAction, guardianOpen, guardianApproved, lockGuardian, acceptGuardian, pendingGuardian } from '../utils/guardian-access'
-import { capturePracticeProfile } from '../utils/practice-storage'
+import { guardianAction, guardianOpen, guardianApproved, guardianApprovalCurrent, lockGuardian, acceptGuardian, pendingGuardian } from '../utils/guardian-access'
+import { capturePracticeProfile, practiceProfileIsCurrent } from '../utils/practice-storage'
 import { learningSessionIsCurrent } from '../utils/learning-session'
 import { clearPrivateCopies, privacyNotice, localWorkKinds, listLocalCopies, removeLocalCopy, type LocalCopy } from '../utils/child-privacy'
 import { read, remove, write } from '../utils/platform-storage'
@@ -45,15 +45,16 @@ function forgetCopy() {
 async function submitReview() {
   if(busy.value || !privacy.value.hasOrders || privacy.value.ticket)return
   const profile=capturePracticeProfile()
+  const seq=turn
   busy.value=true
   try {
     const status=await request<PrivacyStatus>('/auth/guardian/review',{method:'POST'})
-    if(!learningSessionIsCurrent(profile.session) || capturePracticeProfile().childId!==profile.childId)return
+    if(seq!==turn || !practiceProfileIsCurrent(profile))return
     privacy.value=status
     pending.value=status.pending||''
     dialog.value='record'
-  } catch(e){if(learningSessionIsCurrent(profile.session)&&dialog.value==='record')error.value=errorMessage(e)}
-  finally{busy.value=false}
+  } catch(e){if(seq===turn && practiceProfileIsCurrent(profile)&&dialog.value==='record')error.value=errorMessage(e)}
+  finally{if(seq===turn)busy.value=false}
 }
 const title=computed(()=>guardianOpen.value?'请家长确认':dialog.value==='record'?'家庭隐私与数据管理':dialog.value==='leave'?'退出前核对资料':erasePhrase.value)
 const wipe=()=>{password.value=account.value=confirmText.value=error.value=''}
@@ -61,19 +62,31 @@ let turn=0
 function close() {
   turn++
   wipe()
+  copies.value=[]
+  viewing.value=undefined
+  privacy.value={}
+  known.value=confirmRemove.value=dirty.value=false
+  confirmedIds=[]
+  pending.value=accepted.value=affected.value=''
   dialog.value='none'
   busy.value=false
   if(guardianOpen.value) lockGuardian()
 }
+// The panel stays mounted while its parent reloads. Drop the previous
+// profile's private data even when an older request is still running.
+function resetProfile() {
+  close()
+  if(guardianApproved.value && !guardianApprovalCurrent())lockGuardian()
+}
 function leave() {
-  if(guardianApproved.value) void request('/auth/guardian/lock',{method:'POST'}).catch(()=>undefined)
+  if(guardianApprovalCurrent()) void request('/auth/guardian/lock',{method:'POST'}).catch(()=>undefined)
   close()
   lockGuardian()
 }
 function logout() {
   if (props.localOnly) { emit('end'); return }
-  inspectWork()
   close()
+  inspectWork()
   dialog.value='leave'
 }
 function clearSessionNotice(text:string){
@@ -81,6 +94,7 @@ function clearSessionNotice(text:string){
 }
 async function exit(forget:boolean) {
   if(busy.value) return
+  const seq=turn
   busy.value=true
   const profile=capturePracticeProfile()
   try {
@@ -96,8 +110,8 @@ async function exit(forget:boolean) {
       }
     }
     if(learningSessionIsCurrent(profile.session))emit('end')
-  } catch(e){error.value=errorMessage(e)}
-  finally {busy.value=false}
+  } catch(e){if(seq===turn)error.value=errorMessage(e)}
+  finally {if(seq===turn)busy.value=false}
 }
 async function authorize() {
   const challenge=pendingGuardian()
@@ -118,17 +132,14 @@ async function manage() {
   close()
   dialog.value='record'
   const seq=turn
-  privacy.value={}
-  known.value=false;confirmRemove.value=false
+  const profile=capturePracticeProfile()
   copies.value=listLocalCopies()
-  viewing.value=undefined
-  accepted.value=pending.value=''
   inspectWork()
   if(!props.connected)return
   busy.value=true
   try {
     const result=await request<PrivacyStatus>('/auth/guardian/privacy')
-    if (seq!==turn) return
+    if (seq!==turn || !practiceProfileIsCurrent(profile)) return
     if(result.acceptedAt) accepted.value='确认时间 '+new Date(result.acceptedAt).toLocaleDateString()+' · '+result.version
     privacy.value=result
     known.value=true
@@ -145,9 +156,10 @@ async function erase() {
   const profile=capturePracticeProfile()
   const child=props.childId
   if(!family && child!==profile.childId){error.value='档案已切换，请重新核对';return}
+  const ids=confirmedIds.slice()
   const seq=turn
   const data={scope:family?'family':'child',username:account.value.trim(),password:password.value,
-    ...(!family?{childId:child}:{confirmedChildren:confirmedIds}),confirmation:confirmText.value}
+    ...(!family?{childId:child}:{confirmedChildren:ids}),confirmation:confirmText.value}
   password.value=''
   busy.value=true
   error.value=''
@@ -155,7 +167,7 @@ async function erase() {
     const result=await request<{erased:boolean;scope:string}>('/auth/guardian/erase',{method:'POST',data})
     if(!result.erased || result.scope!==data.scope)throw new Error('请重新登录核对删除状态。')
     let failed=false
-    try{clearPrivateCopies(profile.account,props.ids,family?undefined:child||undefined)}
+    try{clearPrivateCopies(profile.account,ids,family?undefined:child||undefined)}
     catch {failed=true}
     if(seq===turn && learningSessionIsCurrent(profile.session)) {
       let noLogout=false
@@ -169,7 +181,7 @@ async function erase() {
   finally{if(seq===turn)busy.value=false}
 }
 watch(guardianOpen,()=>{wipe();dialog.value='none';busy.value=false})
-watch(()=>props.childId,()=>{if(!busy.value && dialog.value!=='none')close()})
+watch(()=>props.childId,()=>{if(showing.value)resetProfile()})
 onUnmounted(leave)
 
 // Keep the verifier above the child picker on phones. Do not allow a Tab
@@ -209,7 +221,7 @@ watch([showing,dialog],async ([visible])=>{
 })
 onUnmounted(()=>{if(typeof document!=='undefined')document.removeEventListener('keydown',key,true)})
 function handleBack(){if(!showing.value)return false;if(!busy.value)close();return true}
-defineExpose({ logout,leave,handleBack })
+defineExpose({ logout,leave,handleBack,resetProfile })
 </script>
 <template>
   <view class="privacy-centre">

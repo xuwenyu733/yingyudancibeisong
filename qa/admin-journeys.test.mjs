@@ -48,11 +48,11 @@ async function fixture(t,custom){
     return send(empty);
   });
   const p=await context.newPage();
-  const login=async(page,name)=>{
+  const login=async(page,name,temporary=false)=>{
     await page.goto(url+'/login');
     await page.locator('input[autocomplete=username]').fill(name);
     await page.locator('input[type=password]').fill('fixture-password');
-    await page.getByRole('checkbox',{name:/仅本标签登录/}).uncheck();
+    if(!temporary)await page.getByRole('checkbox',{name:/仅本标签登录/}).uncheck();
     await page.getByText('进入后台',{exact:true}).click();
     await page.locator('.topbar-user').filter({hasText:name}).waitFor();
   };
@@ -74,6 +74,56 @@ test('后台退出及换账号会使旧标签里的用户资料与发放表单�
   await p.getByText('发放积分',{exact:true}).waitFor({state:'hidden'});
   assert.doesNotMatch(await p.locator('body').innerText(),/qa-owner/);
 });
+test('后台存储无法写退出标记时仍移除本标签会话，刷新不再进入资料页',async t=>{
+  const {p,login}=await fixture(t);
+  await p.getByRole('button',{name:'退出',exact:true}).click();
+  await p.waitForURL('**/login');
+  await login(p,'operator',true);
+  await p.goto(url+'/users');
+  await p.getByText('测试档案',{exact:true}).waitFor();
+  await p.evaluate(()=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(name,...args){
+      if(this===sessionStorage && name==='wq-admin-ended')throw new DOMException('storage full','QuotaExceededError');
+      return set.call(this,name,...args);
+    };
+  });
+  await p.getByRole('button',{name:'退出',exact:true}).click();
+  await p.waitForURL(/\/login/);
+  await p.goto(url+'/users');
+  await p.locator('input[autocomplete=username], .topbar-user').first().waitFor();
+  assert.equal(await p.evaluate(()=>sessionStorage.getItem('wq_admin_token')),null);
+  assert.equal(new URL(p.url()).pathname,'/login');
+});
+
+test('家长搜索字样变化后立即移除旧结果，延迟回执与请求失败都不展示前一户',async t=>{
+  let release;
+  const paused=new Promise(ok=>{release=ok});
+  const {p}=await fixture(t,async({path,q,send})=>{
+    if(path!=='parents')return;
+    if(q==='甲')await paused;
+    if(q==='丙')await send({message:'查找失败'},503);
+    else await send({...empty,total:99,items:[{id:'fixture',nickname:'家庭'+(q||'初始'),openid:'尾号',childrenCount:1,ordersCount:0}]});
+    return true;
+  });
+  const field=p.getByRole('textbox',{name:'搜索家长'});
+  const old=p.getByRole('row').filter({hasText:/家庭(初始|甲)/});
+  await old.waitFor();
+  const first=p.waitForRequest(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  await field.fill('甲');await field.press('Enter');await first;
+  const response=p.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='甲');
+  try{await field.fill('乙')}finally{release()}
+  await (await response).finished();
+  await p.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok()))));
+  assert.equal(await old.count(),0);
+  assert.equal(await p.getByRole('button',{name:'下一页',exact:true}).first().isDisabled(),true);
+  await field.press('Enter');
+  await p.getByRole('row').filter({hasText:'家庭乙'}).waitFor();
+  await field.fill('丙');await field.press('Enter');
+  await p.getByText('查找失败',{exact:true}).waitFor();
+  assert.equal(await p.getByRole('row').filter({hasText:'家庭乙'}).count(),0);
+});
+
 test('发放已成功但回执丢失，重载核对沿用一次操作号',async t=>{
   const ids=[];
   const {p}=await fixture(t,async ({route,path,request,send})=>{

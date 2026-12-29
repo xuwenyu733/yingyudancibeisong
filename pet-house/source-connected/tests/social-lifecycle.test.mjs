@@ -85,6 +85,63 @@ test('friend chat drafts and asynchronous view lifecycle',{skip:!playwright&&'Re
    else{await page.locator('.social-status').filter({hasText:'未允许私聊'}).waitFor();assert(await draft.isDisabled());assert.equal(await draft.inputValue(),'');}
   }
  }));
+ await t.test('background chat hides messages and drafts until renewed consent, even with a late history response',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+   window.visible=v=>{
+    Object.defineProperty(document,'hidden',{value:!v,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+   };
+   window.authorized=message=>({messages:[{id:'1',text:message,mine:false,sentAt:new Date()}]});
+   client.messages=async()=>authorized('旧消息');
+  });
+  await chat(page);
+  const field=page.getByLabel('聊天消息'),log=page.getByRole('log');
+  await field.fill('未发送的练习');
+  await log.getByText('旧消息').waitFor();
+  await page.evaluate(()=>{
+   window.replies=[];
+   client.messages=async()=>new Promise((resolve,reject)=>replies.push({resolve,reject}));
+   panel.open('chat');
+  });
+  await page.waitForFunction(()=>replies.length===1);
+  await page.evaluate(()=>visible(false));
+  assert.equal(await log.innerText(),'');
+  assert.equal(await field.inputValue(),'');
+  assert(await field.isDisabled());
+  await page.evaluate(()=>{visible(true);replies[0].resolve(authorized('迟到的消息'));});
+  await page.waitForFunction(()=>replies.length===2);
+  assert.equal(await log.innerText(),'');
+  assert.equal(await field.inputValue(),'');
+  assert(await field.isDisabled());
+  await page.evaluate(()=>replies[1].resolve(authorized('新核对的消息')));
+  await log.getByText('新核对的消息').waitFor();
+  assert.equal(await field.inputValue(),'未发送的练习');
+  await page.evaluate(()=>{
+   visible(false);
+   client.messages=async()=>{throw Object.assign(Error('家长已关闭私聊'),{status:403});};
+   visible(true);
+  });
+  await page.locator('.social-status').filter({hasText:'家长已关闭'}).waitFor();
+  assert.equal(await log.innerText(),'');
+  assert.equal(await field.inputValue(),'');
+  assert(await field.isDisabled());
+  await page.evaluate(()=>{client.messages=async()=>({messages:[]});panel.open('chat');});
+  await page.waitForFunction(()=>!document.querySelector('.social-panel textarea').disabled);
+  assert.equal(await field.inputValue(),'');
+ }));
+ await t.test('a removed friend cannot remain selected after the friends tab refreshed',()=>pageFor(async page=>{
+  await chat(page);
+  await page.getByLabel('聊天消息').fill('未发的草稿');
+  await page.evaluate(()=>{
+   client.overview=async()=>({friends:[],incoming:[],outgoing:[],invitations:[],blocks:[]});
+   panel.open('friends');
+  });
+  await page.getByText('还没有好友，先搜索对方的ID吧。',{exact:true}).waitFor();
+  await page.getByRole('navigation').getByRole('button',{name:'聊天',exact:true}).click();
+  assert.equal(await page.getByLabel('聊天消息').inputValue(),'');
+  assert(await page.getByLabel('聊天消息').isDisabled());
+  assert.equal(await page.locator('.social-chat strong').innerText(),'先在好友列表选择“聊天”');
+ }));
  await t.test('canceling a keyboard candidate keeps the current chat open',()=>pageFor(async page=>{
   await chat(page);
   const input=page.getByLabel('聊天消息');

@@ -2,13 +2,11 @@
 // credentials to actions taken on an older operator's data.
 const key = 'wq_admin_token'
 const details = 'wq_admin_user'
+const ended = 'wq-admin-ended'
 export function storedToken() {
   try {
-    return (
-      sessionStorage.getItem(key) ||
-      (sessionStorage.getItem('wq-admin-ended') ? '' : localStorage.getItem(key)) ||
-      ''
-    )
+    if (sessionStorage.getItem(ended)) return ''
+    return sessionStorage.getItem(key) || localStorage.getItem(key) || ''
   } catch {
     return ''
   }
@@ -19,6 +17,7 @@ let redirecting = false
 export function assertAdminPage(expected = current) {
   if (storedToken() !== current && !redirecting) {
     redirecting = true
+    document.documentElement.style.visibility = 'hidden'
     window.location.replace('/login')
   }
   if (redirecting || expected !== current) throw new Error('登录账号已变化，请重新打开页面。')
@@ -63,7 +62,7 @@ export function saveLogin(token: string, temporary: boolean) {
   try {
     sessionStorage.removeItem(key)
     localStorage.removeItem(key)
-    sessionStorage.removeItem('wq-admin-ended')
+    sessionStorage.removeItem(ended)
     if (temporary) sessionStorage.setItem(key, token)
     else localStorage.setItem(key, token)
     current = token
@@ -79,8 +78,13 @@ export function endLogin(expected: string) {
   current = ''
   let failed = false
   try {
-    sessionStorage.setItem('wq-admin-ended', '1')
+    // A quota error while writing the marker must never skip token removal.
     sessionStorage.removeItem(key)
+  } catch {
+    failed = true
+  }
+  try {
+    sessionStorage.setItem(ended, '1')
   } catch {
     failed = true
   }

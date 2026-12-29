@@ -59,11 +59,11 @@ function selectNative(script, platform) {
   }).join('\n');
 }
 
-function component(script, platform, modules, globals) {
+function component(script, platform, modules, globals, paired = false) {
   const { code } = transformSync(selectNative(script, platform), {
     format:'cjs', loader:'ts', target:'es2022',
     define: {
-      'import.meta.env.VITE_PAIRED_LAN':JSON.stringify(''),
+      'import.meta.env.VITE_PAIRED_LAN':JSON.stringify(paired ? '1' : ''),
       'import.meta.env.VITE_ROOM_URL':JSON.stringify('https://room.qa-wordquest.net/'),
       'import.meta.env.VITE_ROOM_API_BASE':JSON.stringify('https://room.qa-wordquest.net'),
     },
@@ -78,7 +78,7 @@ function component(script, platform, modules, globals) {
   return module.exports;
 }
 
-function fixture(platform = 'APP-PLUS') {
+function fixture(platform = 'APP-PLUS', connect) {
   const storage = new Map();
   const requests = [];
   const credits = [];
@@ -112,10 +112,10 @@ function fixture(platform = 'APP-PLUS') {
     clearPending: values => { credits.push(...values); return true; },
   };
   const playerModule = { usePlayerStore:() => player };
-  const bridge = run(roomBridge,{
-    '../api/http':{BASE_URL:'https://learning.qa-wordquest.net/api'},
+  const bridge = component(roomBridge,connect?'H5':platform,{
+    '../api/http':{BASE_URL:'https://learning.qa-wordquest.net/api',pairWithoutLeaving:connect},
     './practice-storage':practice,'../stores/player':playerModule,'./room-entry-contract':contracts,
-  });
+  },{...globals,window:{location:{origin:'https://paired.example.test'}}},!!connect);
   const lifecycle = Object.fromEntries(['onShow','onHide','onLoad','onReady'].map(name =>
     [name, callback => { callbacks[name] = callback; }]));
   const page = run(roomPage + '\nexport { onMessage, roomSrc };',{
@@ -167,6 +167,34 @@ function fixture(platform = 'APP-PLUS') {
   return { bridge, page, document, requests, credits, evidence, exits, callbacks, choose, signIn, reply, show, send, courseFixture };
 }
 
+test('a paired phone can reconnect at room entry once, without retrying for another child or after cancel',async()=>{
+  for(const mode of ['restored','cancel','changed','repeated','maintenance','closed']){
+    let prompts=0;
+    let current=true;
+    const reconnect=Promise.withResolvers();
+    const client=fixture('APP-PLUS',()=>{prompts++;return reconnect.promise});
+    const opening=client.bridge.buildAuthenticatedRoomUrl('garden','',()=>current);
+    const failure=mode==='restored'?null:assert.rejects(opening);
+    const deny=()=>client.requests.shift().success({statusCode:mode==='maintenance'?503:428,data:{}});
+    deny();
+    if(mode==='closed')current=false;
+    if(mode==='changed'){client.choose('child-b');client.choose('child-a')}
+    reconnect.resolve(mode!=='cancel');
+    await new Promise(done=>setImmediate(done));
+    assert.equal(prompts,mode==='maintenance'?0:1);
+    if(mode==='restored'){
+      assert.equal(client.requests.length,1);
+      client.reply('child-a');
+      assert.equal((await opening).childId,'child-a');
+    }else{
+      if(mode==='repeated')deny();
+      await failure;
+      assert.ok(prompts<=1);
+    }
+    assert.equal(client.requests.length,0);
+  }
+});
+
 test('a native room ticket arriving after same-family child A to B to A is stale', async () => {
   const client = fixture();
   const opening = client.bridge.buildAuthenticatedRoomUrl('garden');
@@ -212,7 +240,17 @@ test('the current native room handoff excludes the learning bearer and rejects m
   const url = new URL(entry.url, 'https://host.qa-wordquest.net/');
   assert.equal(url.searchParams.get('roomHostId'),entry.hostId);
   assert.match(entry.hostId,/^[a-z0-9]+-[a-z0-9]+$/);
-  assert.equal(url.hash,'#roomTicket=' + ticket + '&roomChild=child-a');
+  const privateFields = new URLSearchParams(url.hash.slice(1));
+  assert.equal(privateFields.get('roomTicket'),ticket);
+  assert.equal(privateFields.get('roomChild'),'child-a');
+  assert.equal(url.searchParams.has('pending'),false);
+  assert.doesNotMatch(decodeURIComponent(url.search),/child-a|study:|learned|activeSeconds/);
+  const apply=new Function('location',hostCredits.replace(/^export /gm,'')+'\nreturn applyPendingCredits;')(url);
+  url.hash='';
+  const received=[];
+  const receipt=await apply({creditLearning:async data=>{received.push(data);return {ok:true}}});
+  assert.deepEqual(receipt.eventIds,[eventId]);
+  assert.equal(received[0].learned,1);
   assert(!entry.url.includes(token('family-a')));
 });
 

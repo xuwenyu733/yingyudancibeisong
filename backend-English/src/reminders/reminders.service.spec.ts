@@ -102,4 +102,14 @@ describe('family reminder delivery with a synthetic provider', () => {
     expect(f.sent).toHaveLength(1);
     expect(f.claim).toHaveBeenCalledWith('one','2026-12-29','20:00',3);
   });
+  it('keeps consent on an inconsistent credential reply and never follows provider redirects', async () => {
+    const f=fixture(async()=>Response.json({errcode:0}),async i=>i===1 ?
+      Response.json({errcode:40001,access_token:'inconsistent'}):Response.json({access_token:'accepted'}));
+    expect((await f.run('one')).failed).toBe(1);
+    expect(f.claim).not.toHaveBeenCalled();
+    expect((await f.run('one')).sent).toBe(1);
+    expect(f.sent).toEqual([['one','accepted']]);
+    const requests=jest.mocked(globalThis.fetch).mock.calls;
+    expect(requests.map(([,init])=>init?.redirect)).toEqual(['error','error','error']);
+  });
 });
