@@ -37,6 +37,12 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
   const savedName=ref(''),unfinished=ref(0)
   let retry:(()=>void)|undefined
   let nativeJob=0,waiting=false;
+  // Only the reply-based native sheet may resume the same visible parent page.
+  // Never keep a typed migration passphrase across a visibility change.
+  function sharingStudy() {
+    passcode.value=repeatPasscode.value='';
+    return waiting;
+  }
   const clearSaved=()=>{nativeJob++;waiting=false;retry=undefined;savedName.value=''}
   const clearExport = () => { clearSaved();unfinished.value=0; passcode.value=repeatPasscode.value=''; exportMessage.value = ''; exporting.value = false; };
   function saveAgain(){if(!exporting.value && !waiting)retry?.()}
@@ -71,13 +77,14 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
       error='系统没有打开保存位置，请检查手机存储后重试。';
       const stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
       const name='WordQuest-'+profile.childId.slice(-6)+'-'+stamp+'.json';
+      const nickname=data.nickname;
       savedName.value=name
       retry=()=>{
         if(!page.current(profile)){clearExport();return}
         try{
           const message=saveFile(sealed,name);
           if(typeof message==='string') {
-            exportMessage.value=data.nickname+' · '+name+'。'+message;
+            exportMessage.value=nickname+' · '+name+'。'+message;
             return;
           }
           const job=++nativeJob;
@@ -98,5 +105,5 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
     }catch{if(page.current(profile))exportMessage.value=error}
     finally{if(page.current(profile)&&!waiting)exporting.value=false}
   }
-  return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport, saveAgain, savedName, unfinished };
+  return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport, sharingStudy, saveAgain, savedName, unfinished };
 }

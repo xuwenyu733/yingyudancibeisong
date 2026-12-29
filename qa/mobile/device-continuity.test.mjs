@@ -221,6 +221,9 @@ test('trial export shows the selected child, textbook and excluded work, then re
   },'useTrialExport')
   let valid=true
   const adapter=api(()=>({start:()=>owner,current:p=>valid&&p===owner}),()=>'五年级下册')
+  adapter.passcode.value=adapter.repeatPasscode.value='typed-before-hiding'
+  assert.equal(adapter.sharingStudy(),false)
+  assert.equal(adapter.passcode.value+adapter.repeatPasscode.value,'')
   adapter.passcode.value=adapter.repeatPasscode.value='test-password'
   await adapter.exportStudy()
   assert.match(text,/示例学生 · 5 年级 · 五年级下册 · 已学 14 词/)
@@ -229,11 +232,14 @@ test('trial export shows the selected child, textbook and excluded work, then re
   assert.match(files[0][1],/^WordQuest-111111-\d{14}\.json$/)
   adapter.saveAgain()
   assert.equal(files.length,1)
+  assert.equal(adapter.sharingStudy(),true)
   native[0]('cancel')
   await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(adapter.sharingStudy(),false)
   assert.match(adapter.exportMessage.value,/已取消/)
   adapter.saveAgain()
   assert.equal(reads,1)
+  assert.equal(adapter.sharingStudy(),true)
   assert.equal(encryptions,1)
   assert.deepEqual(files[0],files[1])
   valid=false
@@ -241,6 +247,7 @@ test('trial export shows the selected child, textbook and excluded work, then re
   await new Promise(resolve=>setImmediate(resolve))
   adapter.saveAgain()
   assert.equal(files.length,2)
+  assert.equal(adapter.sharingStudy(),false)
   assert.equal(adapter.savedName.value,'')
   assert.equal(adapter.exportMessage.value,'')
   valid=true
@@ -255,6 +262,14 @@ test('trial export shows the selected child, textbook and excluded work, then re
   assert.equal(adapter.savedName.value,'')
   assert.match(adapter.exportMessage.value,/已完成/)
   assert.equal(encryptions,2)
+  adapter.passcode.value=adapter.repeatPasscode.value='another-test-passphrase'
+  await adapter.exportStudy()
+  assert.equal(adapter.sharingStudy(),true)
+  adapter.clearExport() // Real navigation or removal still cancels pending callbacks.
+  native[4]('saved')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(adapter.sharingStudy(),false)
+  assert.equal(adapter.savedName.value+adapter.exportMessage.value,'')
 })
 
 test('trial album keeps the eight photos and bilingual metadata outside ordinary life writes',async()=>{

@@ -40,7 +40,8 @@ fs.copyFileSync(local('mobile/export-study.ts'),file('src/utils/export-study.ts'
 edit('src/pages/parent/index.vue',s=>s
  .replace('<script setup lang="ts">', `<script setup lang="ts">
 import { useTrialExport } from "../../utils/export-study";
-const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearExport, saveAgain, savedName, unfinished } = useTrialExport(() => scope,id=>{const b=books.value.find(book=>book.id===id);return b?bookLabel(b):'词书 '+id});`)
+const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearExport, sharingStudy, saveAgain, savedName, unfinished } = useTrialExport(() => scope,id=>{const b=books.value.find(book=>book.id===id);return b?bookLabel(b):'词书 '+id});`)
+ .replace('if (choosingArchive() && document.hidden', 'if ((sharingStudy() || choosingArchive()) && document.hidden')
  .replace('function leaveParent() {','function leaveParent() {\n  clearExport();')
  .replace('<PrivacyCenter ref=', '<PrivacyCenter local-only ref=')
  .replace('const scope = useGuardianPage(() => {','const scope = useGuardianPage(() => {\n  clearExport();')
@@ -85,7 +86,7 @@ const required=[
  ['src/api/http.ts',["export const BASE_URL = location.origin + '/api'",'studyOnDevice({']],
  ['src/main.ts',['wordQuestGoBack:']],
  ['src/pages/auth/login.vue',['开始本机体验','无需账号',trialVersion]],
- ['src/pages/parent/index.vue',['<PrivacyCenter local-only','导出学习记录','重新保存刚才的加密文件','clearExport();','返回开始页',trialVersion]],
+ ['src/pages/parent/index.vue',['<PrivacyCenter local-only','导出学习记录','重新保存刚才的加密文件','clearExport();','(sharingStudy() || choosingArchive()) && document.hidden','返回开始页',trialVersion]],
  ['src/utils/room-bridge.ts',["location.origin + '/room/index.html'","questTrialDisplay"]],
  ['src/pages/room/index.vue',['正在打开你的小屋…','重新打开']],
  ['src/utils/audio.ts',['installedClips(words)']],
