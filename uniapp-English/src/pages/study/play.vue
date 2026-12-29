@@ -28,7 +28,7 @@
     <view v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。自选练习若已过期，请回到首页重新选词。<button class="btn btn-line" @click="back">回到今日冒险</button></view>
     <view v-else-if="loading" class="card">正在加载本组练习…</view>
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
-    <view v-else>
+    <view v-else :key="feedbackStage">
       <view v-show="!recalling" class="study-source">
       <view v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
         预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
@@ -53,7 +53,7 @@
           <text v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</text>
           <text v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</text>
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
-          <view class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点先学一遍会记作借提示。"}}</view>
+          <view class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{ !listeningReady && !typedExercise ? "先点「听发音」，再选答案。" : draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点「先学一遍」会记作借提示。" }}</view>
             <view class="study-tools" :class="{ previewing: preview }">
             <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
             <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>
@@ -89,14 +89,11 @@
           <text class="letter">{{ choiceMark(option, i) }}</text><view v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" /><text v-else-if="picture(option)" class="symbol" aria-hidden="true">{{ picture(option) }}</text><text>{{ option }}</text>
         </button>
       </view>
-      <!-- Keep the feedback controls mounted. Android WebView can omit a
-           freshly inserted live region from its accessibility tree. -->
+      <!-- Keep the action and feedback together in each accessibility group. -->
       <view v-show="!!draft.picked" class="rate-card card" :class="{ corrected: !assessment && draft.correct, retry: !assessment && !draft.correct }" role="group" aria-label="答题反馈">
         <text class="rate-title" role="status" aria-live="polite">{{ answerFeedback }}</text>
         <button class="btn" tabindex="0" :aria-label="nextLabel" :disabled="!draft.picked || saving" @click="next">{{ nextLabel }}</button>
       </view>
-        <!-- Keep adjacent controls stable too: inserting the follow-up panel can
-             leave the native WebView accessibility tree one answer behind. -->
         <view v-if="draft.picked && typedExercise" class="own-answer" role="status">你的回答 · {{draft.picked==="—"?"已跳过":draft.picked}}</view>
       <text v-show="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">本题完整句 · {{ completedContext }}</text>
         </view>
@@ -194,6 +191,10 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
 });
 const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const recalling = ref(false)
+// Android WebView can keep the unanswered accessibility subtree when a
+// choice grid is disabled in place. Refresh the group on that transition,
+// never while typing, replaying sound or toggling an optional activity.
+const feedbackStage = computed(() => !typedExercise.value && draft.value?.picked ? 'choice-feedback' : 'question')
 const extraKey = computed(() => {
   const group = draft.value
   if (!group?.picked || !word.value || assessment.value || group.unitTest || group.waitingForSync ||

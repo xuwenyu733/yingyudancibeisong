@@ -223,7 +223,7 @@ function back() {
             <p v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</p>
             <p v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</p>
             <p v-if="!assessment && expression" class="muted">{{ expression }}</p>
-            <p class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点先学一遍会记作借提示。"}}</p>
+            <p class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{ !listeningReady && !typedExercise ? "先点「听发音」，再选答案。" : draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点「先学一遍」会记作借提示。" }}</p>
             <div class="study-tools" :class="{ previewing: preview }">
               <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" type="button" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
               <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" type="button" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>

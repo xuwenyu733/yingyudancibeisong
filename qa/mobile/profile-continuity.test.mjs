@@ -223,6 +223,33 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  test(label+' optional recall remains accessible after consecutive listening choices',async t=>{
+    const ctx=await launch(t,mobile,(_,path)=>path==='/study/practice'?{
+      sessionId:randomUUID(),childId:'first',grade:3,title:'听力练习',words:[
+        {id:'ear',meaning:'耳朵',spelling:'ear',exercise:'listen',example:'Touch your ear.'},
+        {id:'hand',meaning:'手',spelling:'hand',exercise:'listen',example:'Hold my hand.'},
+        {id:'eye',meaning:'眼睛',spelling:'eye',exercise:'read',example:'Close one eye.'},
+      ],
+    }:undefined);
+    const p=await ctx.newPage();
+    await p.goto(study);
+    for(const meaning of ['耳朵','手']){
+      await p.getByText('先点「听发音」，再选答案。',{exact:true}).waitFor();
+      assert.ok(await p.locator('.choice').first().isDisabled());
+      await p.getByText('听不清？看词作答',{exact:true}).click();
+      const option=p.locator('.choice').filter({hasText:meaning}).first();
+      if(mobile)await option.tap();else await option.click();
+      const next=p.getByRole('button',{name:'下一题',exact:true});
+      await next.waitFor();
+      if(mobile)await p.getByRole('group',{name:'答题反馈'}).getByRole('button',{name:'下一题'}).waitFor();
+      for(const name of ['补全拼写','还原例句']){
+        await p.getByRole('button',{name,exact:true}).waitFor();
+      }
+      await next.click();
+    }
+    await p.locator('.choice').first().waitFor();
+    assert.equal(await p.locator('.recall').count(),0);
+  });
   test(label+' optional recall supports correction and sentence order without extra submissions',async t=>{
     const sessionId=randomUUID(),sent=[];
     const item={id:'seed',spelling:'seed',meaning:'种子',exercise:'write',example:'We plant a seed.',exampleZh:'我们种下一颗种子。'};
