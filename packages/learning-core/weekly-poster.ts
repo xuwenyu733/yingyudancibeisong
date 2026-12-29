@@ -6,6 +6,17 @@ export interface PosterPayload {
   familyOnly?: boolean;
 }
 
+/** Only explicit permission errors should send a parent to system settings. */
+export function posterSaveFailure(reason: unknown) {
+  const error=reason as { errMsg?:string; message?:string } | undefined;
+  const text=String(error?.errMsg || error?.message || reason || '');
+  if(/cancel|取消/i.test(text))return 'cancel';
+  if(/quota|space|full|ENOSPC|磁盘|空间/i.test(text))return 'space';
+  if(/not found|no such file|ENOENT|不存在|找不到文件/i.test(text))return 'file';
+  if(/auth(?:oriz\w*)?\s*(?:deny|denied|fail)|not authorized|permission|拒绝授权|无权限|没有权限/i.test(text))return 'permission';
+  return 'other';
+}
+
 export function weeklyAccuracy(report: Pick<WeeklyReport, 'studiedCount' | 'accuracy'> | null) {
   return report && report.studiedCount > 0 ? report.accuracy + '%' : '—';
 }

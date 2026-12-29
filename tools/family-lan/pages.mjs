@@ -72,7 +72,12 @@ export function pairPage() {
 export function dashboard({ip,port,desktop,mobile,qr,fingerprint,rootExpires,ticket}) {
   return shell('连接手机',`<section><div class="grid"><div>
   <h1>和电脑接着学</h1><p>手机连同一个 Wi-Fi。安卓打开「单词闯关联机版」，iPhone 用相机扫码后在 Safari 打开。</p>
-  <h2>手机地址</h2><b style="overflow-wrap:anywhere">https://${ip}:${port}/</b><h2>一次性配对码</h2>
+  <h2>手机地址</h2>
+  <b id="mobileLink" style="overflow-wrap:anywhere">https://<span id="hostIp">${ip}</span>:${port}/</b>
+  <div><button type="button" class="quiet" id="copyLink">复制手机地址</button>
+  <button type="button" class="quiet" id="copyIp">只复制 IP</button></div>
+  <small id="copyStatus" role="status" aria-live="polite"></small>
+  <h2>一次性配对码</h2>
   <output id="code" aria-label="一次性配对码">—</output>
   <button id="show" type="button">显示配对码</button>
   <button id="retry" type="button">刷新状态</button>
@@ -92,6 +97,22 @@ export function dashboard({ip,port,desktop,mobile,qr,fingerprint,rootExpires,tic
   <p class="tip">配对码只给身边的测试设备，不要转发。原离线版数据仍留在原设备中。</p></section>`,
   `const addr='${ip}', byId=id=>document.getElementById(id),code=byId('code'),time=byId('time'),notice=byId('state'),show=byId('show'),devices=byId('devices');
    let ticket=null,shown=false,syncId=0,lastDevices='',inflight=false;
+   let copyGeneration=0;
+   async function copyAddress(id,label){
+     const turn=++copyGeneration,target=byId(id);
+     try{
+       await navigator.clipboard.writeText(target.textContent);
+       if(turn===copyGeneration)byId('copyStatus').textContent=label+'已复制，不含配对码。';
+     }catch{
+       if(turn!==copyGeneration)return;
+       const range=document.createRange(),selection=window.getSelection();
+       range.selectNodeContents(target);
+       selection?.removeAllRanges();selection?.addRange(range);
+       byId('copyStatus').textContent='请手动复制选中的'+label+'，无需复制配对码。';
+     }
+   }
+   byId('copyLink').onclick=()=>copyAddress('mobileLink','手机地址');
+   byId('copyIp').onclick=()=>copyAddress('hostIp','电脑 IP');
    const paint=()=>{
      const remain=ticket?Math.ceil((ticket.expires-Date.now())/1000):0;
      code.textContent=shown&&remain>0?ticket.code:'—';

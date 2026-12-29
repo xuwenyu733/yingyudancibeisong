@@ -790,11 +790,12 @@ export class DataStore implements OnModuleInit {
 
   // Claim one family notification. Recheck both the selected time and all
   // children atomically in case the last learner finished during the scan.
-  async claimReminder(parentId: string, day: string, reminderTime: string | null) {
+  async claimReminder(parentId: string, day: string, reminderTime: string | null, version: number) {
     return this.prisma.$transaction(async db => {
       const result = await db.reminderSetting.updateMany({
         where: {
-          parentId, enabled: true, accepted: true, reminderTime,
+          // The time may be identical after the parent revokes and re-enables.
+          parentId, enabled: true, accepted: true, reminderTime, version,
           parent: {
             children: { some: { attempts: { none: { day, diagnosticOnly: false } },
             practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}} } },

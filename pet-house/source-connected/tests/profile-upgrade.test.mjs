@@ -82,6 +82,8 @@ test('album image is decoded, center-cropped to 192px and releases its temporary
 
 test('album picker rejects false MIME, oversized and undecodable files and frees failed decodes', async () => {
   await assert.rejects(prepareAvatar(new Blob(['<svg>'], { type: 'image/svg+xml' })), /JPG/);
+  await assert.rejects(prepareAvatar(new Blob([], { type: 'image/png' })), /空文件/);
+  await assert.rejects(prepareAvatar({ type:'image/png',size:NaN }), /无法读取图片大小/);
   await assert.rejects(prepareAvatar(new Blob(['fake'], { type: 'image/png' })), /格式不符/);
   await assert.rejects(prepareAvatar({ type: 'image/png', size: 11 * 1024 * 1024 }), /10MB/);
   const inaccessible = {type:'image/png',size:128,slice:()=>({arrayBuffer:async()=>{throw new Error('provider gone');}})};

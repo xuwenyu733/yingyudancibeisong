@@ -193,7 +193,8 @@ describe('child learning evidence across an isolated SQLite store', () => {
     }
     const report=await reports.weekly(parent);
     expect(report.training?.map(v=>v.attempted)).toEqual([2,3,3,3,3]);
-    expect(report.training?.find(v=>v.focus==='writeSkill')).toMatchObject({correct:3,supported:1});
+    expect(report.training?.find(v=>v.focus==='writeSkill')).toMatchObject({correct:3,supported:1,hinted:1,guidedChoice:0});
+    expect(report.training?.find(v=>v.focus==='buildSkill')).toMatchObject({correct:3,supported:0,hinted:0,guidedChoice:3});
     expect(report.studiedCount).toBe(15);
     expect(report.trainingBreakdown).toMatchObject({silentReading:1,other:0,freshAttempted:3,freshCorrect:3});
     const repeated=await study.start(parent,{mode:'review',focus:'useSkill'});

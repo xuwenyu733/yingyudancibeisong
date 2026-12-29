@@ -1,3 +1,4 @@
+import { alternateFormHint } from './sense-review';
 import { createPracticeTimer, practiceSeconds } from './practice-time';
 import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
 import { completePictures, pictureFor, choiceContrast, dictationCue, practiceChoices, soundContrast } from './practice-choices';
@@ -300,6 +301,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (draft.value.picked === '—') return '可以先看正确答案，再继续下一题。';
     const picked = draft.value.picked;
     const item = word.value;
+    const alternative = item && typedExercise.value && (item.contextAnswer == null || item.contextAnswer === item.spelling)
+      ? alternateFormHint(item,picked) : '';
+    if (alternative) return alternative;
     if (typedExercise.value && item?.usageContrasts?.length) {
       const other = item.usageContrasts.find(row => matchesPracticeSpelling(picked, row.spelling, item.meaning));
       if (other) return '你写的「' + other.spelling + '」对应「' + other.cue + '」。本题练的是「' + item.spelling + '」。';

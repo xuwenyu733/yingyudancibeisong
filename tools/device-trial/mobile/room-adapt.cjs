@@ -24,11 +24,10 @@ change(phone+'life-ui.js',s=>s.replace("const action={type:'photo-save',title:ph
  .replace("如已发布，也将从好友展厅撤下。","")
  .replace("相册作品默认只有自己可查看。","相册仅保存在这台设备上。")
  .replace("['gallery','好友展厅'],","").replace("['photo','memories','gallery']","['photo','memories']")
- .replace("button(toolbar,'邀请朋友参观',()=>{close();onInvite?.();});","")
- .replace("async function download(image,name,draft=false){try{const result=",`async function download(image,name,draft=false){try{if(typeof window.DevicePhotos?.save==='function'){const ok=window.DevicePhotos.save(image);say(ok?'请在系统窗口中选择保存位置。':'这张相片暂时不能导出。',!ok);return;}const result=`));
+ .replace("button(toolbar,'邀请朋友参观',()=>{close();onInvite?.();});",""));
 for(const file of ['on-device.js','profile-storage.mjs'])fs.copyFileSync(local('mobile/'+file),phone+file);
 
-for (const [name,markers] of [['room.js',['receiveCraftedReward(']],['life-ui.js',['window.DevicePhotos','action={type:\'photo-save\',title:photoTitle,caption,phraseId,frame}']]]) {
+for (const [name,markers] of [['room.js',['receiveCraftedReward(']],['life-photo.mjs',['win.DevicePhotos.save','recoverPhotoTransfers']],['life-ui.js',['action={type:\'photo-save\',title:photoTitle,caption,phraseId,frame}']]]) {
  const contents=fs.readFileSync(phone+name,'utf8');
  for(const label of markers)if(!contents.includes(label))throw Error('Room offline integration missing: '+name+' '+label);
  if(name==='life-ui.js' && (contents.includes("button(row,'发布展厅'") || contents.includes("button(row,'从展厅撤下'") || contents.includes("['gallery','好友展厅']") || contents.includes("button(toolbar,'邀请朋友参观'")))throw Error('Online gallery cannot be included in the offline room');

@@ -23,14 +23,21 @@ export function openAndroidProfile({ storage, storageKey }, vault) {
     current = raw === 'null' ? null : raw;
   }
   function commit(value) {
+    const previous=current;
     // Use a tombstone on rollback/removal so old web data can never revive a deleted picture.
     if (!vault.write(slot, revision, value ?? 'null')) {
       throw Error('个人主页没有保存，请检查手机的剩余空间或重新进入。');
     }
+    const verified=vault.read(slot);
+    if(verified!==(revision+1)+'\n'+(value??'null')) {
+      throw Error('个人主页尚未核对成功，原头像已保留，请重新进入。');
+    }
     revision++;
     current = value;
     // Avoid keeping an obsolete private image after upgrading from an earlier trial.
-    try { storage.removeItem(key); } catch { /* The native copy is authoritative. */ }
+    try {
+      if (previous != null && storage.getItem(key)===previous) storage.removeItem(key);
+    } catch { /* The native copy is authoritative. */ }
   }
   const adapter = {
     getItem(name) { return name === key ? current : storage.getItem(name); },

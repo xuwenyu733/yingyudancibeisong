@@ -1,5 +1,6 @@
 // Review only. Do not change a recording based on these indicators alone.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -11,7 +12,9 @@ const library = json('pronunciation/media/index.json'),
   clips = new Map(),
   peaks = [];
 for (const [name, segments] of Object.entries(library)) {
+  if (!/^[ws][0-4][a-f0-9]$/.test(name)) throw Error('未知音频分块');
   const file = join(dir, 'pronunciation/media', name + '.mp3');
+  const data = readFileSync(file);
   const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'f32le', 'pipe:1'], {
     maxBuffer: 96 * 1024 * 1024,
     windowsHide: true,
@@ -25,14 +28,21 @@ for (const [name, segments] of Object.entries(library)) {
   if (sample.length !== segments.reduce((sum, [, , len]) => sum + (len / 120) * 576, 0))
     throw Error('录音长度不一致 ' + name);
   for (const [id, offset, bytes] of segments) {
+    if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(offset) || offset < 0 || bytes < 120 ||
+        offset % 120 || bytes % 120 || offset + bytes > data.length || clips.has(id) ||
+        createHash('sha256').update(data.subarray(offset,offset+bytes)).digest('hex').slice(0,24) !== id)
+      throw Error('录音索引与文件不一致 '+name);
     let peak = 0,
+      fullScaleSamples = 0,
       energy = 0,
       active = 0,
       frames = 0;
     for (let at = (offset / 120) * 576; at < ((offset + bytes) / 120) * 576; at += 144) {
       let e = 0;
       for (let j = at; j < at + 144; j++) {
+        if (!Number.isFinite(sample[j])) throw Error('录音采样无效 '+name);
         peak = Math.max(peak, Math.abs(sample[j]));
+        if (Math.abs(sample[j]) >= 1) fullScaleSamples++;
         e += sample[j] ** 2;
       }
       if (e / 144 > 0.005 ** 2) {
@@ -44,6 +54,7 @@ for (const [name, segments] of Object.entries(library)) {
     const metrics = {
       id,
       peak,
+      fullScaleSamples,
       activeMs: frames * 6,
       activeRms: frames ? Math.sqrt(active / (144 * frames)) : 0,
       fullRms: Math.sqrt(energy / ((bytes / 120) * 576)),
@@ -69,6 +80,10 @@ for (const [word, meaning, , , one, two] of json('data/pep-scenes-v1.json')) {
       meaning,
       one,
       two,
+      peakWord: left.peak,
+      peakExample: right.peak,
+      activeWordMs: left.activeMs,
+      activeExampleMs: right.activeMs,
       ratio,
       fullRatio,
       activeDifferenceDb: 20 * Math.log10(ratio),
@@ -82,6 +97,7 @@ const overview = {
   full: pairs.filter((p) => p.fullRatio > 2 || p.fullRatio < 0.5).length,
   active: pairs.filter((p) => p.ratio > 2 || p.ratio < 0.5).length,
 };
-writeFileSync(destination, JSON.stringify({ overview, peaks, pairs, missing }, null, 2), { flag: 'wx' });
+const sourceId = createHash('sha256').update(JSON.stringify([...clips.keys()].sort())).digest('hex');
+writeFileSync(destination, JSON.stringify({ format:'wordquest-audio-check-v2',sourceId,overview,peaks,pairs,missing }, null, 2), { flag: 'wx' });
 console.log(overview);
 if (overview.silent || missing.length) process.exitCode = 1;

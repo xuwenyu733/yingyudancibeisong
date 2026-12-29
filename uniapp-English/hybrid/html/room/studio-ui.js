@@ -65,7 +65,15 @@ export function createStudioPanel({root,api}){
   for(const b of trialControls.children)b.disabled=t.busy;
   for(const b of trialControls.querySelectorAll('[data-trial-move]'))b.hidden=t.category==='flooring';
   confirm.disabled=t.busy||(!craft&&(!t.valid||missing>0));
-  confirm.textContent=craft?'返回工坊制作':t.busy?'正在保存…':t.owned?'确认免费摆放':`确认兑换 · ${t.price} 积分`;
+  const label=craft?'返回工坊制作':t.busy?'正在保存…':t.owned?'确认免费摆放':`确认兑换 · ${t.price} 积分`;
+  if(confirm.textContent!==label){
+    if(craft||t.busy||t.owned)confirm.textContent=label;
+    else {
+      confirm.textContent='';
+      el('span','确认兑换',confirm);
+      el('span',` · ${t.price} 积分`,confirm);
+    }
+  }
  }
  const nudge=el('button','跟我学布置',root,'studio-guide-nudge');nudge.hidden=true;
  nudge.setAttribute('aria-label','跟我学布置，打开新手指南');

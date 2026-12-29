@@ -17,6 +17,39 @@ public final class Vault {
     if(name==null||!name.matches("study|study-backup|(?:album|life|profile)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))throw new IOException();
     return new File(dir,"wq-"+name+".bin");
   }
+  // A header probe avoids passing a second 24 MiB snapshot over the bridge
+  // on each save. Only the compare-and-swap below can authorize replacement.
+  @JavascriptInterface public int revision(String name) {
+    synchronized(lock){
+      try{
+        File file=slot(name);
+        if(!file.exists())return 0;
+        try(DataInputStream in=new DataInputStream(new FileInputStream(file))){
+          int tag=in.readInt(),version=in.readInt(),length=in.readInt();
+          return tag==MAGIC&&version>0&&length>0&&length<=MAX_SIZE&&length+44L==file.length()?version:-1;
+        }
+      }catch(Exception e){return -1;}
+    }
+  }
+  private boolean canReplace(File file,int expected)throws Exception{
+    if(!file.exists())return expected==0;
+    if(expected==0)return false;
+    try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+      if(in.readInt()!=MAGIC||in.readInt()!=expected)return false;
+      int length=in.readInt();
+      if(length<1||length>MAX_SIZE||length+44L!=file.length())return false;
+      byte[] stored=new byte[32],chunk=new byte[Math.min(length,32768)];
+      in.readFully(stored);
+      MessageDigest digest=MessageDigest.getInstance("SHA-256");
+      while(length>0){
+        int n=Math.min(chunk.length,length);
+        in.readFully(chunk,0,n);
+        digest.update(chunk,0,n);
+        length-=n;
+      }
+      return MessageDigest.isEqual(stored,digest.digest());
+    }
+  }
   @JavascriptInterface public String read(String name){
     synchronized(lock){
       try{
@@ -37,17 +70,14 @@ public final class Vault {
   @JavascriptInterface public boolean write(String name,int expected,String value){
     synchronized(lock){
       if(expected<0||expected==Integer.MAX_VALUE||value==null||value.isEmpty()||value.length()>MAX_SIZE)return false;
+      File stage=null;
       try{
         File path=slot(name);
-        if(path.exists()){
-          try(DataInputStream in=new DataInputStream(new FileInputStream(path))){
-            if(in.readInt()!=MAGIC||in.readInt()!=expected||in.readInt()+44L!=path.length())return false;
-          }
-        }else if(expected!=0)return false;
+        if(!canReplace(path,expected))return false;
         byte[] bytes=value.getBytes(StandardCharsets.UTF_8);
         if(bytes.length>MAX_SIZE)return false;
         byte[] digest=MessageDigest.getInstance("SHA-256").digest(bytes);
-        File stage=new File(dir,path.getName()+".new");
+        stage=new File(dir,path.getName()+".new");
         try(FileOutputStream f=new FileOutputStream(stage);
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(f))){
           out.writeInt(MAGIC);out.writeInt(expected+1);out.writeInt(bytes.length);
@@ -56,6 +86,7 @@ public final class Vault {
         Os.rename(stage.getPath(),path.getPath());
         return true;
       }catch(Exception fail){return false;}
+      finally{if(stage!=null&&stage.isFile())stage.delete();}
     }
   }
 }

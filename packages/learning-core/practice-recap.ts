@@ -28,10 +28,13 @@ import { matchesPracticeSpelling } from './learning-drills';
 export { matchesPracticeSpelling };
 
 import { spellingFeedback } from './spelling-feedback';
+import { alternateFormHint } from './sense-review';
 export { spellingFeedback };
 
 export function reviewMistake(item: RecapWord) {
   if (!['write', 'dictation', 'context', 'tiles'].includes(item.exercise)) return '';
+  const alternative = alternateFormHint({ ...item, id:item.wordId }, item.userAnswer);
+  if (alternative) return alternative;
   if (item.usageCue && item.answerCue) {
     return item.userAnswer.trim() + '（' + item.answerCue + '）。本题用 ' + item.spelling + '（' + item.usageCue + '）。';
   }

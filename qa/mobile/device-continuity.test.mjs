@@ -56,14 +56,24 @@ test('device trial caches one room shell, both root paths and offline MP3 byte r
   const keys=[];
   const caches={open:async()=>({match:async k=>{keys.push(k);return new Response('abcdef',{headers:{'Content-Type':'audio/mpeg'}})}})};
   new Function('self','location','caches','cacheName','essential',read('tools/device-trial/mobile/phone-worker.js'))({addEventListener(k,v){events[k]=v}},{origin:scope},caches,'wordquest-static-test',[]);
-  const get=(path,range)=>{let p;events.fetch({request:new Request(scope+path,{headers:range?{Range:range}:{}}),respondWith(v){p=v}});return p};
+  const get=(path,range,method='GET')=>{let p;events.fetch({request:new Request(scope+path,{method,headers:range?{Range:range}:{}}),respondWith(v){p=v}});return p};
   for(const request of ['/','/index.html','/room/index.html?roomHostId=one','/room/index.html?roomHostId=two'])await get(request);
   assert.deepEqual(keys,['/index.html','/index.html','/room/index.html','/room/index.html']);
   const addr='/api/pronunciation/fake.mp3';
   for(const [request,expected] of [['bytes=1-3','bcd'],['bytes=-2','ef'],['bytes=3-','def']]){
     const response=await get(addr,request);assert.equal(response.status,206);assert.equal(await response.text(),expected);
   }
-  assert.equal((await get(addr,'bytes=10-')).status,416);
+  const head=await get(addr,'Bytes=-2','HEAD');
+  assert.equal(head.status,206);
+  assert.equal(head.headers.get('content-range'),'bytes 4-5/6');
+  assert.equal(head.headers.get('content-length'),'2');
+  assert.equal(await head.text(),'');
+  for(const value of ['bytes=10-','bytes=-0','bytes=-','bytes=5-2','bytes=5','bytes=2-3,4-5','bytes=99999999999999999999999-']){
+    const invalid=await get(addr,value);
+    assert.equal(invalid.status,416);
+    assert.equal(invalid.headers.get('content-range'),'bytes */6');
+    assert.equal(await invalid.text(),'');
+  }
 });
 test('native navigation failure can be retried without sending duplicate host commands',()=>{
   const txt=read('uniapp-English/scripts/bootstrap-app.template.js');
@@ -136,6 +146,25 @@ test('trial worker creation and active timeout are recoverable without skipping 
   assert.equal((await queued).data,'ok')
 })
 
+test('native study storage distinguishes a stale revision, corruption and the per-file limit without copying the current file for every write',async()=>{
+  let current=3,reads=0,writes=0;
+  const vault={
+    revision:()=>current,
+    read:()=>{reads++;return current===4?'!':'3\nold'},
+    write:()=>{writes++;return current!==4}
+  };
+  const transfer=await loadTrial('phone-client',{location:new URL('https://appassets.androidplatform.net/'),window:{QuestVault:vault}},'nativeTransfer');
+  assert.equal(transfer('write',2,'abc').conflict,true);
+  assert.equal(transfer('write',3,'abc').nearLimit,false);
+  assert.equal(transfer('write',3,'A'.repeat(21*1024*1024)).nearLimit,true);
+  assert.match(transfer('write',3,'A'.repeat(24*1024*1024+1)).error,/单项/);
+  assert.equal(reads,0);
+  assert.equal(writes,2);
+  current=4;
+  assert.match(transfer('write',4,'abc').error,/校验/);
+  assert.equal(reads,1);
+});
+
 test('trial verifies a native lost-write receipt by revision and exact bytes, never writes twice',async()=>{
   const src=read('tools/device-trial/mobile/work.js')
   for(const [stored,recovered] of [['3\nsnapshot',true],['4\nsnapshot',false],['3\ndifferent',false]]){
@@ -150,14 +179,15 @@ test('trial verifies a native lost-write receipt by revision and exact bytes, ne
 })
 
 test('trial export shows the selected child, textbook and excluded work, then reuses sealed data after cancel only for this child',async()=>{
-  let text='',reads=0,encryptions=0,listener
+  let text='',reads=0,encryptions=0
+  const native=[]
   const files=[],owner={childId:'student-111111'}
   const data={format:'wordquest.review.v1',textbookId:'test',nickname:'示例学生',grade:5,count:14}
   const api=await loadTrial('export-study',{
     uni:{showModal:options=>{text=options.content;options.success({confirm:true})}},
     request:async()=>{reads++;return data},
     sealArchive:async()=>{encryptions++;return {protected:'sealed'}},
-    window:{addEventListener:(_,fn)=>{listener=fn},DevicePhotos:{saveStudy:(value,name)=>{files.push([value,name]);return true}}},
+    window:{DevicePhotos:{saveStudy:(value,name)=>{files.push([value,name]);return new Promise(resolve=>native.push(resolve))}}},
     onUnmounted:()=>{},ref:value=>({value}),
     localWorkKinds:()=>['未完成的练习'],localPracticeChoices:()=>[{fresh:false},{fresh:true},{fresh:true,waiting:true}]
   },'useTrialExport')
@@ -169,14 +199,34 @@ test('trial export shows the selected child, textbook and excluded work, then re
   assert.match(text,/未完成或待提交 2 组/)
   assert.equal(adapter.passcode.value,'')
   assert.match(files[0][1],/^WordQuest-111111-\d{14}\.json$/)
-  listener({detail:'cancel'});assert.match(adapter.exportMessage.value,/已取消/)
+  adapter.saveAgain()
+  assert.equal(files.length,1)
+  native[0]('cancel')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(adapter.exportMessage.value,/已取消/)
   adapter.saveAgain()
   assert.equal(reads,1)
   assert.equal(encryptions,1)
   assert.deepEqual(files[0],files[1])
-  valid=false;adapter.saveAgain()
+  valid=false
+  native[1]('saved')
+  await new Promise(resolve=>setImmediate(resolve))
+  adapter.saveAgain()
   assert.equal(files.length,2)
   assert.equal(adapter.savedName.value,'')
+  assert.equal(adapter.exportMessage.value,'')
+  valid=true
+  adapter.passcode.value=adapter.repeatPasscode.value='test-password'
+  await adapter.exportStudy()
+  native[2]('failed')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(adapter.exportMessage.value,/未完成/)
+  adapter.saveAgain()
+  native[3]('saved')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(adapter.savedName.value,'')
+  assert.match(adapter.exportMessage.value,/已完成/)
+  assert.equal(encryptions,2)
 })
 
 test('trial album keeps the eight photos and bilingual metadata outside ordinary life writes',async()=>{

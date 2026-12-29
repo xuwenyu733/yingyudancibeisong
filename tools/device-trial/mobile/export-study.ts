@@ -11,9 +11,11 @@ type Archive = { format: 'wordquest.review.v1'; count: number; nickname: string 
 // browser download action. Never send it to a remote service from this build.
 function saveFile(archive: Awaited<ReturnType<typeof sealArchive>>,name:string) {
   const json = JSON.stringify(archive);
-  const native = (window as Window & { DevicePhotos?: { saveStudy?: (s: string,name:string) => boolean } }).DevicePhotos;
+  const native = (window as Window & { DevicePhotos?: { saveStudy?: (s: string,name:string) => boolean | Promise<string> } }).DevicePhotos;
   if (native?.saveStudy) {
-    if (!native.saveStudy(json,name)) throw Error();
+    const response=native.saveStudy(json,name);
+    if (!response) throw Error();
+    if (typeof response!=='boolean')return response;
     return '请在系统窗口中选择保存位置。取消后可重新导出。';
   }
   const link = document.createElement('a');
@@ -34,20 +36,14 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
   const exportMessage = ref('');
   const savedName=ref(''),unfinished=ref(0)
   let retry:(()=>void)|undefined
-  const clearSaved=()=>{retry=undefined;savedName.value=''}
+  let nativeJob=0,waiting=false;
+  const clearSaved=()=>{nativeJob++;waiting=false;retry=undefined;savedName.value=''}
   const clearExport = () => { clearSaved();unfinished.value=0; passcode.value=repeatPasscode.value=''; exportMessage.value = ''; exporting.value = false; };
-  function saveAgain(){if(!exporting.value)retry?.()}
-  const result=(event:Event)=>{
-    if(!retry || !guardian().start())return;
-    const status=(event as CustomEvent).detail;
-    if(status==='saved')clearSaved()
-    if(['saved','cancel','failed'].includes(status))exportMessage.value=status==='saved'?'本次系统导出已完成。':status==='cancel'?'已取消，原档案仍保留。':'导出未完成，请核对保存位置后重试。';
-  };
-  window.addEventListener('wq-export-result',result);
-  onUnmounted(()=>window.removeEventListener('wq-export-result',result));
+  function saveAgain(){if(!exporting.value && !waiting)retry?.()}
+  onUnmounted(clearExport);
   async function exportStudy(){
     const page=guardian(),profile=page.start();
-    if(!profile?.childId||exporting.value)return;
+    if(!profile?.childId||exporting.value||waiting)return;
     if(Array.from(passcode.value.trim()).length<10||passcode.value!==repeatPasscode.value){
       exportMessage.value='请设置至少 10 位独立迁移口令，并核对两次输入。';return;
     }
@@ -78,12 +74,29 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
       savedName.value=name
       retry=()=>{
         if(!page.current(profile)){clearExport();return}
-        try{exportMessage.value=data.nickname+' · '+name+'。'+saveFile(sealed,name)}
+        try{
+          const message=saveFile(sealed,name);
+          if(typeof message==='string') {
+            exportMessage.value=data.nickname+' · '+name+'。'+message;
+            return;
+          }
+          const job=++nativeJob;
+          exporting.value=waiting=true;
+          exportMessage.value='请在系统窗口选择保存位置或分享方式。';
+          void message.catch(()=>'failed').then(status=>{
+            if(job!==nativeJob)return;
+            if(!page.current(profile)){clearExport();return}
+            exporting.value=waiting=false;
+            if(status==='saved')clearSaved();
+            exportMessage.value=status==='saved'?'系统已完成本次导出。':status==='cancel'?
+              '已取消，原档案仍保留。':'导出未完成，请核对保存位置后重试。';
+          });
+        }
         catch{exportMessage.value=error}
       }
       retry()
     }catch{if(page.current(profile))exportMessage.value=error}
-    finally{if(page.current(profile))exporting.value=false}
+    finally{if(page.current(profile)&&!waiting)exporting.value=false}
   }
   return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport, saveAgain, savedName, unfinished };
 }

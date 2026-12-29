@@ -142,9 +142,27 @@ test('phone room keeps the profile above the HUD, a readable pet name and usable
     assert.equal(await name.evaluate(n=>n.offsetHeight),size[2]);
     const original=await state();
     await tap('.room-mobile-dock button');
+    const planter=page.locator('.room-shop__card:has([data-trial-sku="clover-planter"])');
+    await planter.waitFor();
+    const large=await page.addStyleTag({content:'.pet-room-view .room-shop__card :is(.room-shop__price,.room-shop__buy),.studio-trial .studio-primary {font-size:19px!important}'});
+    await page.setViewportSize({width:690,height:315});
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    const fits=await planter.evaluate(card=>{
+      const action=card.querySelector('.room-shop__buy');
+      const button=action.getBoundingClientRect();
+      const price=card.querySelector('.room-shop__price').getBoundingClientRect();
+      const wish=card.querySelector('.room-shop__wish').getBoundingClientRect();
+      return {inside:action.scrollWidth<=action.clientWidth+1, short:button.height<66,
+        below:button.top>=Math.max(price.bottom,wish.bottom)-1, wide:button.width>price.width};
+    });
+    assert.deepEqual(fits,{inside:true,short:true,below:true,wide:true});
     await tap('[data-trial-sku="clover-planter"]');
     const confirmTrial=page.locator('.studio-trial .studio-primary');
     assert.equal(await confirmTrial.textContent(),'确认兑换 · 120 积分');
+    assert(await confirmTrial.evaluate(b=>b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1));
+    await large.evaluate(el=>el.remove());
+    await page.setViewportSize({width:385,height:740});
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
     const valid=await page.evaluate(()=>HamsterRoom.getFurnitureTrial().valid);
     assert.equal(await confirmTrial.isEnabled(),valid && original.balance>=120);
     if(original.balance<120 && valid) {

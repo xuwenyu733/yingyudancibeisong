@@ -25,8 +25,8 @@ html[data-room-landscape-layout] .pet-room-view .room-shop__eyebrow{display:none
 html[data-room-landscape-layout] .pet-room-view .room-shop__header{padding:5px 10px}
 html[data-room-landscape-layout] .pet-room-view .room-shop__tabs{grid-template-columns:repeat(8,minmax(0,1fr));padding:4px}
 html[data-room-landscape-layout] .pet-room-view .room-shop__tab{min-height:32px;font-size:10px;padding:0 2px}
-html[data-room-landscape-layout] .pet-room-view .room-shop__card-bottom{display:flex;gap:5px;align-items:center}
-html[data-room-landscape-layout] .pet-room-view .room-shop__buy{width:auto;flex:1;min-width:0;min-height:32px;padding:5px 6px}
+html[data-room-landscape-layout] .pet-room-view .room-shop__card-bottom{display:grid;gap:5px;align-items:center}
+html[data-room-landscape-layout] .pet-room-view .room-shop__buy{width:100%;min-width:0;min-height:40px;padding:5px 6px}
 html[data-room-landscape-layout] .pet-room-view .room-shop__wish{min-height:32px}
 html[data-room-landscape-layout="compact"] .pet-room-view .room-mobile-dock{top:max(6px,env(safe-area-inset-top));bottom:max(6px,env(safe-area-inset-bottom));padding:3px;gap:1px}
 html[data-room-landscape-layout="compact"] .pet-room-view .room-mobile-action{gap:1px}

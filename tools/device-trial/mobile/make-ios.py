@@ -7,15 +7,19 @@ out=Path('delivery/iPhone')
 out.mkdir(parents=True,exist_ok=True)
 (app/'WordQuest.xcodeproj').mkdir(parents=True,exist_ok=True)
 subprocess.run(['node','mobile/apple-icons.cjs'],check=True)
-plist=dict(CFBundleDisplayName="单词闯关体验",CFBundleName='WordQuest',CFBundleDevelopmentRegion="zh_CN",
+manifest=(project/'android/AndroidManifest.xml').read_text('utf-8')
+build_number=re.search(r'android:versionCode="([0-9]+)"',manifest)[1]
+plist=dict(CFBundleDisplayName="单词闯关本机版",CFBundleName='WordQuest',CFBundleDevelopmentRegion="zh_CN",
            CFBundleLocalizations=['zh_CN','en'],CFBundlePackageType="APPL",CFBundleExecutable="WordQuest",
-           CFBundleInfoDictionaryVersion="6.0",CFBundleShortVersionString="1.0.0",CFBundleVersion="10013",
+           CFBundleInfoDictionaryVersion="6.0",CFBundleShortVersionString="1.0.0",CFBundleVersion=build_number,
            CFBundleIdentifier="$(PRODUCT_BUNDLE_IDENTIFIER)",LSRequiresIPhoneOS=True,
-           UILaunchScreen={},UIRequiresFullScreen=True,UIStatusBarStyle='UIStatusBarStyleDefault',
+           UILaunchScreen={},UIRequiresFullScreen=False,UIStatusBarStyle='UIStatusBarStyleDefault',
            UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"],
            NSAppTransportSecurity={'NSAllowsLocalNetworking':True},
+           NSPhotoLibraryUsageDescription="仅用于选择你要上传的小屋头像。",
            NSPhotoLibraryAddUsageDescription="在你选择保存时，将小屋的明信片存到照片。",
            UIRequiredDeviceCapabilities=['arm64'])
+plist['UISupportedInterfaceOrientations~ipad']=plist['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
 (app/'Info.plist').write_bytes(plistlib.dumps(plist))
 from xcode_project import xcode_project
 content=xcode_project()

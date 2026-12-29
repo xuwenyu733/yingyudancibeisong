@@ -1,4 +1,4 @@
-// Windows-only local test package. Never point a migration or a seed at a family database.
+// Isolated trial packages. Never point a migration or a seed at a family database.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -12,14 +12,12 @@ const requireFile = file => {
 const target=process.argv[2]||'all';
 if(!['web','ios','all','android'].includes(target))throw Error('Use web, ios, android or all');
 const android=['android','all'].includes(target);
-if (process.platform !== 'win32' || +process.versions.node.split('.')[0] < 24) {
-  throw new Error('Use Windows and Node.js 24 or later. See README.md.');
-}
+if (+process.versions.node.split('.')[0] < 24) throw new Error('Use Node.js 24 or later. See README.md.');
+if(android && process.platform!=='win32') throw new Error('Android packaging uses Windows build tools. Choose build:ios or build:web on this host.');
+const python=process.platform==='win32'?'python':'python3';
 const cli = requireFile(path.join(api,'node_modules/prisma/build/index.js'));
 const uni = requireFile(path.join(app,'node_modules/@dcloudio/vite-plugin-uni/bin/uni.js'));
-execFileSync(process.execPath,[requireFile(path.join(api,'node_modules/typescript/bin/tsc')),'-p','tsconfig.build.json','--incremental','false'],{cwd:api,stdio:'inherit',windowsHide:true});
-for (const file of ['dist/data/seed.js','dist/data/pep-catalog.js','dist/common/word.js']) requireFile(path.join(api,file));
-for (const file of ['hybrid/html/room/index.html','hybrid/html/room/room.js']) requireFile(path.join(app,'dist/build/app',file));
+const compiler=requireFile(path.join(api,'node_modules/typescript/bin/tsc'));
 function requireAndroid(){
  if(!process.env.ANDROID_HOME)throw Error('Android trial needs ANDROID_HOME.');
  requireFile(path.join(process.env.ANDROID_HOME,'platforms/android-35/android.jar'));
@@ -29,10 +27,8 @@ function requireAndroid(){
 if(target==='android')requireAndroid();
 requireFile(path.join(__dirname,'node_modules/sql.js/dist/sql-wasm.wasm'));
 
-// Refuse a stale app shell before creating a database or touching signing material.
-execFileSync(process.execPath,[path.join(app,'scripts/sync-room.mjs'),'--verify'],{
-  cwd:app,stdio:'inherit',windowsHide:true,
-});
+// Every input is staged from source. Never depend on a live platform dist
+// directory that another App build may be clearing or rewriting.
 const dir = path.join(__dirname,'output');
 fs.mkdirSync(dir,{ recursive:true });
 const work = fs.mkdtempSync(path.join(dir,'trial-'));
@@ -43,6 +39,13 @@ for (const name of ['base.cjs','seed.cjs','ios','android','mobile']) {
   fs.cpSync(path.join(__dirname,name),file(name),{recursive:true,filter:p=>!['.git','node_modules','__pycache__'].includes(path.basename(p))});
 }
 // The staged scripts resolve the locked dependencies through their parent directory.
+const learning = file('build','learning');
+execFileSync(process.execPath,[compiler,'-p','tsconfig.build.json','--incremental','false','--outDir',learning],{cwd:api,stdio:'inherit',windowsHide:true});
+for (const name of ['data/seed.js','data/pep-catalog.js','common/word.js'])requireFile(path.join(learning,name));
+const {bundleRoom}=require(path.join(app,'scripts','room-assets.mjs'));
+const room=file('build','room');
+bundleRoom(room);
+console.log('Verified isolated room assets',bundleRoom(room,true));
 const db = file('build','fresh.db');
 fs.writeFileSync(db,Buffer.alloc(0),{ flag:'wx' });
 const env = { ...process.env, TEMP:file('temp'), TMP:file('temp'), TMPDIR:file('temp'),
@@ -76,10 +79,10 @@ function product(platform,job){
   catch(error){console.error('Unavailable trial product:',platform,error.message);failures.push(platform);return false}
 }
 if(target!=='android'){
-  const web=product('web',()=>run('python',['-u','mobile/web-assets.py']));
-  if(web && (target==='all'||target==='ios'))product('ios-source',()=>run('python',['-u','mobile/make-ios.py']));
+  const web=product('web',()=>run(python,['-u','mobile/web-assets.py']));
+  if(web && (target==='all'||target==='ios'))product('ios-source',()=>run(python,['-u','mobile/make-ios.py']));
 }
-if(android)product('android',()=>{requireAndroid();run('python',['-u','android/make.py'])});
+if(android)product('android',()=>{requireAndroid();run(python,['-u','android/make.py'])});
 const {createHash}=require('node:crypto');
 const digest=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 let commit='unavailable',modified=null;

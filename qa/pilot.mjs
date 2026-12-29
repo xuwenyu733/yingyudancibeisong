@@ -32,7 +32,7 @@ function rosterIndex(rows, mayIncludeArm = false) {
       plain(row) &&
         Object.keys(row).length === keys.length &&
         Object.keys(row).every((k) => keys.includes(k)) &&
-        identifier.test(row.id || '') &&
+        typeof row.id === 'string' && identifier.test(row.id) &&
         ages.includes(row.age) &&
         (!mayIncludeArm || arms.includes(row.arm)),
       '名单仅接受匿名 P-编号、学段和已分配组',
@@ -75,6 +75,7 @@ export function replaySampler(seed = 260128) {
   };
 }
 export function trialReadiness(assignment) {
+  rosterIndex(assignment, true);
   const perAge = ages.map((age) => ({
     age,
     counts: arms.map((arm) => assignment.filter((r) => r.age === age && r.arm === arm).length),
@@ -83,6 +84,71 @@ export function trialReadiness(assignment) {
     .filter((row) => row.counts.some(Boolean))
     .every((row) => row.counts.every((n) => n >= 10));
   return { perAge, scope: ready ? '可收集分组试用数据，仍需核对完成率' : '仅用于可用性观察，组数或样本不足' };
+}
+
+// Do not infer recall from an assisted answer or legacy data without the
+// response breakdown. Each participant has equal weight, not each item.
+function recallByArm(cohort, records) {
+  const points = {};
+  const observations = (row, field) => records.get(row.id)?.[field];
+  const score = m => m.unassistedCorrect / m.independent;
+  for(const name of checkpoints){
+    const measured = cohort.map(row => observations(row,name)).filter(Boolean);
+    const detailed = measured.filter(m => m.independent !== undefined);
+    const answered = detailed.filter(m => m.independent > 0);
+    const values = answered.map(score);
+    points[name]={
+      values,
+      report:{
+        participants:values.length,
+        missing:cohort.length-measured.length,
+        noBreakdown:measured.length-detailed.length,
+        noIndependent:detailed.length-answered.length,
+        coveragePercent:cohort.length?percent(values.length/cohort.length):null,
+        correctPercent:values.length?percent(mean(values)):null,
+        independentItems:detailed.reduce((sum,m)=>sum+m.independent,0),
+        assistedItems:detailed.reduce((sum,m)=>sum+m.assisted,0),
+        excludedItems:detailed.reduce((sum,m)=>sum+m.excluded,0),
+      },
+    };
+  }
+  const paired=cohort.map(row=>records.get(row.id)).filter(row=>row?.d7?.independent>0&&row.d30?.independent>0);
+  const matched=paired.filter(row=>row.d7.form && row.d7.form===row.d30.form);
+  return {
+    points,
+    report:{
+      assigned:cohort.length,
+      ...Object.fromEntries(checkpoints.map(k=>[k,points[k].report])),
+      paired:{
+        participants:paired.length,
+        sameForm:matched.length,
+        differentOrUnknown:paired.length-matched.length,
+        sameFormChangePoints:matched.length?percent(mean(matched.map(row=>score(row.d30)-score(row.d7)))):null,
+      },
+    },
+  };
+}
+
+function compareRecall(groups) {
+  // Independent stream keeps pre-existing descriptive results reproducible.
+  const random=replaySampler();
+  const compare=(target,reference)=>Object.fromEntries(checkpoints.map(name=>{
+    const first=groups[target].recall.points[name].values;
+    const other=groups[reference].recall.points[name].values;
+    const comparable=Math.min(first.length,other.length)>=10;
+    return [name,{
+      participants:[first.length,other.length],
+      comparable,
+      deltaPoints:comparable?percent(mean(first)-mean(other)):null,
+      confidence95:comparable?averageInterval(first,other,random):null,
+    }];
+  }));
+  return {
+    scope:'只统计有独立首答明细的参与者。按人平均，核对缺测、题组和学段后再解释差值。',
+    arms:Object.fromEntries(arms.map(key=>[key,groups[key].recall.report])),
+    adaptiveVsBaseline:compare('adaptive','baseline'),
+    roomVsAdaptive:compare('adaptive-room','adaptive'),
+  };
 }
 export function summarize(assignment, results, random = replaySampler()) {
   const subjects = rosterIndex(assignment, true);
@@ -151,7 +217,7 @@ export function summarize(assignment, results, random = replaySampler()) {
         '首答成绩需要正确的 correct 和 total',
       );
       if (measurement.form !== undefined)
-        check(/^[A-Za-z0-9_.-]{1,36}$/.test(measurement.form), '题组标识无效');
+        check(typeof measurement.form==='string' && /^[A-Za-z0-9_.-]{1,36}$/.test(measurement.form), '题组标识无效');
       if (
         measurement.independent !== undefined ||
         measurement.unassistedCorrect !== undefined ||
@@ -167,8 +233,8 @@ export function summarize(assignment, results, random = replaySampler()) {
             correct - unassistedCorrect <= assisted + excluded,
           '首答、辅助与排除数量不一致',
         );
-        if (excluded > 0)
-          check(['late', 'unverified', 'seen', 'other'].includes(exclusion), '请填写标准排除原因');
+        if (excluded > 0 || exclusion!==undefined)
+          check(excluded>0 && ['late', 'unverified', 'seen', 'other'].includes(exclusion), '请填写标准排除原因');
       } else check(measurement.exclusion === undefined, '不完整的首答明细');
     }
     records.set(row.id, row);
@@ -218,7 +284,7 @@ export function summarize(assignment, results, random = replaySampler()) {
           different: diff(different),
           unknown: matched.length - same.length - different.length,
         };
-        return [arm, { assigned: cohort.length, minutes, measures, pairedDays, forms, data }];
+        return [arm, { assigned: cohort.length, minutes, measures, pairedDays, forms, data, recall:recallByArm(cohort,records) }];
       }),
     );
     const comparison = (arm, reference) =>
@@ -330,6 +396,8 @@ export function summarize(assignment, results, random = replaySampler()) {
     }
     return {
       age,
+      independentRecall:compareRecall(groups),
+      scoreScope:'以下总成绩含辅助，旧记录也可能缺少首答明细。无提示回忆请看 independentRecall。',
       arms: armsSummary,
       cautions,
       adaptiveVsBaseline: comparison('adaptive', 'baseline'),
@@ -341,8 +409,12 @@ export function summarize(assignment, results, random = replaySampler()) {
     const eligible = output.slice(1).filter((r) => Object.values(r.arms).some((a) => a.assigned));
     for (const name of checkpoints) {
       const metric = output[0][comparison][name];
-      if (!metric) continue;
       const weights = eligible.map((r) => Object.values(r.arms).reduce((n, s) => n + s.assigned, 0));
+      const strict=output[0].independentRecall[comparison][name];
+      strict.standardizedPoints=eligible.every(r=>r.independentRecall[comparison][name].comparable)
+        ? round(eligible.reduce((v,r,i)=>v+r.independentRecall[comparison][name].deltaPoints*weights[i],0)/assignment.length)
+        : null;
+      if (!metric) continue;
       metric.standardizedPoints = eligible.every((r) => r[comparison][name]?.comparable)
         ? round(
             eligible.reduce((v, r, i) => v + r[comparison][name].deltaPoints * weights[i], 0) /

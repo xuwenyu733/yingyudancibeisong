@@ -1,9 +1,9 @@
 const fs=require("node:fs");
 const {DatabaseSync}=require("node:sqlite");
-const {rooted,local}=require('./base.cjs');
-const {pepBooks,pepUnits,pepWords}=require(rooted('backend-English/dist/data/pep-catalog.js'));
-const {SHOP_CATALOG,DAILY_TASKS,TEXTBOOKS,UNITS,WORDS}=require(rooted('backend-English/dist/data/seed.js'));
-const {toPublicWord}=require(rooted('backend-English/dist/common/word.js'));
+const {local}=require('./base.cjs');
+const {pepBooks,pepUnits,pepWords}=require(local('build/learning/data/pep-catalog.js'));
+const {SHOP_CATALOG,DAILY_TASKS,TEXTBOOKS,UNITS,WORDS}=require(local('build/learning/data/seed.js'));
+const {toPublicWord}=require(local('build/learning/common/word.js'));
 const target=local('assets/library.db');
 fs.copyFileSync(local('build/fresh.db'),target);
 const db=new DatabaseSync(target);

@@ -96,6 +96,36 @@ jobs:
       - run: npm audit --prefix pet-house/source-connected/validation/frameworks --package-lock-only
       - run: node --test qa/mobile/room-entry.test.mjs
       - run: node --test qa/mobile/child-request-tracker.test.mjs qa/mobile/room-credit-recovery.test.mjs qa/mobile/practice-time.test.mjs qa/mobile/browser-audio-rescue.test.mjs
+      - name: Android range and lifecycle contracts and portable iOS asset server
+        run: node qa/native/verify-ports.mjs
+
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            backend-English/package-lock.json
+            uniapp-English/package-lock.json
+            tools/device-trial/package-lock.json
+      - name: Install pinned packages for the local-only test build
+        run: |
+          npm ci --prefix backend-English
+          npm ci --prefix uniapp-English
+          npm ci --ignore-scripts --prefix tools/device-trial
+          npm run prisma:generate --prefix backend-English
+      - name: Build trial with an empty database and verify embedded files
+        run: |
+          npm run build:app --prefix uniapp-English
+          node tools/device-trial/build.cjs ios
+      - name: Compile both editions and run iPhone and iPad UI checks
+        run: python3 qa/native/ios-check.py tools/device-trial/output/trial-*/delivery/iPhone/WordQuest-Xcode.zip --simulate
 
   journeys:
     runs-on: ubuntu-24.04
@@ -162,9 +192,10 @@ jobs:
         run: |
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-webkit-swipe.json"
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-webkit-closeout.json"
+          QA_H5_SPLIT_SCREEN=1 QA_H5_VIEWPORT_CASE='split-|tablet-full' node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 > "$RUNNER_TEMP/h5-webkit-tablet.json"
         env:
           QA_H5_ENGINE: 'webkit'
-      - run: node --test qa/mobile/offline-audio-browser.test.mjs qa/mobile/device-continuity.test.mjs
+      - run: node --test qa/mobile/offline-audio-browser.test.mjs qa/mobile/device-continuity.test.mjs qa/mobile/device-transfer-browser.test.mjs
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
       - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"

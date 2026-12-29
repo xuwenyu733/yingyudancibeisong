@@ -103,7 +103,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       fileInput = undefined;
     };
     field.addEventListener('cancel', done, {once:true});
-    field.accept = '.json,application/json';
+    // Some providers declare exported JSON as plain text or a generic file.
+    // The name, byte limit and archive format are checked separately below.
+    field.accept = '.json,application/json,text/plain,application/octet-stream';
     field.onchange = async () => {
       const file = field.files?.[0];
       done();
@@ -111,9 +113,11 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       let failure='文件格式不匹配，请从旧版重新导出 JSON 文件。';
       try {
         if (!/\.json$/i.test(file.name))throw Error();
-        if(file.size<120||file.size>136000){failure='请使用旧离线版从家长中心导出的学习文件。文件大小不符合当前版本，请重新导出。';throw Error();}
+        if(!Number.isSafeInteger(file.size)||file.size<120||file.size>136000){failure='请使用旧离线版从家长中心导出的学习文件。文件大小不符合当前版本，请重新导出。';throw Error();}
         failure='没有读到文件，请检查文件是否已下载到本机并允许读取。';
         const text=await file.text();
+        if(!page.current(owner)||seq!==pick)return;
+        if(text.length>136000||new TextEncoder().encode(text).byteLength>136000)throw Error();
         failure='请使用旧离线版从家长中心导出的学习文件（.json）。文件内容或版本不匹配。';
         const f=JSON.parse(text);
         if (pick !== seq || !page.current(owner)) return;

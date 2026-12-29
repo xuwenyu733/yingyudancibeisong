@@ -3,13 +3,15 @@ const {rooted,local}=require('../base.cjs');
 const cp=(a,b)=>fs.cpSync(rooted(a),local(b),{recursive:true,force:true});
 const app=local('app-src/uniapp-English');
 const file=s=>path.join(app,s);
+const trialVersion=fs.readFileSync(local('android/AndroidManifest.xml'),'utf8').match(/android:versionName="([a-zA-Z0-9.-]+)"/)?.[1];
+if(!trialVersion)throw Error('Expected a version in the device manifest');
 fs.mkdirSync(app,{recursive:true});
 for(const name of ['src','scripts','index.html','tsconfig.json','shims-uni.d.ts','vite.config.ts','package.json'])cp('uniapp-English/'+name,'app-src/uniapp-English/'+name);
 fs.cpSync(rooted('pet-house/source-connected'),local('app-src/pet-house/source-connected'),{
   recursive:true,filter:name=>!['node_modules','tests','.git','coverage'].includes(path.basename(name)),
 });
 for(const name of ['design-system','learning-core','contracts','offline-audio'])cp('packages/'+name,'app-src/packages/'+name);
-if(!fs.existsSync(file('node_modules')))fs.symlinkSync(rooted('uniapp-English/node_modules'),file('node_modules'),'junction');
+if(!fs.existsSync(file('node_modules')))fs.symlinkSync(rooted('uniapp-English/node_modules'),file('node_modules'),process.platform==='win32'?'junction':'dir');
 function edit(name,fn) {
  const dest=file(name);const text=fs.readFileSync(dest,'utf-8').replace(/\r\n/g,'\n');
  const next=fn(text);
@@ -30,7 +32,7 @@ edit('src/main.ts',s=>{
 });
 edit('src/pages/auth/login.vue',s=>s.replace(/<view ref="familyForm" class="family-form">[\s\S]*?<\/view>\n      <\/template>/,`<view ref="familyForm" class="family-form">
         <button class="btn full" :disabled="loading" @click="login(false,true)">{{loading ? '正在打开学习档案…' : '开始本机体验'}}</button>
-        <text class="muted" style="display:block;grid-column:1/-1;text-align:center;font-size:14px;line-height:1.65">无需账号，学习进度保存在当前设备。</text>
+        <text class="muted" style="display:block;grid-column:1/-1;text-align:center;font-size:14px;line-height:1.65">无需账号，学习进度只保存在当前设备。<br/>本机体验 · ${trialVersion}</text>
       </view>
       </template>`)
  .replace('请用昵称。本机体验仅限个人设备和虚构资料。','首次使用，请和家长一起建立学习档案。'));
@@ -43,7 +45,7 @@ const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearEx
  .replace('<PrivacyCenter ref=', '<PrivacyCenter local-only ref=')
  .replace('const scope = useGuardianPage(() => {','const scope = useGuardianPage(() => {\n  clearExport();')
  .replace(/    <view class="card family-practice">\n      <button class="btn btn-line" [^\n]*showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
-      <text class="tip-title">本机档案</text>
+      <text class="tip-title">本机档案 · ${trialVersion}</text>
       <text class="muted">学习记录和小屋仅在这台设备上保存。卸载或清除应用数据会删除记录。测试版不连接线上账号或好友。</text>
       <text class="muted">换到联机版时，先完成手上的练习，再为每个孩子单独导出。积分、测验、小屋和照片仍留在这里。</text>
       <text class="muted">迁移文件将加密。用独立口令，切勿使用家庭密码。口令丢失后请在原设备重新导出。</text>
@@ -82,8 +84,8 @@ edit('../packages/learning-core/learning-copy.ts',s=>s.replace("'本组录音已
 const required=[
  ['src/api/http.ts',["export const BASE_URL = location.origin + '/api'",'studyOnDevice({']],
  ['src/main.ts',['wordQuestGoBack:']],
- ['src/pages/auth/login.vue',['开始本机体验','无需账号']],
- ['src/pages/parent/index.vue',['<PrivacyCenter local-only','导出学习记录','重新保存刚才的加密文件','clearExport();','返回开始页']],
+ ['src/pages/auth/login.vue',['开始本机体验','无需账号',trialVersion]],
+ ['src/pages/parent/index.vue',['<PrivacyCenter local-only','导出学习记录','重新保存刚才的加密文件','clearExport();','返回开始页',trialVersion]],
  ['src/utils/room-bridge.ts',["location.origin + '/room/index.html'","questTrialDisplay"]],
  ['src/pages/room/index.vue',['正在打开你的小屋…','重新打开']],
  ['src/utils/audio.ts',['installedClips(words)']],

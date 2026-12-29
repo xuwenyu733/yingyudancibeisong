@@ -8,20 +8,27 @@ let worker:Worker|undefined;
 let sequence=0;
 let queued=Promise.resolve();
 let recovering=false;
+let warnedLargeFile=false;
 const nativeHost=()=>location.hostname==='appassets.androidplatform.net';
 const prefix='另一页已有更新，请先核对最新档案。';
 function nativeTransfer(storage:string,revision:number,payload:string) {
   const vault=(window as any).QuestVault;
   if(!vault || !nativeHost())return {error:'请从本机试用版重新进入。'};
   const key=storage==='backup'||storage==='readBackup'?'study-backup':'study';
-  const current=vault.read(key);
-  if(storage==='read'||storage==='readBackup')return {value:current};
+  if(storage==='read'||storage==='readBackup'){
+    const current=vault.read(key);
+    return {value:current,nearLimit:current.length>20*1024*1024};
+  }
   if(storage!=='write'&&storage!=='backup')return {error:'不支持的设备操作'};
-  if(current==='!')return {error:'档案未能核对，保留原文件。请勿卸载应用。'};
-  const version=current?Number(current.split('\n',1)[0]):0;
+  const current=typeof vault.revision==='function'?null:vault.read(key);
+  const version=current===null?Number(vault.revision(key)):current?Number(current.split('\n',1)[0]):0;
+  if(!Number.isSafeInteger(version)||version<0)return {error:'档案未能核对，保留原文件。请勿卸载应用。'};
   if(key==='study'&&version!==revision)return {error:prefix,conflict:true};
-  if(payload.length>24*1024*1024)return {error:'学习档案已达到本机单项上限，请先导出学习进度并保留原应用。'};
-  if(!vault.write(key,version,payload))return {error:'写入失败，请核对当前档案和手机空间。'};
+  if(payload.length>24*1024*1024)return {error:'学习档案已达到本机单项 24 MiB 上限。请到家长中心导出学习记录，并保留原应用。'};
+  if(!vault.write(key,version,payload)){
+    if(vault.read(key)==='!')return {error:'档案校验未通过，原件已保留。请重新打开并检查备份。'};
+    return {error:'写入失败，请核对当前档案和手机空间。'};
+  }
   if(key==='study-backup' && vault.read(key)!==(version+1)+'\n'+payload)
     return {error:'升级前备份未核对成功。原档案未替换。'};
   return {value:true,nearLimit:payload.length>20*1024*1024};
@@ -61,7 +68,10 @@ function send(options:PhoneOptions):Promise<Receipt> {
         try { result=nativeTransfer(storage,revision,payload); }
         catch { result={error:'未能读取本机存储，请保持原应用并重试。'}; }
         try{target.postMessage({storage:'reply',rid,result})}catch{abort('存储确认暂时未送达，请刷新核对进度。');return}
-        if(result.nearLimit)uni.showToast({title:'档案较大，请及时导出学习记录。',icon:'none'});
+        if(result.nearLimit&&!warnedLargeFile){
+          warnedLargeFile=true;
+          uni.showToast({title:'档案接近本机上限，请到家长中心导出。',icon:'none',duration:4000});
+        }
         return;
       }
       const reply=event.data;

@@ -30,7 +30,7 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var inRoom = false
     private var opened = false
     private let help = UIButton(type: .system)
-    private let connectionNotice = UILabel()
+    private let connectionNotice = UITextView()
     private var bookTop: NSLayoutConstraint?
     private let background = UIColor(red: 1, green: 0.976, blue: 0.937, alpha: 1)
     private let pine = UIColor(red: 0.06, green: 0.32, blue: 0.27, alpha: 1)
@@ -43,10 +43,13 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         super.viewDidLoad()
         view.backgroundColor = background
         help.setTitle("家庭联调  ·  更换电脑地址", for: .normal)
+        help.accessibilityIdentifier = "family.settings"
         help.setTitleColor(pine, for: .normal)
         help.titleLabel?.font = .preferredFont(forTextStyle: .footnote)
         help.titleLabel?.adjustsFontForContentSizeCategory = true
         help.titleLabel?.numberOfLines = 0
+        help.titleLabel?.lineBreakMode = .byWordWrapping
+        help.titleLabel?.setContentCompressionResistancePriority(.required,for:.vertical)
         help.titleLabel?.textAlignment = .center
         connectionNotice.adjustsFontForContentSizeCategory = true
         help.addTarget(self, action: #selector(editAddress), for: .touchUpInside)
@@ -54,7 +57,12 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         view.addSubview(help)
         connectionNotice.font = .preferredFont(forTextStyle: .body)
         connectionNotice.textColor = pine
-        connectionNotice.numberOfLines = 0
+        connectionNotice.isEditable = false
+        connectionNotice.isSelectable = false
+        connectionNotice.backgroundColor = background
+        connectionNotice.contentInsetAdjustmentBehavior = .never
+        connectionNotice.textContainerInset = UIEdgeInsets(top:20, left:5, bottom:20, right:5)
+        connectionNotice.accessibilityIdentifier = "family.status"
         connectionNotice.textAlignment = .center
         connectionNotice.text = "请在上方填写家庭电脑地址"
         connectionNotice.translatesAutoresizingMaskIntoConstraints = false
@@ -67,7 +75,8 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
             help.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             connectionNotice.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
             connectionNotice.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
-            connectionNotice.centerYAnchor.constraint(equalTo: safe.centerYAnchor)
+            connectionNotice.topAnchor.constraint(equalTo: help.bottomAnchor, constant: 8),
+            connectionNotice.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         ])
     }
 
@@ -97,7 +106,8 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private func parsed(_ value:String) -> (String,Int)? {
         let raw=value.trimmingCharacters(in:.whitespacesAndNewlines)
         guard let parts=URLComponents(string:raw.contains("://") ? raw : "https://"+raw),
-              parts.scheme=="https", let ip=parts.host, Self.isPrivate(ip),
+              parts.scheme?.lowercased()=="https", let ip=parts.host, Self.isPrivate(ip),
+              !raw.hasSuffix(":"),!raw.hasSuffix(":/"),
               parts.user==nil,parts.password==nil,parts.query==nil,parts.fragment==nil,
               parts.path=="" || parts.path=="/", (1025...65535).contains(parts.port ?? port) else { return nil }
         return (ip,parts.port ?? port)
@@ -113,7 +123,9 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         let suggested = attemptedAddress.isEmpty ? (host.isEmpty ? initial : host) + ":" + String(port) : attemptedAddress
         dialog.addTextField { input in
             input.text = suggested
-            input.accessibilityLabel = "电脑的 IPv4 地址"
+            input.accessibilityLabel = "家庭电脑地址和端口"
+            input.accessibilityIdentifier = "family.address"
+            input.adjustsFontForContentSizeCategory = true
             input.keyboardType = .URL
             input.autocorrectionType = .no
             input.autocapitalizationType = .none
@@ -135,35 +147,72 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
             check()
         }
         dialog.addAction(submit)
+        let previous=UserDefaults.standard.string(forKey:"family-ip") ?? ""
+        let previousPort=UserDefaults.standard.integer(forKey:"family-port")
+        if Self.isPrivate(previous), (1025...65535).contains(previousPort),
+           suggested != previous+":"+String(previousPort) {
+            dialog.addAction(UIAlertAction(title:"连接上次地址 \(previous):\(previousPort)",style:.default){[weak self] _ in
+                guard let self=self else{return}
+                self.attemptedAddress=previous+":"+String(previousPort)
+                self.port=previousPort
+                self.connect(previous)
+            })
+        }
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(dialog, animated: true)
+    }
+
+    private var roomGeneration = 0
+    private var documentGeneration = 0
+
+    private func showAddressBar(_ visible: Bool) {
+        guard let browser=web else { help.isHidden = !visible; return }
+        if help.isHidden == (!visible) && bookTop?.isActive == true {return}
+        help.isHidden = !visible
+        bookTop?.isActive=false
+        let edge=visible ? help.bottomAnchor : view.safeAreaLayoutGuide.topAnchor
+        bookTop=browser.topAnchor.constraint(equalTo:edge)
+        bookTop?.isActive=true
+    }
+
+    private func checkRoom(_ browser:WKWebView, generation:Int) {
+        guard generation==roomGeneration, web===browser, inRoom, view.window != nil else{return}
+        // A frame may exist before the first authenticated room response.
+        // Restore the address button if the page cannot answer at all.
+        var received=false
+        DispatchQueue.main.asyncAfter(deadline:.now()+2){[weak self,weak browser] in
+            guard let self=self, self.web===browser, self.roomGeneration==generation, !received else{return}
+            self.showAddressBar(true)
+        }
+        let check="!!document.querySelector('.room-page[data-entry-state=ready] iframe')"
+        browser.evaluateJavaScript(check) { [weak self,weak browser] result,_ in
+            guard let self=self,let browser=browser,self.web===browser,self.roomGeneration==generation,self.inRoom else{return}
+            received=true
+            let ready = (result as? Bool)==true
+            self.showAddressBar(!ready)
+            if !ready {
+                DispatchQueue.main.asyncAfter(deadline:.now()+5){[weak self,weak browser] in
+                    if let browser=browser {self?.checkRoom(browser,generation:generation)}
+                }
+            }
+        }
     }
 
     private func setRoom(_ value: Bool) {
         guard inRoom != value else { return }
         inRoom = value
-        help.isHidden = value
-        bookTop?.isActive=false
-        if let browser=web {
-            if value {
-                DispatchQueue.main.asyncAfter(deadline:.now()+12){ [weak self,weak browser] in
-                    guard let self=self,let browser=browser,self.web===browser,self.inRoom,self.view.window != nil else{return}
-                    browser.evaluateJavaScript("!!document.querySelector('.room-page iframe')") { [weak self,weak browser] result,error in
-                        guard let self=self,self.web===browser,self.inRoom else{return}
-                        if error != nil || (result as? Bool) != true {
-                            self.setRoom(false)
-                            self.connectionNotice.text="小屋正在恢复。可从上方更换电脑地址。"
-                            self.connectionNotice.isHidden=false
-                        }
-                    }
-                }
+        roomGeneration += 1
+        let generation=roomGeneration
+        showAddressBar(!value)
+        if value, let browser=web {
+            DispatchQueue.main.asyncAfter(deadline:.now()+12){[weak self,weak browser] in
+                if let browser=browser {self?.checkRoom(browser,generation:generation)}
             }
-            let edge=value ? view.safeAreaLayoutGuide.topAnchor : help.bottomAnchor
-            bookTop=browser.topAnchor.constraint(equalTo:edge)
-            bookTop?.isActive=true
         }
         setNeedsUpdateOfSupportedInterfaceOrientations()
-        if !value { view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+        if !value && traitCollection.userInterfaceIdiom != .pad {
+            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        }
     }
 
     private func connect(_ ip: String) {
@@ -173,10 +222,15 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         lastAcceptedHost = ""
         lastAcceptedPort = 0
         observer = nil
+        documentGeneration += 1
         web?.navigationDelegate = nil
+        web?.uiDelegate = nil
         web?.stopLoading()
-        web?.removeFromSuperview()
         setRoom(false)
+        bookTop?.isActive=false
+        bookTop=nil
+        web?.removeFromSuperview()
+        web=nil
         let settings = WKWebViewConfiguration()
         settings.preferences.javaScriptCanOpenWindowsAutomatically = false
         settings.allowsInlineMediaPlayback = true
@@ -239,6 +293,30 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
+    private func exportFeedback(_ message:String) {
+        // Do not replace the connection notice or cover a newly opened sheet.
+        guard view.window != nil else {return}
+        UIAccessibility.post(notification:.announcement, argument:message)
+        let notice=UILabel()
+        notice.text=message
+        notice.textColor = .white
+        notice.backgroundColor = pine
+        notice.textAlignment = .center
+        notice.numberOfLines = 0
+        notice.font = .preferredFont(forTextStyle:.body)
+        notice.adjustsFontForContentSizeCategory = true
+        notice.translatesAutoresizingMaskIntoConstraints=false
+        view.addSubview(notice)
+        let safe=view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            notice.leadingAnchor.constraint(equalTo:safe.leadingAnchor),
+            notice.trailingAnchor.constraint(equalTo:safe.trailingAnchor),
+            notice.heightAnchor.constraint(greaterThanOrEqualToConstant:44),
+            notice.bottomAnchor.constraint(equalTo:safe.bottomAnchor)
+        ])
+        DispatchQueue.main.asyncAfter(deadline:.now()+4){notice.removeFromSuperview()}
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard webView === web, let url = action.request.url else { decisionHandler(.cancel); return }
@@ -254,20 +332,38 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         guard let source = action.sourceFrame.request.url, ours(source), presentedViewController == nil,
               let prefix=["data:image/jpeg;base64,","data:image/png;base64,","data:application/json;base64,"].first(where:{url.absoluteString.hasPrefix($0)}) else {return}
         let archive=prefix.contains("application/json")
+        let room=source.path.hasPrefix("/room/") && inRoom
+        let report=action.sourceFrame.isMainFrame && webView.url?.fragment?.split(separator:"?").first=="/pages/report/index"
+        guard room || (report && prefix.hasPrefix("data:image/png;")) else {return}
         guard url.absoluteString.utf8.count < (archive ? 11200000 : 2200000),
-              let bytes=Data(base64Encoded:String(url.absoluteString.dropFirst(prefix.count))) else {return}
+              let bytes=Data(base64Encoded:String(url.absoluteString.dropFirst(prefix.count))) else {
+            exportFeedback("文件没有生成，请重新导出。");return
+        }
         let share:UIActivityViewController
+        var temporary:URL?
         if archive {
             guard source.path.hasPrefix("/room/"),
                   let root=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
-                  root["format"] as? String=="pet-estate-save", root["profile"] != nil, root["estate"] != nil else {return}
+                  root["format"] as? String=="pet-estate-save", root["profile"] is [String:Any], root["estate"] is [String:Any] else {
+                exportFeedback("小屋备份格式不完整，请重新导出。");return
+            }
             let file=FileManager.default.temporaryDirectory.appendingPathComponent("WordQuest-"+UUID().uuidString+".json")
-            do {try bytes.write(to:file,options:[.atomic,.completeFileProtection])} catch {return}
+            do {try bytes.write(to:file,options:[.atomic,.completeFileProtection])} catch {
+                exportFeedback("无法准备备份，请检查设备空间。");return
+            }
             share=UIActivityViewController(activityItems:[file],applicationActivities:nil)
-            share.completionWithItemsHandler={_,_,_,_ in try? FileManager.default.removeItem(at:file)}
+            temporary=file
         } else {
-            guard let image=UIImage(data:bytes) else{return}
+            guard let image=UIImage(data:bytes) else{exportFeedback("图片未能打开，请重新生成。");return}
             share=UIActivityViewController(activityItems:[image],applicationActivities:nil)
+        }
+        share.completionWithItemsHandler={ [weak self,weak webView,temporary] _,done,_,error in
+            if let file=temporary{try? FileManager.default.removeItem(at:file)}
+            let status=error != nil ? "导出未完成，请重试。" : (done ? "系统已完成本次导出。" : "已取消，原内容还在。")
+            DispatchQueue.main.async {
+                guard let self=self,let browser=webView,self.web===browser else{return}
+                self.exportFeedback(status)
+            }
         }
         share.popoverPresentationController?.sourceView = view
         share.popoverPresentationController?.sourceRect = view.bounds
@@ -313,18 +409,39 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         decisionHandler(.allow)
     }
     private func reportConnectionFailure(_ text:String) {
+        documentGeneration += 1
+        lastAcceptedHost=""
+        lastAcceptedPort=0
         setRoom(false)
+        showAddressBar(true)
+        web?.isHidden=true
         connectionNotice.text=text
         connectionNotice.isHidden=false
         view.bringSubviewToFront(connectionNotice)
         ask(text)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard web===webView else {return}
+        documentGeneration += 1
+        lastAcceptedHost=""
+        lastAcceptedPort=0
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === web, let url = webView.url, ours(url), lastAcceptedHost==host, lastAcceptedPort==port {
-            connectionNotice.isHidden = true
-            UserDefaults.standard.set(host, forKey:"family-ip")
-            UserDefaults.standard.set(port,forKey:"family-port")
+        guard webView===web, let url=webView.url, ours(url), lastAcceptedHost==host, lastAcceptedPort==port else {return}
+        let request=documentGeneration
+        let check="document.contentType==='text/html' && !!(document.querySelector('form#form input#pair') || (document.getElementById('app') && document.querySelector('meta[name=wq-family-paired]')))"
+        webView.evaluateJavaScript(check) { [weak self,weak webView] result, _ in
+            guard let self=self,let browser=webView,self.web===browser,self.documentGeneration==request else{return}
+            guard (result as? Bool)==true else{
+                self.reportConnectionFailure("电脑没有返回配对页或学习页。请核对电脑地址和端口。")
+                return
+            }
+            browser.isHidden=false
+            self.connectionNotice.isHidden=true
+            UserDefaults.standard.set(self.host,forKey:"family-ip")
+            UserDefaults.standard.set(self.port,forKey:"family-port")
         }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

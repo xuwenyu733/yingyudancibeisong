@@ -67,10 +67,32 @@ function unpack(text){
  if(ix<=0||!/^\d+$/.test(text.slice(0,ix)))throw Error('Snapshot unavailable');
  return {revision:Number(text.slice(0,ix)),bytes:unzlibSync(Buffer.from(text.slice(ix+1),'base64'))};
 }
+async function releaseCopiedStudy(raw){
+ const expected=sha(raw.bytes);
+ const store=await openDisk();
+ return new Promise((ok,no)=>{
+   const tx=store.transaction('data','readwrite'),source=tx.objectStore('data'),latest=source.get(KEY);
+   latest.onsuccess=()=>{
+     const value=latest.result;
+     if(value?.revision===raw.revision && value?.bytes && sha(value.bytes)===expected)source.delete(KEY);
+   };
+   tx.oncomplete=ok;
+   tx.onabort=()=>no(failure('原副本暂未清理，学习档案已保留，请关闭其他窗口再试。'));
+ });
+}
 async function readLocal(backup=false){
  if(usePhone){
    const text=await native(backup?'readBackup':'read');
-   if(text)return unpack(text);
+   if(text){
+     const saved=unpack(text);
+     // A process may have stopped after writing the first verified snapshot
+     // but before IndexedDB committed the removal. Never erase a changed copy.
+     if(!backup && !memory && saved.revision===1){
+       const prior=await fromBrowser(KEY).catch(()=>undefined);
+       if(prior?.bytes && sha(prior.bytes)===sha(saved.bytes))await releaseCopiedStudy(prior);
+     }
+     return saved;
+   }
  }
  const raw=await fromBrowser(backup?BACKUP:KEY);
  if(usePhone&&raw&&!backup){
@@ -82,10 +104,7 @@ async function readLocal(backup=false){
    await verifiedWrite(encode(raw.bytes),0);
    const verified=unpack(await native('read'));
    if(verified.revision!==1||sha(verified.bytes)!==sha(raw.bytes))throw Error('Transfer verification failed');
-   // Delete only the exact legacy revision copied above.
-   const tx=disk.transaction('data','readwrite');
-   const source=tx.objectStore('data'),latest=source.get(KEY);
-   latest.onsuccess=()=>{if(latest.result?.revision===raw.revision && latest.result.bytes && sha(latest.result.bytes)===sha(raw.bytes))source.delete(KEY)};
+   await releaseCopiedStudy(raw);
    return verified;
  }
  return raw;

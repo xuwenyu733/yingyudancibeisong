@@ -2,7 +2,16 @@ import './mobile/offline-shell-cases.mjs';
 import { practiceHome, resumeLabel } from '../packages/learning-core/practice-home.ts';
 import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
 import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
-import { paintWeeklyPoster, weeklyAccuracy } from '../packages/learning-core/weekly-poster.ts';
+import { paintWeeklyPoster, weeklyAccuracy, posterSaveFailure } from '../packages/learning-core/weekly-poster.ts';
+
+test('weekly poster receives actionable errors without confusing a cancelled save with permissions',()=>{
+  assert.equal(posterSaveFailure({errMsg:'saveImageToPhotosAlbum:fail cancel'}),'cancel');
+  assert.equal(posterSaveFailure({errMsg:'saveImageToPhotosAlbum:fail auth deny'}),'permission');
+  assert.equal(posterSaveFailure({message:'permission denied'}),'permission');
+  assert.equal(posterSaveFailure({errMsg:'saveImageToPhotosAlbum:fail device full'}),'space');
+  assert.equal(posterSaveFailure({errMsg:'ENOENT: no such file'}),'file');
+  assert.equal(posterSaveFailure({errMsg:'output interrupted'}),'other');
+});
 import { playBrowserAudio, prepareBrowserAudio, stopBrowserAudio } from '../packages/learning-core/browser-audio.ts';
 import { completePictures, pictureFor, choiceContrast, dictationCue, needsSoundCue, practiceChoices, soundContrast, treasureRound } from '../packages/learning-core/practice-choices.ts';
 import { requestDeadline, responseMessage } from '../packages/learning-core/request-policy.ts';

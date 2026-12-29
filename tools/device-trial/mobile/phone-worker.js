@@ -32,7 +32,10 @@ function partial(bytes,header,type){
   const suffix=match&&!match[1];
   const start=!match?size:suffix?Math.max(0,size-Number(match[2])):Number(match[1]);
   const end=!match||suffix||!match[2]?size-1:Math.min(size-1,Number(match[2]));
-  if(start>end||start>=size)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}});
+  if(!match || start>end || start>=size || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      !Number.isSafeInteger(Number(match[2])))return new Response(null,{status:416,headers:{
+    'Accept-Ranges':'bytes','Content-Length':'0','Content-Range':'bytes */'+size
+  }});
   return new Response(bytes.slice(start,end+1),{status:206,headers:{
     'Content-Type':type||'audio/mpeg','Content-Length':String(end-start+1),
     'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+end+'/'+size
@@ -66,8 +69,12 @@ async function localFile(request,path){
 }
 self.addEventListener('fetch',event=>{
   const url=new URL(event.request.url);
-  if(event.request.method!=='GET'||url.origin!==location.origin)return;
+  const head=event.request.method==='HEAD';
+  if((!head && event.request.method!=='GET')||url.origin!==location.origin)return;
   const pathname=route(url);
   if(!/^\/(?:assets\/|static\/|room\/|api\/pronunciation\/|index\.html$|app\.webmanifest$|offline-study\.js$|phone-install\.js$)/.test(pathname))return;
-  event.respondWith(localFile(event.request,pathname));
+  const resource=localFile(event.request,pathname);
+  event.respondWith(head?resource.then(response=>new Response(null,{
+    status:response.status,headers:response.headers
+  })):resource);
 });

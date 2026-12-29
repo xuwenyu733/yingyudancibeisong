@@ -3,6 +3,10 @@ import { addDays, shanghaiDate } from '../common/day';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 
+// Providers can return the same token text on successive refreshes. Compare
+// the individual acquisition, so a late error cannot retire a newer grant.
+type ReminderToken = { value: string; expiresAt: number };
+
 function shanghaiTime(now: Date) {
   return new Date(now.getTime() + 8 * 60 * 60_000).toISOString().slice(11, 16);
 }
@@ -10,8 +14,7 @@ function shanghaiTime(now: Date) {
 @Injectable()
 export class RemindersService {
   private readonly logger = new Logger(RemindersService.name);
-  private accessToken: string | null = null;
-  private accessTokenExpireAt = 0;
+  private accessToken?: ReminderToken;
 
   constructor(private readonly store: DataStore) {}
 
@@ -116,7 +119,7 @@ export class RemindersService {
     // one daily delivery once credentials are ready and time is still valid.
     const accessToken=await this.getAccessToken();
     if(day!==shanghaiDate(clock()) || shanghaiTime(clock())>='22:00')return 'skipped';
-    const receipt = await this.store.claimReminder(parent.id, day, setting.reminderTime);
+    const receipt = await this.store.claimReminder(parent.id, day, setting.reminderTime, setting.version ?? 0);
     if (!receipt) return 'skipped';
 
     try {
@@ -143,7 +146,7 @@ export class RemindersService {
   }
 
   private async sendWechatSubscribe(
-    token:string,openid: string,
+    token: ReminderToken, openid: string,
     title: string,
     tip: string,
   ) {
@@ -153,7 +156,7 @@ export class RemindersService {
 
     const templateId = process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID!.trim();
     const response = await fetch(
-      `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${token}`,
+      `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${encodeURIComponent(token.value)}`,
       {
         method: 'POST',
         signal: AbortSignal.timeout(10_000),
@@ -175,19 +178,19 @@ export class RemindersService {
     };
     if (!response.ok || data.errcode !== 0) {
       if([40001,40014,42001].includes(data.errcode??0) && this.accessToken===token) {
-        this.accessToken=null;this.accessTokenExpireAt=0;
+        this.accessToken = undefined;
       }
       throw new Error(data.errmsg || `微信错误码 ${data.errcode}`);
     }
   }
 
-  private gettingToken?:Promise<string>;
-  private async getAccessToken():Promise<string> {
+  private gettingToken?: Promise<ReminderToken>;
+  private async getAccessToken(): Promise<ReminderToken> {
     if(!this.gettingToken)this.gettingToken=this.loadAccessToken().finally(()=>{this.gettingToken=undefined;});
     return this.gettingToken;
   }
-  private async loadAccessToken(): Promise<string> {
-    if (this.accessToken && Date.now() < this.accessTokenExpireAt) {
+  private async loadAccessToken(): Promise<ReminderToken> {
+    if (this.accessToken && Date.now() < this.accessToken.expiresAt) {
       return this.accessToken;
     }
 
@@ -204,12 +207,14 @@ export class RemindersService {
       expires_in?: number;
       errmsg?: string;
     };
-    if (!response.ok || typeof data.access_token !== 'string' || !data.access_token) {
+    if (!response.ok || typeof data.access_token !== 'string' || !data.access_token.trim() ||
+        (data.expires_in !== undefined && (!Number.isFinite(data.expires_in) || data.expires_in <= 0))) {
       throw new Error(data.errmsg || '获取 access_token 失败');
     }
-    this.accessToken = data.access_token;
-    this.accessTokenExpireAt =
-      Date.now() + Math.max(0, (data.expires_in ?? 7200) - 120) * 1000;
+    this.accessToken = {
+      value: data.access_token,
+      expiresAt: Date.now() + Math.max(0, (data.expires_in ?? 7200) - 120) * 1000,
+    };
     return this.accessToken;
   }
 

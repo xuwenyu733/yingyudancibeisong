@@ -23,7 +23,7 @@ function storeForRoom(){
  const native=location.hostname==='appassets.androidplatform.net',vault=window.QuestVault;
  const albumSlot='album-'+childId,lifeSlot='life-'+childId;
  const stateId=storageId+':state-v2';
- let cachedAlbum;
+ let cachedAlbum,initialRead;
  async function openDb(){
    if(connection)return connection;
    connection=await new Promise((ok,no)=>{
@@ -46,31 +46,78 @@ function storeForRoom(){
    const raw=vault.read(name);
    if(!raw)return;
    const i=raw.indexOf('\n');
-   if(i<1)throw Error('本机档案暂时无法读取，请勿删除应用。');
-   return {...JSON.parse(raw.slice(i+1)),version:Number(raw.slice(0,i))};
+   const version=Number(raw.slice(0,i));
+   if(i<1||!Number.isSafeInteger(version)||version<1)throw Error('本机档案暂时无法读取，请勿删除应用。');
+   const data=JSON.parse(raw.slice(i+1));
+   if(!data || typeof data!=='object' || Array.isArray(data))throw Error('小屋档案暂时无法核对，请保留原应用。');
+   return {...data,version};
  }
  function saveNative(slot,value){
-   if(!vault.write(slot,value.version||0,JSON.stringify(value))){cachedAlbum=undefined;throw Error('本机写入未完成，请检查空间并重新核对。')}
+   const payload=JSON.stringify(value);
+   if(payload.length>=8*1024*1024 && new Blob([payload]).size>24*1024*1024)
+     throw Error('这份小屋档案超过本机单项 24 MB 的上限，请先下载作品并整理相册，原件未替换。');
+   if(!vault.write(slot,value.version||0,payload)){
+     initialRead=undefined;cachedAlbum=undefined;
+     throw Error('本机写入未完成，请检查空间并重新核对。');
+   }
+ }
+ async function migrateLegacy(){
+   const entries=[[storageId,albumSlot],[stateId,lifeSlot]];
+   const current=entries.map(([,slot])=>nativeRead(slot));
+   // Some installations have a combined album and life record. Others
+   // already keep garden state and pending rewards in a separate entry.
+   if(typeof indexedDB==='undefined' && current[0]){cachedAlbum=current[0];return}
+   let records;
+   try{
+     const db=await openDb();
+     records=await new Promise((resolve,reject)=>{
+       const tx=db.transaction('works','readonly'),table=tx.objectStore('works');
+       const rows=entries.map(([key])=>table.get(key));
+       tx.oncomplete=()=>resolve(rows.map(row=>row.result));
+       tx.onabort=()=>reject(tx.error);
+     });
+   }catch(error){
+     if(current[0] && (current[1]||current[0].state)){cachedAlbum=current[0];return}
+     throw error;
+   }
+   const cleanup=[];
+   for(const [i,prior] of records.entries()){
+     if(!prior)continue;
+     const [key,slot]=entries[i];
+     const copy={...prior,version:0};
+     const fresh=!current[i];
+     if(fresh){
+       if(i===0&&!Array.isArray(prior.photos) || i===1&&!prior.state)
+         throw Error('无法核对原相册或花园，旧档案已保留。');
+       saveNative(slot,copy);
+       current[i]=nativeRead(slot);
+     }
+     const verified=current[i];
+     const same=verified && JSON.stringify({...verified,version:0})===JSON.stringify(copy);
+     if(fresh&&!same)throw Error('原相册和花园已保留，迁移核对失败。');
+     // Also finish a cleanup interrupted just after a successful native write.
+     if(same)cleanup.push([key,JSON.stringify(prior)]);
+   }
+   if(cleanup.length)await new Promise((resolve,reject)=>{
+     const tx=connection.transaction('works','readwrite'),table=tx.objectStore('works');
+     for(const [key,snapshot]of cleanup){
+       const latest=table.get(key);
+       latest.onsuccess=()=>{if(JSON.stringify(latest.result)===snapshot)table.delete(key)};
+     }
+     tx.oncomplete=resolve;
+     tx.onabort=()=>reject(Error('旧副本暂未清理，原件保留。请关闭其他窗口再试。'));
+   });
+   cachedAlbum=current[0];
  }
  return {
    async read(){
-     if(native&&!cachedAlbum){
-       cachedAlbum=nativeRead(albumSlot);
-       if(!cachedAlbum){
-         const prior=await databaseRead(storageId);
-         if(prior){
-           saveNative(albumSlot,{...prior,version:0});
-           const verified=nativeRead(albumSlot);
-           if(!verified||JSON.stringify({...verified,version:prior.version})!==JSON.stringify(prior))throw Error('原相册已保留，迁移核对失败。');
-           cachedAlbum=verified;
-           const tx=connection.transaction('works','readwrite'),box=tx.objectStore('works'),q=box.get(storageId);
-           q.onsuccess=()=>{if(q.result?.version===prior.version && JSON.stringify(q.result)===JSON.stringify(prior))box.delete(storageId)};
-         }
-       }
+     if(native){
+       initialRead??=migrateLegacy().catch(error=>{initialRead=undefined;throw error});
+       await initialRead;
      }
      const pictures=native?cachedAlbum:await databaseRead(storageId);
      const life=native?nativeRead(lifeSlot):await databaseRead(stateId);
-     return {...(life||pictures||{state:newLifeState()}),version:life?.version||0,photos:[...(pictures?.photos||[])],photoVersion:pictures?.version||0};
+     return {...(life||pictures||{}),state:life?.state||pictures?.state||newLifeState(),version:life?.version||0,photos:[...(pictures?.photos||[])],photoVersion:pictures?.version||0};
    },
    async write(item,photosChanged=false){
      const {photos,photoVersion,...life}=item;
@@ -161,7 +208,7 @@ async function start(){
      const bar=document.createElement('p');bar.id='wq-credit-note';bar.setAttribute('role','status');bar.textContent='还有 '+count+' 笔小屋积分待核对，恢复三维画面后会再次尝试。';bar.style.cssText='padding:6px 10px;border-radius:12px;text-align:center;background:#fff4dc;color:#60420a';const panel=document.querySelector('.room-graphics-panel .room-graphics-context');if(panel)panel.after(bar);else document.body.append(bar)
    }catch{}
  }
- if(!window.WebGL2RenderingContext){pendingRewards();graphics.show('unavailable');return;}
+ if(!window.WebGL2RenderingContext){pendingRewards();graphics.show('unavailable');notifyHost('room-recovery-shown',{});return;}
  const {startDemo}=await import('./demo-app.js');
  life=createLifePanel({client:service,lessonAccountKey:key,lessonChildId:childId,allowHouseholdPractice:true,onLessonEvidence:evidence,
  getApi:api,onWarehouse:()=>document.querySelector('.pet-room-view .room-shop__storage-trigger')?.click(),onInvite:()=>{},onDesign:()=>{}});
@@ -171,6 +218,7 @@ async function start(){
    directHomeKey:key,demo:false,initialPoints:0,pointsLabel:'小屋积分',
    extraApi:{getAvailableAgeModes:()=>['kindergarten','primary','junior'],openLife:tab=>life.open(tab),getLifeState:()=>service.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
    onReady:async current=>{
+     notifyHost('room-surface-ready',{});
           room=current;document.getElementById('wq-credit-note')?.remove();
      if(graphics.recovering)graphics.restored();
      const profile=api().getProfile?.();
@@ -179,7 +227,7 @@ async function start(){
      if(isRoomLesson(activity)&&!graphics.lessonOpen&&!life.opened)life.openLesson(activity);
    },
    onGameEvent:async type=>{if(type==='context-lost')graphics.show('lost');if(type==='context-restored')graphics.restored();},
-   onGraphicsUnavailable:()=>{room=null;pendingRewards();graphics.show('unavailable')}
+   onGraphicsUnavailable:()=>{room=null;pendingRewards();graphics.show('unavailable');notifyHost('room-recovery-shown',{})}
  });
  window.addEventListener('pagehide',()=>{graphics.dispose();life?.dispose?.();room?.dispose?.();},{once:true});
 }

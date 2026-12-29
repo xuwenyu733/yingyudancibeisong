@@ -1,4 +1,3 @@
-const {createHash} = require('node:crypto');
 const fs=require('fs'),path=require('path');
 const {rooted,local}=require('../base.cjs');
 const source=local('app-src/uniapp-English/dist/build/h5');
@@ -6,25 +5,20 @@ if(!fs.existsSync(path.join(source,'index.html')))throw Error('H5 not built');
 for(const f of ['assets','static','index.html'])fs.cpSync(path.join(source,f),local('assets/'+f),{recursive:true,force:true});
 const voice=local('assets/api/pronunciation');
 fs.mkdirSync(voice,{recursive:true});
-const native=rooted('uniapp-English/dist/build/app/static/pronunciation');
-const clips=new Set(Object.values(require(rooted('backend-English/src/pronunciation/media/index.json')))
-  .flatMap(rows=>rows.map(([id])=>id)));
+const {recordings}=require(rooted('packages/offline-audio/recordings.mjs'));
 let n=0;
-for(const shard of fs.readdirSync(native)) {
- for (const name of fs.readdirSync(path.join(native,shard))) {
-  if(!/^[a-f0-9]{24}\.mp3$/.test(name))throw Error('invalid media path');
-  const file=path.join(native,shard,name);
-  if(!clips.delete(name.slice(0,-4)) || createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0,24)!==name.slice(0,-4))
-    throw Error('Stale or invalid native audio: '+name);
-  fs.copyFileSync(file,path.join(voice,name));
+for(const [id,bytes] of recordings(rooted('backend-English/src/pronunciation/media'))){
+  if(!/^[a-f0-9]{24}$/.test(id))throw Error('Invalid recording id');
+  // The shared reader verifies the file digest. Reject duplicates instead
+  // of inheriting a file left by a different build.
+  fs.writeFileSync(path.join(voice,id+'.mp3'),bytes,{flag:'wx'});
   n++;
- }
 }
-if(clips.size)throw Error('Native audio is out of date. Run build:app again.');
+if(!n)throw Error('No audio resources');
 console.log(n,'clips ready');
 const internal=local('assets/room');
 fs.mkdirSync(internal,{recursive:true});
-const apkRoom=rooted('uniapp-English/dist/build/app/hybrid/html/room');
+const apkRoom=local('build/room');
 for(const f of fs.readdirSync(apkRoom)){
  if(['bootstrap-app.js','bootstrap.js','index.html','register-worker.js','sw.js','worker.js','manifest.json','room-manifest.json'].includes(f))continue;
  fs.cpSync(path.join(apkRoom,f),path.join(internal,f),{recursive:true,force:true});

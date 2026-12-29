@@ -182,7 +182,7 @@ html[data-room-mobile="false"] .pet-room-view [data-room-orientation]{display:no
 
 @container pet-room (max-height:650px){.pet-room-view .room-shop__collection-goal{display:none}.pet-room-view .room-shop__product-art{height:68px}}
 @container pet-room (max-height:540px){.pet-room-view .room-shop__product-art{height:42px}}
-@container pet-room (min-width:600px) and (max-height:480px){.pet-room-view .room-shop__card-bottom{display:flex;gap:6px}.pet-room-view .room-shop__buy{width:auto}.pet-room-view .room-shop__wish{min-height:34px}}
+@container pet-room (min-width:600px) and (max-height:480px){.pet-room-view .room-shop__card-bottom{display:grid;gap:6px}.pet-room-view .room-shop__buy{width:100%}.pet-room-view .room-shop__wish{min-height:34px}}
 
 @container pet-room (min-width:600px) and (max-height:480px){.pet-room-view .room-shop__eyebrow{display:none}.pet-room-view .room-shop__header{padding:5px 10px}.pet-room-view .room-shop__close{height:30px;width:30px}.pet-room-view .room-shop__tabs{grid-template-columns:repeat(8,minmax(0,1fr));padding:4px}.pet-room-view .room-shop__tab{min-height:38px}.pet-room-view .room-shop__status{line-height:13px;font-size:10px;max-height:13px;margin:0}.pet-room-view .room-shop__footer{padding:4px 10px}}
 

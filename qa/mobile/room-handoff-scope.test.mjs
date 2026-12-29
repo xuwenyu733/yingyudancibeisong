@@ -101,6 +101,7 @@ function fixture(platform = 'APP-PLUS') {
   const recap = run(loadCore('practice-recap'), {
     './learning-drills': run(loadCore('learning-drills'), {}),
     './spelling-feedback': run(loadCore('spelling-feedback')),
+    './sense-review': run(loadCore('sense-review')),
     './course-samples': courses,
   });
   const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});
@@ -311,6 +312,7 @@ function desktopFixture() {
   const recap = run(loadCore('practice-recap'), {
     './learning-drills': run(loadCore('learning-drills'), {}),
     './spelling-feedback': run(loadCore('spelling-feedback')),
+    './sense-review': run(loadCore('sense-review')),
     './course-samples': courses,
   });
   const practice = run(loadCore('practice-storage'), {'./learning-drills': run(loadCore('learning-drills'), {}), '@client/utils/platform-storage':storageAdapter,'./learning-session':session,'./practice-recap':recap,'./course-samples':courses});

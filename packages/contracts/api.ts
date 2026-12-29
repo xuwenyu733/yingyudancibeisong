@@ -223,7 +223,10 @@ export interface WeeklyReport {
   historicalRecall?:{label:string;timely:number;activeSubmitted:number;activeTimely:number};
   missedAssessment?:Array<{id:string;spelling:string;meaning:string}>;
   trainingBreakdown?: { silentReading: number; other: number; freshAttempted: number; freshCorrect: number };
-  training?: Array<{ focus: SkillFocus; attempted: number; correct: number; supported: number }>;
+  training?: Array<{
+    focus: SkillFocus; attempted: number; correct: number; supported: number;
+    hinted?: number; readInstead?: number; guidedChoice?: number;
+  }>;
   upcoming?: { days: Array<{ day: string; count: number }>; carry: number; dailyLimit: number; recommended: number; target: number; adaptive: boolean; hasLearned: boolean };
   reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };

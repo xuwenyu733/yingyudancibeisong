@@ -7,10 +7,11 @@ import {createLifeStage} from './life-stage.js';
 import {createRoomLanguageView} from './room-language-ui.js';
 import {isRoomLesson,ROOM_LESSONS} from './room-language-lesson.mjs';
 import {LIFE_CATALOG as C,starterKit,lifeItemName,careerLevel,careerGoalHint,currentLifeOrder,storyStep} from './life-catalog.mjs';
-import {drawLifePhoto,photoJpeg,exportLifePhoto,LIFE_PHOTO_PHRASES,lifePhotoPhrase} from './life-photo.mjs';
+import {drawLifePhoto,photoJpeg,exportLifePhoto,recoverPhotoTransfers,LIFE_PHOTO_PHRASES,lifePhotoPhrase} from './life-photo.mjs';
 const TABS=[['home','今天'],['lesson','英语情境'],['pet','我的伙伴'],['memories','成长纪念'],['quests','创作挑战'],['sets','家具图册'],['craft','蓝图制作'],['photo','摄影室'],['garden','种植园'],['gallery','好友展厅'],['kitchen','厨房订单'],['story','邻里故事'],['career','职业']];
 const GROUPS=[['home','小屋生活',['home']],['lesson','英语情境',['lesson']],['quests','创作工坊',['quests','sets','craft','career']],['garden','小花园',['garden']],['kitchen','小厨房',['kitchen']],['pet','我的伙伴',['pet']],['photo','作品与纪念',['photo','memories','gallery']],['story','邻里故事',['story']]];
 export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite,onDesign,lessonAccountKey,lessonChildId,onLessonEvidence,allowHouseholdPractice=false}={}){
+ void recoverPhotoTransfers(doc.defaultView);
  const win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal};let disposed=false,opened=false,busy=false,active='home',data=null,gallery=null,galleryTail=null,favorites=false,sub='plots',photoMode='capture',photoImage=null,photoGeneration=0,returnFocus=null,loadGeneration=0;
  const el=(tag,text,parent,cls)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;if(tag==='button')n.type='button';parent?.append(n);return n;};
  const shade=el('section',null,doc.body,'room-life-shade');shade.hidden=true;shade.setAttribute('role','dialog');shade.setAttribute('aria-modal','true');shade.setAttribute('aria-label','小屋生活');

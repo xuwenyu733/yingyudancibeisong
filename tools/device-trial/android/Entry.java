@@ -19,25 +19,23 @@ import android.util.Base64;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.*;
 
 public final class Entry extends Activity {
   private static final String ORIGIN="https://appassets.androidplatform.net";
   private static final String LAUNCH=ORIGIN+"/index.html";
-  private static final int PHOTO=241;
+  private static final int ROOM=239, POSTER=240, PHOTO=241;
   private static final int STUDY=243;
   private static final String[] AVATAR_TYPES={"image/jpeg","image/png","image/webp"};
   private int avatarRequest=STUDY;
   private ValueCallback<Uri[]> avatarPicker;
+  private boolean choosingRoomFile;
+  private static final String[] ARCHIVE_TYPES={"application/json","text/json","text/plain","application/octet-stream"};
   private static final int CREAM=0xfffff9ef;
-  private static final Pattern RANGE=Pattern.compile("bytes=(\\d*)-(\\d*)");
   private WebView browser;
   private FrameLayout surface;
   private final AtomicBoolean saving=new AtomicBoolean();
   private volatile byte[] pending;
-  private boolean exiting=false;
-  private int failures=0;
-  private int backAttempt=0;
+  private final PageCycle cycle=new PageCycle();
   @Override public void onCreate(Bundle savedState) {
     super.onCreate(savedState);
     surface=new FrameLayout(this);
@@ -59,7 +57,7 @@ public final class Entry extends Activity {
   }
   private void open(){
     finishAvatar(null);
-    exiting=false;backAttempt++;
+    final long generation=cycle.open();
     surface.removeAllViews();
     if(browser!=null){browser.destroy();browser=null;}
     WebView web;
@@ -106,17 +104,25 @@ public final class Entry extends Activity {
         Uri u=r.getUrl();
         return !local(u)||(r.isForMainFrame()&&!"/index.html".equals(u.getPath())&&!"/".equals(u.getPath()));
       }
-      @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){orientation(url);}
+      @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){if(v==browser){
+          if(avatarPicker!=null&&!roomPage(url))finishAvatar(null);
+          orientation(url);
+        }}
+      private boolean failed;
+      @Override public void onPageStarted(WebView v,String url,Bitmap icon){
+        if(browser==v){failed=false;finishAvatar(null);}
+      }
       @Override public void onPageFinished(WebView v,String url){
+        if(browser!=v||failed||isDestroyed())return;
         orientation(url);
-        surface.postDelayed(()->{if(browser==v&&!isFinishing())failures=0;},30000);
+        surface.postDelayed(()->{if(browser==v&&!failed&&!isFinishing()&&!isDestroyed())cycle.stable(generation);},PageCycle.RECOVERY_WINDOW_MS);
       }
       @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){
-        if(r.isForMainFrame())unavailable("本机页面没有打开，请重试。你的学习档案仍保存在手机上。");
+        if(v==browser&&r.isForMainFrame()){failed=true;unavailable("本机页面没有打开，请重试。你的学习档案仍保存在手机上。");}
       }
       @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
         if(browser==v){finishAvatar(null);browser=null;surface.removeView(v);v.destroy();
-        if(++failures<2)surface.post(Entry.this::open);
+        if(cycle.lost(generation))surface.post(()->{if(browser==null&&!isDestroyed()&&!isFinishing())open();});
         else unavailable("页面连续中断，请重新打开。若仍无法使用，请检查系统 WebView 和剩余内存。");}
         return true;
       }
@@ -133,6 +139,7 @@ public final class Entry extends Activity {
     String route=u.getFragment();
     boolean room=route!=null&&(route.equals("/pages/room/index")||route.startsWith("/pages/room/index?"));
     int want=room?ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR:ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+    if(browser!=null)browser.getSettings().setSupportZoom(!room);
     if(getRequestedOrientation()!=want)setRequestedOrientation(want);
   }
   private void unavailable(String text){
@@ -167,7 +174,8 @@ public final class Entry extends Activity {
   }
   private WebResourceResponse file(WebResourceRequest req){
    Uri u=req.getUrl();
-   if(!local(u)||!"GET".equals(req.getMethod()))return missing();
+   boolean head="HEAD".equals(req.getMethod());
+   if(!local(u)||(!head && !"GET".equals(req.getMethod())))return missing();
    String p=u.getPath();
    if(p==null||!p.startsWith("/")||p.contains("..")||p.contains("\\")||p.indexOf(0)!=-1||p.contains("//"))return missing();
    if(p.endsWith("/"))p+="index.html";
@@ -184,51 +192,51 @@ public final class Entry extends Activity {
    try {
     if(type.startsWith("audio/")||type.startsWith("video/")){
       try(AssetFileDescriptor desc=getAssets().openFd(name)){
-        long size=desc.getLength(),from=0,to=size-1;
+        long size=desc.getLength();
         String range=null;
         for(Map.Entry<String,String> it:req.getRequestHeaders().entrySet())if(it.getKey().equalsIgnoreCase("Range"))range=it.getValue();
-        Matcher match=RANGE.matcher(range==null?"":range);
-        boolean partial=match.matches();
+        MediaRange part=MediaRange.parse(range,size);
+        boolean partial=range!=null;
         headers.put("Accept-Ranges","bytes");
-        if(partial){
-          if(match.group(1).isEmpty()){
-              if(match.group(2).isEmpty())return missing();
-              from=Math.max(0,size-Long.parseLong(match.group(2)));
-            }else{
-              from=Long.parseLong(match.group(1));
-              if(!match.group(2).isEmpty())to=Math.min(to,Long.parseLong(match.group(2)));
-            }
-          if(from>to||to-from>8000000){headers.put("Content-Range","bytes */"+size);return new WebResourceResponse(type,null,416,"Invalid range",headers,null);}
-          headers.put("Content-Range","bytes "+from+"-"+to+"/"+size);
+        if(part==null||part.end-part.start>8000000){
+          headers.put("Content-Range","bytes */"+size);
+          headers.put("Content-Length","0");
+          return new WebResourceResponse(type,null,416,"Range Not Satisfiable",headers,null);
         }
-        if(to-from<0||to-from>8000000)return missing();
-        byte[] bytes=new byte[(int)(to-from+1)];
-        try(DataInputStream stream=new DataInputStream(desc.createInputStream())){
-          if(from>0&&stream.skipBytes((int)from)!=from)return missing();
+        if(partial)headers.put("Content-Range","bytes "+part.start+"-"+part.end+"/"+size);
+        int length=(int)(part.end-part.start+1);
+        byte[] bytes=new byte[head?0:length];
+        if(!head)try(DataInputStream stream=new DataInputStream(desc.createInputStream())){
+          if(part.start>0&&stream.skipBytes((int)part.start)!=part.start)return missing();
           stream.readFully(bytes);
         }
-        headers.put("Content-Length",String.valueOf(bytes.length));
+        headers.put("Content-Length",String.valueOf(length));
         return new WebResourceResponse(type,null,partial?206:200,partial?"Partial Content":"OK",headers,new ByteArrayInputStream(bytes));
       }
+    }
+    if(head)try(InputStream stream=getAssets().open(name)){
+      headers.put("Content-Length",String.valueOf(stream.available()));
+      return new WebResourceResponse(type,enc,200,"OK",headers,new ByteArrayInputStream(new byte[0]));
     }
     return new WebResourceResponse(type,enc,200,"OK",headers,getAssets().open(name));
    }catch(IOException|RuntimeException ex){return missing();}
   }
   private void goBack() {
-    if(exiting)return;
-    if(browser==null){finish();return;}
-    exiting=true;
-    final int attempt=++backAttempt;
+    final WebView active=browser;
+    if(active==null){finish();return;}
+    final long request=cycle.beginBack();
+    if(request==0)return;
+    final long deadline=System.currentTimeMillis()+PageCycle.BACK_TIMEOUT_MS;
     surface.postDelayed(()->{
-      if(exiting && attempt==backAttempt){
-        exiting=false;
-        ++backAttempt;
-        Toast.makeText(this,"页面仍在响应，请再试一次返回。",Toast.LENGTH_SHORT).show();
+      if(browser==active&&!isDestroyed()&&!isFinishing()&&cycle.finishBack(request)){
+        Toast.makeText(this,"页面响应较慢，请再试一次返回。",Toast.LENGTH_SHORT).show();
       }
-    },2500);
-    browser.evaluateJavascript("typeof window.wordQuestGoBack==='function' && window.wordQuestGoBack()",v->{
-      if(attempt!=backAttempt||isDestroyed())return;
-      exiting=false;
+    },PageCycle.BACK_TIMEOUT_MS);
+    // Avoid a second navigation if a stalled renderer resumes with both the
+    // expired command and the user's retry waiting in its queue.
+    String command="Date.now()>="+deadline+" || (typeof window.wordQuestGoBack==='function' && window.wordQuestGoBack())";
+    active.evaluateJavascript(command,v->{
+      if(browser!=active||isDestroyed()||isFinishing()||!cycle.finishBack(request))return;
       if(!"true".equals(v))moveTaskToBack(true);
     });
   }
@@ -236,7 +244,22 @@ public final class Entry extends Activity {
   @Override protected void onPause(){if(browser!=null)browser.onPause();super.onPause();}
   @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
   @Override protected void onDestroy(){finishAvatar(null);if(browser!=null){surface.removeView(browser);browser.destroy();browser=null;}pending=null;super.onDestroy();}
-  // Accept only one image from the system picker. The app never needs library-wide access.
+  // File input is available only in the active room, for either a single
+  // picture or a JSON backup. No library-wide access is requested.
+  private boolean roomPage(String url){
+    Uri u=url==null?null:Uri.parse(url);
+    return local(u)&&u.getFragment()!=null&&u.getFragment().matches("/pages/room/index(\\?.*)?");
+  }
+  private boolean validArchive(Uri file,String type){
+    if(type!=null&&!Arrays.asList(ARCHIVE_TYPES).contains(type.split(";",2)[0].trim().toLowerCase(Locale.ROOT)))return false;
+    String[] fields={android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE};
+    try(android.database.Cursor c=getContentResolver().query(file,fields,null,null,null)){
+      if(c==null||!c.moveToFirst())return false;
+      int name=c.getColumnIndex(fields[0]),size=c.getColumnIndex(fields[1]);
+      if(name<0||c.isNull(name)||!c.getString(name).toLowerCase(Locale.ROOT).endsWith(".json"))return false;
+      return size<0||c.isNull(size)||(c.getLong(size)>0&&c.getLong(size)<=8388608);
+    }
+  }
   private void finishAvatar(Uri image){
     ValueCallback<Uri[]> callback=avatarPicker;
     avatarPicker=null;
@@ -244,89 +267,104 @@ public final class Entry extends Activity {
   }
   private boolean chooseAvatar(WebView view,ValueCallback<Uri[]> callback,WebChromeClient.FileChooserParams params){
     String url=view.getUrl();
-    if(view!=browser||url==null||!local(Uri.parse(url))||avatarPicker!=null||
+    if(view!=browser||saving.get()||!roomPage(url)||avatarPicker!=null||
        params.getMode()!=WebChromeClient.FileChooserParams.MODE_OPEN){
       callback.onReceiveValue(null);
       return true;
     }
-    boolean image=false;
-    for(String type:params.getAcceptTypes()){
-      if("image/*".equals(type)||Arrays.asList(AVATAR_TYPES).contains(type)){image=true;break;}
+    boolean image=false,json=false;
+    for(String accepted:params.getAcceptTypes())for(String part:accepted.split(",")){
+      String type=part.trim().toLowerCase(Locale.ROOT);
+      if("image/*".equals(type)||Arrays.asList(AVATAR_TYPES).contains(type))image=true;
+      if("application/json".equals(type)||".json".equals(type))json=true;
     }
-    if(!image){
-      callback.onReceiveValue(null);
-      return true;
-    }
+    if(image==json){callback.onReceiveValue(null);return true;}
+    choosingRoomFile=json;
     avatarPicker=callback;
-    Toast.makeText(this,"请选 JPG、PNG 或 WebP 格式的图片。",Toast.LENGTH_SHORT).show();
+    Toast.makeText(this,json?"请选择小屋导出的 JSON 存档。":"请选 JPG、PNG 或 WebP 格式的图片。",Toast.LENGTH_SHORT).show();
     // The generic photo picker also offers GIFs. Ask for just the formats we
     // can use, then verify the returned URI even if a provider ignored the filter.
     avatarRequest=avatarRequest==65535?STUDY+1:avatarRequest+1;
     for(String action:new String[]{Intent.ACTION_OPEN_DOCUMENT,Intent.ACTION_GET_CONTENT}){
-      Intent open=new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
-          .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,AVATAR_TYPES);
+      Intent open=new Intent(action).addCategory(Intent.CATEGORY_OPENABLE);
+      if(json)open.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,ARCHIVE_TYPES);
+      else open.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,AVATAR_TYPES);
       try {
         startActivityForResult(open,avatarRequest);
         return true;
       }catch(android.content.ActivityNotFoundException|SecurityException unavailable){ /* Try the other provider. */ }
     }
     finishAvatar(null);
-    Toast.makeText(this,"无法打开相册，请启用手机的照片或文件选择器后再试。",Toast.LENGTH_LONG).show();
+    Toast.makeText(this,"请启用手机的文件选择器后再试。",Toast.LENGTH_LONG).show();
     return true;
   }
   private void receiveAvatar(int result,Intent data){
     if(avatarPicker==null)return;
     Uri image=null;
-    if(result==RESULT_OK&&data!=null&&browser!=null){
+    if(result==RESULT_OK&&data!=null&&browser!=null&&roomPage(browser.getUrl())){
       Uri selected=data.getData();
       if(selected==null&&data.getClipData()!=null&&data.getClipData().getItemCount()==1)
         selected=data.getClipData().getItemAt(0).getUri();
       try {
         if(selected!=null&&"content".equals(selected.getScheme())&&
-            Arrays.asList(AVATAR_TYPES).contains(getContentResolver().getType(selected)))image=selected;
+            (choosingRoomFile?validArchive(selected,getContentResolver().getType(selected)):
+            Arrays.asList(AVATAR_TYPES).contains(getContentResolver().getType(selected))))image=selected;
       } catch(RuntimeException unavailable){ /* Expired or unsupported provider. */ }
-      if(image==null)Toast.makeText(this,"请选择一张能打开的 JPG、PNG 或 WebP 图片。",Toast.LENGTH_LONG).show();
+      if(image==null)Toast.makeText(this,choosingRoomFile?"请选择不超过 8 MB 的小屋 JSON 存档。":"请选择一张能打开的 JPG、PNG 或 WebP 图片。",Toast.LENGTH_LONG).show();
     }
     finishAvatar(image);
   }
   public final class PhotoExport {
     @JavascriptInterface public boolean saveStudy(String json,String requestedName){
-      final String filename=requestedName!=null && requestedName.matches("WordQuest-[a-zA-Z0-9_-]{1,6}-[0-9]{14}[.]json")?requestedName:"WordQuest-study.json";
-      if(json==null||json.length()>136000||!json.startsWith("{\"format\":\"wordquest.secure.v2\",")||
-          !saving.compareAndSet(false,true))return false;
-      byte[] data=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-      if(data.length>136000){saving.set(false);return false;}
-      pending=data;
+      if(json==null||json.length()>136000||!json.startsWith("{\"format\":\"wordquest.secure.v2\","))return false;
+      String name=requestedName!=null && requestedName.matches("WordQuest-[a-zA-Z0-9_-]{1,6}-[0-9]{14}[.]json")?requestedName:"WordQuest-study.json";
+      byte[] bytes=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      return bytes.length<=136000 && offer(STUDY,bytes,"application/json",name);
+    }
+    @JavascriptInterface public boolean saveRoom(String json){
+      if(json==null||json.length()>8388608)return false;
+      byte[] bytes=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      if(bytes.length>8388608)return false;
+      try{
+        org.json.JSONObject root=new org.json.JSONObject(json);
+        if(!"pet-estate-save".equals(root.optString("format"))||root.optJSONObject("estate")==null||
+            root.optJSONObject("profile")==null)return false;
+      }catch(org.json.JSONException bad){return false;}
+      return offer(ROOM,bytes,"application/json","WordQuest-room-"+System.currentTimeMillis()+".json");
+    }
+    @JavascriptInterface public boolean savePoster(String uri){return image(uri,true);}
+    @JavascriptInterface public boolean save(String uri){return image(uri,false);}
+    private boolean image(String uri,boolean png){
+      String mime=png?"image/png":"image/jpeg";
+      String head="data:"+mime+";base64,";
+      if(uri==null||!uri.startsWith(head)||uri.length()>2200000)return false;
+      try{
+        byte[] data=Base64.decode(uri.substring(head.length()),Base64.DEFAULT);
+        if(data.length<128 || (png ? data[0]!=(byte)0x89||data[1]!=0x50||data[2]!=0x4e||data[3]!=0x47 :
+              data[0]!=(byte)0xff||data[1]!=(byte)0xd8))return false;
+        return offer(png?POSTER:PHOTO,data,mime,"WordQuest-"+System.currentTimeMillis()+(png?".png":".jpg"));
+      }catch(IllegalArgumentException invalid){return false;}
+    }
+    private boolean offer(int type,byte[] bytes,String mime,String name){
+      if(!saving.compareAndSet(false,true))return false;
       runOnUiThread(()->{
         try{
           String url=browser==null?null:browser.getUrl();
-          String page=url==null?null:Uri.parse(url).getFragment();
-          if(page==null||!page.matches("/pages/parent/index(\\?.*)?")) throw new IllegalStateException();
+          Uri u=url==null?null:Uri.parse(url);
+          String page=u==null?null:u.getFragment();
+          String path=type==STUDY?"/pages/parent/index":type==POSTER?"/pages/report/index":"/pages/room/index";
+          if(isDestroyed()||isFinishing()||!local(u)||page==null||!path.equals(page.split("\\?",2)[0])||avatarPicker!=null)
+            throw new IllegalStateException();
+          pending=bytes;
           Intent request=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-              .setType("application/json").putExtra(Intent.EXTRA_TITLE,filename);
-          startActivityForResult(request,STUDY);
+              .setType(mime).putExtra(Intent.EXTRA_TITLE,name);
+          startActivityForResult(request,type);
         }catch(RuntimeException e){
           pending=null;saving.set(false);
-          Toast.makeText(Entry.this,"没能打开文件选择器，学习记录还在本机。",Toast.LENGTH_LONG).show();
+          Toast.makeText(Entry.this,"没能打开文件选择器，请返回原页面重试。",Toast.LENGTH_LONG).show();
         }
       });
       return true;
-    }
-    @JavascriptInterface public boolean save(String uri){
-      final String head="data:image/jpeg;base64,";
-      if(uri==null||!uri.startsWith(head)||uri.length()>2200000||!saving.compareAndSet(false,true))return false;
-      try{
-        byte[] b=Base64.decode(uri.substring(head.length()),Base64.DEFAULT);
-        if(b.length<128||b[0]!=(byte)0xff||b[1]!=(byte)0xd8){saving.set(false);return false;}
-        pending=b;
-        runOnUiThread(()->{
-          try {
-            Intent request=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/jpeg").putExtra(Intent.EXTRA_TITLE,"WordQuest-"+System.currentTimeMillis()+".jpg");
-            startActivityForResult(request,PHOTO);
-          } catch(Exception e){pending=null;saving.set(false);Toast.makeText(Entry.this,"无法打开文件选择器，作品仍在应用内。",Toast.LENGTH_LONG).show();}
-        });
-        return true;
-      } catch(Exception e){pending=null;saving.set(false);return false;}
     }
   }
   @Override protected void onActivityResult(int request,int result,Intent data) {
@@ -335,10 +373,24 @@ public final class Entry extends Activity {
       if(request==avatarRequest)receiveAvatar(result,data);
       return;
     }
-    if(request!=PHOTO&&request!=STUDY)return;
+    if(request!=PHOTO&&request!=POSTER&&request!=ROOM&&request!=STUDY)return;
     byte[] bytes=pending;pending=null;
-    if(result==RESULT_OK&&bytes==null)Toast.makeText(this,"手机已重开，请回到原作品或学习档案重新导出。",Toast.LENGTH_LONG).show();
-    if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null){saving.set(false);return;}
+    if(result==RESULT_OK&&bytes==null){
+      final String where=request==STUDY?"家长中心的本机档案":request==ROOM?"小屋个人主页的备份与恢复":
+          request==POSTER?"家长中心的学习周报":"小屋摄影室";
+      // No report, nickname or photo is put in the Android saved-state bundle.
+      // A document provider may already have created an empty placeholder.
+      surface.post(()->{
+        if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this)
+          .setTitle("导出未完成")
+          .setMessage("应用已重新打开，刚才没有写入内容。若保存位置出现空文件，请不要把它当作备份。请回到"+where+"重新导出。")
+          .setPositiveButton("知道了",null).setCancelable(false).show();
+      });
+    }
+    if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null){
+      if(bytes!=null)Toast.makeText(this,result==RESULT_CANCELED?"已取消保存，原内容还在。":"没有选到保存位置，请重试。",Toast.LENGTH_SHORT).show();
+      saving.set(false);return;
+    }
     Uri target=data.getData();
     if(!"content".equals(target.getScheme())){
       saving.set(false);
@@ -353,9 +405,9 @@ public final class Entry extends Activity {
           if(out==null)throw new IOException();
           out.write(bytes);
         }
-        message=request==STUDY?"学习文件已保存":"照片已保存";
+        message=request==STUDY?"学习文件已保存":request==ROOM?"小屋备份已保存":request==POSTER?"周报已保存":"照片已保存";
       }catch(IOException|RuntimeException e){
-        message=request==STUDY?"学习文件未保存，原档案还在。":"照片没有导出，请重新选择保存位置。";
+        message="导出未完成，请检查保存位置和剩余空间。原内容未删除。";
       }finally{saving.set(false);}
       final String notice=message;
       runOnUiThread(()->Toast.makeText(application,notice,Toast.LENGTH_LONG).show());

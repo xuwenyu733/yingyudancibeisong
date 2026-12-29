@@ -1,6 +1,7 @@
 // Export the same PEP content the lesson API uses, without connecting to
 // a family database. No logins, network requests or learner details.
 import { includesSenseLabel } from './check-learning-assets.mjs';
+import { buildListeningReview } from './listening-review.mjs';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -122,11 +123,14 @@ for (const list of sampled.values()) {
  list[(round-1)%list.length].row.sample=true;
 }
 const template = readFileSync(new URL('./teacher-review.html',import.meta.url),'utf8');
+const audition = buildListeningReview(rows,clips,report);
 const html = template.replace('静态教材 · 抽查轮次 1',(snapshot?'后台内容快照':'静态教材')+' · 抽查轮次 '+round).replace('/*REVIEW_DATA*/',()=>JSON.stringify(rows).replaceAll('<','\\u003c'));
 mkdirSync(out,{recursive:true});
 mkdirSync(join(out,'audio'));
 for (const id of used) writeFileSync(join(out,'audio',id+'.mp3'),clips.get(id),{flag:'wx'});
-writeFileSync(join(out,'教材校对.html'),html,{flag:'wx'});
+if(audition)writeFileSync(join(out,'录音盲听.html'),audition,{flag:'wx'});
+writeFileSync(join(out,'教材校对.html'),audition?
+  html.replace('<!--AUDITION_LINK-->','<p><a href="./录音盲听.html" target="_blank" rel="noopener">打开录音盲听，分别核对耳机和外放效果</a></p>'):html,{flag:'wx'});
 console.log(JSON.stringify({books:new Set(rows.map(r=>r.book)).size,units:counts.size,entries:rows.length,uniqueClips:used.size,
   sampled:sampled.size,casePairs:rows.filter(row=>row.casePair).length,
   explained:rows.filter(r=>r.exampleForm).length,clipReadings:rows.filter(r=>r.recordingPhonetic).length,

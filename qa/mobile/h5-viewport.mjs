@@ -79,7 +79,10 @@ const pages = [
   ['result','study/result?correct=4&total=4&earned=6','答对 4 / 4','.card.result'],
   ['room','room/index','学习小屋','.room-page iframe'],
 ];
-const viewports = [
+const splitScreen = process.env.QA_H5_SPLIT_SCREEN === '1';
+const viewports = splitScreen ? [
+  ['split-narrow',375,760], ['split-half',592,760], ['split-wide',760,810], ['tablet-full',834,1110],
+] : [
   ['compact',320,640], ['short',375,667], ['standard',390,844],
   ['large',430,932], ['tablet',768,1024],
 ];
@@ -110,8 +113,8 @@ const only = process.env.QA_H5_VIEWPORT_CASE ? new RegExp(process.env.QA_H5_VIEW
 async function check(name, run, { width=390,height=844, signedIn=true, intercept } = {}) {
   if (only && !only.test(name)) return;
   const context = await browser.newContext({
-    ...(desktopPreview ? {} : devices[useWebKit ? 'iPhone 13' : 'Pixel 7']),
-    viewport:{width,height}, screen:{width,height}, serviceWorkers:'block',
+    ...(desktopPreview ? {} : devices[useWebKit ? (splitScreen ? 'iPad Pro 11' : 'iPhone 13') : 'Pixel 7']),
+    viewport:{width,height}, screen:splitScreen ? height>834?{width:834,height:1194}:{width:1194,height:834} : {width,height}, serviceWorkers:'block',
   });
   const unknown = [];
   const errors = [];

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: 'self' file:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>单词闯关 · 录音盲听</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f4f6f1;color:#213731;font:16px/1.65 system-ui,"Microsoft Yahei",sans-serif;margin:0}
+main{max-width:860px;margin:auto;padding:24px clamp(13px,4vw,34px) 44px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,4vw,31px)}h2{color:#124c41;font-size:clamp(26px,5vw,38px);overflow-wrap:anywhere}
+small,.small{font-size:14px;color:#476359}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+section{padding:clamp(14px,3vw,26px);margin:18px 0;background:white;border-radius:20px;border:1px solid #d5e4da;box-shadow:0 9px 28px #30583707}
+button,select,.upload{min-width:0;max-width:100%;border-radius:12px;cursor:pointer;font:inherit;border:1px solid #b9d4c6;background:#fff;color:#134d42;padding:9px 14px;min-height:46px;line-height:1.4}
+button:disabled{background:#f3f5f3;color:#59685e;cursor:default;border-color:#dde3df}
+button[aria-pressed="true"],.go{background:#09654e;color:white;border-color:#09654e}
+button:not(:disabled):hover{outline:2px solid #469178}
+button:focus-visible,select:focus-visible,input:focus-visible,.upload:focus-within{outline:3px solid #b67719;outline-offset:3px}
+.controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;margin:15px 0 0}
+.controls button{font-weight:700;padding:15px 8px}
+.controls button.playing{color:#222c23;background:#f5d998;border-color:#cfac60}
+#feedback{min-height:3em;padding:10px 0;color:#176752}
+#question{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#question button{padding:11px 6px}
+fieldset{padding:0;margin:0;border:0;min-width:0}legend{padding:0;margin:0 0 10px;font-weight:700}
+label{display:inline-flex;gap:6px;align-items:center}
+.topics{margin:15px 0}.topics>*{flex:1 1 11em}.topics select{width:100%}
+#progress{margin:7px 0;height:8px;width:100%;accent-color:#087253}
+#note:not(:empty){margin-top:14px;padding:10px 12px;background:#eff7ee;border-radius:12px}
+#memory{color:#8f410b}
+.upload{position:relative;overflow:hidden}.upload input{position:absolute;width:1px;height:1px;left:0;opacity:0}
+#stats{color:#386259;font-variant-numeric:tabular-nums}
+@media(max-width:470px){.row{gap:7px}.controls{gap:7px}.controls button{font-size:15px}button,select,.upload{font-size:15px;padding:8px 10px}main{padding-top:15px}}
+</style>
+<main>
+<header class="row"><h1>单词与例句 · 录音盲听</h1><span class="small" id="stats"></span></header>
+<p class="small">先调低设备音量。两个版本都先读单词，再读例句。保持系统音量不变，在同一种播放设备上听完 A 和 B 后选择。移动本页时请保留旁边的 audio 文件夹。</p>
+<div class="row topics">
+<label><select id="channel" aria-label="播放设备"><option value="speaker">使用外放</option><option value="headphones">使用耳机</option></select></label>
+<label><select id="scope" aria-label="复核范围"><option value="all">全部候选</option><option value="peak">只看峰值预警</option><option value="gap">只看音量差异</option><option value="flagged">我标记的复听项</option></select></label>
+<button id="pending">下一个待听</button>
+</div>
+<progress id="progress" aria-label="所选范围的复核进度"></progress>
+<div class="row"><small id="count"></small><small id="position"></small></div>
+<section>
+<div class="row"><h2 lang="en" id="word">准备录音</h2><span id="meaning"></span></div>
+<p id="example" lang="en"></p>
+<div class="controls"><button class="go" id="a">播放 A</button><button class="go" id="b">播放 B</button><button id="stop">停止</button></div>
+<div id="feedback" role="status" aria-live="polite"></div>
+<fieldset><legend>哪一组衔接更自然、听起来更清楚？</legend>
+<div id="question"><button value="a">A 更自然</button><button value="b">B 更自然</button><button value="equal">听不出区别</button><button value="review">两组都需复听</button></div>
+</fieldset>
+<div id="note" role="status"></div>
+<div class="row" style="margin-top:18px"><button id="prev">上一组</button><button id="redo">重听本组</button><button class="go" id="next">下一组</button></div>
+</section>
+<div class="row"><button id="export">导出本机意见</button><label class="upload">导入意见<input id="import" type="file" accept=".json,application/json"></label></div>
+<p id="message" role="status"></p><p id="memory" role="alert"></p>
+<p class="small" style="margin-top:13px">外放和耳机分别记录。切换时请自行连接对应设备。完全离线，不使用麦克风。只导出片段编号、播放设备类型和选择，不含姓名、账号或音频。导入只补充空缺，多人意见请分别保管。</p>
+<p class="small">本页用相同录音比较原始音量与适度调低后的效果。试听不会改变学生录音。复核后显示的分贝差与峰值来自文件测量和数字增益计算，不能代表真实扬声器输出。</p>
+</main>
+<script id="data" type="application/json">/*AUDITION_DATA*/</script>
+<script>
+'use strict';
+const {batch,pairs,audio}=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+const modes=['speaker','headphones'],answers=['original','candidate','equal','review'];
+const votes=new Map(),indices=new Map(pairs.map((r,i)=>[r.key,i]));
+const prefix='wq-listening-v1:'+batch+':';
+const buttons=[...document.querySelectorAll('#question button')];
+const hasPeak=p=>p.peaks.some(n=>n>=1);
+const entryKey=(key,mode)=>mode+':'+key;
+let mode='speaker',pool=[],position=0,ctx=null,turn=0,players=[],deadline,blind=0,heard=new Set(),redrawing=false;
+function volatile(){ $('memory').textContent='本机空间不足或浏览器限制了保存。当前选择只在这一页，请先导出再离开。'; }
+function remember(key,value){
+  votes.set(key,value);
+  try{localStorage.setItem(prefix+key,value)}catch{volatile()}
+}
+for(const item of pairs)for(const m of modes){
+  const key=entryKey(item.key,m);
+  try{const v=localStorage.getItem(prefix+key);if(answers.includes(v))votes.set(key,v)}catch{volatile()}
+}
+const item=()=>pool[position];
+const vote=p=>p && votes.get(entryKey(p.key,mode));
+function list(){
+  return pairs.filter(p=> {
+    const scope=$('scope').value;
+    return scope==='all'||scope==='peak' && hasPeak(p)||scope==='gap' && Math.abs(p.delta)>20*Math.log10(2)||
+      scope==='flagged' && vote(p)==='review';
+  });
+}
+function summary(){
+  const totals=m=>pairs.filter(p=>votes.has(entryKey(p.key,m))).length;
+  $('stats').textContent='外放 '+totals('speaker')+' · 耳机 '+totals('headphones')+' · 每种 '+pairs.length+' 组';
+  const done=pool.filter(vote).length;
+  $('progress').max=pool.length||1;$('progress').value=done;
+  $('count').textContent='当前范围已核对 '+done+' / '+pool.length+' 组';
+  $('position').textContent=pool.length?'第 '+(position+1)+' 组':'';
+  $('prev').disabled=position===0;
+  $('next').disabled=position>=pool.length-1;
+  $('pending').disabled=done===pool.length;
+  $('export').disabled=!votes.size;
+}
+function buttonsReady(){
+  for(const key of ['a','b']){
+    $(key).textContent=(heard.has(key)?'已听 ':'播放 ')+key.toUpperCase();
+    $(key).disabled=!item();
+    $(key).classList.remove('playing');
+  }
+  $('stop').disabled=true;
+  $('redo').disabled=!item();
+  for(const b of buttons)b.disabled=!item()||heard.size!==2||!!vote(item())&&!redrawing;
+}
+function resetPlayback(message=''){
+  ++turn;clearTimeout(deadline);
+  for(const player of players){
+    player.onended=null;
+    try{player.stop()}catch{}
+    player.disconnect();
+  }
+  players=[];
+  $('feedback').textContent=message;
+  buttonsReady();
+}
+function reveal(){
+  const p=item(),saved=vote(p);
+  $('note').textContent='';
+  if(!p||!saved||redrawing)return;
+  const decision={candidate:'倾向调整版',original:'倾向原版',equal:'听不出区别',review:'两组都需复听'}[saved];
+  $('note').textContent='已记录 · '+decision+'。原版去停顿音量差 '+Math.abs(p.delta).toFixed(1)+' dB，调整版预计 '+Math.abs(p.projectedDb).toFixed(1)+' dB。'+
+    (hasPeak(p)?'另有峰值预警，请留意杂音或破音。':'')+'需要修改时点“重听本组”。';
+}
+function show(index,redo=false){
+  position=Math.max(0,Math.min(index,pool.length-1));redrawing=redo;
+  $('message').textContent='';
+  const p=item();
+  heard.clear();blind=Math.random()<.5?0:1;
+  resetPlayback(p?(redo?'请重新听完两组，旧意见会保留到重新选择。':'请听完两组再选择。'):'当前范围没有候选，试试其他筛选。');
+  $('word').textContent=p?p.word:'暂无记录';
+  $('meaning').textContent=p?p.meaning:'';
+  $('example').textContent=p?p.example:'';
+  for(const b of buttons)b.setAttribute('aria-pressed','false');
+  summary();reveal();
+}
+function switchList(){
+  mode=$('channel').value;
+  pool=list();
+  const first=pool.findIndex(p=>!vote(p));
+  show(first<0?0:first);
+}
+function candidate(letter){return letter===(blind?'a':'b')}
+function pcm(id){
+  const binary=atob(audio[id]);
+  const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  return ctx.decodeAudioData(bytes.buffer);
+}
+function listenSequence(p,gains,current,ended,failed){
+  const media=new Audio();
+  let timer;
+  const release=()=>{
+    clearTimeout(timer);
+    media.onended=media.onerror=null;
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+  };
+  players.push({stop:release,disconnect(){}});
+  const start=i=>{
+    if(current!==turn)return;
+    try{
+      media.volume=gains[i];
+      // Never present two identical streams as a level comparison on a
+      // browser that ignores programmatic volume.
+      if(Math.abs(media.volume-gains[i])>.001) {
+        resetPlayback('当前播放器不支持分段调节音量。请换用支持网页音频的浏览器，本轮未记入。');
+        return;
+      }
+      media.onended=()=>{
+        if(current!==turn)return;
+        if(!Number.isFinite(media.currentTime)||media.currentTime<.05)return failed();
+        ended(i);
+        if(!i)timer=setTimeout(()=>start(1),380);
+      };
+      media.onerror=failed;
+      // Some WebKit builds accept the very same MP3 from a static file but
+      // reject both data: and blob: URLs. The kit includes the original clips.
+      media.src='./audio/'+p.ids[i]+'.mp3';
+      media.play().catch(failed);
+    }catch{failed()}
+  };
+  start(0);
+}
+async function play(letter){
+  const p=item();if(!p)return;
+  resetPlayback('正在准备…');
+  const current=turn;
+  const failed=()=>{if(current===turn)resetPlayback('这组没有播完。请检查旁边的 audio 文件夹，再点播放重试。');};
+  $('stop').disabled=false;
+  for(const b of buttons)b.disabled=true;
+  $(letter).classList.add('playing');
+  deadline=setTimeout(failed,18000);
+  const gains=p.gains.map(g=>.8*(candidate(letter)?g:1));
+  const ended=i=>{
+    if(current!==turn)return;
+    if(i===0){$('feedback').textContent=letter.toUpperCase()+' · 接下来听例句';return;}
+    heard.add(letter);
+    resetPlayback(vote(p)&&!redrawing?'已复听。需要重新选择时点“重听本组”。':
+      heard.size===2?'两组已听完。可以重播，或选择听感。':'这一组已听完。请再听另一组。');
+  };
+  try{
+    $('feedback').textContent=letter.toUpperCase()+' · 正在读单词';
+    if(!window.AudioContext&&!window.webkitAudioContext)return listenSequence(p,gains,current,ended,failed);
+    if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)();
+    await ctx.resume();
+    if(current!==turn)return;
+    const buffers=await Promise.all(p.ids.map(pcm));
+    if(current!==turn)return;
+    if(ctx.state!=='running')throw Error();
+    let start=ctx.currentTime+.04;
+    for(const [i,buffer] of buffers.entries()){
+      const src=ctx.createBufferSource(),gain=ctx.createGain();
+      src.buffer=buffer;gain.gain.value=gains[i];
+      src.connect(gain).connect(ctx.destination);
+      src.onended=()=>ended(i);
+      players.push(src);
+      src.start(start);
+      start+=buffer.duration+.38;
+    }
+  }catch{
+    if(current!==turn)return;
+    if(!players.length)listenSequence(p,gains,current,ended,failed);else failed();
+  }
+}
+for(const key of ['a','b'])$(key).onclick=()=>play(key);
+$('stop').onclick=()=>resetPlayback('已停止，没听完的版本可重播。');
+$('prev').onclick=()=>show(position-1);
+$('next').onclick=()=>show(position+1);
+$('redo').onclick=()=>show(position,true);
+$('pending').onclick=()=>{
+  for(let i=1;i<=pool.length;i++){
+    const index=(position+i)%pool.length;
+    if(!vote(pool[index])){show(index);return}
+  }
+};
+$('channel').onchange=switchList;
+$('scope').onchange=switchList;
+for(const btn of buttons)btn.onclick=()=>{
+  const p=item();
+  if(!p||heard.size!==2||btn.disabled)return;
+  const v=btn.value;
+  const result=['a','b'].includes(v)?(candidate(v)?'candidate':'original'):v;
+  remember(entryKey(p.key,mode),result);redrawing=false;
+  btn.setAttribute('aria-pressed','true');
+  if($('scope').value==='flagged'&&result!=='review'){
+    pool=list();show(position);$('message').textContent='已更新复听意见。';return;
+  }
+  resetPlayback('这一组已经核对。');summary();reveal();
+};
+$('export').onclick=()=>{
+  const items=[];
+  for (const p of pairs)for(const device of modes){
+    const opinion=votes.get(entryKey(p.key,device));
+    if(opinion)items.push({pair:p.key,device,opinion});
+  }
+  const url=URL.createObjectURL(new Blob([JSON.stringify({format:'wq-listening-v1',batch,items},null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='复听意见-'+items.length+'条.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  $('message').textContent='已请求导出 '+items.length+' 条，请在下载目录核对文件。';
+};
+$('import').onchange=async event=>{
+  const file=event.target.files[0];event.target.value='';if(!file)return;
+  try {
+    if(file.size>1000000)throw Error();
+    const data=JSON.parse(await file.text()),changes=new Map();
+    if(data.format!=='wq-listening-v1'||data.batch!==batch||!Array.isArray(data.items)||data.items.length>pairs.length*2)throw Error();
+    for(const r of data.items){
+      if(!r||!indices.has(r.pair)||!modes.includes(r.device)||!answers.includes(r.opinion))throw Error();
+      const key=entryKey(r.pair,r.device);
+      if(changes.has(key))throw Error();
+      changes.set(key,r.opinion);
+    }
+    let added=0,conflicts=0;
+    for(const [key,value]of changes){
+      if(votes.has(key)){if(votes.get(key)!==value)conflicts++; continue;}
+      remember(key,value);added++;
+    }
+    switchList();$('message').textContent='补充 '+added+' 条意见。保留 '+conflicts+' 条与导入内容不同的本机意见。';
+  } catch{ $('message').textContent='导入失败，请选择这批录音导出的意见文件。本次未替换已有意见。'; }
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)resetPlayback('已暂停，回到本页后请重新播放未听完的版本。')});
+window.addEventListener('pagehide',()=>{resetPlayback();ctx?.close().catch(()=>{});ctx=null});
+switchList();
+</script></html>

@@ -6,11 +6,12 @@
 #endif
 #include "LocalFiles.h"
 
-@interface QuestScreen : UIViewController <WKNavigationDelegate,WKUIDelegate,WKScriptMessageHandler>
+@interface QuestScreen : UIViewController <WKNavigationDelegate,WKUIDelegate,WKScriptMessageHandler,WKScriptMessageHandlerWithReply>
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic) BOOL room;
 @property(nonatomic) BOOL recovered;
-@property(nonatomic) BOOL localStartFailed;
+@property(nonatomic) int localStart;
+@property(nonatomic,weak) UIAlertController *loadError;
 @property(nonatomic) BOOL waitingToShow;
 @end
 
@@ -19,6 +20,7 @@
     return self.room ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskPortrait;
 }
 - (void)showLoadError {
+    if(self.loadError || self.waitingToShow)return;
     if(self.presentedViewController){
         if(!self.waitingToShow){
             self.waitingToShow=YES;
@@ -28,16 +30,24 @@
         }
         return;
     }
+    NSString *message=@"本机学习页面暂时没有打开。请重新打开学习页，原档案仍留在当前设备。";
+    if(self.localStart==QUEST_FILES_BUSY)
+        message=@"小屋和学习页使用的本机端口正在使用。请关闭其他试用版，再点重试。请保留原应用和档案。";
+    else if(self.localStart==QUEST_FILES_MISSING)
+        message=@"本机学习文件缺失或无法读取。请保留原应用，联系提供测试包的老师核对版本。";
+    else if(self.localStart!=QUEST_FILES_OK)
+        message=@"本机学习服务未能启动，请稍后重试。请保留原应用和档案。";
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"单词闯关"
-        message:(self.localStartFailed?@"本机学习服务未启动，可能端口已被占用。请关闭其他试用版再重开，不要卸载原应用。":@"本机学习页面暂时没有打开。请稍后再试，或重新启动应用。") preferredStyle:UIAlertControllerStyleAlert];
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    self.loadError=alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"再试一次" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *item){[self openHome];}]];
+        handler:^(UIAlertAction *item){self.loadError=nil;[self openHome];}]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)openHome {
     NSString *dir=[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Web"];
-    self.localStartFailed=!startFiles(dir.fileSystemRepresentation);
-    if(self.localStartFailed){[self showLoadError];return;}
+    self.localStart=startFiles(dir.fileSystemRepresentation);
+    if(self.localStart!=QUEST_FILES_OK){[self showLoadError];return;}
     [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@QUEST_HOME "index.html"]]];
 }
 - (void)viewDidLoad {
@@ -47,15 +57,17 @@
     cfg.allowsInlineMediaPlayback=YES;
     cfg.mediaTypesRequiringUserActionForPlayback=0;
     [cfg.userContentController addScriptMessageHandler:self name:@"questRoom"];
-    [cfg.userContentController addScriptMessageHandler:self name:@"questPhoto"];
-    [cfg.userContentController addScriptMessageHandler:self name:@"questStudy"];
-    NSString *study=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/index.html'){window.DevicePhotos={saveStudy:data=>{if(typeof data!=='string'||data.length>136000)return false; window.webkit.messageHandlers.questStudy.postMessage(data);return true}}}";
+    [cfg.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"questPhoto"];
+    [cfg.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"questStudy"];
+    [cfg.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"questArchive"];
+    [cfg.userContentController addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"questPoster"];
+    NSString *study=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/index.html'){window.DevicePhotos={savePoster:image=>window.webkit.messageHandlers.questPoster.postMessage(image),saveStudy:data=>{if(typeof data!=='string'||data.length>136000)return false; return window.webkit.messageHandlers.questStudy.postMessage(data)}}}";
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:study injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     NSString *watch=@"(()=>{function refresh(){window.webkit.messageHandlers.questRoom.postMessage(/^#\\/pages\\/room\\/index(?:\\?|$)/.test(location.hash)?'room':'learn')};"
         "window.addEventListener('hashchange',refresh);window.addEventListener('popstate',refresh);"
         "for(const name of ['pushState','replaceState']){const original=history[name];history[name]=function(...a){const r=original.apply(this,a);refresh();return r}}refresh()})()";
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:watch injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
-    NSString *exporter=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/room/index.html'){window.DevicePhotos={save:image=>{if(typeof image!=='string'||!image.startsWith('data:image/jpeg;base64,')||image.length>2200000)return false;window.webkit.messageHandlers.questPhoto.postMessage(image);return true}}}";
+    NSString *exporter=@"if(location.origin==='http://127.0.0.1:39862'&&location.pathname==='/room/index.html'){window.DevicePhotos={saveRoom:json=>window.webkit.messageHandlers.questArchive.postMessage(json),save:image=>{if(typeof image!=='string'||!image.startsWith('data:image/jpeg;base64,')||image.length>2200000)return false;return window.webkit.messageHandlers.questPhoto.postMessage(image)}}}";
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:exporter injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:NO]];
     self.web=[[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
     self.web.UIDelegate=self;
@@ -82,48 +94,72 @@
     self.web.scrollView.scrollIndicatorInsets = UIEdgeInsetsZero;
 }
 - (void)userContentController:(WKUserContentController *)ctrl didReceiveScriptMessage:(WKScriptMessage *)message {
-    NSString *origin=message.frameInfo.request.URL.absoluteString;
-    if(![origin hasPrefix:@QUEST_HOME]||![message.body isKindOfClass:[NSString class]])return;
+    if (![message.name isEqualToString:@"questRoom"] || !message.frameInfo.isMainFrame ||
+        message.webView!=self.web || ![message.frameInfo.request.URL.absoluteString hasPrefix:@QUEST_HOME] ||
+        ![message.body isKindOfClass:NSString.class])return;
+    BOOL room=[message.body isEqualToString:@"room"];
+    if(self.room!=room){self.room=room;[self setNeedsUpdateOfSupportedInterfaceOrientations];}
+}
+- (void)userContentController:(WKUserContentController *)ctrl
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    NSURL *source=message.frameInfo.request.URL;
+    if (message.webView!=self.web || ![source.absoluteString hasPrefix:@QUEST_HOME] ||
+        ![message.body isKindOfClass:NSString.class] || self.presentedViewController || !self.view.window) {
+        reply(@"failed",nil);return;
+    }
     NSString *s=message.body;
-    if([message.name isEqualToString:@"questRoom"] && message.frameInfo.isMainFrame){
-        BOOL room=[s isEqualToString:@"room"];
-        if(self.room!=room){self.room=room;[self setNeedsUpdateOfSupportedInterfaceOrientations];}
-    }
-    if([message.name isEqualToString:@"questStudy"] && message.frameInfo.isMainFrame &&
-        [message.frameInfo.request.URL.path isEqualToString:@"/index.html"] &&
-        [self.web.URL.fragment hasPrefix:@"/pages/parent/index"] && !self.presentedViewController &&
-        s.length<=136000 && [s hasPrefix:@"{\"format\":\"wordquest.secure.v2\","]) {
+    NSURL *file=nil;
+    id item=nil;
+    NSString *page=[self.web.URL.fragment componentsSeparatedByString:@"?"].firstObject;
+    BOOL archive=[message.name isEqualToString:@"questArchive"] && [source.path isEqualToString:@"/room/index.html"] &&
+        self.room && [page isEqualToString:@"/pages/room/index"] && s.length<=8388608;
+    if(archive || ([message.name isEqualToString:@"questStudy"] && message.frameInfo.isMainFrame &&
+       [source.path isEqualToString:@"/index.html"] &&
+       [page isEqualToString:@"/pages/parent/index"] &&
+       s.length<=136000 && [s hasPrefix:@"{\"format\":\"wordquest.secure.v2\","])){
         NSData *data=[s dataUsingEncoding:NSUTF8StringEncoding];
-        if(!data || data.length>136000)return;
-        NSString *name=[NSString stringWithFormat:@"WordQuest-study-%@.json",NSUUID.UUID.UUIDString];
-        NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
-        if(![data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]) {
-            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"导出没有完成"
-                message:@"请检查设备空间，原档案还在。" preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];return;
+        if(!data || data.length>(archive?8388608:136000)){reply(@"failed",nil);return;}
+        if(archive){
+            id root=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if(![root isKindOfClass:NSDictionary.class]||![root[@"format"] isEqual:@"pet-estate-save"]||
+               ![root[@"profile"] isKindOfClass:NSDictionary.class]||![root[@"estate"] isKindOfClass:NSDictionary.class]){
+                reply(@"failed",nil);return;
+            }
         }
-        UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-        sheet.popoverPresentationController.sourceView=self.view;
-        sheet.popoverPresentationController.sourceRect=self.view.bounds;
-        sheet.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){
-            [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
-            NSString *status=error?@"failed":(completed?@"saved":@"cancel");
-            NSString *event=[NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('wq-export-result',{detail:'%@'}))",status];
-            [self.web evaluateJavaScript:event completionHandler:nil];
-        };
-        [self presentViewController:sheet animated:YES completion:nil];
+        NSString *name=[NSString stringWithFormat:@"WordQuest-%@-%@.json",archive?@"room":@"study",NSUUID.UUID.UUIDString];
+        file=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+        if(![data writeToURL:file options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]){
+            reply(@"failed",nil);return;
+        }
+        item=file;
+    } else if([message.name isEqualToString:@"questPoster"] && message.frameInfo.isMainFrame &&
+              [source.path isEqualToString:@"/index.html"] && [page isEqualToString:@"/pages/report/index"] &&
+              [s hasPrefix:@"data:image/png;base64,"] && s.length<=2200000){
+        NSData *png=[[NSData alloc] initWithBase64EncodedString:[s substringFromIndex:22] options:0];
+        if(png.length>=128){
+            const unsigned char *start=png.bytes;
+            if(start[0]==0x89 && start[1]=='P' && start[2]=='N' && start[3]=='G')item=[UIImage imageWithData:png];
+        }
+    } else if([message.name isEqualToString:@"questPhoto"] && [source.path isEqualToString:@"/room/index.html"] &&
+              self.room && [s hasPrefix:@"data:image/jpeg;base64,"] && s.length<2200000){
+        NSData *bytes=[[NSData alloc] initWithBase64EncodedString:[s substringFromIndex:23] options:0];
+        if(bytes.length>=128){
+            const unsigned char *start=bytes.bytes;
+            if(start[0]==0xff && start[1]==0xd8)item=[UIImage imageWithData:bytes];
+        }
     }
-    if([message.name isEqualToString:@"questPhoto"]&&[message.frameInfo.request.URL.path isEqualToString:@"/room/index.html"]&&
-        [s hasPrefix:@"data:image/jpeg;base64,"]&&s.length<2200000&&!self.presentedViewController) {
-        NSData *image=[[NSData alloc] initWithBase64EncodedString:[s substringFromIndex:23] options:0];
-        UIImage *photo=[UIImage imageWithData:image];
-        if(!photo)return;
-        UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[photo] applicationActivities:nil];
-        share.popoverPresentationController.sourceView=self.view;
-        share.popoverPresentationController.sourceRect=self.view.bounds;
-        [self presentViewController:share animated:YES completion:nil];
-    }
+    if(!item){reply(@"failed",nil);return;}
+    UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
+    sheet.popoverPresentationController.sourceView=self.view;
+    sheet.popoverPresentationController.sourceRect=self.view.bounds;
+    // The promise resolves in the initiating frame. A late system callback
+    // cannot complete a second child's export after navigation.
+    sheet.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){
+        if(file)[[NSFileManager defaultManager] removeItemAtURL:file error:nil];
+        reply(error?@"failed":(completed?@"saved":@"cancel"),nil);
+    };
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)webView:(WKWebView *)wv decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))complete {
     NSURL *url=action.request.URL;

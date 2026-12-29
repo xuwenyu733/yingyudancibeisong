@@ -75,7 +75,7 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
    // Three.js will use the same canvas and reuse this context on the first mount.
    try{gl=canvas.getContext('webgl2',{alpha:true,antialias:true,powerPreference:quality.profile==='low'?'low-power':'default'});}catch{}
    if(!gl){
-    graphics.show('unavailable');
+    graphics.show('unavailable');if(embedded)notifyHost?.('room-recovery-shown',{});
     prepareLightStorage();
     return;
    }
@@ -101,9 +101,12 @@ export async function startProtectedHouse({embedded=new URLSearchParams(location
    demoRoom=startDemo({onlineAccount:access.identity.accountKey,roomCanvas:canvas,demo:false,initialPoints:0,pointsLabel:'小屋积分',designService:designs,economyService,
     extraApi:{openSyncBackups:()=>showDatabaseBackups({storageKey:access.identity.accountKey,getApi:()=>roomController?.api,flush:()=>transport.flush(),beforeRestore:()=>transport.verifyCurrent()}),getAvailableAgeModes:()=>capabilities.juniorStyle?['kindergarten','primary','junior']:['kindergarten','primary'],getSocialIdentity:()=>client.identity,openFriends:()=>friends.open(),inviteFriends:()=>friends.open('friends'),openLife:tab=>lifePanel.open(tab),getLifeState:()=>life.data,returnToLearning:exit,enterRoomLandscape:()=>landscape.enter()},
     openStorage:async input=>{const prepared=preparedStorage;preparedStorage=null;transport=await prepared||await connectStorage(input);return transport;},
-    onGraphicsUnavailable:()=>{roomController=null;access.attach(null);graphics.show('unavailable');},
+    onGraphicsUnavailable:()=>{roomController=null;access.attach(null);graphics.show('unavailable');if(embedded)notifyHost?.('room-recovery-shown',{});},
     onReady:async room=>{
      roomController=room;access.attach(room);
+     // A usable canvas can precede credit sync by several seconds. The host
+     // must stop offering a destructive reconnect as soon as editing is possible.
+     if(embedded)notifyHost?.('room-surface-ready',{});
      if(access.rewardPending&&!showedRewards){
       showedRewards=true;
       const note=document.createElement('output');

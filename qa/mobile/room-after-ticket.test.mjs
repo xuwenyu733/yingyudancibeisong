@@ -18,7 +18,7 @@ for (const mobile of [false,true]) {
   const root = resolve(mobile ? process.env.QA_H5_DIST || 'uniapp-English/dist/build/h5'
                               : process.env.QA_PC_DIST || 'frontend-English/dist');
 
-  for (const failure of ['pending','offline','ready']) {
+  for (const failure of ['pending','offline','ready','surface-before-credits','lightweight']) {
     test(label + ' recovers after ticket — ' + failure,async t => {
       const context = await browser.newContext({
         ...mobile ? devices['Pixel 7'] : {viewport:{width:1320,height:810}},
@@ -52,7 +52,7 @@ for (const mobile of [false,true]) {
             if(failure==='offline') return route.abort('internetdisconnected');
           }
           const html = `<button>我的小屋</button>
-          <script>parent.postMessage({protocolVersion:1,type:'event',event:'host-credits-applied',
+          <script>parent.postMessage({protocolVersion:1,type:'event',event:'${failure==='surface-before-credits'?'room-surface-ready':failure==='lightweight'?'room-recovery-shown':'host-credits-applied'}',
             hostId:new URLSearchParams(location.search).get('roomHostId'),detail:{eventIds:[]}},'*')</script>`;
           return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
         }
@@ -72,9 +72,10 @@ for (const mobile of [false,true]) {
       assert.equal(frames,1);
       const retry = page.getByRole('button',{name:'重新连接',exact:true});
       const picture = page.frameLocator('iframe').getByText('我的小屋');
-      if (failure==='ready') await picture.waitFor();
+      const initialReady=['ready','surface-before-credits','lightweight'].includes(failure);
+      if (initialReady) await picture.waitFor();
       await page.clock.fastForward(14_000);
-      if (failure!=='ready') {
+      if (!initialReady) {
         assert(await retry.isVisible(),'14 秒内没有重连入口，宿主页为 '+(await page.locator('body').innerText()).trim());
         await retry.click();
         release.resolve();
@@ -85,7 +86,8 @@ for (const mobile of [false,true]) {
         await page.clock.fastForward(14_000);
       }
       assert.equal(await retry.count(),0);
-      assert.equal(tickets,failure==='ready'?1:2);
+      if (mobile) await page.locator('.room-page[data-entry-state="ready"]').waitFor();
+      assert.equal(tickets,initialReady?1:2);
       assert.equal(frames,tickets);
       assert.deepEqual(errors,[]);
     });

@@ -8,6 +8,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { DataStore } from '../src/store/data.store';
 import { RemindersService } from '../src/reminders/reminders.service';
 import { shanghaiDate } from '../src/common/day';
 import { reply } from './response';
@@ -131,6 +132,39 @@ describe('Family plans, pacing and shared reminders', () => {
     const original = await db.child.findUniqueOrThrow({where:{id:childA.id}});
     expect(await db.reminderLog.count()).toBe(0);
     expect((await db.reminderSetting.findUniqueOrThrow({where:{parentId:original.parentId}})).enabled).toBe(true);
+  });
+  it('an older scan cannot consume a later consent for the same reminder time', async () => {
+    const child = reply.child(await post('children').send({nickname:'延迟提醒',grade:2}).expect(201));
+    const db = app.get(PrismaService);
+    const store = app.get(DataStore);
+    const {parentId} = await db.child.findUniqueOrThrow({where:{id:child.id}});
+    const parent = await db.parent.findUniqueOrThrow({where:{id:parentId}});
+    const env = process.env;
+    const sent: string[] = [];
+    const original = await store.saveReminderChoice(parentId,{enabled:true,accepted:true,reminderTime:'20:00'});
+    const provider = jest.spyOn(globalThis,'fetch').mockImplementation(async input => {
+      const url=input instanceof Request ? input.url : String(input);
+      if(url.includes('/cgi-bin/token?')) {
+        const closed=await store.saveReminderChoice(parentId,{enabled:false,accepted:false},original.version);
+        await store.saveReminderChoice(parentId,{enabled:true,accepted:true},closed.version);
+        return Response.json({access_token:'synthetic'});
+      }
+      sent.push('attempted');
+      return Response.json({errcode:0});
+    });
+    try {
+      process.env={...env, WECHAT_APPID:'fixture',WECHAT_SECRET:'fixture',WECHAT_SUBSCRIBE_TEMPLATE_ID:'fixture',WECHAT_DEV_LOGIN:'0'};
+      await db.parent.update({where:{id:parentId},data:{openid:'reminder-'+randomUUID()}});
+      const result=await new RemindersService(store).runDailyCheck(()=>new Date(shanghaiDate()+'T21:00:00+08:00'),true);
+      expect(result.failed).toBe(0);
+      expect(sent).toHaveLength(0);
+      expect(await store.getReminder(parentId)).toMatchObject({enabled:true,accepted:true,version:original.version+2});
+    } finally {
+      process.env=env;
+      provider.mockRestore();
+      await db.parent.update({where:{id:parentId},data:{openid:parent.openid}});
+      await store.saveReminderChoice(parentId,{enabled:false,accepted:false});
+    }
   });
   it('does not send twice after an uncertain receipt and a second consent on the same day', async () => {
     const child = reply.child(await post('children').send({nickname:'待提醒',grade:1}).expect(201));

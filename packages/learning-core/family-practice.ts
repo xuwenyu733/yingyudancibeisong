@@ -14,7 +14,16 @@ export function trainingPlan(report: WeeklyReport | null) {
   const rows = report.training.filter(row=>Object.prototype.hasOwnProperty.call(activities,row.focus)).map(row => {
     const title = activities[row.focus];
     const count = row.attempted ? '答对 ' + row.correct + ' / ' + row.attempted : '还未练习';
-    return { ...row, title, count, helped:row.supported ? '含提示 ' + row.supported + ' 次' : '' };
+    const breakdown = [
+      row.guidedChoice && '选择或拼块 ' + row.guidedChoice + ' 次',
+      row.hinted && '借提示 ' + row.hinted + ' 次',
+      row.readInstead && '改看文字 ' + row.readInstead + ' 次',
+    ].filter(Boolean);
+    // Older servers grouped tile exercises and explicit help together.
+    // Do not attribute their combined count to an action by the child.
+    const legacy = row.hinted === undefined && row.supported && row.focus !== 'buildSkill'
+      ? '含辅助 ' + row.supported + ' 次' : '';
+    return { ...row, title, count, helped:breakdown.join(' · ') || legacy };
   });
   const week = upcoming.days.slice(0,7);
   const peak = week.reduce((n,v) => Math.max(n,v.count),1);

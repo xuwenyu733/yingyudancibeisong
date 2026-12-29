@@ -26,8 +26,14 @@ export function weeklyTraining(attempts: readonly Answer[]) {
     const relevant = attempts.filter(item => formats.includes(item.exercise ?? '') &&
       !(item.exercise === 'listen' && item.answerSupport === 'reading'));
     const hits = relevant.filter(item => item.correct);
+    const hinted = hits.filter(item => item.answerSupport === 'hint').length;
+    const readInstead = hits.filter(item => item.answerSupport === 'reading').length;
+    const guidedChoice = hits.filter(item => item.answerSupport === 'choice' &&
+      (item.exercise === 'spell' || item.exercise === 'tiles')).length;
+    // Choosing a spelling or arranging tiles is the exercise, not a hint.
+    // Legacy records without evidence never imply that a hint was used.
     return { focus, attempted: relevant.length, correct: hits.length,
-      supported: hits.filter(item => item.answerSupport === 'hint' || item.answerSupport === 'reading' || item.exercise==='spell'||item.exercise==='tiles').length };
+      supported: hinted + readInstead, hinted, readInstead, guidedChoice };
   });
 }
 

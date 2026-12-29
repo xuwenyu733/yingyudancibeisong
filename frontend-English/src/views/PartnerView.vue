@@ -154,7 +154,7 @@ function receive(event: MessageEvent) {
       event.origin !== roomOrigin || event.source !== frame.value?.contentWindow ||
       event.data?.protocolVersion !== 1 || event.data?.type !== 'event') return
   if (event.data.event === 'room-access-exit') { void closeRoom(); return }
-  if (event.data.event === 'host-credits-applied' || event.data.event === 'room-lesson-completed' || event.data.event === 'room-recovery-shown') clearEntryHint()
+  if (['room-surface-ready', 'host-credits-applied', 'room-lesson-completed', 'room-recovery-shown'].includes(event.data.event)) clearEntryHint()
   if (event.data.event === 'room-lesson-completed') {
     // The entry activity chooses the first lesson only. Children can switch
     // to another registered activity without leaving this verified frame.

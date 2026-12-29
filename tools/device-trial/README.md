@@ -1,6 +1,6 @@
 # 单词闯关手机测试版
 
-用 Windows 打出个人试用的离线 APK、iPhone 网页和可供 Mac 签名的 Xcode 工程。正式 App、手机网页和小程序仍按各自的发布流程构建。
+Windows 可构建离线 APK、iPhone 网页和 Xcode 工程。macOS 可构建网页和 Xcode 工程，并运行 iPhone 与 iPad 模拟器检查。正式 App、手机网页和小程序仍按各自的发布流程构建。
 
 ## 能试什么
 
@@ -20,7 +20,7 @@
 
 ## 从干净的检出构建
 
-使用 Windows、Node.js 24 和 Python 3。构建安卓包另需 JDK 17、Android SDK Platform 35 及 Build Tools 35.0.0。安卓构建时把 `ANDROID_HOME` 指向 SDK。请使用独立的工作副本，留足临时空间。在项目根目录用 PowerShell 运行下列命令，任一步出错都先停下检查。
+使用 Node.js 24 和 Python 3。构建安卓包另需 Windows、JDK 17、Android SDK Platform 35 及 Build Tools 35.0.0。安卓构建时把 `ANDROID_HOME` 指向 SDK。请使用独立的工作副本，留足临时空间。在项目根目录运行下列命令，macOS 将最后一行改为 `npm --prefix tools/device-trial run build:ios`。任一步出错都先停下检查。
 
 ```powershell
 npm ci --prefix backend-English
@@ -35,7 +35,7 @@ npm --prefix tools/device-trial run build
 
 按平台可将最后一行换成 `npm --prefix tools/device-trial run build:web`、`build:ios` 或 `build:android`。网页与苹果源码包无需安卓签名资料。每次构建都重新编译学习后端。全平台模式会保留已成功的产物，任何平台失败均以非零状态结束，确认交付前请检查 `delivery/build-info.json` 中的失败列表、版本和校验值。若源码有未提交改动，`modified` 会为真，提交号只能作为基线。
 
-打包前会校验内置小屋的每个文件与当前源码是否一致。如果提示小屋资源指纹不匹配，请先重新执行上面的 `build:app` 和原生包检查。
+试用包在自己的临时目录中编译教材模块，生成小屋和资源指纹，并从教材录音分块逐段校验和提取 MP3。它不读取正在被其他任务重建的 App 输出目录。普通 App 仍单独执行 `build:app` 和资源检查。
 
 构建器每次在 `tools/device-trial/output/trial-*/` 创建独立目录。它在新建的空 SQLite 文件执行迁移，只写入课程和商品数据，核实没有学生、家庭、管理员和答题记录。脚本在本次构建目录内组装练习页面，使用共享的课程、判题、复习和积分逻辑，单独打包本机数据层。不要将个人数据库放进构建目录。
 

@@ -29,7 +29,7 @@ icon='static/illustrations/xiaoyu-avatar-sq.png'
 page=(d/'index.html').read_text('utf-8').replace('<head>',"""<head>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="单词闯关体验">
+  <meta name="apple-mobile-web-app-title" content="单词闯关本机版">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#fff9ef">
   <meta name="referrer" content="no-referrer">
@@ -38,7 +38,7 @@ page=(d/'index.html').read_text('utf-8').replace('<head>',"""<head>
   <script defer src="/phone-install.js"></script>
 """)
 (d/'index.html').write_text(page,encoding='utf8')
-manifest=dict(id='/index.html',name='单词闯关本机体验',short_name='单词闯关体验',display='standalone',start_url='/index.html',scope='/',lang='zh-CN',background_color='#fff9ef',theme_color='#fff9ef',icons=[dict(src='/'+icon,sizes='460x460',type='image/png')])
+manifest=dict(id='/index.html',name='单词闯关本机体验',short_name='单词闯关本机版',display='standalone',start_url='/index.html',scope='/',lang='zh-CN',background_color='#fff9ef',theme_color='#fff9ef',icons=[dict(src='/'+icon,sizes='460x460',type='image/png')])
 (d/'app.webmanifest').write_text(json.dumps(manifest,ensure_ascii=False),encoding='utf8')
 shutil.copyfile(root/'mobile/phone-install.js',d/'phone-install.js')
 files+=['app.webmanifest','phone-install.js']

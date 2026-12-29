@@ -21,7 +21,9 @@ export async function prepareAvatar(file, win = globalThis, { signal } = {}) {
   const checkCanceled = () => { if (signal?.aborted) throw new Error('头像上传已取消'); };
   checkCanceled();
   if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('请选择 JPG、PNG 或 WebP 图片');
-  if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('图片需小于 10MB');
+  if (file.size===0) throw new Error('这张图片是空文件。请确认图片已保存完整，再重新选择。');
+  if (!Number.isSafeInteger(file.size) || file.size < 0) throw new Error('无法读取图片大小，请先把图片保存到本机。');
+  if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10MB，请选择小一些的图片。');
   const bytes = await file.slice(0, 12).arrayBuffer().then(buffer => new Uint8Array(buffer), () => {
     throw new Error('图片无法读取，请重新选择手机里的图片。');
   });
@@ -224,7 +226,8 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   nameInput.placeholder = '给自己起个昵称';
   nameInput.addEventListener('input', () => { nameDirty = true; }, listen);
   const saveName = el('button', 'edit-button', '保存', nameRow);
-  if(accountId){const card=el('div','room-profile-account-id',null,identity);el('strong','',onlineIdentity?'我的小屋ID · 可分享给朋友':'本机小屋ID',card);el('code','',accountId,card);const copyId=el('button','', '复制小屋ID',card);copyId.addEventListener('click',async()=>{try{if(!win.navigator?.clipboard?.writeText)throw new Error();await win.navigator.clipboard.writeText(accountId);identityStatus.textContent='小屋ID已复制';}catch{identityStatus.textContent='请选中上方ID后复制';}},listen);if(onlineIdentity){const friends=el('button','','打开朋友',card);friends.addEventListener('click',()=>{close(true);api.openFriends?.();},listen);}}
+  const accountActions=accountId?el('div','room-profile-account-id',null,identity):identity;
+  if(accountId){const card=accountActions;el('strong','',onlineIdentity?'我的小屋ID · 可分享给朋友':'本机小屋ID',card);el('code','',accountId,card);const copyId=el('button','', '复制小屋ID',card);copyId.addEventListener('click',async()=>{try{if(!win.navigator?.clipboard?.writeText)throw new Error();await win.navigator.clipboard.writeText(accountId);identityStatus.textContent='小屋ID已复制';}catch{identityStatus.textContent='请选中上方ID后复制';}},listen);if(onlineIdentity){const friends=el('button','','打开朋友',card);friends.addEventListener('click',()=>{close(true);api.openFriends?.();},listen);}}
   saveName.addEventListener('click', () => setName(), listen);
 
   // 等级 + 经验
@@ -383,16 +386,18 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
 
   // 存档管理（v2.17/F6）：一键备份、导出下载、从文件恢复、最近几次备份就地恢复/删除。
   const parentSettings = el('details', 'room-profile-parent-settings', null, body);
-  el('summary', null, '家长设置 / 高级', parentSettings);
-  el('p', 'room-profile-parent-hint', '给家长的小抽屉：帮孩子保管小屋回忆。备份与恢复功能都在这里。', parentSettings);
+  const parentSummary=el('summary', null, '家长设置 · 备份与恢复', parentSettings);
+  parentSettings.id=panel.id+'-backups';
+  el('p', 'room-profile-parent-hint', '请和家长一起操作。恢复之前，先备份现在的小屋。', parentSettings);
   const archiveUi = el('section', 'room-profile-card room-profile-archive', null, parentSettings);
-  el('h3', null, '存档管理', archiveUi);
-  el('p', 'room-profile-archive-hint', '最多保留 3 份小屋快照，优先保留最近的手动备份。联机恢复只应用现有楼层的装修，本机版恢复整屋；不含生活相册和好友。', archiveUi);
+  archiveUi.setAttribute('aria-label','存档管理');
+  el('p', 'room-profile-archive-hint', '保留最近 3 份快照，优先保留手动备份。导出的 JSON 文件不含相册和好友。', archiveUi);
   const archiveActions = el('div', 'room-profile-archive-actions', null, archiveUi);
   const backupNow = el('button', 'edit-button', '立即备份', archiveActions);
-  const exportSave = el('button', 'edit-button', '导出存档（下载 JSON）', archiveActions);
+  const exportSave = el('button', 'edit-button', '导出存档', archiveActions);
+  exportSave.setAttribute('aria-label','导出存档（下载 JSON）');
   const importFile = el('input', 'room-profile-file', undefined, archiveActions);
-  importFile.type = 'file'; importFile.accept = 'application/json,.json'; importFile.hidden = true;
+  importFile.type = 'file'; importFile.accept = 'application/json,.json,text/plain,application/octet-stream'; importFile.hidden = true;
   importFile.setAttribute('aria-label', '选择存档 JSON 文件');
   const importSaveButton = el('button', 'edit-button', '从文件恢复', archiveActions);
   const archiveStatus = el('p', 'room-profile-archive-status', '', archiveUi);
@@ -456,6 +461,15 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
       const result = await api.exportSave();
       if (disposed) return;
       if (result?.ok && typeof result.json === 'string') {
+        if(typeof win.DevicePhotos?.saveRoom==='function' &&
+           ['https://appassets.androidplatform.net','http://127.0.0.1:39862'].includes(win.location?.origin)){
+          const outcome=await win.DevicePhotos.saveRoom(result.json);
+          if(disposed)return;
+          archiveStatus.textContent=outcome==='saved'?'系统已完成小屋备份导出。':
+            outcome==='cancel'?'已取消，原小屋仍保留。':outcome===true?'请在系统窗口中选择保存位置。':
+            '导出未完成，请检查手机空间和保存位置，原小屋仍保留。';
+          return;
+        }
         const blob = new win.Blob([result.json], { type: 'application/json' });
         const paired=!!doc.querySelector?.('meta[name="wq-family-paired"]');
       const url=paired
@@ -463,6 +477,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
            const reader=new win.FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);
           })
         : win.URL.createObjectURL(blob);
+        if(disposed){if(!paired)win.URL.revokeObjectURL(url);return;}
         const link = doc.createElement('a');
         link.href = url; link.download = `pet-room-save-${new Date().toISOString().slice(0, 10)}.json`;
         doc.body.append(link); link.click(); link.remove();
@@ -497,12 +512,26 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   async function importFromFile(file) {
     if (disposed || pending || typeof api?.importSave !== 'function') return;
     if (!file) return;
+    if(file.name&&!/\.json$/i.test(file.name)){archiveStatus.textContent='请选择小屋导出的 .json 文件。';return;}
     if(file.size>8*1024*1024){archiveStatus.textContent='文件超过 8 MB，请核对是否为导出的小屋存档。';return;}
-    if(!win.confirm('使用所选文件恢复？联机版替换现有楼层的装修，本机版会替换整屋。建议先导出当前版本。'))return;
     pending = true; setArchiveBusy(true); archiveStatus.textContent = '正在读取存档文件…';
     try {
       const json = await file.text();
-      if (disposed) return;
+      if (disposed || panel.hidden) return;
+      let archive;
+      try{archive=JSON.parse(json)}catch{ /* Offer a file-specific retry before confirmation. */ }
+      const rooms=archive?.estate?.rooms;
+      const house=archive?.format==='pet-estate-save'&&archive.version===1&&Array.isArray(rooms)&&rooms.length>0;
+      const legacy=archive?.format===1&&archive.economy;
+      if((!house&&!legacy)||!archive.profile||typeof archive.profile!=='object'){
+        archiveStatus.textContent='这不是可用的小屋备份。学习记录请从家长中心导入，小屋文件请重新选择。';
+        return;
+      }
+      const detail=house?'文件包含 '+rooms.length+' 层小屋。':'这是旧版房间备份。';
+      if(!win.confirm(detail+'确定恢复吗？联机版只替换已有楼层的装修，本机版会替换整屋。')){
+        archiveStatus.textContent='已取消，当前小屋保持不变。';return;
+      }
+      if(disposed || panel.hidden)return;
       const result = await api.importSave(json);
       if (disposed) return;
       archiveStatus.textContent = result?.ok === true ? (result.message || '存档已写入，重新挂载房间后生效') : (result?.message || '存档文件无效，请确认是导出的 JSON');
@@ -515,6 +544,15 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   importFile.addEventListener('change', () => { const file = importFile.files?.[0]; importFile.value = ''; if (file) void importFromFile(file); }, listen);
   archiveUi.hidden = !hasBackupApi();
   parentSettings.hidden = !hasBackupApi();
+  if(hasBackupApi()){
+    const jump=el('button','room-profile-backup-link','备份与恢复',accountActions);
+    jump.type='button';jump.setAttribute('aria-controls',parentSettings.id);
+    jump.addEventListener('click',()=>{
+      parentSettings.open=true;
+      parentSettings.scrollIntoView?.({block:'start',behavior:'instant'});
+      parentSummary.focus?.({preventScroll:true});
+    },listen);
+  }
 
   function paintAvatars(next) {
     const gender = next.gender === 'female' ? 'female' : next.gender === 'male' ? 'male' : 'none';

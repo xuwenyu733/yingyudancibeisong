@@ -51,7 +51,7 @@
     <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
       <view class="preview-head">
         <view class="heading" role="heading" aria-level="1">海报预览</view>
-        <button class="btn" :disabled="checking || stale" @click="savePoster">保存海报</button>
+        <button class="btn" :disabled="checking || stale || savingPoster" @click="savePoster">{{ savingPoster ? '正在保存…' : '保存海报' }}</button>
       </view>
       <text class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}保存后不会自动分享。</text>
       <image class="poster" :src="posterPath" :alt="familyPoster ? title : '单词成长周记'" mode="widthFix" @click="preview" />
@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { weeklyAccuracy } from '../../utils/weekly-poster';
+import { posterSaveFailure, weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { computed, nextTick, ref } from "vue";
 import { onHide, onShareAppMessage, onShow, onUnload } from "@dcloudio/uni-app";
@@ -97,6 +97,8 @@ const posterPath = ref("");
 const familyPoster = ref(false);
 const posterVersion = ref(0);
 const making = ref(false);
+const savingPoster = ref(false);
+let saveTurn = 0;
 const posterError = ref("");
 const snapshot = useWeeklySnapshot(report, () => { posterPath.value = ""; });
 const { checkedAt, stale, checking } = snapshot;
@@ -140,7 +142,7 @@ function reviewWeekly(){
 }
 async function makePoster(familyOnly = false) {
   const profile = scope.start();
-  if (!profile || !report.value || making.value) return;
+  if (!profile || !report.value || making.value || savingPoster.value) return;
   posterError.value = "";
   posterPath.value = "";
   familyPoster.value = familyOnly;
@@ -160,10 +162,9 @@ async function makePoster(familyOnly = false) {
   async function done(path: string) {
     if (!live()) return;
     if (!path || path === "data:,") return fail();
-    clearTimeout(exportTimer);
     // #ifdef H5
-    if(import.meta.env.VITE_PAIRED_LAN==='1') {
-      if (!/^data:image\/(png|jpeg);base64,/i.test(path)) {
+    if(import.meta.env.VITE_PAIRED_LAN==='1'||localPosterSaver()) {
+      if (!/^data:image\/png;base64,/i.test(path)) {
         try {
           const picture=await new Promise<HTMLImageElement>((ok,no)=>{
             const image=new Image()
@@ -180,9 +181,11 @@ async function makePoster(familyOnly = false) {
           path=canvas.toDataURL('image/png')
         } catch { fail();return }
       }
-      if(!/^data:image\/(png|jpeg);base64,/i.test(path) || path.length>2200000){fail();return}
+      if(!/^data:image\/png;base64,/i.test(path) || path.length>2200000){fail();return}
     }
     // #endif
+    if (!live()) return;
+    clearTimeout(exportTimer);
     posterPath.value = path;
     await nextTick();
     if (!live()) return;
@@ -217,40 +220,70 @@ async function makePoster(familyOnly = false) {
   } catch { fail(); }
 }
 
+// #ifdef H5
+function localPosterSaver() {
+  if (!['https://appassets.androidplatform.net','http://127.0.0.1:39862'].includes(location.origin)) return;
+  const native=(window as Window & {DevicePhotos?:{savePoster?:(url:string)=>Promise<string>|boolean}}).DevicePhotos;
+  if (typeof native?.savePoster==='function')return (path:string)=>native.savePoster!(path);
+}
+// #endif
+
 function preview() {
   if (!scope.start() || !posterPath.value) return;
   uni.previewImage({ urls: [posterPath.value] });
 }
 
 function savePoster() {
-  if (!scope.start() || !posterPath.value || stale.value || checking.value) return;
+  const profile = scope.start();
+  if (!profile || !posterPath.value || stale.value || checking.value || savingPoster.value) return;
+  posterError.value = '';
   // #ifdef H5
+  const native=localPosterSaver();
+  if(native) {
+    const snapshotPath=posterPath.value, attempt=++saveTurn;
+    savingPoster.value=true;
+    void Promise.resolve().then<string | boolean>(()=>native(snapshotPath)).catch(()=>false).then(status=>{
+      if(attempt!==saveTurn)return;
+      savingPoster.value=false;
+      if(!scope.current(profile)||posterPath.value!==snapshotPath)return;
+      if(status==='cancel')return;
+      if(status==='saved'){uni.showToast({title:'系统已完成导出',icon:'success'});return;}
+      if(status!==true)posterError.value='海报未能导出，可以点开预览或重新保存。';
+    });
+    return;
+  }
   const link = document.createElement("a");
   link.download = (familyPoster.value ? '家庭学习周报' : '单词成长周记')+'-'+(report.value?.period.start||'')+'-'+(report.value?.period.end||'')+'.png';
   link.href = posterPath.value;
-  document.body.append(link);
-  link.click();
-  if(import.meta.env.VITE_PAIRED_LAN==='1')posterError.value='请在系统中确认保存或分享。若没有打开窗口，可点海报预览后长按保存。';
-  link.remove();
+  try {
+    document.body.append(link);
+    link.click();
+    if(import.meta.env.VITE_PAIRED_LAN==='1')posterError.value='请在系统中确认保存或分享。若没有打开窗口，可点海报预览后长按保存。';
+  } catch {
+    posterError.value='下载未开始，可以点开预览后长按保存。';
+  } finally { link.remove(); }
   // #endif
   // #ifndef H5
-  uni.saveImageToPhotosAlbum({
-    filePath: posterPath.value,
-    success: () => uni.showToast({ title: "已保存", icon: "success" }),
-    fail: (reason) => {
-      const message=reason?.errMsg||''
-      if(/cancel|取消/i.test(message))return
-      if(!/auth|permission|authorize|deny|权限/i.test(message)){
-        posterError.value=/quota|space|full|磁盘|空间/i.test(message)?'手机空间不足，请腾出空间后再试。':'保存未完成，请重新生成海报，或点开预览保存。'
-        return
-      }
-      uni.showModal({
-        title: "需要相册权限",
-        content: "请在设置里允许保存到相册后重试",
-        showCancel: false,
-      });
-    },
-  });
+  const path=posterPath.value, turn=++saveTurn;
+  savingPoster.value=true;
+  function finish(success:boolean,reason?:unknown){
+    if(saveTurn!==turn||!savingPoster.value)return;
+    savingPoster.value=false;
+    if(!scope.current(profile!)||posterPath.value!==path)return;
+    if(success){uni.showToast({title:"已保存",icon:"success"});return;}
+    switch(posterSaveFailure(reason)){
+      case 'cancel': return;
+      case 'permission':
+        uni.showModal({title:"需要相册权限",content:"请在设置里允许保存到相册后重试。",showCancel:false});
+        return;
+      case 'space': posterError.value='手机空间不足，请腾出空间后再试。';return;
+      case 'file': posterError.value='海报临时文件已失效，请重新生成海报。';return;
+      default: posterError.value='保存未完成，请重试或点开预览保存。';
+    }
+  }
+  try {
+    uni.saveImageToPhotosAlbum({filePath:path,success:()=>finish(true),fail:reason=>finish(false,reason)});
+  } catch(error){finish(false,error);}
   // #endif
 }
 
@@ -266,6 +299,8 @@ const scope = useGuardianPage(() => {
   if (posterPath.value) uni.closePreviewImage({ fail: () => { /* Already closed. */ } });
   // #endif
   posterVersion.value++;
+  saveTurn++;
+  savingPoster.value=false;
   snapshot.clear();
   stopExport();
   posterPath.value = "";

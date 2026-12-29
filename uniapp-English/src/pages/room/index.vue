@@ -1,5 +1,5 @@
 <template>
-  <view class="room-page">
+  <view class="room-page" :data-entry-state="surfaceReady ? 'ready' : slowEntry ? 'delayed' : roomSrc || connecting ? 'opening' : 'unavailable'">
     <view class="bar" :style="barStyle">
       <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : sharedDesign ? '返回今日冒险' : fromBag ? '返回背包' : '返回伙伴页'" @click="back" />
       <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
@@ -31,7 +31,7 @@
       <!-- #endif -->
 
       <!-- #ifdef APP-PLUS || MP-WEIXIN -->
-      <web-view v-if="roomSrc" :key="handoff?.hostId" class="frame" :src="roomSrc" @message="onMessage" @error="roomLoadFailed" />
+      <web-view v-if="roomSrc" :key="handoff?.hostId" class="frame" :src="roomSrc" :data-host-id="handoff?.hostId" @message="onMessage" @error="roomLoadFailed" />
       <!-- #endif -->
 
       <!-- Keep transient feedback in the header. The live room has controls along every edge. -->
@@ -60,11 +60,13 @@ const roomOrientation = createNativeRoomOrientation();
 const roomSrc = ref("");
 const connecting = ref(false);
 const slowEntry = ref(false);
+const surfaceReady = ref(false);
 let entryTimer: ReturnType<typeof setTimeout> | undefined;
 function clearEntryHint() {
   if (entryTimer !== undefined) clearTimeout(entryTimer);
   entryTimer = undefined;
   slowEntry.value = false;
+  surfaceReady.value = false;
 }
 const profileChanged = ref(false);
 const signedOut = ref(false);
@@ -232,7 +234,9 @@ async function refresh() {
     const wordId = activity && recap && recap.childId === entry.childId && recap.roomActivity === activity ? recap.roomWordId : undefined;
     const term = wordId && /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(wordId) ? wordId : '';
     roomSrc.value = entry.url + (term ? (entry.url.includes('#') ? '&' : '#') + 'roomWord=' + term : '');
-    entryTimer = setTimeout(() => { slowEntry.value = true; }, 12000);
+    entryTimer = setTimeout(() => {
+      if (serial === roomGeneration && handoff === entry && roomSrc.value) slowEntry.value = true;
+    }, 12000);
     dismissTip();
     await nextTick();
     if (serial === roomGeneration) scheduleLayout();
@@ -256,8 +260,13 @@ function reload() {
   }
   profileChanged.value = false;
   signedOut.value = false;
-  // The slow-entry retry precedes the first trusted room-ready event. There is no active editor yet.
-  if(roomSrc.value && !profileChanged.value && !slowEntry.value){
+  // Mini-program and native webviews can delay messages until navigation.
+  // A missing signal on these platforms is not proof of an empty editor.
+  let confirmRefresh = !slowEntry.value;
+  // #ifndef H5
+  confirmRefresh = true;
+  // #endif
+  if(roomSrc.value && !profileChanged.value && confirmRefresh){
     const current=roomGeneration
     uni.showModal({title:'确定刷新小屋吗？',content:'未保存的试摆和本页临时作品可能丢失。先回小屋保存，再刷新更稳妥。',cancelText:'先不刷新',confirmText:'确认刷新',success:r=>{if(r.confirm && current===roomGeneration && pageActive)void refresh()}})
     return
@@ -265,8 +274,11 @@ function reload() {
   void refresh();
 }
 
-function roomLoadFailed() {
+function roomLoadFailed(event?: { currentTarget?: { dataset?: {hostId?:string} } }) {
+  const source=event?.currentTarget?.dataset?.hostId;
+  if(source && source!==handoff?.hostId)return;
   if (!pageActive || !roomSrc.value) return;
+  clearEntryHint();
   dismissReport();
   roomSrc.value = "";
   showTip("小屋网页未能打开，请检查网络后点刷新。", true);
@@ -316,6 +328,7 @@ function acceptRoomMessage(value: unknown) {
   const message = readRoomHostMessage(room.hostId, value);
   if (!message) return false;
   clearEntryHint();
+  surfaceReady.value = true;
   if (message.event === "room-lesson-completed") {
     // Validate the lesson completed in the current handoff, including follow-up
     // activities selected in the same visit after the requested lesson.

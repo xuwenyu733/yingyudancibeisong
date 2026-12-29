@@ -222,6 +222,47 @@ for (const mobile of [false,true]) {
     });
   }
   const study = origin + (mobile ? '/#/pages/study/play' : '/study');
+  test(label+' keeps two optional meanings separate without changing the graded answer',async t=>{
+    const sessionId=randomUUID();
+    const profile={id:'first',nickname:'课堂练习',grade:8};
+    let submissions=0;
+    const ctx=await launch(t,mobile,(_req,path)=>{
+      if(path==='/children')return {currentChildId:profile.id,items:[profile]};
+      if(path==='/study/practice')return {grade:8,childId:profile.id,sessionId,title:'句子填词',words:[
+        {id:'pep-g8-u1-ruler',spelling:'ruler',meaning:'统治者；尺子',exercise:'context',unitId:'u1',
+          example:'The ruler of the kingdom loved music.',contextPrompt:'Use a _____ to draw a straight line.'},
+        {id:'pep-g8-u2-king',spelling:'king',meaning:'国王',exercise:'write',unitId:'u2'},
+      ]};
+      if(path==='/study/sessions') submissions++;
+    });
+    const p=await ctx.newPage();
+    if(mobile)await p.setViewportSize({width:320,height:568});
+    const press=text=>p.getByText(text,{exact:true}).filter({visible:true}).first().click();
+    await p.goto(study+'?mode=review&focus=useSkill');
+    await p.locator('.write-box input:visible').first().fill('ruler');
+    assert.equal((await p.locator('.cloze-cue:visible').first().innerText()).trim(),'尺子');
+    assert.equal(await p.locator('.compare-card').count(),0);
+    await press('提交');
+    await press('辨一辨 · 不计分');
+    const select=word=>p.locator('.compare-option:visible').filter({hasText:word}).click();
+    await select('尺子');
+    await p.getByText(/再试一次。king/).first().waitFor();
+    await select('统治者');
+    await press('换个例子试试');
+    await select('尺子');
+    await p.getByText(/首次答对 1 题 · 改对 1 题/).first().waitFor();
+    await press('收起辨析');
+    await press('辨一辨 · 不计分');
+    await p.getByText(/首次答对 1 题 · 改对 1 题/).first().waitFor();
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    await press('下一题');
+    await p.getByText('国王',{exact:true}).first().waitFor();
+    assert.equal(await p.locator('.compare-card:visible').count(),0);
+    assert.equal(submissions,0);
+    const draft=await p.evaluate(id=>Object.keys(localStorage).filter(k=>k.startsWith('wq-practice-v1:alpha:first:'))
+      .map(k=>JSON.parse(localStorage.getItem(k))).find(v=>v.sessionId===id),sessionId);
+    assert.deepEqual(draft.answers.map(w=>w.answer),['ruler']);
+  });
   test(label+' opens a skill exercise, distinguishes WHO and who, and offers unrecorded oral rehearsal',async t=>{
     const profile={id:'first',nickname:'练习测试',grade:7};
     const focuses=['listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
@@ -229,9 +270,10 @@ for (const mobile of [false,true]) {
     const ctx=await launch(t,mobile,(request,path)=>{
       if(path==='/children')return {currentChildId:'first',items:[profile]};
       if(path==='/reports/weekly')return {
-        child:profile,daily:[],wrongTop:[],studiedCount:3,accuracy:67,activeDays:1,streak:1,
+        child:profile,daily:[],wrongTop:[],studiedCount:6,accuracy:83,activeDays:1,streak:1,
         period:{start:'2026-12-05',end:'2026-12-11'},recallWindows:[],delayedRecall:{correct:0,total:0,accuracy:null},
-        training:focuses.map((focus,i)=>({focus,attempted:i===4?3:0,correct:i===4?2:0,supported:i===4?1:0})),
+        training:focuses.map((focus,i)=>({focus,attempted:i===4?3:i===2?2:i===3?1:0,correct:i===4||i===2?2:i===3?1:0,
+          supported:i>=3?1:0,guidedChoice:i===2?2:0,hinted:i===4?1:0,readInstead:i===3?1:0})),
         upcoming:{days:Array.from({length:7},(_,i)=>({day:'2026-12-'+(12+i),count:i+1})),carry:2,
           dailyLimit:40,recommended:4,target:10,adaptive:true,hasLearned:true},
       };
@@ -256,6 +298,11 @@ for (const mobile of [false,true]) {
     await p.goto(origin+(mobile?'/#/pages/report/index':'/report'));
     await p.getByText('听、读、拼、写、用',{exact:true}).first().waitFor();
     assert.equal(await p.locator('.training-button:visible').count(),5);
+    const scores=await p.locator('.training-button:visible').allTextContents();
+    assert.match(scores[2],/选择或拼块 2 次/);
+    assert.doesNotMatch(scores[2],/提示/);
+    assert.match(scores[3],/改看文字 1 次/);
+    assert.match(scores[4],/借提示 1 次/);
     assert.equal(await p.locator('.training-day:visible').count(),7);
     await p.getByText(/顺延 2 词/).first().waitFor();
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
