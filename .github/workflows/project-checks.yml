@@ -65,6 +65,8 @@ jobs:
       - if: matrix.build == 'build:h5'
         name: Audit mobile dependencies
         run: npm audit --audit-level=high
+      - if: matrix.build == 'build:h5'
+        run: npm run type-check
       - run: npm run ${{ matrix.build }}
       - if: matrix.build == 'build:mp-weixin'
         run: node ../qa/check-mini-package.mjs dist/build/mp-weixin
@@ -89,7 +91,7 @@ jobs:
       - run: npm test --prefix pet-house/source-connected
       - run: node --test qa/architecture.test.mjs
       - run: node qa/check-course-assets.mjs
-      - run: node --test qa/pilot.test.mjs qa/protected-archive.test.mjs qa/course-room-context.test.mjs
+      - run: node --test qa/teaching-review.test.mjs qa/ledger.test.mjs qa/pilot.test.mjs qa/protected-archive.test.mjs qa/course-room-context.test.mjs
       - run: node --test tools/family-lan/*.test.mjs
       - run: npm audit --prefix pet-house/source-connected/validation/frameworks --package-lock-only
       - run: node --test qa/mobile/room-entry.test.mjs
@@ -128,12 +130,14 @@ jobs:
             package-lock.json
             backend-English/package-lock.json
             frontend-English/package-lock.json
+            admin-English/package-lock.json
             uniapp-English/package-lock.json
             pet-house/backend/package-lock.json
       - run: |
           npm ci
           npm ci --prefix backend-English
           npm ci --prefix frontend-English
+          npm ci --prefix admin-English
           npm ci --prefix uniapp-English
           npm ci --prefix pet-house/backend
       - run: |
@@ -141,6 +145,7 @@ jobs:
           npm run build --prefix backend-English
           node qa/check-learning-migration.mjs
           npm run build --prefix frontend-English
+          npm run build --prefix admin-English
           npm run build:h5 --prefix uniapp-English
       - run: |
           export PET_ROOM_QA_CONFIG="$RUNNER_TEMP/room-qa.json"
@@ -151,8 +156,15 @@ jobs:
           node qa/provision-room.mjs
           echo "PET_ROOM_MYSQL_CONFIG=$PET_ROOM_QA_CONFIG" >> "$GITHUB_ENV"
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
-      - run: npx playwright install --with-deps chromium
-      - run: node --test qa/mobile/offline-audio-browser.test.mjs
+      - run: npx playwright install --with-deps chromium webkit
+      - run: node --test qa/admin-journeys.test.mjs
+      - name: WebKit mobile gestures and recovery
+        run: |
+          node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-webkit-swipe.json"
+          node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-webkit-closeout.json"
+        env:
+          QA_H5_ENGINE: 'webkit'
+      - run: node --test qa/mobile/offline-audio-browser.test.mjs qa/mobile/device-continuity.test.mjs
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
       - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"
@@ -180,5 +192,6 @@ jobs:
         if: always()
         with:
           name: mobile-h5-viewport
+          retention-days: 5
           path: ${{ runner.temp }}/h5-*.json
           if-no-files-found: ignore
