@@ -171,7 +171,12 @@ function stop(){clearTimeout(timer);if(sound){sound.onerror=sound.onended=null;s
 function play(row,i,label){
  stop();playingLabel=label;if(!row.recordings[i]){label.textContent='待配音';return}
  const a=sound=new Audio('audio/'+row.recordings[i]+'.mp3');
- const bad=()=>{if(sound===a){stop();label.textContent='播放失败，请重试或检查 audio 目录。'}};
+ const bad=()=>{if(sound===a){
+   stop();
+   label.textContent=location.protocol==='file:'&&/%[89A-F][\dA-F]/i.test(new URL('.',location.href).pathname)
+    ?'播放失败。请保留 audio 文件夹，用 Edge 重试，或先导出意见再将整包复制到英文目录。'
+    :'播放失败，请重试或检查 audio 目录。';
+ }};
  a.onerror=bad;a.onended=()=>{if(sound===a){stop();label.textContent='播放完成'}};
  timer=setTimeout(bad,12000);
  label.textContent='正在准备录音';a.play().then(()=>{if(sound===a)label.textContent=i?'正在播放例句':'正在播放单词'},bad);

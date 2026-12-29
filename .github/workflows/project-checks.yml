@@ -100,7 +100,7 @@ jobs:
         run: node qa/native/verify-ports.mjs
 
   apple:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1

@@ -12,7 +12,12 @@ const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const flag = name => process.argv.find(s => s.startsWith('--'+name+'='))?.slice(name.length+3);
 const dist = resolve(flag('dist') || join(root,'backend-English/dist'));
-const out = resolve(flag('out') || join(homedir(),'Desktop','单词闯关-教材校对-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)));
+// The legacy Windows WebKit media loader can read a Chinese HTML page but
+// rejects local MP3 paths containing non-ASCII folder names.
+const folder = process.platform==='win32'?'WordQuest-Review-':'单词闯关-教材校对-';
+const out = resolve(flag('out') || join(homedir(),'Desktop',folder+new Date().toISOString().replace(/\D/g,'').slice(0,14)));
+if(process.platform==='win32' && /[^\x20-\x7e]/.test(out))
+  console.warn('当前路径含非英文字符。若本地录音无法播放，请用 Edge 打开或选择英文目录。');
 if (existsSync(out)) throw Error('目标目录已存在。请用 --out=新文件夹 保留之前的校对记录。');
 const {pepBooks,pepUnits,pepWords} = require(join(dist,'data/pep-catalog.js'));
 const {toPublicWord} = require(join(dist,'common/word.js'));

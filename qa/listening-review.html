@@ -193,7 +193,12 @@ async function play(letter){
   const p=item();if(!p)return;
   resetPlayback('正在准备…');
   const current=turn;
-  const failed=()=>{if(current===turn)resetPlayback('这组没有播完。请检查旁边的 audio 文件夹，再点播放重试。');};
+  const failed=()=>{
+    if(current!==turn)return;
+    const localPath=location.protocol==='file:'&&/%[89A-F][\dA-F]/i.test(new URL('.',location.href).pathname);
+    resetPlayback(localPath?'这组没有播完。请保留 audio 文件夹，用 Edge 重试，或先导出意见再将整包复制到英文目录。':
+      '这组没有播完。请检查旁边的 audio 文件夹，再点播放重试。');
+  };
   $('stop').disabled=false;
   for(const b of buttons)b.disabled=true;
   $(letter).classList.add('playing');
