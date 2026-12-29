@@ -13,7 +13,9 @@ export interface ReviewLoad {
 export function capacityForNewWords(load: ReviewLoad) {
   const busy = Math.max(load.reviewed + load.due, load.olderTomorrow);
   // Pilot guardrails: reserve space for later reviews beyond tomorrow and
-  // one more first revisit per new word. Never suggest a zero-word goal.
+  // one more first revisit per new word. When the queue is saturated
+  // recommend review only, but keep explicit new-word study available.
+  if(load.reviewLimit>0 && load.due>=load.reviewLimit)return 0;
   const ceiling = Math.floor(load.reviewLimit / 4);
   return Math.max(1, Math.min(ceiling, Math.floor((load.reviewLimit - busy) / 2)));
 }

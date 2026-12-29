@@ -8,6 +8,9 @@ import { errorMessage } from '../utils/format'
 import { createWeeklyPosterDataUrl } from '../utils/poster'
 import { useGuardianPage } from '../utils/use-guardian-page'
 
+import { rememberWordSelection } from "../utils/practice-storage"
+import { useRouter } from 'vue-router'
+const router=useRouter()
 const report = ref<WeeklyReport | null>(null)
 const errorText = ref('')
 const posterUrl = ref('')
@@ -25,6 +28,15 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
+const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && item.id?[item.id]:[]).slice(0,20)??[])
+function reviewWeekly(){
+  const owner=scope.start()
+  if(!owner || stale.value || checking.value || !wrongSelection.value.length || report.value?.child?.id!==owner.childId)return
+  try{
+    const selection=rememberWordSelection(wrongSelection.value)
+    void router.push({path:'/study',query:{mode:'review',selection}})
+  }catch{errorText.value='暂时不能打开，请检查存储后重试。'}
+}
 async function makePoster(familyOnly = false) {
   const profile = scope.start()
   if (!profile || !report.value || making.value) return
@@ -54,7 +66,7 @@ function downloadPoster() {
   if (!scope.start() || !posterUrl.value || stale.value || checking.value) return
   const link = document.createElement('a')
   link.href = posterUrl.value
-  link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png'
+  link.download = (familyPoster.value ? '家庭学习周报' : '单词成长周记')+'-'+(report.value?.period.start||'')+'-'+(report.value?.period.end||'')+'.png'
   link.click()
 }
 
@@ -123,7 +135,7 @@ onUnmounted(scope.hide)
         <span>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</span>
         <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
-      <p class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</p>
+      <p class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</p><button v-if="wrongSelection.length" class="btn" :disabled="stale || checking" @click="reviewWeekly">练本周错词 · {{wrongSelection.length}} 词</button><p class="muted" v-if="wrongSelection.length">只练现在能用的词。</p>
     </div>
   </section>
 </template>

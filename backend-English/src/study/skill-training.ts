@@ -27,7 +27,7 @@ export function weeklyTraining(attempts: readonly Answer[]) {
       !(item.exercise === 'listen' && item.answerSupport === 'reading'));
     const hits = relevant.filter(item => item.correct);
     return { focus, attempted: relevant.length, correct: hits.length,
-      supported: hits.filter(item => item.answerSupport === 'hint' || item.answerSupport === 'reading').length };
+      supported: hits.filter(item => item.answerSupport === 'hint' || item.answerSupport === 'reading' || item.exercise==='spell'||item.exercise==='tiles').length };
   });
 }
 
@@ -57,6 +57,25 @@ const freshPrompts = new Map([
   ['explain|解释','Can you _____ the rules of the game?'],
 ]);
 
+export function editorialPrompt(word:{spelling:string;meaning:string}) {
+  return freshPrompts.get(word.spelling + '|' + word.meaning) ?? transferPrompt(word);
+}
+
+// Inflected and discontinuous phrases have an authored span. Keep all
+// variable slots visible and test just one concrete fixed token in context.
+export function authoredSlot(word:{spelling:string;example:string;exampleForm?:{phrase:string}}) {
+  const phrase=word.exampleForm?.phrase;
+  if(!phrase || !word.example.includes(phrase))return;
+  const pieces=word.spelling.toLowerCase().split(/\s+/);
+  if(!pieces.some(t=>['…','...','someone','something',"someone's","one's",'oneself'].includes(t)))return;
+  const fixed=new Set(pieces.filter(t=>/^[a-z]{2,}$/.test(t)&&!['something','someone','oneself','doing'].includes(t)));
+  const candidates=[...phrase.matchAll(/\b[a-z]+\b/ig)].filter(m=>fixed.has(m[0].toLowerCase())).sort((a,b)=>b[0].length-a[0].length);
+  const match=candidates[0];
+  if(!match)return;
+  const offset=word.example.indexOf(phrase)+match.index!;
+  return {contextAnswer:match[0],prompt:word.example.slice(0,offset)+'_____'+word.example.slice(offset+match[0].length)};
+}
+
 export async function trainingPacket(db: Prisma.TransactionClient, childId: string, focus: SkillFocus, now = new Date()) {
   const drill = drills[focus];
   const exercise: Exercise = drill.exercise;
@@ -73,22 +92,25 @@ export async function trainingPacket(db: Prisma.TransactionClient, childId: stri
     return !row.correct || row.answerSupport === 'hint' || row.answerSupport === 'reading' ? [row.wordId] : [];
   });
   const scope = {childId, word:{retired:false}};
-  const [weak, due] = await Promise.all([
+  const [weak, due, difficult] = await Promise.all([
+
     priority.length ? db.reviewState.findMany({ where:{...scope,wordId:{in:priority}}, include:{word:true}}) : [],
     db.reviewState.findMany({where:scope, orderBy:[{nextReviewAt:'asc'},{lastStudiedAt:'asc'},{wordId:'asc'}],include:{word:true},take:60}),
+    db.reviewState.findMany({where:{...scope,OR:[{lastExerciseCorrect:false},{lapses:{gt:0}}]},orderBy:[{lastExerciseCorrect:'asc'},{lapses:'desc'},{nextReviewAt:'asc'},{wordId:'asc'}],take:30,include:{word:true}}),
   ]);
   function eligible(row:(typeof due)[number]) {
     const word = toPublicWord(row.word);
     const regular = exercise === 'context' ? makeContextPrompt(word.spelling, word.example) : undefined;
     const alternate = exercise === 'context'
-      ? freshPrompts.get(word.spelling + '|' + word.meaning) ?? transferPrompt(word)
+      ? editorialPrompt(word)
       : undefined;
-    const prompt = alternate ?? regular;
+    const slot=exercise==='context'&&!regular&&!alternate?authoredSlot(word):undefined;
+    const prompt = alternate ?? regular ?? slot?.prompt;
     if (exercise === 'context' && !prompt) return [];
-    if (exercise === 'tiles' && !/[a-z]/i.test(word.spelling)) return [];
-    return [{ ...row, word, prompt, alternate: !!alternate && alternate !== regular }];
+    if (exercise === 'tiles' && new Set(word.spelling.toLowerCase().replace(/[^a-z0-9]/g,'')).size<2) return [];
+    return [{ ...row, word, prompt,contextAnswer:slot?.contextAnswer, alternate: !!alternate && alternate !== regular }];
   }
-  const candidates = [...new Map([...weak,...due].map(row=>[row.wordId,row])).values()].flatMap(eligible);
+  const candidates = [...new Map([...weak,...due,...difficult].map(row=>[row.wordId,row])).values()].flatMap(eligible);
   const chosen = new Set(candidates.map(row=>row.wordId));
   // A fixed sixty candidates can all lack a suitable example. Keep looking
   // until three distinct eligible spellings, or the actual end of the queue.
@@ -121,11 +143,11 @@ export async function trainingPacket(db: Prisma.TransactionClient, childId: stri
   const words = [];
   const included = new Set<string>();
   for (const row of ordered) {
-    const {word,prompt} = row;
+    const {word,prompt,contextAnswer} = row;
     const label = word.spelling.toLowerCase().trim();
     if (included.has(label)) continue;
     words.push({ ...word, queueKind:'review' as const, box:row.box, nextReviewAt:row.nextReviewAt.toISOString(),
-      exercise, skill:skillFor(exercise), ...(prompt ? { contextPrompt:prompt } : {}),
+      exercise, skill:skillFor(exercise), ...(prompt ? { contextPrompt:prompt,contextAnswer } : {}),
       ...(row.alternate ? { freshContext:true } : {}) });
     included.add(label);
     if (words.length === 3) break;

@@ -4,6 +4,7 @@ export type Rating = 1 | 2 | 3;
 export interface ReviewSnapshot {
   box: number;
   intervalDays: number;
+  /** Historical export field only. Box and verified evidence drive the schedule. */
   ease: number;
   nextReviewAt: Date;
   lapses: number;
@@ -58,6 +59,12 @@ export function applyRating(
   // A correct meaning choice after an audio failure is not a memory
   // lapse. Keep (never increase) an established short gap, but do not
   // sign off on long-term recall or clear any unresolved mistake.
+  if (prev && rating === 2 && proof?.guidedFormat && !proof.unresolved && current.box > 1) {
+    // A built-in letter palette is not a recall failure. Leave the box
+    // untouched and schedule a shorter independent check before promotion.
+    const days=Math.min(3, Math.max(1,Math.ceil(current.intervalDays/2)));
+    return {...current, intervalDays:days, lastRating:rating,nextReviewAt:new Date(+now+days*86400000)};
+  }
   const switched = rating === 2 && proof?.readInstead;
   const box = promote ? Math.min(ceiling, Math.max(1, current.box) + 1)
     : switched ? Math.min(ceiling, 4, Math.max(1, current.box)) : 1;

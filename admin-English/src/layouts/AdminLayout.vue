@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { request } from '../api/http'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
@@ -7,10 +8,21 @@ const session = useSessionStore()
 const router = useRouter()
 const route = useRoute()
 const menuOpen = ref(false)
-watch(() => route.path, () => { menuOpen.value = false })
+watch(
+  () => route.path,
+  () => {
+    menuOpen.value = false
+  },
+)
 
 const roleLabel = computed(() =>
-  session.isSuper ? '超级管理员' : '运营',
+  session.isSuper
+    ? '超级管理员'
+    : session.user?.role === 'EDITOR'
+      ? '教研校对'
+      : session.user?.role === 'SUPPORT'
+        ? '家长服务'
+        : '运营',
 )
 
 const menus = computed(() => {
@@ -23,14 +35,26 @@ const menus = computed(() => {
     { to: '/shop', label: '积分商城', ico: '✦' },
   ]
   if (session.isSuper) {
-    base.push(
-      { to: '/audits', label: '操作审计', ico: '☰' },
-      { to: '/admins', label: '系统设置', ico: '⚙' },
-    )
+    base.push({ to: '/audits', label: '操作审计', ico: '☰' }, { to: '/admins', label: '系统设置', ico: '⚙' })
   }
-  return base
+  const scope =
+    session.user?.role === 'EDITOR'
+      ? ['/dashboard', '/catalog']
+      : session.user?.role === 'SUPPORT'
+        ? ['/dashboard', '/users', '/orders']
+        : null
+  return scope ? base.filter((i) => scope.includes(i.to)) : base
 })
 
+async function revoke() {
+  if (!confirm('确定退出当前管理账号的所有设备？')) return
+  try {
+    await request('/admin/auth/end-sessions', { method: 'POST' })
+    logout()
+  } catch {
+    session.flash('没有收到服务器确认，请重新核对登录状态。')
+  }
+}
 function logout() {
   session.logout()
   router.push('/login')
@@ -47,7 +71,13 @@ function logout() {
           <span>管理后台</span>
         </div>
       </div>
-      <button class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="admin-navigation" @click="menuOpen = !menuOpen">
+      <button
+        class="menu-toggle"
+        type="button"
+        :aria-expanded="menuOpen"
+        aria-controls="admin-navigation"
+        @click="menuOpen = !menuOpen"
+      >
         {{ menuOpen ? '收起菜单' : '页面菜单' }}
       </button>
       <nav id="admin-navigation" class="nav" :class="{ 'is-open': menuOpen }" aria-label="后台导航">
@@ -56,9 +86,7 @@ function logout() {
           <span>{{ item.label }}</span>
         </router-link>
       </nav>
-      <div class="side-foot">
-        当前角色 · {{ roleLabel }}
-      </div>
+      <div class="side-foot">当前角色 · {{ roleLabel }}</div>
     </aside>
 
     <div class="workspace">
@@ -66,22 +94,16 @@ function logout() {
         <span class="topbar-user">
           {{ roleLabel }} · <b>{{ session.user?.username }}</b>
         </span>
-        <button class="link-btn" type="button" @click="logout">退出</button>
-        <button
-          v-if="session.isSuper"
-          class="chip-btn"
-          type="button"
-          @click="router.push('/admins')"
-        >
+        <button class="link-btn" type="button" @click="logout">退出</button
+        ><button class="link-btn" type="button" @click="revoke">退出全部设备</button>
+        <button v-if="session.isSuper" class="chip-btn" type="button" @click="router.push('/admins')">
           管理员账号
         </button>
       </header>
 
       <div v-if="session.notice" class="toast" role="status">
         {{ session.notice }}
-        <button class="link-btn" type="button" @click="session.clearNotice()">
-          关闭
-        </button>
+        <button class="link-btn" type="button" @click="session.clearNotice()">关闭</button>
       </div>
 
       <main class="main">

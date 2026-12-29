@@ -1,7 +1,7 @@
 import { BadRequestException, CanActivate, ConflictException, ExecutionContext, ForbiddenException, Injectable,
   NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { IsBoolean, IsIn, IsOptional, IsString, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { ParentUser } from '../domain/types';
 import { AuthService } from './auth.service';
@@ -11,6 +11,8 @@ export class EraseDto extends FamilyLoginDto {
   @IsIn(['child', 'family']) scope!: 'child' | 'family';
   @IsOptional() @IsString() @Matches(/^[a-zA-Z0-9_-]{1,160}$/) childId?: string;
   @IsString() confirmation!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @Matches(/^[a-zA-Z0-9_-]{1,160}$/, {each:true})
+  confirmedChildren?: string[];
 }
 
 export class GuardianRoomDto extends FamilyLoginDto {
@@ -31,6 +33,15 @@ export class RoomApprovalDto {
 }
 
 type RoomIntent = RoomApprovalDto;
+
+function checkpointIds(text:string|null) {
+  if(text==null)return [];
+  try {
+    const ids:unknown=JSON.parse(text);
+    if(Array.isArray(ids)&&ids.every(id=>typeof id==='string'&&/^[a-z0-9_-]{1,160}$/i.test(id))&&new Set(ids).size===ids.length)return ids as string[];
+  } catch { /* keep the original checkpoint intact */ }
+  throw new ConflictException('清理进度需要服务人员核对。已暂停删除，请勿重复操作。');
+}
 
 function roomEndpoint() {
   const configured = process.env.PRIVACY_ROOM_ORIGIN?.trim() ||
@@ -96,15 +107,20 @@ export class GuardianService {
 
   async status(parent: ParentUser) {
     const state = await this.db.familyCredential.findUnique({
-      where:{parentId:parent.id},select:{ consentVersion:true, consentedAt:true,erasureScope:true, roomClearedIds:true,reviewTicket:true,reviewSeenAt:true },
+      where:{parentId:parent.id},select:{ consentVersion:true, consentedAt:true,erasureScope:true, erasureSubjects:true,roomClearedIds:true,reviewTicket:true,reviewSeenAt:true,reviewOutcome:true,reviewClosedAt:true },
     });
     const pending=state?.erasureScope || null;
     const childId=pending?.startsWith('child:')?pending.slice(6):undefined;
     const subject=childId?await this.db.child.findFirst({where:{parentId:parent.id,id:childId},select:{nickname:true,grade:true}}):null;
     const hasOrders=!!await this.db.order.count({where:{parentId:parent.id}});
+    let roomsDone=0, roomsTotal=0, needsReview=false;
+    if (state&&pending) {
+      try { roomsDone=checkpointIds(state.roomClearedIds).length; roomsTotal=checkpointIds(state.erasureSubjects).length; }
+      catch { needsReview=true; }
+    }
     return {version:state?.consentVersion,acceptedAt:state?.consentedAt,pending,
       subject, hasOrders, ticket:state?.reviewTicket,seen:!!state?.reviewSeenAt,
-      roomsDone:pending?(JSON.parse(state?.roomClearedIds || '[]') as string[]).length:0};
+      roomsDone,roomsTotal,needsReview,reviewOutcome:state?.reviewOutcome,reviewClosedAt:state?.reviewClosedAt};
 
   }
 
@@ -163,7 +179,11 @@ export class GuardianService {
       throw new BadRequestException('请一次只调整一项小屋权限。');
     }
     const out=await this.delegate(roomEndpoint(),parent,{childId,enabled,visitsEnabled,sharingEnabled,clearChat});
-    if(typeof out.enabled!=='boolean')throw new ServiceUnavailableException('请刷新后查看小屋权限。');
+    if((out.childId!==undefined && out.childId!==childId) || typeof out.enabled!=='boolean' ||
+       (enabled!==undefined && out.enabled!==enabled) ||
+       (visitsEnabled!==undefined && out.visitsEnabled!==visitsEnabled) ||
+       (sharingEnabled!==undefined && out.sharingEnabled!==sharingEnabled) ||
+       (clearChat===true && out.chatCleared!==true))throw new ServiceUnavailableException('请刷新后查看小屋权限。');
     return {ok:true, enabled:out.enabled,visitsEnabled:out.visitsEnabled,
       sharingEnabled:out.sharingEnabled,chatCleared:out.chatCleared};
   }
@@ -180,7 +200,15 @@ export class GuardianService {
     const children = await this.db.child.findMany({
       where:{ parentId:parent.id, ...(!family ? {id:dto.childId} : {}) },select:{id:true},orderBy:{id:'asc'},
     });
-    if (!family && !children.length) throw new NotFoundException('档案不存在或已删除。');
+    if (!family && !children.length) {
+      const prior=await this.db.childRemoval.findFirst({where:{id:dto.childId,parentId:parent.id}});
+      if (prior) return {erased:true,scope:'child',childCount:1,replayed:true};
+      throw new NotFoundException('档案不存在。');
+    }
+    const subjects=children.map(c=>c.id);
+    const sameList=(ids:string[])=>ids.length===subjects.length && ids.every((id,i)=>id===subjects[i]);
+    const confirmed=dto.confirmedChildren && sameList([...dto.confirmedChildren].sort());
+    if(family&&dto.confirmedChildren&&!confirmed)throw new ConflictException('已有孩子档案变更，请刷新后重新确认名单。');
     const endpoint = children.length ? roomEndpoint() : undefined;
     const checkOrders = async () => {
       if (family && await this.db.order.count({where:{parentId:parent.id}})) {
@@ -188,18 +216,27 @@ export class GuardianService {
       }
     };
     await checkOrders();
-    const marked = await this.db.familyCredential.updateMany({
-      where:{parentId:parent.id, parent:{authRevision:parent.authRevision},
-        OR:[{erasureScope:null},{erasureScope:key}]}, data:{erasureScope:key},
+    const done=await this.db.$transaction(async db=>{
+      const checkpoint=await db.familyCredential.findUniqueOrThrow({where:{parentId:parent.id}});
+      if(checkpoint.erasureScope&&checkpoint.erasureScope!==key)throw new ConflictException('请先完成待处理的删除。');
+      const previous=checkpointIds(checkpoint.erasureSubjects);
+      const verified=checkpointIds(checkpoint.roomClearedIds);
+      if (checkpoint.erasureScope && family && (!checkpoint.erasureSubjects || !sameList(previous)) && !confirmed)
+        throw new ConflictException('原注销名单有变化，请刷新并核对全部档案后重新确认。');
+      if (verified.some(id=>!subjects.includes(id)))throw new ConflictException('原清理范围已变化，请联系服务人员核对。');
+      const currentIds=await db.child.findMany({where:{parentId:parent.id,...(!family?{id:dto.childId}:{})},select:{id:true},orderBy:{id:'asc'}});
+      if(!sameList(currentIds.map(c=>c.id)))throw new ConflictException('孩子名单已变化，请重新核对。');
+      const marked=await db.familyCredential.updateMany({
+        where:{parentId:parent.id,parent:{authRevision:parent.authRevision},erasureScope:checkpoint.erasureScope},
+        data:{erasureScope:key,erasureSubjects:JSON.stringify(subjects)}
+      });
+      if(!marked.count)throw new ConflictException('账号状态已变化，请重新登录后再试。');
+      return new Set(verified);
     });
-    if (!marked.count) throw new ConflictException('请先完成待处理的删除，或重新登录后再试。');
-    // Do not discard a learning identity until its room acknowledges actual removal.
-    // Room erase is idempotent. A lost response can be retried with the same scope.
-    const checkpoint = await this.db.familyCredential.findUniqueOrThrow({
-      where: { parentId:parent.id },select:{ roomClearedIds:true },
-    });
-    const done = new Set<string>(JSON.parse(checkpoint.roomClearedIds ?? '[]') as string[]);
+    // Leave time for the gateway to receive an actionable progress response.
+    const started=Date.now();
     for (const child of children) {
+      if(Date.now()-started>42_000)throw new ServiceUnavailableException('已清理 '+done.size+' / '+children.length+' 间小屋。请继续核对剩余档案。');
       if (done.has(child.id)) continue;
       try {
         const out=await this.delegate(endpoint!,parent,{ childId:child.id,eraseRoom:true });
@@ -225,11 +262,12 @@ export class GuardianService {
         }
         await db.parent.delete({where:{id:parent.id}});
       } else {
+        await db.childRemoval.create({data:{id:dto.childId!,parentId:parent.id}});
         const removed = await db.child.deleteMany({where:{parentId:parent.id,id:dto.childId}});
         if(!removed.count) throw new ConflictException('档案已变化。');
         const next = await db.child.findFirst({where:{parentId:parent.id},select:{id:true},orderBy:{createdAt:'asc'}});
         await db.parent.updateMany({where:{id:parent.id,currentChildId:dto.childId},data:{currentChildId:next?.id??null}});
-        await db.familyCredential.update({where:{parentId:parent.id},data:{erasureScope:null,roomClearedIds:null}});
+        await db.familyCredential.update({where:{parentId:parent.id},data:{erasureScope:null,roomClearedIds:null,erasureSubjects:null}});
       }
     });
     this.lock(parent);

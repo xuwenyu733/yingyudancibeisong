@@ -1,6 +1,7 @@
-export type AdminRole = 'ADMIN' | 'SUPER_ADMIN'
+export type AdminRole = 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT'
 
 export interface PageResult<T> {
+  until?: string
   items: T[]
   total: number
   page: number
@@ -16,7 +17,22 @@ export interface AdminUser {
 }
 
 export interface DashboardStats {
-  learning?: {opened:number;finished:number;formal:number;diagnostic:number;due:number;unsettled:{mode:string;count:number}[]}
+  learning?: {
+    quiet: number
+    unseen: number
+    duePeople: number
+    median: number
+    oldest: number
+    delayed: number
+    retained: number
+    methods: { name: string; count: number }[]
+    opened: number
+    finished: number
+    formal: number
+    diagnostic: number
+    due: number
+    unsettled: { mode: string; count: number }[]
+  }
   parents: number
   children: number
   words: number
@@ -47,6 +63,8 @@ export interface AuditRow {
 }
 
 export interface Textbook {
+  expectedVersion?: string
+  locked?: boolean
   id: string
   name: string
   publisher: string
@@ -56,6 +74,8 @@ export interface Textbook {
 }
 
 export interface Unit {
+  expectedVersion?: string
+  locked?: boolean
   id: string
   textbookId: string
   title: string
@@ -65,6 +85,8 @@ export interface Unit {
 }
 
 export interface Word {
+  requestId?: string
+  location?: string
   expectedVersion?: string
   id: string
   unitId: string
@@ -109,6 +131,9 @@ export interface OrderRow {
 }
 
 export interface ShopItem {
+  supported?: boolean
+  expectedVersion?: string
+  locked?: boolean
   id: string
   name: string
   category: string
@@ -119,6 +144,8 @@ export interface ShopItem {
 }
 
 export interface TaskDef {
+  expectedVersion?: string
+  locked?: boolean
   id: string
   key: string
   title: string

@@ -7,7 +7,10 @@ import { recentUnitTest, unitExposures } from './unit-exposure';
 export function recallPace(sample: ReadonlyArray<{correct:boolean}>) {
   const tested = sample.length;
   const correct = sample.reduce((n,item) => n + Number(item.correct),0);
-  return { tested, correct, shortenHardWords: tested >= 8 && correct * 10 < tested * 7 };
+  // The most recent probe alone must not flip a whole plan. Require
+  // both the full sample and the sample without the latest result to agree.
+  const older=correct-Number(sample[0]?.correct??false);
+  return {tested,correct,shortenHardWords:tested>=8 && correct*10<tested*7 && older*10<(tested-1)*7};
 }
 
 export async function recentPace(db: Prisma.TransactionClient, childId: string, now: Date) {

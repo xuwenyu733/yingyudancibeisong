@@ -29,10 +29,15 @@ test('friend chat drafts and asynchronous view lifecycle',{skip:!playwright&&'Re
   });
   await chat(page);
   assert.equal(await page.getByRole('log').getByText('第1条',{exact:true}).count(),0);
-  assert.deepEqual(await page.evaluate(()=>seenIds.map(batch=>[batch.length,batch[0],batch.at(-1)])),[[100,'6','105']]);
+  assert(await page.evaluate(()=>seenIds.flat().length<100 && !seenIds.flat().includes('6')));
+  await page.getByRole('log').evaluate(node=>{node.scrollTop=0});
+  await page.waitForFunction(()=>seenIds.flat().includes('6'));
   await page.getByText('查看更早的消息',{exact:true}).click();
   await page.getByRole('log').getByText('第1条',{exact:true}).waitFor();
-  assert.deepEqual(await page.evaluate(()=>seenIds.map(batch=>[batch.length,batch[0],batch.at(-1)])),[[100,'6','105'],[5,'1','5']]);
+  await page.getByRole('log').evaluate(node=>{node.scrollTop=0});
+  await page.waitForFunction(()=>seenIds.flat().includes('1'));
+  const seen=await page.evaluate(()=>seenIds.flat());
+  assert.equal(new Set(seen).size,seen.length);
  }));
  await t.test('failed or stale searches cannot use the prior add action',()=>pageFor(async page=>{
   await page.evaluate(()=>{

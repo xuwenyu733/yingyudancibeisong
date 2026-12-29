@@ -26,6 +26,8 @@ export function useHouseTasks(
   const plan = ref<TodayTask | null>(null);
   const missionLoading = ref(false);
   const missionError = ref(false);
+  const stale=ref(false)
+  const needsProfile=computed(()=>plan.value && !plan.value.child)
   const notice = ref('');
   const offerFirstLesson = ref(false);
   const planUnavailable = ref(false);
@@ -43,6 +45,7 @@ export function useHouseTasks(
 
   function applyStatus(status: MissionStatus, earned = 0) {
     if (status.childId && status.childId !== childId.value) throw new Error('档案已切换，请重新打开任务。');
+    stale.value=false
     missions.value = status;
     missionError.value = false;
     balance(status.balance, earned);
@@ -74,6 +77,7 @@ export function useHouseTasks(
     if (changed || nextDay) {
       plan.value = null;
       missions.value = null;
+      stale.value=false
       notice.value = '';
       offerFirstLesson.value = false;
       resetWallet?.();
@@ -91,7 +95,9 @@ export function useHouseTasks(
       const data = await fetchMissions();
       if (current(id) && revision === statusRevision) applyStatus(data);
     } catch {
+      if (current(id) && revision === statusRevision && quiet)stale.value=true
       if (current(id) && revision === statusRevision && !quiet) {
+        stale.value=false
         missions.value = null;
         missionError.value = true;
       }
@@ -176,10 +182,16 @@ export function useHouseTasks(
     if (!task.claimable) return;
     return perform('claim:' + task.id, async id => {
       let result;
-      try { result = await claimDailyTask(task.id); }
+      try { result = await claimDailyTask(task.id,missions.value?.day); }
       catch (error) { return recoverReward(id, error, task.id); }
       if (!current(id)) return;
+      if(!result.status){
+        if(missions.value) applyStatus({...missions.value,balance:result.balance,tasks:missions.value.tasks.map(t=>t.id===task.id?{...t,claimed:true,claimable:false}:t)},result.already?0:result.reward);
+        notice.value='奖励已入账，列表稍后刷新。不必再次领取。';
+        return;
+      }
       applyStatus(result.status, result.already ? 0 : result.reward);
+      if(result.day&&result.day!==result.status.day){notice.value='已核对 '+result.day+' 的奖励，今天的任务另计。';return}
       notice.value = result.already ? '已经领过啦' : '任务奖励 +' + result.reward + ' 分';
     });
   }
@@ -193,6 +205,10 @@ export function useHouseTasks(
       planUnavailable.value = false;
       if (!data.child) { notice.value = '请先为孩子建好学习档案。'; return; }
       const review = !learnFirst && (!task || reviewMission(task));
+      if(data.reviewRemaining===0 && (review || !data.newBatchSize)){
+        notice.value='今天可计入的复习已完成。明天可再做任务，今天仍可从首页自由巩固。';
+        return;
+      }
       const target = taskStudy(data, review) ??
         taskStudy(data, review, (await fetchTextbooks()).items);
       if (!current(id)) return;
@@ -205,6 +221,6 @@ export function useHouseTasks(
     });
   }
 
-  return { missions, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
+  return { missions, stale,needsProfile, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
     loadMissions, dismiss, watchBrowser, doCheckIn, claim, jump };
 }

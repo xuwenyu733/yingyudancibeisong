@@ -1,6 +1,9 @@
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean,IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class WordImportDto {
+  @IsOptional()
+  @IsBoolean()
+  checkedExamples?:boolean;
   @IsString()
   @MinLength(1)
   @MaxLength(128)

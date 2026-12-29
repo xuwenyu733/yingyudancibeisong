@@ -85,7 +85,7 @@ export async function createChild(data: {
   return child;
 }
 
-export function updateChildTextbook(childId: string, textbookId: string, promotion?: {promoteFromGrade:number;expectedTextbookId:string}) {
+export function updateChildTextbook(childId: string, textbookId: string, promotion?: {promoteFromGrade:number;expectedTextbookId:string} | {fromTextbookId:string;undoPromotion?:boolean}) {
   return request<Child>(`/children/${childId}/textbook`, {
     method: "POST",
     data: { textbookId, ...promotion },
@@ -143,29 +143,30 @@ export function fetchReminder() {
   return request<ReminderStatus>("/reminders/status");
 }
 
-export function setReminderEnabled(enabled: boolean) {
+export function setReminderEnabled(enabled: boolean,expectedVersion?:number) {
   return request<ReminderStatus>("/reminders/enabled", {
     method: "POST",
-    data: { enabled },
+    data: { enabled,expectedVersion },
   });
 }
 
-export function setReminderTime(reminderTime: string) {
-  return request<ReminderStatus>("/reminders/enabled", { method: "POST", data: { reminderTime } });
+export function setReminderTime(reminderTime: string,expectedVersion?:number) {
+  return request<ReminderStatus>("/reminders/enabled", { method: "POST", data: { reminderTime,expectedVersion } });
 }
 
-export function acceptReminder() {
-  return request<ReminderStatus>("/reminders/accept", { method: "POST" });
+export function acceptReminder(expectedVersion?:number) {
+  return request<ReminderStatus>("/reminders/accept", { method: "POST",data:{expectedVersion} });
 }
 
 export function previewReminder() {
   return request<ReminderSendResult>("/reminders/preview", { method: "POST" });
 }
 
-export function fetchWallet() {
+export function fetchWallet(cursor?:string) {
   return request<{
     childId: string;
     balance: number;
+    nextLedgerCursor?:string;
     ledger: {
       id: string;
       eventId: string;
@@ -174,7 +175,7 @@ export function fetchWallet() {
       reason: string;
       createdAt: string;
     }[];
-  }>("/economy/wallet");
+  }>(cursor?"/economy/wallet?cursor="+encodeURIComponent(cursor):"/economy/wallet");
 }
 
 export function fetchShop() {
@@ -217,11 +218,11 @@ export function postCheckIn() {
   }>("/economy/check-in", { method: "POST" });
 }
 
-export function claimDailyTask(taskId: string) {
+export function claimDailyTask(taskId: string,day?:string) {
   return request<{
     already: boolean;
     reward: number;
     balance: number;
-    status: MissionStatus;
-  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST" });
+    status: MissionStatus|null; day?:string;
+  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST",data:{day} });
 }

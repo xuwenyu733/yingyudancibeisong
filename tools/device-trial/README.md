@@ -20,7 +20,7 @@
 
 ## 从干净的检出构建
 
-使用 Node.js 24、Python 3、JDK 17、Android SDK Platform 35 及 Build Tools 35.0.0。把 `ANDROID_HOME` 指向 SDK。请使用独立的工作副本，留足临时空间。在项目根目录用 PowerShell 运行下列命令，任一步出错都先停下检查。
+使用 Windows、Node.js 24 和 Python 3。构建安卓包另需 JDK 17、Android SDK Platform 35 及 Build Tools 35.0.0。安卓构建时把 `ANDROID_HOME` 指向 SDK。请使用独立的工作副本，留足临时空间。在项目根目录用 PowerShell 运行下列命令，任一步出错都先停下检查。
 
 ```powershell
 npm ci --prefix backend-English
@@ -32,6 +32,8 @@ npm --prefix uniapp-English run build:app
 node --test qa/native-app-package.test.mjs
 npm --prefix tools/device-trial run build
 ```
+
+按平台可将最后一行换成 `npm --prefix tools/device-trial run build:web`、`build:ios` 或 `build:android`。网页与苹果源码包无需安卓签名资料。每次构建都重新编译学习后端。全平台模式会保留已成功的产物，任何平台失败均以非零状态结束，确认交付前请检查 `delivery/build-info.json` 中的失败列表、版本和校验值。若源码有未提交改动，`modified` 会为真，提交号只能作为基线。
 
 打包前会校验内置小屋的每个文件与当前源码是否一致。如果提示小屋资源指纹不匹配，请先重新执行上面的 `build:app` 和原生包检查。
 

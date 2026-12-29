@@ -43,17 +43,27 @@ export function mountPetEstate(options={}){
   function getEstate(){const state=estate.getState();return {ok:state.valid!==false,estate:{...state,balance:current?.api.getShop().balance??roomOptions.initialPoints??0,music:music.getState(),busy},message:state.error?.message};}
   function refresh(){if(disposed)return;const state=current?.api.getState()||{ready:false,lifecycle:'loading'};panel?.update(state);safe(onState,state);}
   function emit(type,detail={}){safe(onEstateEvent,type,detail);safe(onEvent,type,detail);const room=estate.getState().rooms?.find(item=>item.id===estate.getState().activeRoomId);safe(onInteraction,planInteraction(type,detail,{ownerName:current?.api.getCompanion?.().companion?.ownerName,roomName:room?.name,reducedMotion:!!win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches}));}
+  let backupNotice='',backupRetry=false;
   const automatic=createBackupScheduler(win,roomOptions.economyService,()=>{
-    if(!disposed&&canTravel())createBackup('自动备份');
+    if(disposed)return;
+    if(!canTravel()){
+      backupNotice='刚才的自动备份尚未完成，当前操作结束后请核对。';
+      if(!backupRetry){backupRetry=true;automatic.schedule();}
+      return;
+    }
+    backupRetry=false;
+    const result=createBackup('自动备份');
+    backupNotice=result.ok?'':result.message||'自动备份失败，请重试。';
   });
   function scheduleBackup(){if(!disposed&&roomOptions.autoBackup!==false)automatic.schedule();}
   function exportArchive(){if(disposed||busy)return unavailable();return estate.exportArchive();}
   function exportSave(){const result=exportArchive();return result.ok?{ok:true,json:JSON.stringify(result.archive),message:'整座城堡都装进记忆盒子啦～'}:result;}
-  function listBackups(){if(disposed)return unavailable();return readBackups(storage,backupsKey);}
+  function listBackups(){if(disposed)return unavailable();const list=readBackups(storage,backupsKey);return {...list,message:list.message||backupNotice};}
   function createBackup(note='手动备份'){
     if(!canTravel())return unavailable();const saved=estate.exportArchive();if(!saved.ok)return saved;
     const result=backupStorageApply(storage,backupsKey,()=>addBackup({adapter:storage,key:backupsKey,archive:saved.archive,note}));
-    return result.ok?{...result,message:'所有房间、共享积分和伙伴记忆都备份好啦～'}:result;
+    if(result.ok)backupNotice='';
+    return result.ok?{...result,message:'小屋快照已保存。联机恢复只应用房间布置。'}:result;
   }
   function removeBackupEntry(id){if(disposed||busy)return unavailable();return backupStorageApply(storage,backupsKey,()=>removeBackup(storage,backupsKey,id));}
   async function importSave(json){if(roomOptions.economyService){let archive;try{archive=typeof json==='string'?JSON.parse(json):json;}catch{return {ok:false,message:'存档格式无法读取'};}return roomOptions.economyService.execute({type:'restore-decoration',archive});}

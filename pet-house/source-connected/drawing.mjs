@@ -21,12 +21,12 @@ export function validateFurnitureDrawing(value){
   });
   const drawing={version:1,strokes};if(JSON.stringify(drawing).length>DRAWING_LIMITS.bytes)throw new TypeError('这张画太大啦，先撤销几笔');return drawing;
 }
-export function drawFurnitureDrawing(ctx,value,width,height){
+export function drawFurnitureDrawing(ctx,value,width,height,append=false){
   if(!ctx)return false;
   const drawing=validateFurnitureDrawing(value);
   ctx.save();
   try{
-    ctx.clearRect(0,0,width,height);
+    if(!append)ctx.clearRect(0,0,width,height);
     for(const stroke of drawing?.strokes||[]){
       ctx.globalCompositeOperation=stroke.tool==='eraser'?'destination-out':'source-over';ctx.strokeStyle=ctx.fillStyle=stroke.color;ctx.lineWidth=stroke.size*Math.min(width,height);ctx.lineCap=ctx.lineJoin='round';ctx.beginPath();
       const [first,...rest]=stroke.points;ctx.moveTo(first[0]*width,first[1]*height);

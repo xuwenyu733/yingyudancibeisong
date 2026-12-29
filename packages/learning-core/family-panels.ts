@@ -13,7 +13,7 @@ export function childLabel(child: Child, children:Child[], books:Textbook[]) {
   const label = child.nickname + ' · ' + gradeLabel(child.grade);
   if (!children.some(x=>x.id !== child.id && x.nickname===child.nickname && x.grade===child.grade)) return label;
   const book = books.find(b=>b.id===child.textbookId);
-  return label + ' · 档案 ' + (children.findIndex(x=>x.id===child.id)+1) +
+  return label + ' · 档案 ' + child.id.slice(-6).toUpperCase() +
     (book ? ' · '+bookLabel(book) : '') + ' · 每天 ' + (child.newWordsPerDay ?? 10) + ' 词';
 }
 
@@ -50,6 +50,7 @@ export function useFamilyPanels(
       const list=await fetchTextbooks();
       if(!scope.current(profile)||serial!==readBooks)return;
       books.value=list.items;
+    if(promotion.value && promotion.value!=='select:' && !nextBooks.value.some(book=>book.id===promotion.value)){promotion.value='';promotionNotice.value='待升教材已更新，请重新选择。'}
       if(!nextBooks.value.some(b=>b.id===promotion.value))promotion.value='';
     }catch(e) {
       if(scope.current(profile)&&serial===readBooks)bookError.value=errorMessage(e);
@@ -101,6 +102,7 @@ export function useFamilyPanels(
       const active=current();
       if(updated && active){
         applyGoal(updated,discard);
+        active.previousBook=updated.previousBook;active.previousGrade=updated.previousGrade;
         if(active.textbookId!==updated.textbookId || active.grade!==updated.grade) {
           promotion.value = '';
           promotionNotice.value='学习计划已在其他设备更新。';
@@ -116,7 +118,7 @@ export function useFamilyPanels(
   }
   function togglePromotion(){
     promotionNotice.value='';
-    promotion.value=promotion.value ? '' : nextBooks.value[0]?.id || '';
+    promotion.value=promotion.value ? '' : nextBooks.value.length>1 ? 'select:' : nextBooks.value[0]?.id || '';
   }
   async function promote() {
     const owner=scope.start(), child=current(), id=promotion.value;
@@ -129,6 +131,7 @@ export function useFamilyPanels(
       const result=await updateChildTextbook(child.id,id,{promoteFromGrade:child.grade, expectedTextbookId:child.textbookId||''});
       if(!scope.current(owner))return;
       if(result.grade!==nextGrade || result.textbookId!==id || result.id!==child.id)throw new Error('升级结果尚未确认，请刷新档案。');
+      child.previousBook=result.previousBook??child.textbookId; child.previousGrade=result.previousGrade??child.grade;
       child.grade=result.grade;
       child.textbookId=result.textbookId;
       onGrade?.(child);
@@ -140,9 +143,28 @@ export function useFamilyPanels(
       if(scope.current(owner))promotionNotice.value=errorMessage(e)+' 可刷新档案核对结果。';
     }finally{if(scope.current(owner))promoting.value=false;}
   }
+  async function undoPromotion() {
+    const owner=scope.start(),child=current()
+    if(!owner || !child || !child.previousGrade || !child.previousBook || editing() || promoting.value)return
+    const previousGrade=child.previousGrade
+    const book=child.previousBook
+    invalidate();promoting.value=true;promotionNotice.value=''
+    try{
+      const saved=await updateChildTextbook(child.id,book,{undoPromotion:true,fromTextbookId:child.textbookId||''})
+      if(!scope.current(owner))return
+      if(saved.id!==child.id || saved.grade!==previousGrade || saved.textbookId!==book)throw Error('尚未确认恢复结果。')
+      Object.assign(child,{grade:saved.grade,textbookId:saved.textbookId,previousGrade:null,previousBook:null})
+      onGrade?.(child)
+      promotion.value=''
+      promotionNotice.value='已恢复到'+gradeLabel(previousGrade)+'，历史成绩保留。'
+      notifyPlanChange();start(owner)
+    }catch(e){
+      if(scope.current(owner))promotionNotice.value=errorMessage(e)+' 请刷新档案核对结果。'
+    }finally{if(scope.current(owner))promoting.value=false}
+  }
   function hasDuplicate(child:Child) {
     return children.value.some(c=>c.id!==child.id && c.grade===child.grade && c.nickname===child.nickname);
   }
   return { bookError, reminderError, weeklyError, planError, reloadBooks, reloadReminder, reloadWeekly, hasDuplicate,
-    revisit, start, invalidate, reset, promotion, promoting, promotionNotice, nextBooks, subtitle, togglePromotion, promote };
+    revisit, start, invalidate, reset, promotion, promoting, promotionNotice, nextBooks, subtitle, togglePromotion, promote, undoPromotion };
 }

@@ -34,14 +34,14 @@ function loadPlayer() {
   const mp3 = new Uint8Array(2400).fill(8).buffer;
   const name = 'pronunciation/' + createHash('sha256').update(new Uint8Array(mp3)).digest('hex').slice(0,24) + '.mp3';
   const fs = {
-    readFileSync:key=>storage.get(key),
+    readFileSync:key=>{controls.reads=(controls.reads||0)+1;return storage.get(key)},
     writeFileSync(key,bytes) { if (controls.full) throw Error('full'); storage.set(key,bytes); },
     unlinkSync:key=>storage.delete(key),
     readdirSync:dir=>[...storage.keys()].filter(k=>k.startsWith(dir+'/')).map(k=>k.slice(dir.length+1)),
   };
   vendor.index = {
     getFileSystemManager:()=>fs,
-    getNetworkType({success}) { success({networkType:controls.network}); },
+    getNetworkType({success}) { if(controls.silent)return; success({networkType:controls.network}); },
     request(options) {
       requests.push(options.url);
       assert.equal(options.url,api+'/'+name);
@@ -138,3 +138,45 @@ test('mini program cancellation and pruning leave other data intact',async()=>{
   assert.equal(storage.get(dir+'other'),'untouched');
   assert.equal(storage.size,101);
 });
+
+test('mini program allows retry after a silent network API, without assuming Wi-Fi', {timeout:6500}, async()=>{
+  const {controls,requests,prepare}=loadPlayer()
+  controls.silent=true
+  assert.equal(await prepare(),'manual')
+  assert.equal(requests.length,0)
+  controls.silent=false
+  assert.equal(await prepare(true),'ready')
+  assert.equal(requests.length,1)
+})
+
+test('mini program checks a full group in batches, leaving the first action responsive',async()=>{
+  const {player,controls,requests,storage}=loadPlayer()
+  const clips=Array.from({length:40},(_,i)=>{
+    const bytes=new Uint8Array(2600).fill(i)
+    const id=createHash('sha256').update(bytes).digest('hex').slice(0,24)+'.mp3'
+    storage.set('wxfile://usr/wq-voice-v1/'+id,bytes.buffer)
+    return {audioUrl:'pronunciation/'+id}
+  })
+  const ready=new Promise(resolve=>player.prepareWordAudio(clips,status=>{if(status.state!=='loading')resolve(status)}))
+  assert.equal(controls.reads||0,0)
+  await new Promise(resolve=>setTimeout(resolve,0))
+  assert.ok(controls.reads>0 && controls.reads<40)
+  const status=await ready
+  assert.equal(status.state,'ready')
+  assert.equal(status.saved,40)
+  assert.equal(requests.length,0)
+})
+
+test('mini program rejects old off-site clips and treats an OS pause separately',()=>{
+  const {players,word,player}=loadPlayer()
+  let unavailable=0,interrupted=0
+  for(const audioUrl of ['', 'https://dictionary.example/old-clip.mp3','/static/course-packs/../invalid.mp3']){
+    player.playWordAudio({audioUrl,spelling:'fixture'},()=>unavailable++)
+  }
+  assert.equal(unavailable,3)
+  assert.equal(players.length,0)
+  player.playWordAudio(word,assert.fail,()=>{},1,()=>{},()=>interrupted++)
+  players[0].paused()
+  players[0].stopped()
+  assert.equal(interrupted,1)
+})

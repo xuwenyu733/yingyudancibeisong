@@ -147,11 +147,16 @@ export function roomWordFocus(id,activity,attemptId) {
   const word=targets.get(id);
   if(!word||word.activity!==activity)return null;
   const others=[...new Set(courseWords.filter(([other,scene,spelling])=>
-    other.slice(0,6)===id.slice(0,6)&&scene!==activity&&spelling!==word.spelling
+    other.slice(0,6)===id.slice(0,6)&&spelling!==word.spelling
   ).map(([, ,spelling])=>spelling))];
   let seed=13;
   for(const ch of id+attemptId)seed=(Math.imul(seed,31)+ch.charCodeAt(0))>>>0;
   const choices=[];
+  const close=others.filter(term=>courseWords.some(([,scene,spelling])=>scene===activity&&spelling===term));
+  if(close.length){
+    const term=close[seed%close.length];choices.push(term);others.splice(others.indexOf(term),1);
+    seed=Math.floor(seed/close.length);
+  }
   while(others.length&&choices.length<2){
     const i=seed%others.length;
     seed=Math.floor(seed/others.length);

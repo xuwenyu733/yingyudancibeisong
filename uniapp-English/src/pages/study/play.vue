@@ -25,7 +25,7 @@
       <text>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</text>
       <button class="btn btn-line" @click="persist">重新保存进度</button>
     </view>
-    <view v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。<button class="btn btn-line" @click="back">回到今日冒险</button></view>
+    <view v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。自选练习若已过期，请回到首页重新选词。<button class="btn btn-line" @click="back">回到今日冒险</button></view>
     <view v-else-if="loading" class="card">正在加载本组练习…</view>
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else>
@@ -37,24 +37,26 @@
         <view class="quiz-copy">
           <button v-if="revealed || exercise === 'read'" class="spell sound-target" :aria-label="'听单词发音 ' + word.spelling" @click="replay">{{ word.spelling }}</button>
           <button v-else-if="hearing" class="spell ghost sound-target" aria-label="播放题目发音" @click="replay">🔊</button>
-          <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</view>
+          <view v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ targetMeaning(word,cloze) }}</view>
           <text v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</text>
           <text v-if="revealed && word.phonetic" class="phonetic"><text v-if="word.recordingPhonetic" class="clip-label">本课读音 </text><text lang="en">{{ word.phonetic }}</text></text>
           <text v-if="revealed" class="meaning-line"><text v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</text>{{ word.meaning }}</text>
           <text v-if="revealed && word.example && speaking !== 2" lang="en" class="example"><text v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</text></text>
           <text v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</text>
           <text v-if="revealed && word.exampleForm && speaking !== 2" class="example-tip">用法 · {{ word.exampleForm.note }}</text>
-          <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
+          <SenseReview v-if="revealed && !assessment && !draft.unitTest && draft.picked" :key="word.id" :word="word" />
+            <text v-if="cloze" lang="en" class="blank">{{ cloze }}</text>
           <text v-if="soundCue" class="sound-cue" role="status">这里指「{{ soundCue }}」</text>
           <text v-if="hasGap" class="word-lengths">省略号不用写，前后用空格隔开。</text>
           <text v-if="wordLengths" class="word-lengths">{{ wordLengths }}</text>
           <text v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</text>
           <text v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</text>
           <text v-if="!assessment && expression" class="example">{{ expression }}</text>
-          <view class="study-tools" :class="{ previewing: preview }">
+          <view class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点先学一遍会记作借提示。"}}</view>
+            <view class="study-tools" :class="{ previewing: preview }">
             <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
             <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>
-            <button v-if="revealed && word.exampleAudioUrl" class="play" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">听例句</button>
+            <button v-if="revealed && word.exampleAudioUrl" class="play" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">{{completedContext && completedContext!==word.example ? "听教材例句" : "听例句"}}</button>
             <button v-if="canPreview" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
             <button v-if="canShowHint" class="play" @click="showHint">看首字母提示</button>
             <button v-if="hearing && !draft.picked" class="play" @click="useReading">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
@@ -94,7 +96,8 @@
       </view>
         <!-- Keep adjacent controls stable too: inserting the follow-up panel can
              leave the native WebView accessibility tree one answer behind. -->
-        <text v-show="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">{{ completedContext }}</text>
+        <view v-if="draft.picked && typedExercise" class="own-answer" role="status">你的回答 · {{draft.picked==="—"?"已跳过":draft.picked}}</view>
+      <text v-show="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">本题完整句 · {{ completedContext }}</text>
         <view v-show="draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
           <view v-if="speaking" class="say-card" role="status" aria-live="polite">
             <text v-if="speaking === 1">{{ word.exampleAudioUrl ? '先听一句，跟着读一遍。' : '边看边读一遍。' }}</text>
@@ -118,6 +121,8 @@
 </template>
 
 <script setup lang="ts">
+import SenseReview from "../../components/SenseReview.vue"
+import { targetMeaning } from "../../utils/sense-review"
 import { practiceFocus, practiceGroup } from '../../utils/learning-drills';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 // #ifdef APP-PLUS
@@ -126,7 +131,7 @@ import { onBackPress } from '@dcloudio/uni-app';
 import { computed, ref, onUnmounted } from 'vue';
 import { usePlayerStore } from '../../stores/player';
 import { isCourseId, type CourseId } from '../../utils/course-packs';
-import { resolveRetest } from '../../utils/practice-storage';
+import { readWordSelection, resolveRetest } from '../../utils/practice-storage';
 import { usePractice } from '../../utils/use-practice';
 import { discardUnscopedWrongDetails } from '../../utils/sessionReport';
 // #ifdef H5
@@ -172,7 +177,7 @@ let confirmingExit = false;
 const practice = usePractice((result, recap, alreadyCompleted) => {
   completed = true;
   if (alreadyCompleted) void player.refreshWallet().catch(() => undefined);
-  else if (!result.unitTest) player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance ?? player.points, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, activeSeconds: result.activeSeconds, childId: draft.value?.childId });
+  else if (!result.unitTest) player.applySessionReward({ earnedPoints: result.earnedPoints ?? 0, balance: result.balance, eventId: result.eventId, learned: result.learned, reviewed: result.reviewed, activeSeconds: result.activeSeconds, childId: draft.value?.childId });
   const query = 'receipt=' + encodeURIComponent(recap.sessionId) + (taskOrigin ? '&from=' + taskOrigin : '') + (alreadyCompleted ? '&alreadyCompleted=1' : '');
   // #ifdef H5
   if (keyboardFinishSession && draft.value?.sessionId === keyboardFinishSession && document.activeElement?.matches('.rate-card .btn')) {
@@ -328,15 +333,21 @@ onLoad((query) => {
   mode = query?.mode === 'review' ? 'review' : 'normal';
   unitId = String(query?.unitId || '');
   const focus = query?.focus;
+  if (query?.selection!==undefined) {
+    const wordIds=readWordSelection(query.selection)
+    if(!wordIds || mode!=='review' )retestUnavailable.value=true
+    else void practice.load({ mode:"review", wordIds })
+    return
+  }
   if (query?.retestReceipt !== undefined || query?.retestDraft !== undefined || query?.retest === '1') {
     const request = mode === 'review' && resolveRetest(query?.retestReceipt, query?.retestDraft, focus);
-    if (request) void practice.load(request);
+    if (request) void practice.load({...request,alternate:String(query?.alternate || '')});
     else retestUnavailable.value = true;
     return;
   }
   const course = query?.course;
   courseId = isCourseId(course) ? course : undefined;
-  void practice.load({ mode, unitId: unitId || undefined, focus: practiceFocus(focus), group: practiceGroup(query?.group) }, courseId);
+  void practice.load({ mode, unitId: unitId || undefined, focus: practiceFocus(focus), group: practiceGroup(query?.group), alternate:String(query?.alternate||'') }, courseId);
 });
 function onReconnect() {
   if (disposed || completed || !visible) return;
@@ -888,4 +899,5 @@ function back() {
 .say-full{display:block;margin:10px 0 2px;color:#184d42;font-size:16px;overflow-wrap:anywhere;text-align:center}
 
 .review-notice{padding:8px 12px;background:#fff5d9;color:#765018;border:1px solid #e7d7a3;border-radius:12px;margin:8px 0;font-size:14px;line-height:1.5}
+.assist-status{margin:6px 0;font-size:13px;line-height:1.5;color:#765322}.own-answer{font-size:15px;text-align:center;overflow-wrap:anywhere;color:#183d36;user-select:text}
 </style>

@@ -97,7 +97,10 @@ static void serve(int fd) {
   }
   if(!strncasecmp(line,"Range:",6)){
     char *v=line+6;while(*v==' ')v++;
-    if(sscanf(v,"bytes=%ld-%ld",&start,&stop)>=1)partial=1;
+    if(!strncmp(v,"bytes=-",7)){
+     long suffix;
+     if(sscanf(v+7,"%ld",&suffix)==1 && suffix>0){start=-suffix;partial=1;}
+   } else if(sscanf(v,"bytes=%ld-%ld",&start,&stop)>=1)partial=1;
   }
   line=last;
  }
@@ -109,6 +112,7 @@ static void serve(int fd) {
  FILE *f=fopen(path,"rb");
  if(!f){failure(fd);return;}
  fseek(f,0,2);long size=ftell(f);
+ if(start<0)start=(-start >= size)?0:size+start;
  if(stop<0||stop>=size)stop=size-1;
  if(start<0||start>stop||size>32000000||fseek(f,start,0)!=0){fclose(f);failure(fd);return;}
  long count=stop-start+1;

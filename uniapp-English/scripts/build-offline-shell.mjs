@@ -11,6 +11,7 @@ const tabIcons = new Set(pages.tabBar.list.flatMap(item => [item.iconPath, item.
 const illustrations = new Set([
   'fox.png', 'xiaoyu-avatar.png', 'xiaoyu-avatar-sq.png', 'home-primary.png',
   'home-junior.png', 'parent-tip.png', 'study-card.png', 'study-play.png',
+  'child-create.png','login-hero.png','shop-coats.jpg','shop-lights.jpg',
 ].map(name => 'static/illustrations/' + name));
 const files = (await readdir(root, { recursive: true }))
   .map(path => path.replaceAll('\\', '/'))
@@ -76,9 +77,9 @@ self.addEventListener('fetch', event => {
       const range = request.headers.get('Range');
       if (!range) return cached;
       const bytes = await cached.arrayBuffer();
-      const match = /^bytes=(\d+)-(\d*)$/.exec(range);
-      const start = Number(match?.[1]);
-      const end = match?.[2] ? Math.min(bytes.byteLength - 1, Number(match[2])) : bytes.byteLength - 1;
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      const start = match && !match[1] ? Math.max(0,bytes.byteLength-Number(match[2])) : Number(match?.[1]);
+      const end = match?.[1] && match?.[2] ? Math.min(bytes.byteLength - 1, Number(match[2])) : bytes.byteLength - 1;
       if (!match || start > end) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + bytes.byteLength } });
       return new Response(bytes.slice(start, end + 1), { status: 206, headers: {
         'Content-Type': cached.headers.get('Content-Type') || 'audio/mpeg',

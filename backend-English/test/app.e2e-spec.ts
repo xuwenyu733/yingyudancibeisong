@@ -19,6 +19,7 @@ import { AdminService } from '../src/admin/admin.service';
 import { DEV_ADMIN_CREDENTIALS, hashPassword } from '../src/admin/password';
 import { WalletService } from '../src/economy/wallet.service';
 import { ShopService } from '../src/economy/shop.service';
+import { RemindersService } from '../src/reminders/reminders.service';
 import { MissionService } from '../src/economy/mission.service';
 import { DataStore } from '../src/store/data.store';
 import { addDays, shanghaiDate } from '../src/common/day';
@@ -516,7 +517,7 @@ describe('AppController (e2e)', () => {
     const [receipt,replay]=await Promise.all([submit(answers),submit(answers)]);
     expect(reply.score(receipt)).toMatchObject({correct:2,total:3,earnedPoints:0,unitTest:{unitId,wrongs:[{wordId:answers[0].wordId}]}});
     expect(reply.score(replay)).toEqual(reply.score(receipt));
-    expect(reply.score(await submit(answers.map((entry:object)=>({...entry,answer:'different'}))))).toEqual(reply.score(receipt));
+    expect(reply.score(await submit(answers.map((entry:object)=>({...entry,answer:'different'}))))).toEqual({...reply.score(receipt),priorSubmission:true});
     expect(await get()).toMatchObject({sessionId:a.sessionId,words:[],completedTest:reply.score(receipt)});
     expect(await db.practiceSession.count({where:{childId:child.id,mode:'unit-test:'+unitId}})).toBe(1);
     expect(await db.studyAttempt.count({where:{childId:child.id}})).toBe(3);
@@ -715,6 +716,8 @@ describe('AppController (e2e)', () => {
     const db = app.get(PrismaService);
     const day = 86_400_000;
     const now = Date.now();
+    // Move issued-card evidence together with this synthetic history.
+    await db.wordExposure.updateMany({where:{childId:child.id},data:{issuedAt:new Date(now-4*day)}});
     for (const [index, old] of [8, 31, 10, 6].entries()) {
       await db.reviewState.update({
         where: { childId_wordId: { childId: child.id, wordId: words[index].id } },
@@ -981,6 +984,9 @@ describe('AppController (e2e)', () => {
     expect(setting).toMatchObject({ accepted: true, enabled: true, lastSentDay: null });
     const keys = ['WECHAT_APPID', 'WECHAT_SECRET', 'WECHAT_SUBSCRIBE_TEMPLATE_ID', 'WECHAT_DEV_LOGIN'];
     const previous = keys.map(key => process.env[key]);
+    const reminders=app.get(RemindersService);
+    const runAt=reminders.runDailyCheck.bind(reminders);
+    const clock=jest.spyOn(reminders,'runDailyCheck').mockImplementation(()=>runAt(()=>new Date(shanghaiDate()+'T20:10:00+08:00')));
     const urlOf = (input: RequestInfo | URL) => input instanceof Request ? input.url : input.toString();
     const send = jest.spyOn(globalThis, 'fetch').mockImplementation(input => {
       if (urlOf(input).includes('/cgi-bin/token?')) return Promise.resolve(Response.json({ access_token: 'fixture' }));
@@ -1019,7 +1025,7 @@ describe('AppController (e2e)', () => {
       });
       expect(await db.reminderLog.count({where:{parentId,status:'sent'}})).toBe(1);
     } finally {
-      send.mockRestore();
+      clock.mockRestore();send.mockRestore();
       keys.forEach((key, index) => {
         const value = previous[index];
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -1161,7 +1167,7 @@ describe('AppController (e2e)', () => {
 
       const endOfYear = reply.report(await get('/reports/weekly').expect(200));
       expect(endOfYear).toMatchObject({ period: { start: '2023-12-25', end: '2023-12-31' }, accuracy: 50 });
-      expect(endOfYear.wrongTop).toEqual([{ spelling: old.spelling, meaning: old.meaning, wrongCount: 1 }]);
+      expect(endOfYear.wrongTop).toEqual([{ id:old.id, audioUrl:toPublicWord(old).audioUrl, legacyMeaning:true, spelling: old.spelling, meaning: old.meaning, wrongCount: 1 }]);
 
       jest.setSystemTime(new Date('2023-12-31T16:00:00.000Z'));
       await db.studyAttempt.createMany({ data: [attempt(recent.id, new Date(), true), attempt(old.id, new Date(), false, true)] });
@@ -1174,7 +1180,7 @@ describe('AppController (e2e)', () => {
         attempt(recent.id, new Date('2023-12-29T09:00:00.000Z'), false),
       ] });
       const repeated = reply.report(await get('/reports/weekly').expect(200));
-      expect(repeated.wrongTop).toEqual([{ spelling: recent.spelling, meaning: recent.meaning, wrongCount: 2 }]);
+      expect(repeated.wrongTop).toEqual([{ id:recent.id, audioUrl:toPublicWord(recent).audioUrl, legacyMeaning:true,spelling: recent.spelling, meaning: recent.meaning, wrongCount: 2 }]);
       expect(repeated.practiceSuggestion).toContain(recent.spelling);
       const notebook = reply.wrongWords(await get('/wrong-words').expect(200)).items;
       expect(notebook).toContainEqual(expect.objectContaining({ id: old.id, wrongCount: 1 }));
@@ -1275,7 +1281,10 @@ describe('AppController (e2e)', () => {
     const duplicate = await start({ focus: 'recall' });
     await post('/study/sessions').send({ sessionId: firstAssessment.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201);
     const saved = reply.score(await post('/study/sessions').send({ sessionId: duplicate.sessionId, answers: [{ wordId: word.id, answer: word.spelling }] }).expect(201));
-    expect(saved).toMatchObject({ total: 1, correct: 1, uncreditedAnswers: 1, earnedPoints: 0, studiedToday: 1 });
+    expect(duplicate.sessionId).toBe(firstAssessment.sessionId);
+    expect(saved).toMatchObject({total:1,correct:1,uncreditedAnswers:0,earnedPoints:0,studiedToday:1});
+    const stale = reply.score(await post('/study/sessions').send({ sessionId:duplicate.sessionId, answers:[{wordId:word.id,answer:'different'}]}).expect(201));
+    expect(stale).toEqual({...saved,priorSubmission:true});
     expect(await db.studyAttempt.count({ where: { childId: child.id, assessmentDays: 7 } })).toBe(1);
     expect(reply.today(await get('/study/today').expect(200)).studiedToday).toBe(1);
   });
@@ -1715,7 +1724,11 @@ describe('AppController (e2e)', () => {
       const view=await admin.dashboard({id,role:'ADMIN'},now);
       const family=(await admin.listParents({q:id})).items.find(row=>row.id===id);
       expect(family?.openid).toBe('••••'+id.slice(-4));
-      expect((await admin.listOrders({q:id})).total).toBe(2);
+      // This fixture lives in 2034. The first-page snapshot must use the same
+      // simulated clock as the dashboard, not today's real date.
+      const clock=jest.spyOn(Date,'now').mockReturnValue(+now);
+      try {expect((await admin.listOrders({q:id})).total).toBe(2)}
+      finally{clock.mockRestore()}
       expect(view.learning).toMatchObject({opened:0,finished:0,formal:0,diagnostic:0});
       expect(view.last7Days.slice(-2)).toEqual([
         {day:'2033-12-31',total:1,paid:1},{day:'2034-01-01',total:1,paid:1},
@@ -1887,8 +1900,10 @@ describe('AppController (e2e)', () => {
       await db.textbook.deleteMany({ where: { id: { in: [bookId, altBook] } } });
     });
     it('does not change the grade of a book a child is studying', async () => {
-      await admin('textbooks').send({ ...book, grade: 9 }).expect(400);
-      await admin('textbooks').send({ ...book, name: '更新名称' }).expect(201);
+      const version=(await app.get(AdminService).listTextbooks()).find(b=>b.id===book.id)!.expectedVersion;
+      await admin('textbooks').send({ ...book, grade: 9,expectedVersion:version }).expect(400);
+      await admin('textbooks').send({ ...book, name: '更新名称',expectedVersion:version }).expect(201);
+      await admin('textbooks').send({ ...book,expectedVersion:version }).expect(400);
       const shelves = reply.textbooks(await get('textbooks').expect(200));
       expect(shelves.items.find(item => item.id === book.id)).toMatchObject({
         grade: book.grade, name: '更新名称', units: [{ id: unitId, wordCount: 1, learnedCount: 0 }, { id: otherUnit, wordCount: 0 }],
@@ -1911,7 +1926,9 @@ describe('AppController (e2e)', () => {
       const service = app.get(AdminService);
       async function publish(rows:string){
         const preview=await service.importPreview({unitId,rows});
-        return service.publishImport({unitId,rows,previewId:preview.previewId});
+        const result=await service.publishImport({unitId,rows,previewId:preview.previewId});
+        if(!result.revision)throw Error('发布未生成批次');
+        return {...result,revision:result.revision};
       }
       const original=(await service.listWords({unitId})).items[0];
       await expect(service.upsertWord({...original,spelling:'window'})).rejects.toMatchObject({status:400});
@@ -1926,6 +1943,31 @@ describe('AppController (e2e)', () => {
       expect((await service.listWords({unitId})).total).toBe(5);
     });
 
+    it('validates teaching content, retries safely, and does not overwrite a different sense',async()=>{
+      const svc=app.get(AdminService);
+      const base={unitId,requestId:randomUUID(),spelling:'bank',meaning:'银行',example:'The bank is open.',phonetic:''};
+      const first=await svc.upsertWord(base);
+      expect((await svc.upsertWord(base)).id).toBe(first.id);
+      await expect(svc.upsertWord({...base,spelling:'汉字'})).rejects.toMatchObject({status:400});
+      const draft=(rows:string)=>svc.importPreview({unitId,rows});
+      const publish=async(rows:string)=>svc.publishImport({unitId,rows,previewId:(await draft(rows)).previewId});
+      await expect(draft('ice cream\t冰激凌\nice  cream\t冷饮')).rejects.toMatchObject({status:400});
+      expect((await draft('bank\t河岸')).rows[0].after.example).toBe('');
+      expect((await draft('bank\t银行\t\t"bank\nopen"')).rows[0].after.example).toBe('bank\nopen');
+      expect((await publish('bank\t银行')).count).toBe(0);
+      const newSense=await publish('bank\t河岸\t\t\t新增');
+      expect(newSense.count).toBe(1);
+      expect((await draft('bank\t另一义项')).rows[0].needsChoice).toBe(true);
+      expect((await draft('bank\t银行机构\t\t\t'+first.id)).rows[0].before?.id).toBe(first.id);
+      const d=await draft('red\t红色\t\tThe grass is green.');
+      expect(d.rows[0].media.checkSentence).toBe(true);
+      const saved=(await svc.listUnits(bookId)).find(x=>x.id===unitId)!;
+      await svc.upsertUnit({...unit,expectedVersion:saved.expectedVersion,title:'新版'});
+      await expect(svc.publishImport({unitId,rows:'red\t红色\t\tThe grass is green.',previewId:d.previewId,checkedExamples:true})).rejects.toMatchObject({status:400});
+      const updated=await svc.upsertWord({...first,meaning:'银行机构'});
+      expect(updated.meaning).toBe('银行机构');
+    });
+
     it('preserves spelling as a vocabulary word and skips only a real TSV header', async () => {
       const preview = (rows: string) => admin('words/import/preview').send({ unitId, rows }).expect(201);
       const lines = 'spelling\t拼写\nletter\t字母';
@@ -1935,7 +1977,7 @@ describe('AppController (e2e)', () => {
       }
     });
     it('rejects a stale editor for a retired item instead of reporting a successful invisible edit', async () => {
-      const item = { ...word, id: 'removed-' + randomUUID() };
+      const item = { ...word,spelling:'branch',meaning:'树枝', id: 'removed-' + randomUUID() };
       await admin('words').send(item).expect(201);
       const remove = () => request(app.getHttpServer()).delete('/api/admin/words/' + item.id).auth(key, { type: 'bearer' });
       await remove().expect(200);
@@ -1979,21 +2021,70 @@ describe('AppController (e2e)', () => {
       await app.get(PrismaService).adminUser.deleteMany({ where: { id: operatorId } });
     });
 
+    it('limits editorial and family support duties, logs outcomes, and invalidates all sessions',async()=>{
+      const db=app.get(PrismaService), name='edition-'+randomUUID(),password=randomUUID();
+      await post('admins').send({username:name,role:'EDITOR',password}).expect(201);
+      try{
+        const row=await db.adminUser.findUniqueOrThrow({where:{username:name}});
+        const editor=reply.admin(await logIn(name,password).expect(201)).token;
+        await get('textbooks',editor).expect(200);
+        await get('orders',editor).expect(403);
+        await post('words/import/publish',editor).send({}).expect(403);
+        const snapshot=await get('catalog-snapshot',editor).expect(200);
+        expect(snapshot.body.format).toBe('wq-catalog-v1');
+        expect(snapshot.body.items[0]).not.toHaveProperty('childId');
+        await patch(row.id).send({role:'SUPPORT'}).expect(200);
+        await get('me',editor).expect(401);
+        const first=reply.admin(await logIn(name,password).expect(201)).token;
+        const other=reply.admin(await logIn(name,password).expect(201)).token;
+        await get('orders',first).expect(200);
+        await get('parents',other).expect(200);
+        await post('textbooks',first).send({}).expect(403);
+        await post('auth/end-sessions',first).expect(201);
+        await get('me',first).expect(401);
+        await get('me',other).expect(401);
+        const audits=await get('audits?outcome='+encodeURIComponent('拒绝')).expect(200);
+        expect(audits.body.items.some((x:{username:string})=>x.username===name)).toBe(true);
+        expect(audits.text).not.toContain(password);
+        await get('audit-retention').expect(200);
+      }finally{await db.adminUser.deleteMany({where:{username:name}})}
+    });
+
+    it('paginates review tickets, claims once and records an outcome without extra transactions',async()=>{
+      const db=app.get(PrismaService), tag=randomUUID().slice(0,8);
+      const people=Array.from({length:101},(_,i)=>({id:tag+i,openid:tag+i,nickname:'工单样例'}));
+      await db.parent.createMany({data:people});
+      try{
+        await db.familyCredential.createMany({data:people.map((p,i)=>({username:'case-'+p.id,secret:'fixture',parentId:p.id,reviewTicket:p.id+'-'+tag,reviewOpenedAt:new Date(1e12+i)}))});
+        const list=async(page:number)=>(await get('privacy-reviews?q='+tag+'&page='+page).expect(200)).body as {reviewTicket:string}[];
+        const records=[...await list(1),...await list(2),...await list(3)];
+        expect(new Set(records.map(r=>r.reviewTicket)).size).toBe(101);
+        const url='privacy-reviews/'+records[0].reviewTicket+'/acknowledge';
+        await post(url).send({}).expect(201,{updated:1});
+        await post(url).send({}).expect(201,{updated:0});
+        await post(url).send({outcome:'已核对，仍需保留历史订单'}).expect(201,{updated:1});
+        expect(await db.parent.count({where:{id:{in:people.map(p=>p.id)}}})).toBe(101);
+      }finally{await db.parent.deleteMany({where:{id:{in:people.map(p=>p.id)}}})}
+    });
+
     it('rejects duplicate and out-of-range task settings without breaking the student task list', async () => {
       const task = { mode:'edit', id: 'view-' + randomUUID(), key: randomUUID(), title: '答题检查', desc: '练习', metric: 'attempts', target: 1, reward: 12, sort: 3 };
       const other = 'second-' + randomUUID();
       try {
         await post('tasks').send(task).expect(400);
         await post('tasks').send({...task,mode:'create'}).expect(201);
-        await post('tasks').send({ ...task, title: '完成练习' }).expect(201);
+        const version=async()=> (await app.get(AdminService).listTasks()).find(r=>r.id===task.id)!.expectedVersion;
+        const originalVersion=await version();
+        await post('tasks').send({ ...task, expectedVersion:originalVersion, title: '完成练习' }).expect(201);
         const duplicate = await post('tasks').send({ ...task, mode:'create', id: other });
         const invalid = await post('tasks').send({ ...task, id: other, key: randomUUID(), reward: 2 ** 31 });
         expect([duplicate.status, invalid.status]).toEqual([400, 400]);
         for (const values of [{ sort: -(2 ** 31) - 1 }, { sort: 2 ** 31 }, { target: 2 ** 31 }, { key: '   ' }]) {
           await post('tasks').send({ ...task, ...values }).expect(400);
         }
-        await post('tasks').send({ ...task, active: false }).expect(201);
-        await post('tasks').send({ ...task, title: '保留停用状态' }).expect(201);
+        await post('tasks').send({...task,expectedVersion:originalVersion,active:false}).expect(400);
+        await post('tasks').send({...task,expectedVersion:await version(),active:false}).expect(201);
+        await post('tasks').send({ ...task,expectedVersion:await version(),title:'保留停用状态' }).expect(201);
         expect((await app.get(PrismaService).dailyTaskDef.findUniqueOrThrow({ where: { id: task.id } })).active).toBe(false);
         await post('shop').send({ mode:'create', id: 'example', name: '测试', category: 'outfit',
           price: 2 ** 31, desc: '', roomAction: '{}', active: false }).expect(400);
@@ -2010,11 +2101,12 @@ describe('AppController (e2e)', () => {
       const item = await db.shopItem.findUniqueOrThrow({ where: { id: 'outfit-mint' } });
       const { id, category, price, name, desc, roomAction } = item;
       const input = { mode:'edit', id, category, price, name, desc, roomAction };
+      const current=async()=>({...input,expectedVersion:(await app.get(AdminService).listShop()).find(x=>x.id===id)!.expectedVersion});
       try {
-        await post('shop').send({ ...input, active: false }).expect(201);
-        await post('shop').send({ ...input, price: price + 1 }).expect(201);
+        await post('shop').send({ ...await current(), active: false }).expect(201);
+        await post('shop').send({ ...await current(), price: price + 1 }).expect(201);
         expect(await db.shopItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ active: false, price: price + 1 });
-        await post('shop').send({ ...input, active: true }).expect(201);
+        await post('shop').send({ ...await current(), active: true }).expect(201);
         expect((await db.shopItem.findUniqueOrThrow({ where: { id } })).active).toBe(true);
       } finally {
         await db.shopItem.update({ where: { id }, data: { active: item.active, price, roomAction } });

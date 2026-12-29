@@ -77,7 +77,7 @@ export async function createChild(data: {
   return child
 }
 
-export function updateChildTextbook(childId: string, textbookId: string, promotion?: {promoteFromGrade:number;expectedTextbookId:string}) {
+export function updateChildTextbook(childId: string, textbookId: string, promotion?: {promoteFromGrade:number;expectedTextbookId:string} | {fromTextbookId:string;undoPromotion?:boolean}) {
   return request<Child>(`/children/${childId}/textbook`, {
     method: 'POST',
     data: { textbookId, ...promotion },
@@ -135,15 +135,15 @@ export function fetchReminder() {
   return request<ReminderStatus>('/reminders/status')
 }
 
-export function setReminderEnabled(enabled: boolean) {
+export function setReminderEnabled(enabled: boolean,expectedVersion?:number) {
   return request<ReminderStatus>('/reminders/enabled', {
     method: 'POST',
-    data: { enabled },
+    data: { enabled,expectedVersion },
   })
 }
 
-export function setReminderTime(reminderTime: string) {
-  return request<ReminderStatus>('/reminders/enabled', { method: 'POST', data: { reminderTime } })
+export function setReminderTime(reminderTime: string,expectedVersion?:number) {
+  return request<ReminderStatus>('/reminders/enabled', { method: 'POST', data: { reminderTime,expectedVersion } })
 }
 
 export function previewReminder() {
@@ -164,11 +164,25 @@ export function postCheckIn() {
   }>("/economy/check-in", { method: "POST" });
 }
 
-export function claimDailyTask(taskId: string) {
+export function claimDailyTask(taskId: string,day?:string) {
   return request<{
     already: boolean;
     reward: number;
     balance: number;
-    status: MissionStatus;
-  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST" });
+    status: MissionStatus|null; day?:string;
+  }>(`/economy/tasks/${encodeURIComponent(taskId)}/claim`, { method: "POST",data:{day} });
+}
+
+import type { ShopGoods } from '../types/api'
+export function fetchWallet(cursor?:string){
+  return request<{childId:string;balance:number;nextLedgerCursor?:string;ledger:Array<{
+    id:string;eventId:string;delta:number;balanceAfter:number;reason:string;createdAt:string
+  }>}>('/economy/wallet'+(cursor?'?cursor='+encodeURIComponent(cursor):''))
+}
+export function shopCatalog(owned=false){
+  return request<{balance:number;items:ShopGoods[]}>('/economy/'+(owned?'inventory':'shop'))
+}
+export function applyShopItem(item:ShopGoods,owned:boolean){
+  if(owned)return request('/economy/inventory/'+encodeURIComponent(item.id)+'/'+(item.id==='lamp-night'&&item.equipped?'disable':'equip'),{method:'POST'})
+  return request('/economy/shop/'+encodeURIComponent(item.id)+'/buy',{method:'POST',data:{expectedPrice:item.price}})
 }

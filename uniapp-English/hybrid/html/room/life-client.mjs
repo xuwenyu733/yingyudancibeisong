@@ -72,7 +72,7 @@ export function createLifeClient({fetcher,getRoom,getTransport,monotonicNow=()=>
  return {
   get data(){return data;},
   async refresh({album=false}={}){const current=await clean({album,allowRoomConflict:true});return current.state||readState(album);},
-  gallery:options=>request('gallery?'+new URLSearchParams({page:String(options?.page||0),favorites:options?.favorites?'1':'0'})),
+  gallery:options=>request('gallery?'+new URLSearchParams({page:String(options?.page||0),...(options?.cursor?{cursor:options.cursor}:{}),favorites:options?.favorites?'1':'0'})),
   async act(action,{photoDraft}={}){
    if(busy)throw new Error('上一项操作还在保存，请稍等');busy=true;
    try{

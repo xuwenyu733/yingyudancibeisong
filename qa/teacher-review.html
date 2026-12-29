@@ -10,7 +10,7 @@ section,article{background:white;border:1px solid #d9e5df;border-radius:18px;box
 .flex,.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}
 .search{display:grid;gap:10px;grid-template-columns:1fr 1fr}
 input,textarea,select,button,.upload{font:inherit;padding:9px 12px;min-height:44px;min-width:0;max-width:100%;background:#fff;border:1px solid #bdcfc9;border-radius:12px;color:#173a35}
-textarea,input,select{width:100%}button,.upload{cursor:pointer;font-weight:650;color:#115843;background:#eef8f2}
+textarea,input,select{width:100%}input[type=checkbox]{width:22px;vertical-align:middle;margin-right:8px}button,.upload{cursor:pointer;font-weight:650;color:#115843;background:#eef8f2}
 :focus-visible{outline:3px solid #1468a4;outline-offset:2px}
 button.primary{color:white;background:#12674f}button.mark{background:#fff2d8;color:#864300;border-color:#f1cd98}
 button:disabled{cursor:default;opacity:.55}strong{color:#075645}
@@ -22,18 +22,20 @@ input[type=file]{position:absolute;width:1px;height:1px;min-height:0;opacity:0;p
 @media(max-width:640px){.search{grid-template-columns:1fr}section,article{padding:12px}main{padding:14px 10px 50px}button,.upload{font-size:15px;padding:8px 10px}h1{font-size:24px}}
 </style>
 <main>
+<div class="top"><strong>静态教材 · 抽查轮次 1</strong><label>校对代号（可选）<input id="editor" maxlength="24" placeholder="不用实名"></label><button id="subset">仅导出当前范围</button></div>
+<div id="skips"></div><div id="conflicts" aria-live="polite"></div>
 <div class="top"><h1>人教词库校对</h1><div class="flex"><button id="save">导出校对记录</button><label class="upload">导入记录<input type="file" accept=".json" id="file"></label></div></div>
 <p id="progress"></p><progress id="bar" aria-label="已标注词目"></progress>
 <aside>请对照手里的教材核对顺序、释义、音标、例句和录音。自动标记仅供复核。意见只保存在本机，导出后可交给编辑，不会更改学生题库。</aside>
 <section><div class="search">
 <label>词书<select id="book"></select></label>
 <label>单元<select id="unit"></select></label>
-<label>搜索<input id="q" type="search" placeholder="输入单词、中文或例句"></label>
-<label>筛选<select id="filter"><option value="">全部词目</option><option value="sample">每单元重点抽查 1 词</option><option value="pending-sample">未完成的抽查</option><option value="case">大小写不同义</option><option value="flags">待排查的缺项</option><option value="forms">短语在句中的变化</option><option value="readings">本课录音参考读法</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
+<label>搜索<input id="q" type="search" placeholder="单词、音标、中文、例句"></label>
+<label>筛选<select id="filter"><option value="">全部词目</option><option value="sample">每单元重点抽查 1 词</option><option value="pending-sample">未完成的抽查</option><option value="case">大小写不同义</option><option value="flags">待排查的缺项</option><option value="voice">录音复听</option><option value="extra">迁移题校对</option><option value="forms">短语在句中的变化</option><option value="readings">本课录音参考读法</option><option value="todo">尚未标注</option><option value="issue">需修改</option><option value="ok">已确认</option><option value="draft">有备注待确认</option></select></label></div>
 </section>
 <div class="top"><strong id="summary" role="status"></strong><div class="flex"><button id="prev">上一页</button><button id="next">下一页</button></div></div>
 <div id="notice" role="status"></div><div id="items"></div>
-<aside>录音文件在同目录的 audio 文件夹，请一起保留。新加用法或读音的词目会保留上版意见，请再核对一次。请勿填写孩子姓名等个人信息。</aside>
+<aside>录音文件在同目录的 audio 文件夹，请一起保留。旧版变更项保留意见，需重新核对。请勿填写孩子姓名等个人信息。</aside>
 </main>
 <script>
 'use strict';
@@ -44,11 +46,12 @@ function normalizeQuery(value){
 }
 // A search for "Holi" should find the word before "holiday" or an example.
 // Precompute once; keep the book order within each group of matches.
-const searchIndex=new Map(rows.map(row=>[row.id,[row.spelling,row.meaning,row.example,row.exampleZh,row.exampleForm?.note,row.usageCue].map(normalizeQuery)]));
+const searchIndex=new Map(rows.map(row=>[row.id,[row.spelling,row.meaning,row.example||"",row.exampleZh||"",row.exampleForm?.note,row.usageCue,row.phonetic,row.extra].map(normalizeQuery)]));
 const $=id=>document.getElementById(id);
-const key='wq-teacher-v2';
-const notes=new Map(),perPage=8;
-let page=0,sound,playingLabel,volatile=false;
+const key='wq-teacher-v3:',notes=new Map(),perPage=8,queue=new Map(),changes=new Map();
+let page=0,sound,playingLabel,volatile=false,filtered=[],lastId='',timer;
+const storageKey=id=>key+id;
+const fileRevision=id=>byId.get(id).revision;
 function node(type,text,cls){
  const e=document.createElement(type);e.textContent=text||'';if(cls)e.className=cls;return e;
 }
@@ -56,48 +59,123 @@ function button(label,action,cls){
  const e=node('button',label,cls);e.onclick=action;return e;
 }
 function note(message){$('notice').textContent=message}
-function pack(){
- return {version:1,items:[...notes.entries()].map(([id,x])=>{
-   const {revision,book,unit,position,spelling}=byId.get(id);
-   return {id,revision,book,unit,position,spelling,status:x.status,note:x.note};
- })};
+const stamp=()=>{const d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,23).replaceAll(':','-')};
+function entry(id,x){
+ const {revision,book,unit,position,spelling}=byId.get(id);
+ return {id,revision,book,unit,position,spelling,status:x.status,note:x.note,reason:x.reason||'',editor:x.editor||'',time:x.time||'',extraOk:!!x.extraOk};
 }
-function merge(data){
- if(data?.version!==1||!Array.isArray(data.items))throw Error();
- let added=0,review=0,skip=0;
- for(const item of data.items){
-   const row=byId.get(item?.id);
-   const previous=!!row?.previous && row.previous===item.revision;
-   if(!row||(!previous&&row.revision!==item.revision)||!['ok','issue','draft'].includes(item.status)||typeof item.note!=='string'||item.note.length>500||notes.has(item.id)){skip++;continue}
-   if(previous)review++;
-   notes.set(item.id,{status:previous && item.status!=='issue'?'draft':item.status,note:item.note});added++;
+function download(data,name){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const a=node('a');a.href=url;a.download=name+'-'+stamp()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
+function normalized(item){
+ const changed=item.revision!==fileRevision(item.id);
+ return {status:changed?'draft':item.status,note:item.note,editor:String(item.editor||'').slice(0,24),
+   reason:changed?'旧版本待复核':String(item.reason||'').slice(0,40),time:String(item.time||'').slice(0,32),extraOk:!changed&&!!item.extraOk};
+}
+function conflict(id,a,b){
+ const text=x=>x?[x.status,x.reason,x.note,x.editor,x.time].filter(Boolean).join(' · '):'空记录';
+ const row=node('article');
+ row.append(node('strong',byId.get(id).spelling+' · 意见有差异'),node('p','当前　'+text(a)),node('p','另一份　'+text(b)));
+ function resolve(x){
+   if(x)notes.set(id,x);else notes.delete(id);
+   write(id,true); row.remove();render();
  }
- return '已读入 '+added+' 条'+(review?'，其中 '+review+' 条内容已更新，请复核':'')+'，跳过 '+skip+' 条重复或版本不符的记录。';
+ row.append(button('使用当前',()=>resolve(a)),button('使用另一份',()=>resolve(b)),button('合为待确认',()=>{
+   const memo=[a?.note,b?.note].filter(Boolean).join('\n');
+   if(memo.length>500){note('两条合并超出 500 字，请先导出并分别核对。');return;}
+   resolve({status:'draft',note:memo,reason:'合并待确认',time:stamp()});
+ }));
+ $('conflicts').prepend(row);
 }
-function store(){
- try{localStorage.setItem(key,JSON.stringify(pack()));volatile=false}
- catch{volatile=true;note('浏览器无法写入，请先导出校对记录，再关闭页面。')}
+function write(id,force=false){
+ clearTimeout(queue.get(id));queue.delete(id);
+ const current=notes.get(id);
+ try {
+   const last=localStorage.getItem(storageKey(id));
+   if(!force && last!==(changes.get(id)??null)){
+     const prior=last?JSON.parse(last):null;
+     conflict(id,current,prior&&!prior.clear?normalized(prior):null);
+     note('另一页修改过该词，本次没有覆盖。请核对。');return;
+   }
+   const text=JSON.stringify(current?entry(id,current):{id,clear:true});
+   localStorage.setItem(storageKey(id),text);changes.set(id,text);
+ }catch{volatile=true;note('浏览器无法写入，请先导出校对记录，再关闭页面。')}
 }
-window.addEventListener('beforeunload',e=>{if(volatile){e.preventDefault();e.returnValue=true}});
-try{const prior=localStorage.getItem(key)??localStorage.getItem('wq-teacher-v1');if(prior)note(merge(JSON.parse(prior)))}catch{note('无法读取本机记录，可导入之前导出的文件。')}
-$('save').onclick=()=>{
- const url=URL.createObjectURL(new Blob([JSON.stringify(pack(),null,2)],{type:'application/json'}));
- const a=node('a');a.href=url;a.download='教材校对-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
- note('已请求导出 '+notes.size+' 条记录，请确认文件下载完成。');
-};
+function flush(){for(const id of [...queue.keys()])write(id)}
+window.addEventListener('pagehide',flush);
+window.addEventListener('beforeunload',e=>{flush();if(volatile||$('conflicts').children.length){e.preventDefault();e.returnValue=true}});
+window.addEventListener('storage',e=>{
+ if(!e.key?.startsWith(key))return;
+ const id=e.key.slice(key.length);
+ if(!byId.has(id)||queue.has(id))return;
+ const el=[...$('items').children].find(n=>n.dataset.id===id);
+ if(el?.contains(document.activeElement)){note('另一页有新意见，保存时请核对。');return;}
+ try{
+   const obj=e.newValue?JSON.parse(e.newValue):null;
+   if(!obj||obj.clear)notes.delete(id);else notes.set(id,normalized(obj));
+   changes.set(id,e.newValue);update();
+   if(el)el.replaceWith(card(byId.get(id)));
+ }catch{note('另一窗口的意见无法读取，请重新导入。')}
+});
+function merge(data,store=true){
+ if(data?.version!==1||!Array.isArray(data.items))throw Error();
+ let added=0,review=0;
+ const skipped=[];
+ for(const [i,item] of data.items.entries()){
+   const row=byId.get(item?.id);
+   const reason=!row?'找不到词条':!['ok','issue','draft'].includes(item.status)?'状态异常':
+      typeof item.note!=='string'||item.note.length>500?'意见无效或过长':'';
+   if(reason){skipped.push({line:i+1,reason});continue}
+   if(!store && changes.has(item.id))continue;
+   const incoming=normalized(item);
+   if(notes.has(item.id)){
+     const same=JSON.stringify(entry(item.id,notes.get(item.id)))===JSON.stringify(entry(item.id,incoming));
+     if(!same)conflict(item.id,notes.get(item.id),incoming);
+     skipped.push({line:i+1,reason:same?'内容重复':'意见冲突待选择'});continue;
+   }
+   if(item.revision!==row.revision)review++;
+   notes.set(item.id,incoming);added++;if(store)write(item.id);
+ }
+ $('skips').replaceChildren();
+ if(skipped.length)$('skips').append(button('导出未合并行及原因',()=>download(skipped,'校对差异')));
+ return '读入 '+added+' 条，旧版待复核 '+review+' 条，未合并 '+skipped.length+' 条。';
+}
+try {
+ for(const k of Object.keys(localStorage)){
+   if(!k.startsWith(key))continue;
+   const id=k.slice(key.length);
+   if(!byId.has(id))continue;
+   const text=localStorage.getItem(k);changes.set(id,text);
+   try{const obj=JSON.parse(text);if(!obj.clear)notes.set(id,normalized(obj))}catch{note('个别本机记录不可读，请查看已导出文件。')}
+ }
+ const prior=localStorage.getItem('wq-teacher-v2')??localStorage.getItem('wq-teacher-v1');
+ if(prior)note(merge(JSON.parse(prior),false))
+}catch{note('无法读取本机记录，可导入之前导出的文件。')}
+function save(scope){
+ flush();
+ const items=(scope?filtered:rows).filter(r=>notes.has(r.id)).map(r=>entry(r.id,notes.get(r.id)));
+ if(!items.length){note('该范围还没有意见。');return}
+ if(!confirm('导出 '+new Set(items.map(x=>x.book)).size+' 册中的 '+items.length+' 条记录？'))return;
+ download({version:1,items},'教材校对-'+items.length+'条');
+ note('请确认下载完成，冲突内容请单独核对。')
+}
+$('save').onclick=()=>save(false);$('subset').onclick=()=>save(true);
 $('file').onchange=async e=>{
- const f=e.target.files[0];e.target.value='';if(!f)return;
- try{if(f.size>12000000)throw Error();note(merge(JSON.parse(await f.text())));store();render()}
+ flush();const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{if(f.size>12000000)throw Error();note(merge(JSON.parse(await f.text())));render()}
  catch{note('请使用本工具导出的校对记录文件。')}
 };
-function stop(){if(sound){sound.onerror=null;sound.pause();sound=undefined;if(playingLabel)playingLabel.textContent=''}}
+function stop(){clearTimeout(timer);if(sound){sound.onerror=sound.onended=null;sound.pause();sound=undefined;if(playingLabel)playingLabel.textContent=''}}
 function play(row,i,label){
- stop();playingLabel=label;const a=sound=new Audio('audio/'+row.recordings[i]+'.mp3');
- const bad=()=>{if(sound===a)label.textContent='录音播不了，请检查 audio 文件夹是否完整。'};
- a.onerror=bad;a.onended=()=>{if(sound===a)label.textContent='播放完成'};
- label.textContent=i?'正在播放例句':'正在播放单词';a.play().catch(bad);
+ stop();playingLabel=label;if(!row.recordings[i]){label.textContent='待配音';return}
+ const a=sound=new Audio('audio/'+row.recordings[i]+'.mp3');
+ const bad=()=>{if(sound===a){stop();label.textContent='播放失败，请重试或检查 audio 目录。'}};
+ a.onerror=bad;a.onended=()=>{if(sound===a){stop();label.textContent='播放完成'}};
+ timer=setTimeout(bad,12000);
+ label.textContent='正在准备录音';a.play().then(()=>{if(sound===a)label.textContent=i?'正在播放例句':'正在播放单词'},bad);
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){flush();remember();stop()}});
 const statusNames={todo:'未标注',draft:'待确认',ok:'已确认',issue:'需修改'};
 function update(){
  const all=[...notes.values()],marked=all.filter(x=>x.status!=='draft').length;
@@ -115,47 +193,76 @@ function card(row){
  if(row.flags.length)item.append(node('small','请复核 · '+row.flags.join('、'),'warn'));
  if(row.usageCue)item.append(node('small','辨析提示 · '+row.usageCue));
  if(row.recordingPhonetic)item.append(node('small','本课录音的参考读法，请对照录音复核。'));
- const sentence=node('p',row.example,'en');sentence.lang='en';
+ const sentence=node('p',row.example||'待补例句','en');sentence.lang='en';
  if(row.exampleForm){
    const {phrase,note}=row.exampleForm,start=row.example.indexOf(phrase);
    sentence.replaceChildren(row.example.slice(0,start),node('mark',phrase),row.example.slice(start+phrase.length));
    item.append(node('small','用法 · '+note));
  }
- const listen=node('div',null,'flex');listen.append(button('听单词',()=>play(row,0,voice)),button('听例句',()=>play(row,1,voice)),voice);
+ const listen=node('div',null,'flex');listen.append(button('听单词',()=>play(row,0,voice)),button('听例句',()=>play(row,1,voice)),button('停止',stop),voice);
  item.append(sentence,node('p',row.exampleZh),listen);
- const label=node('label','修改意见'),memo=node('textarea');memo.maxLength=500;memo.rows=2;
- memo.placeholder='例如，课本上的释义或录音里需要核对的地方';
- memo.value=notes.get(row.id)?.note||'';label.append(memo);
- function refresh(){state.textContent=statusNames[notes.get(row.id)?.status||'todo']}
- function set(status){
-   if(status==='todo'){if(memo.value&&!confirm('清除这条意见和标记吗？'))return;memo.value='';notes.delete(row.id)}
-   else notes.set(row.id,{status,note:memo.value});
-   refresh();store();update()
+ const reason=node('select'), options=['选择需修改的原因','拼写','释义','音标','例句','录音','教材位置','迁移题','其他'];
+ reason.setAttribute('aria-label','需修改原因');
+ options.forEach((s,i)=>reason.add(new Option(s,i?s:'')));
+ const saved=notes.get(row.id);
+ reason.value=saved?.reason||'';
+ const extraOk=node('input');extraOk.type='checkbox';extraOk.checked=!!saved?.extraOk;
+ if(row.extra){
+   const extra=node('label','已另核对迁移题');
+   extra.prepend(extraOk);
+   item.append(node('p','迁移题 · '+row.extra),node('p','填入词条 · '+row.extra.replace('_____',()=>row.spelling)),extra);
  }
- memo.oninput=()=>set(memo.value||notes.has(row.id)?'draft':'todo');
+ item.dataset.id=row.id;
+ const label=node('label','修改意见'),memo=node('textarea');memo.maxLength=500;memo.rows=2;
+ memo.placeholder='写下需要复核的具体内容';memo.value=saved?.note||'';label.append(memo);
+ function refresh(){state.textContent=statusNames[notes.get(row.id)?.status||'todo']}
+ function set(status,typing=false){
+   if(status==='issue'&&!memo.value.trim()&&!reason.value){note('请先选择原因或填写意见。');reason.focus();return}
+   if(status==='ok'&&row.extra&&!extraOk.checked){note('请先核对迁移题。');extraOk.focus();return}
+   if(status==='todo'){
+     if(!typing&&notes.has(row.id)&&!confirm('清除这条意见和标记吗？'))return;
+     memo.value='';reason.value='';extraOk.checked=false;notes.delete(row.id);
+   } else notes.set(row.id,{status,note:memo.value,reason:reason.value,extraOk:extraOk.checked,time:stamp(),editor:$('editor').value.trim()});
+   lastId=row.id;refresh();
+   if(typing){clearTimeout(queue.get(row.id));queue.set(row.id,setTimeout(()=>{write(row.id);update()},300));return;}
+   write(row.id);update();remember();
+   if(['todo','issue','ok','draft','pending-sample'].includes($('filter').value)){
+     const at=[...$('items').children].indexOf(item);render();
+     ($('items').children[at]?.querySelector('textarea')||$('filter')).focus();
+   }
+ }
+ memo.oninput=()=>set(memo.value||reason.value||extraOk.checked?'draft':'todo',true);
+ reason.onchange=extraOk.onchange=()=>set('draft',true);
+ memo.onblur=()=>{if(queue.has(row.id)){write(row.id);update();remember()}};
  const buttons=node('div',null,'flex');
  buttons.append(button('核对无误',()=>set('ok'),'primary'),button('需要修改',()=>set('issue'),'mark'),button('清除标记',()=>set('todo')));
- refresh();item.append(label,buttons);return item;
+ item.append(reason,label,buttons);refresh();return item;
+}
+function remember(){
+ try{sessionStorage.setItem('wq-review-position',JSON.stringify({book:$('book').value,unit:$('unit').value,q:$('q').value,filter:$('filter').value,editor:$('editor').value,page,lastId}))}catch{}
 }
 function render(){
- stop();update();
+ stop();flush();update();
  const q=normalizeQuery($('q').value),book=$('book').value,unit=$('unit').value,filter=$('filter').value;
  const list=rows.filter(x=>{
   const status=notes.get(x.id)?.status||'todo';
   return (!book||x.book===book)&&(!unit||x.unitId===unit)&&(!q||searchIndex.get(x.id).some(text=>text.includes(q)))
     && (!filter||(filter==='sample'?x.sample:filter==='pending-sample'?x.sample&&!['issue','ok'].includes(status):
-      filter==='case'?x.casePair:filter==='flags'?x.flags.length:filter==='forms'?x.exampleForm:filter==='readings'?x.recordingPhonetic:filter===status));
+      filter==='voice'?x.flags.some(v=>/音量|峰值/.test(v)):filter==='extra'?!!x.extra:filter==='case'?x.casePair:filter==='flags'?x.flags.length:filter==='forms'?x.exampleForm:filter==='readings'?x.recordingPhonetic:filter===status));
  });
  if(q){
   function rank(x){
    const [word,meaning]=searchIndex.get(x.id);
+   if(x.spelling===$('q').value.trim())return -1;
    return word===q?0:meaning===q?1:word.startsWith(q)?2:word.includes(q)||meaning.includes(q)?3:4;
   }
   list.sort((a,b)=>rank(a)-rank(b));
  }
+ filtered=list;
  const pages=Math.ceil(list.length/perPage);page=Math.max(0,Math.min(page,pages-1));
  $('summary').textContent=list.length?'找到 '+list.length+' 条 · 第 '+(page+1)+' / '+pages+' 页':'没有匹配内容，请调整筛选';
  $('prev').disabled=!page;$('next').disabled=page+1>=pages;
+ remember();
  $('items').replaceChildren(...list.slice(page*perPage,(page+1)*perPage).map(card));
 }
 function units(){
@@ -167,7 +274,16 @@ function units(){
 $('book').add(new Option('全部词书',''));
 for(const name of new Set(rows.map(r=>r.book)))$('book').add(new Option(name,name));
 units();
+try{
+ const v=JSON.parse(sessionStorage.getItem('wq-review-position')||'null');
+ if(v){
+   $('book').value=v.book;units();$('unit').value=v.unit;$('filter').value=v.filter;$('editor').value=v.editor||'';$('q').value=v.q;
+   page=Number.isSafeInteger(v.page)?v.page:0;lastId=v.lastId;
+   if(page||v.book||v.q||lastId)note('已恢复本机上次校对位置。');
+ }
+}catch{}
 for(const id of ['book','unit','filter','q'])$(id).addEventListener(id==='q'?'input':'change',()=>{if(id==='book')units();page=0;render()});
 for(const [id,dir] of [['prev',-1],['next',1]])$(id).onclick=()=>{page+=dir;render();$('summary').scrollIntoView({block:'start'})};
 render();
+if(lastId)[...$('items').children].find(n=>n.dataset.id===lastId)?.scrollIntoView({block:'nearest'});
 </script></html>

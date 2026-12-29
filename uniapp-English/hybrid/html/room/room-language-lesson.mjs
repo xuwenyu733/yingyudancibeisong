@@ -127,7 +127,7 @@ export const ROOM_LESSON_STEPS = Object.freeze({
   'rain-ready': step("It is raining. Take an umbrella.", '下雨了，带把伞吧。', "raining 是正在下雨。找一件可以挡雨的东西。", "天气", [select([everyday.umbrella, everyday.book, everyday.lamp], 'umbrella')]),
   'sun-ready': step("Now it is sunny. Wear a hat.", '现在出太阳了，戴顶帽子吧。', "sunny 是晴朗的。找一顶遮阳帽。", "天气", [select([everyday.apple, everyday.hat, mat], 'hat')]),
   'birthday-cake': step("Find the birthday cake.", '找一找生日蛋糕。', "birthday cake 是生日蛋糕，上面有奶油和蜡烛。", "庆祝日", [select([everyday.apple, basket, everyday.cake], 'cake')]),
-  'birthday-gift': step("Which box has a ribbon on it?", '哪个盒子上系着丝带？', "ribbon 是丝带。找有蝴蝶结的礼物盒。", "庆祝日", [select([everyday.gift, everyday.pillow, everyday.cake], 'gift')]),
+  'birthday-gift': step("Which box has a ribbon on it?", '哪个盒子上系着丝带？', "ribbon 是丝带。找有蝴蝶结的礼物盒。", "庆祝日", [select([{...everyday.gift,label:'丝带礼盒'},option('plain-box','普通纸盒','📦','#c19a60'),option('star-box','星星纸盒','🌟','#559f9d')], 'gift')]),
   water: step('Water the plant.', '给小苗浇水。', '用水壶给小苗浇水。先找到工具，再选长着小苗的花坛。', 'garden', [
     select([basket, can, ruler], 'can'),
     select([bare, plant, option('stones', '石头花坛', '◉', '#a5b6bf', 'rock')], 'plant'),
@@ -155,8 +155,8 @@ export const ROOM_LESSON_STEPS = Object.freeze({
   compare: step('Measure both plants. Which one is taller?', '量一量这两株植物。哪一株更高？', '先用尺子量一量，再选出更高的一株。', 'lab', [
     select([notebook, ruler, jar], 'ruler'),
     select([
-      option('plant-short', '左边的植物', '🌱', '#82a97c', 'short'),
-      option('plant-tall', '中间的植物', '🌿', '#82a97c', 'tall'),
+      option('plant-short', '左边的植物（8 厘米）', '🌱', '#82a97c', 'short'),
+      option('plant-tall', '中间的植物（16 厘米）', '🌿', '#82a97c', 'tall'),
       option('plant-equal', '两株一样高', '＝', '#a7a9b9', 'notebook'),
     ], 'plant-tall'),
   ]),

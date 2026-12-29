@@ -15,7 +15,7 @@ export function createRoomLanguageView({
   const doc = container.ownerDocument;
   const win = doc.defaultView;
   const storageKey = roomLessonKey(accountKey, activity);
-  const modeKey = 'word-quest-room-lesson-view';
+  const modeKey = 'word-quest-room-lesson-view:'+encodeURIComponent(JSON.stringify([accountKey,childId]));
   const abort = new win.AbortController();
   const listen = { signal: abort.signal };
   const lesson = ROOM_LESSONS[activity];
@@ -89,6 +89,17 @@ export function createRoomLanguageView({
   const next = button('下一步', () => nextStep(), tasks, 'room-language-next');
   const footer = node('footer', null, shell, 'room-language-footer');
   const saveNote = node('p', '', footer);
+  const saveAgain = button('再次保存进度',()=>{
+    const other=loadState();
+    if(other && JSON.stringify(other)!==lastSaved && JSON.stringify(other)!==JSON.stringify(state)){
+      saveNote.textContent='另一页已有新进度，请先在那一页核对。当前答案仍在本页。';
+      return;
+    }
+    persist();updateSaveNote();
+  },footer);
+  let lastSaved=JSON.stringify(loadState());
+  const lastReview=node('details',null,footer);
+  let repeated=0;
   const done = node('div', null, shell, 'room-language-done');
   const resultTitle = node('h4', '任务完成', done);
   resultTitle.tabIndex = -1;
@@ -106,7 +117,7 @@ export function createRoomLanguageView({
     const status=node('p','',brought,'room-story-feedback');
     status.setAttribute('role','status');
     const paint=()=>{
-      const recall = state.wordRecall;
+      const recall = state.recalls?.[task.id] || state.wordRecall;
       const same = recall?.id===task.id;
       for(const option of row.querySelectorAll('button')){
         option.disabled=!!(same&&recall.done);
@@ -120,10 +131,15 @@ export function createRoomLanguageView({
     for(const option of task.choices){
       const choice=button(option,()=>{
         if(disposed||!ended()||old||syncFromOtherTab())return;
-        const same=state.wordRecall?.id===task.id;
-        if(same&&state.wordRecall.done)return;
+        const previous=state.recalls?.[task.id] || state.wordRecall;
+        const same=previous?.id===task.id;
+        if(same&&previous.done)return;
         const done=task.spelling===option;
-        state={...state,wordRecall:{id:task.id,first:!same&&done,done}};
+        const recall={id:task.id,first:!same&&done,done};
+        const recalls={...(state.recalls||{})};
+        if(state.wordRecall?.id)recalls[state.wordRecall.id]=state.wordRecall;
+        recalls[task.id]=recall;
+        state={...state,wordRecall:recall,recalls};
         persist();updateSaveNote();paint();
       },row);
       choice.lang='en';
@@ -149,7 +165,9 @@ export function createRoomLanguageView({
   if (onPostcard) button('做一张双语明信片', onPostcard, finishActions);
   const restart = button('再练一次', () => {
     old=false;
+    const previous=state.steps.map(item=>item.stepId);
     state = newState();
+    if(previous.length)state.previous=previous;
     persist();
     resetStep();
     render();
@@ -205,10 +223,11 @@ export function createRoomLanguageView({
   }
   function persist() {
     if (!storageKey) { saveFailed = true; return; }
-    try { win.localStorage.setItem(storageKey, JSON.stringify(state)); saveFailed = false; }
+    try { const raw=JSON.stringify(state);win.localStorage.setItem(storageKey, raw);lastSaved=raw;saveFailed = false; }
     catch { saveFailed = true; }
   }
   function updateSaveNote() {
+    saveAgain.hidden=!saveFailed;
     saveNote.textContent = saveFailed
       ? '当前设备无法保存进度，关闭前请先完成。'
       : '练习进度保存在这台设备。示范道具不消耗材料。';
@@ -339,12 +358,12 @@ export function createRoomLanguageView({
     // Only an actual choice or a recorded hint proves that this step has
     // already started. A new step still requires audio or a deliberate hint.
     ready = !ended() && (state.actionIndex > 0 || state.firstMiss || state.assisted || answered());
-    showTranscript = !ended() && state.assisted;
-    showCue = false;
+    showTranscript = !ended() && state.assisted && state.transcriptVisible!==false;
+    showCue = !ended() && state.assisted && state.cueVisible===true;
     speak.textContent = ready ? '↻ 再听一次' : '▶ 听英文指令';
   }
   function resetStep() {
-    restoreControls();
+    repeated=0;restoreControls();
     flash = null;
     stopAudio();
   }
@@ -368,15 +387,17 @@ export function createRoomLanguageView({
       // rewrites the first attempt as an independent answer.
       if (chinese) showCue = false;
       else showTranscript = false;
+      state={...state,transcriptVisible:showTranscript,cueVisible:showCue};
+      persist();updateSaveNote();
       feedback.textContent = showCue || showTranscript ? '可以接着选了。' : '试试看，还记得刚才的指令吗？';
       refreshControls();
       return;
     }
-    state = markRoomLessonHint(state);
+    if(chinese)showCue=true;
+    else showTranscript=true;
+    state={...markRoomLessonHint(state),transcriptVisible:showTranscript,cueVisible:showCue};
     persist();
     updateSaveNote();
-    showTranscript = true;
-    showCue ||= chinese;
     ready = true;
     stopAudio();
     feedback.textContent = fallback ? '暂时无法播放音频，可读字幕后继续。' : '提示已打开，可以继续选择。';
@@ -415,8 +436,7 @@ export function createRoomLanguageView({
         if (disposed || audioSerial !== pending) return;
         if (review) {
           stopAudio();
-          revealPhrase(review, true);
-          review.querySelector('[role="status"]').textContent = '暂时播不了，先读一读这句话吧。';
+          review.querySelector('[role="status"]').textContent = review.querySelector('[lang="en"]').hidden?'暂时播不了。需要时可点“看英文”。':'暂时播不了，先读一读这句话吧。';
         } else if (wasReady || answered()) {
           ready = wasReady;
           stopAudio();
@@ -453,6 +473,15 @@ export function createRoomLanguageView({
 
   function render() {
     const current = old ? null : currentRoomLessonStep(state);
+    lastReview.hidden=!(current&&Array.isArray(state.previous)&&state.previous.length);
+    lastReview.replaceChildren();
+    if(!lastReview.hidden){
+      node('summary','回顾上一轮句子（不计分）',lastReview);
+      for(const id of state.previous.slice(0,lesson.steps.length)){
+        if(!lesson.steps.includes(id))continue;
+        const item=ROOM_LESSON_STEPS[id];node('p',item.text,lastReview).lang='en';node('p',item.meaning,lastReview);
+      }
+    }
     stage.hidden = tasks.hidden = !current;
     done.hidden = !!current;
     updateSaveNote();
@@ -540,7 +569,7 @@ export function createRoomLanguageView({
     if (saveFailed) return false;
     const latest = loadState();
     if (!latest || JSON.stringify(latest) === JSON.stringify(state)) return false;
-    state = latest;
+    state = latest;lastSaved=JSON.stringify(state);
     old=roomLessonExpired(state);
     resetStep();
     render();
@@ -557,10 +586,14 @@ export function createRoomLanguageView({
     flash = result === 'try-again' ? choiceId : null;
     render();
     if (result === 'try-again') {
-      feedback.textContent = '先别急。可以重听指令，再选一次。';
+      repeated++;
+      const current=currentRoomLessonStep(state);
+      feedback.textContent=repeated>1
+        ? '还没选对。点“看中文提示”分步试一试，或重听指令。'
+        : current.stages.length===1?'先别急。可以重听指令，再选一次。':state.actionIndex?'工具已选好，请再看看要操作的对象。':'先找找该用哪件工具。';
       setAnswerFocus(choiceId);
     } else if (result === 'next-action') {
-      feedback.textContent = '工具选对了，接着完成动作。';
+      repeated=0;feedback.textContent = '工具选对了，接着完成动作。';
       setAnswerFocus();
     } else {
       revealControl(next);

@@ -1,5 +1,5 @@
 import {
-  Injectable,
+  Injectable, BadRequestException,
   NotFoundException,
   ForbiddenException,
   ConflictException,
@@ -190,24 +190,45 @@ export class AuthService {
     return { token: this.sign(parent.id, parent.authRevision, sid), mode: 'family', user: this.toPublicUser(parent) };
   }
 
-  async devices(parent: ParentUser) {
+  async devices(parent: ParentUser, cursor?:string):Promise<{total?:number;nextCursor?:string;items:{id:string;name:string;current:boolean;alias?:string|null;createdAt:Date;lastSeenAt:Date}[]}> {
     if (!parent.deviceId) return { items:[] };
-    const devices = await this.prisma.familyDevice.findMany({
-      where: { parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:new Date()} },
-      orderBy:{lastSeenAt:'desc'}, take:50,
-      select:{id:true,name:true,createdAt:true,lastSeenAt:true},
-    });
-    return { items:devices.map(d=>({...d,current:d.id === parent.deviceId})) };
+    const where={parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:new Date()}};
+    const select={id:true,name:true,alias:true,createdAt:true,lastSeenAt:true};
+    if(cursor && (typeof cursor!=='string' || !await this.prisma.familyDevice.findFirst({where:{...where,id:cursor},select:{id:true}})))
+      throw new ConflictException('设备列表已变化，请重新读取。');
+    const [total,current,others]=await Promise.all([
+      this.prisma.familyDevice.count({where}),
+      cursor?null:this.prisma.familyDevice.findFirst({where:{...where,id:parent.deviceId},select}),
+      this.prisma.familyDevice.findMany({
+        where:{...where,NOT:{id:parent.deviceId}},orderBy:[{createdAt:'desc'},{id:'asc'}],
+        take:50,...(cursor?{cursor:{id:cursor},skip:1}:{}), select
+      }),
+    ]);
+    const list=current?[current,...others.slice(0,49)]:others.slice(0,49);
+    return {total, nextCursor:others.length>49?others[48].id:undefined,
+      items:list.map(d=>({...d,current:d.id===parent.deviceId}))};
+  }
+
+  async alias(parent:ParentUser,id:string,value:unknown){
+    if(!parent.deviceId)throw new ForbiddenException('请先登录家庭账号。');
+    if(typeof value!=='string'||value.trim().length>16||/[<>\u0000-\u001f]/.test(value))throw new BadRequestException('请用不超过 16 字的普通设备别称。');
+    const changed=await this.prisma.familyDevice.updateMany({where:{id,parentId:parent.id,revision:parent.authRevision,revokedAt:null,expiresAt:{gt:new Date()}},data:{alias:value.trim()||null}});
+    if(!changed.count)throw new NotFoundException('该次登录已失效，请刷新。');
+    return {alias:value.trim()};
   }
 
   async revokeDevice(parent: ParentUser, id: string, dto: FamilyLoginDto, address: string) {
     if (!parent.deviceId || parent.deviceId === id) throw new ForbiddenException('请从当前设备直接退出登录。');
-    await this.confirmFamilyPassword(parent, dto, address);
+    await this.verifyFamilyCredentials(parent, dto, address);
     const result = await this.prisma.familyDevice.updateMany({
       where:{ id, parentId:parent.id, revision:parent.authRevision, revokedAt:null },
       data:{revokedAt:new Date()},
     });
-    if (!result.count) throw new NotFoundException('这台设备已退出或不存在。');
+    if(!result.count){
+      const known=await this.prisma.familyDevice.findFirst({where:{id,parentId:parent.id},select:{id:true}});
+      if(!known)throw new NotFoundException('这台设备已退出或不存在。');
+      return {revoked:true,alreadyInactive:true};
+    }
     return { revoked:true };
   }
 
@@ -232,7 +253,8 @@ export class AuthService {
       throw new ForbiddenException('已绑定家庭，请改用家庭账号登录。');
     }
     const receipt = { version:CONSENT_VERSION, acceptedAt:new Date() };
-    await this.prisma.wechatConsent.upsert({where:{parentId:parent.id},create:{parentId:parent.id,...receipt},update:receipt});
+    await this.prisma.wechatConsent.upsert({where:{parentId:parent.id},create:{parentId:parent.id,...receipt},update:{}});
+    await this.prisma.wechatConsent.updateMany({where:{parentId:parent.id,version:{not:CONSENT_VERSION}},data:receipt});
     return this.session(parent, mode);
   }
 
@@ -260,7 +282,7 @@ export class AuthService {
     };
   }
 
-  async verify(token: string, selectedChild?: string): Promise<ParentUser> {
+  async verify(token: string, selectedChild?: string, deletionRetry = false): Promise<ParentUser> {
     const payload = this.readToken(token);
     const parent = await this.store.findParent(payload.sub);
     if (!parent || parent.authRevision !== (payload.revision ?? 0)) {
@@ -293,6 +315,8 @@ export class AuthService {
     if (selectedChild !== undefined) {
       if (!/^[a-zA-Z0-9_-]{1,160}$/.test(selectedChild)) throw new NotFoundException('找不到这个孩子档案');
       const child = await this.store.findChild(selectedChild);
+      if (!child && deletionRetry && payload.sid && await this.prisma.childRemoval.findFirst({where:{id:selectedChild,parentId:parent.id}}))
+        return {...loggedIn,currentChildId:selectedChild};
       if (!child || child.parentId !== parent.id) throw new NotFoundException('找不到这个孩子档案');
       return { ...loggedIn, currentChildId: child.id };
     }

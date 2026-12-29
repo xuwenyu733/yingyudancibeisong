@@ -11,7 +11,7 @@ const tokens = str => str.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z
 
 // A pattern such as “put oneself in someone's shoes” uses real pronouns
 // in context. Its fixed words should still occur, in the correct order.
-function includesSenseLabel(word, en) {
+export function includesSenseLabel(word, en) {
   const slots = /(?:\b(?:someone's|one's|someone|oneself|something|doing something|doing|to do something)\b|…)/i;
   if (word === 'be supposed to') return /\b(?:am|are|is|was|were|be) supposed to\b/i.test(en);
   const parts = word.includes(' ') ? word.split(slots) : [word];

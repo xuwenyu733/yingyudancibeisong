@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { shanghaiDate } from '../common/day';
+import { addDays, shanghaiDate } from '../common/day';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 
@@ -17,20 +17,25 @@ export class RemindersService {
 
   async status(parent: ParentUser) {
     const day = shanghaiDate();
-    const [setting, unstudiedCount] = await Promise.all([
+    const [setting, unstudiedCount, latest] = await Promise.all([
+
       this.store.getReminder(parent.id),
       this.store.countUnstudiedChildren(parent.id, day),
+      this.store.reminderAttempt(parent.id,day),
     ]);
     const child = parent.currentChildId
       ? await this.store.findChild(parent.currentChildId)
       : undefined;
     const studiedToday =
       child && child.parentId === parent.id
-        ? (await this.store.countToday(child.id, day)) > 0
+        ? (await this.store.countToday(child.id, day)) > 0 || await this.store.completedUnitToday(child.id,day)
         : false;
 
     return {
-      reminderTime: setting?.reminderTime ?? null,
+      reminderTime: setting?.reminderTime ?? null, version:setting?.version??0,
+      latestState: latest?.status==='sending' && Date.now()-latest.createdAt.getTime()>120000
+        ? '待核对，今天不会再发' : latest ? ({sending:'处理中',sent:'今天已发送',failed:'未确认送达，今天不会再发'}[latest.status] || '待核对') : undefined,
+      nextGrantDay: latest && setting?.accepted ? addDays(day,1) : undefined,
       unstudiedCount,
       enabled: setting?.enabled ?? false,
       accepted: setting?.accepted ?? false,
@@ -43,67 +48,79 @@ export class RemindersService {
     };
   }
 
-  async setEnabled(parent: ParentUser, enabled?: boolean, reminderTime?: string) {
-    await this.store.upsertReminder(parent.id, {
-      enabled,
-      ...(enabled === false ? { accepted:false, acceptedAt:null } : {}),
-      reminderTime: reminderTime === undefined ? undefined : reminderTime || null,
-    });
-    return this.status(parent);
+  private async saveSetting(parent:ParentUser,fields:Parameters<DataStore['saveReminderChoice']>[1],version?:number) {
+    const saved=await this.store.saveReminderChoice(parent.id,fields,version);
+    try { return await this.status(parent); }
+    catch {
+      return { version:saved.version,enabled:saved.enabled,accepted:saved.accepted,
+        reminderTime:saved.reminderTime,lastSentDay:saved.lastSentDay,lastSentAt:saved.lastSentAt?.toISOString()??null,
+        mode:this.sendMode(parent),refreshPending:true,childName:null,templateConfigured:!!process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID };
+    }
   }
 
-  async markAccepted(parent: ParentUser) {
-    await this.store.upsertReminder(parent.id, {
-      enabled: true,
-      accepted: true,
-      acceptedAt: new Date(),
-    });
-    return this.status(parent);
+  async setEnabled(parent: ParentUser, enabled?: boolean, reminderTime?: string,version?:number) {
+    return this.saveSetting(parent,{
+      enabled, ...(enabled===false?{accepted:false,acceptedAt:null}:{}),
+      reminderTime:reminderTime===undefined?undefined:reminderTime||null
+    },version);
+  }
+
+  async markAccepted(parent: ParentUser,version?:number) {
+    return this.saveSetting(parent,{enabled:true,accepted:true,acceptedAt:new Date()},version);
   }
 
   async preview(parent: ParentUser) {
-    const { childName, unstudiedCount, reminderTime } = await this.status(parent);
+    const { childName, unstudiedCount, reminderTime, enabled,mode,accepted } = await this.status(parent);
     const reason = unstudiedCount
       ? (reminderTime ? '北京时间 ' + reminderTime + ' 后检查。' : '') +
         '今天还有 ' + unstudiedCount + ' 个孩子未练习，全家合发一条提醒。'
       : childName ? '今天全家都练习过了，不需要再提醒。' : '添加孩子档案后，就能预览提醒。';
-    return { parentId: parent.id, day: shanghaiDate(), status: 'mock', reason: '仅预览，未发送。' + reason };
+    return { parentId: parent.id, day: shanghaiDate(), status: 'mock', reason: '仅预览，未发送。' + (!enabled?'提醒已关闭，开启后才会按设置检查。':mode==='mock'?'此账号仅支持预览。':!accepted?'需先在小程序授权。':'') + reason };
   }
 
   async runDailyCheck(clock: () => Date = () => new Date(), scheduled = false) {
-    const day = shanghaiDate(clock());
-    const settings = await this.store.listEnabledReminders();
-    const summary = { day, checked: settings.length, sent: 0, skipped: 0, failed: 0, mock: 0 };
-    for (const setting of settings) {
-      const now = clock();
-      if (day !== shanghaiDate(now)) break;
-      const start = setting.reminderTime ?? (scheduled ? '20:00' : null);
-      if (setting.lastSentDay === day || (start && start > shanghaiTime(now))) {
-        summary.skipped++;
-        continue;
+    const started=clock(), day=shanghaiDate(started);
+    const {checked,rows}=await this.store.reminderBatch(day,shanghaiTime(started));
+    const summary={day,checked,sent:0,skipped:checked-rows.length,failed:0,mock:0,unscanned:0};
+    let index=0;
+    const work=async()=>{
+      while(index<rows.length){
+        if(day!==shanghaiDate(clock()))break;
+        const setting=rows[index++];
+        try {
+          const parent=await this.store.findParent(setting.parentId);
+          const state=parent?await this.sendForParent(parent,day,clock,scheduled):'skipped';
+          summary[state]++;
+        } catch {
+          summary.failed++;
+          this.logger.warn('本次家庭提醒未能完整核对，继续处理下一户。');
+        }
       }
-      const parent = await this.store.findParent(setting.parentId);
-      const result = parent ? await this.sendForParent(parent, day, clock, scheduled) : 'skipped';
-      summary[result]++;
-    }
+    };
+    await Promise.all(Array.from({length:Math.min(3,rows.length)},work));
+    summary.unscanned=rows.length-index;
     return summary;
   }
 
   private async sendForParent(parent: ParentUser, day: string, clock: () => Date, scheduled: boolean): Promise<'skipped' | 'mock' | 'failed' | 'sent'> {
     const setting = await this.store.getReminder(parent.id);
     if (!setting?.enabled || setting.lastSentDay === day) return 'skipped';
-    const start = setting.reminderTime ?? (scheduled ? '20:00' : null);
+    const start = setting.reminderTime ?? '20:00';
     const now = shanghaiTime(clock());
-    if ((start && start > now) || (scheduled && now >= '22:00')) return 'skipped';
+    if (start > now || now >= '22:00' || day!==shanghaiDate(clock())) return 'skipped';
     if (!await this.store.countUnstudiedChildren(parent.id, day)) return 'skipped';
     // A simulation must never consume consent or the family's real delivery slot.
     if (this.sendMode(parent) !== 'wechat') return 'mock';
     if (!setting.accepted || day !== shanghaiDate(clock())) return 'skipped';
+    // A credential request cannot have notified a family. Only reserve the
+    // one daily delivery once credentials are ready and time is still valid.
+    const accessToken=await this.getAccessToken();
+    if(day!==shanghaiDate(clock()) || shanghaiTime(clock())>='22:00')return 'skipped';
     const receipt = await this.store.claimReminder(parent.id, day, setting.reminderTime);
     if (!receipt) return 'skipped';
 
     try {
-      await this.sendWechatSubscribe(parent.openid, '今天还有未完成的单词练习', '打开小程序，一起学几个词吧');
+      await this.sendWechatSubscribe(accessToken,parent.openid, '今天还有未完成的单词练习', '打开小程序，一起学几个词吧');
     } catch {
       // A failed request may have reached WeChat. Do not resend automatically.
       this.logger.warn('微信提醒未确认送达');
@@ -126,7 +143,7 @@ export class RemindersService {
   }
 
   private async sendWechatSubscribe(
-    openid: string,
+    token:string,openid: string,
     title: string,
     tip: string,
   ) {
@@ -135,7 +152,6 @@ export class RemindersService {
     }
 
     const templateId = process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID!.trim();
-    const token = await this.getAccessToken();
     const response = await fetch(
       `https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=${token}`,
       {
@@ -158,11 +174,19 @@ export class RemindersService {
       errmsg?: string;
     };
     if (!response.ok || data.errcode !== 0) {
+      if([40001,40014,42001].includes(data.errcode??0) && this.accessToken===token) {
+        this.accessToken=null;this.accessTokenExpireAt=0;
+      }
       throw new Error(data.errmsg || `微信错误码 ${data.errcode}`);
     }
   }
 
-  private async getAccessToken(): Promise<string> {
+  private gettingToken?:Promise<string>;
+  private async getAccessToken():Promise<string> {
+    if(!this.gettingToken)this.gettingToken=this.loadAccessToken().finally(()=>{this.gettingToken=undefined;});
+    return this.gettingToken;
+  }
+  private async loadAccessToken(): Promise<string> {
     if (this.accessToken && Date.now() < this.accessTokenExpireAt) {
       return this.accessToken;
     }
@@ -185,7 +209,7 @@ export class RemindersService {
     }
     this.accessToken = data.access_token;
     this.accessTokenExpireAt =
-      Date.now() + Math.max(60, (data.expires_in ?? 7200) - 120) * 1000;
+      Date.now() + Math.max(0, (data.expires_in ?? 7200) - 120) * 1000;
     return this.accessToken;
   }
 

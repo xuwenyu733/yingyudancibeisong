@@ -9,16 +9,24 @@ const requireFile = file => {
   if (!fs.statSync(file, {throwIfNoEntry:false})?.isFile()) throw new Error('Missing build prerequisite: ' + file);
   return file;
 };
-if (process.platform !== 'win32' || !process.env.ANDROID_HOME || +process.versions.node.split('.')[0] < 24) {
-  throw new Error('Use Windows, Node.js 24 or later, and set ANDROID_HOME. See README.md.');
+const target=process.argv[2]||'all';
+if(!['web','ios','all','android'].includes(target))throw Error('Use web, ios, android or all');
+const android=['android','all'].includes(target);
+if (process.platform !== 'win32' || +process.versions.node.split('.')[0] < 24) {
+  throw new Error('Use Windows and Node.js 24 or later. See README.md.');
 }
 const cli = requireFile(path.join(api,'node_modules/prisma/build/index.js'));
 const uni = requireFile(path.join(app,'node_modules/@dcloudio/vite-plugin-uni/bin/uni.js'));
+execFileSync(process.execPath,[requireFile(path.join(api,'node_modules/typescript/bin/tsc')),'-p','tsconfig.build.json','--incremental','false'],{cwd:api,stdio:'inherit',windowsHide:true});
 for (const file of ['dist/data/seed.js','dist/data/pep-catalog.js','dist/common/word.js']) requireFile(path.join(api,file));
 for (const file of ['hybrid/html/room/index.html','hybrid/html/room/room.js']) requireFile(path.join(app,'dist/build/app',file));
-requireFile(path.join(process.env.ANDROID_HOME,'platforms/android-35/android.jar'));
-requireFile(path.join(process.env.ANDROID_HOME,'build-tools/35.0.0/aapt2.exe'));
-requireFile(path.join(process.env.ANDROID_HOME,'build-tools/35.0.0/lib/apksigner.jar'));
+function requireAndroid(){
+ if(!process.env.ANDROID_HOME)throw Error('Android trial needs ANDROID_HOME.');
+ requireFile(path.join(process.env.ANDROID_HOME,'platforms/android-35/android.jar'));
+ requireFile(path.join(process.env.ANDROID_HOME,'build-tools/35.0.0/aapt2.exe'));
+ requireFile(path.join(process.env.ANDROID_HOME,'build-tools/35.0.0/lib/apksigner.jar'));
+}
+if(target==='android')requireAndroid();
 requireFile(path.join(__dirname,'node_modules/sql.js/dist/sql-wasm.wasm'));
 
 // Refuse a stale app shell before creating a database or touching signing material.
@@ -61,7 +69,28 @@ node('mobile/assemble.cjs');
 run(process.execPath,[uni,'build'],file('app-src/uniapp-English'));
 node('app-src/uniapp-English/scripts/ensure-static.mjs','h5');
 node('mobile/sync.cjs');
-for (const script of ['android/make.py','mobile/web-assets.py','mobile/make-ios.py']) {
-  run('python',['-u',script]);
+// Preserve successful independent outputs even if the other platform lacks its SDK.
+const failures=[];
+function product(platform,job){
+  try{job();return true}
+  catch(error){console.error('Unavailable trial product:',platform,error.message);failures.push(platform);return false}
 }
-console.log('Completed Android APK, mobile web and unsigned Xcode source:',file('delivery'));
+if(target!=='android'){
+  const web=product('web',()=>run('python',['-u','mobile/web-assets.py']));
+  if(web && (target==='all'||target==='ios'))product('ios-source',()=>run('python',['-u','mobile/make-ios.py']));
+}
+if(android)product('android',()=>{requireAndroid();run('python',['-u','android/make.py'])});
+const {createHash}=require('node:crypto');
+const digest=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+let commit='unavailable',modified=null;
+try{commit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',windowsHide:true}).trim()}catch{}
+try{modified=!!execFileSync('git',['status','--porcelain','--untracked-files=normal'],{cwd:root,encoding:'utf8',windowsHide:true}).trim()}catch{}
+const artifacts=fs.readdirSync(file('delivery'),{recursive:true}).filter(n=>/\.(apk|zip)$/.test(n)).map(name=>({
+  name:name.split(path.sep).join('/'),bytes:fs.statSync(file('delivery',name)).size,sha256:digest(file('delivery',name))
+}));
+const trialVersion=fs.readFileSync(file('android/AndroidManifest.xml'),'utf8').match(/versionName="([^"]+)"/)[1];
+fs.writeFileSync(file('delivery','build-info.json'),JSON.stringify({target,commit,modified,trialVersion,failures,
+  catalog:JSON.parse(fs.readFileSync(file('build','snapshot.json'),'utf8')).catalog,
+  courseManifest:digest(file('assets','static','course-packs','manifest.json')),artifacts},null,2),{flag:'wx'});
+console.log('Trial products and build-info.json:',file('delivery'));
+if(failures.length)throw Error('Missing trial products: '+failures.join(', '));

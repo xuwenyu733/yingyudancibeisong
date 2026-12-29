@@ -3,7 +3,7 @@ import type { MissionTask, Textbook, TodayTask } from '../contracts/api';
 export type TaskStudy = {
   mode: 'normal' | 'review';
   focus: 'today' | 'learned';
-  unitId?: string;
+  unitId?: string; group?:string;
 };
 
 export function reviewMission(task: Pick<MissionTask, 'key' | 'metric'>) {
@@ -28,7 +28,12 @@ export function taskStudy(plan: TodayTask, reviewOnly: boolean, books?: Textbook
     Number(b.id === plan.child?.textbookId) - Number(a.id === plan.child?.textbookId));
   for (const book of ordered) {
     const learned = book.units.filter(unit => !unit.locked && (unit.learnedCount ?? 0) > 0);
-    const unit = learned.find(item => item.id === plan.unit?.id) ?? learned[learned.length - 1];
-    if (unit) return { mode:'review', focus:'learned', unitId:unit.id };
+    if(!learned.length)continue;
+    const preferred=learned.find(item=>item.id===plan.unit?.id)??learned[learned.length-1];
+    const day=plan.day?Math.floor(Date.parse(plan.day+'T00:00:00Z')/86400000):0;
+    const batches=[preferred,...learned.filter(u=>u!==preferred)].flatMap(unit=>
+      Array.from({length:Math.ceil((unit.learnedCount??0)/20)},(_,i)=>({unit,i})));
+    const {unit,i}=batches[Number.isFinite(day)?day%batches.length:0];
+    return {mode:'review',focus:'learned',unitId:unit.id,...(i?{group:String(i)}:{})};
   }
 }

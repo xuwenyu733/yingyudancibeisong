@@ -24,6 +24,7 @@ const router = createRouter({
     { path: '/result', component: ResultView, meta: { bare: true } },
     { path: '/member', redirect: '/home' },
     { path: '/report', component: ReportView },
+    { path: '/:pathMatch(.*)*', redirect: {path:'/home',query:{oldLink:'1'}} },
   ],
 })
 
@@ -36,4 +37,9 @@ router.beforeEach((to) => {
   return true
 })
 
+const pageTitles:Record<string,string>={
+  '/login':'家庭登录','/child':'创建学习档案','/home':'今日冒险','/partner':'我的伙伴',
+  '/parent':'家长中心','/report':'学习周报','/study':'单词练习','/result':'练习结果','/partner/tasks':'任务列表',
+}
+router.afterEach(to=>{ document.title=(pageTitles[to.path]||'首页')+' - 单词闯关' })
 export default router

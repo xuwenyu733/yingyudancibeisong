@@ -32,10 +32,10 @@ export function prepareWordAudio(words: readonly Word[], report?: VoiceListener,
   // #endif
 }
 
-export function playWordAudio(input: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1) {
+export function playWordAudio(input: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1, normalSpeed?:()=>void, interrupted?:()=>void) {
   const word = learningAudio(input, BASE_URL);
   // #ifdef H5
-  return playBrowserAudio(word, unavailable, ready, speed, BASE_URL);
+  return playBrowserAudio(word, unavailable, ready, speed, BASE_URL, normalSpeed, interrupted);
   // #endif
   // #ifndef H5
   stopWordAudio();
@@ -56,7 +56,11 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
     stopNative = undefined;
     disposePlayer();
   }
-  const remote = word.audioUrl || 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(word.spelling) + '&type=2';
+  // Never send an old or teacher-entered word to an external dictionary.
+  const source=word.audioUrl||'';
+  const base=BASE_URL.replace(/\/+$/,'');
+  const remote=/^\/static\/course-packs\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.mp3$/.test(source) ||
+    (source.startsWith(base+'/') && /^pronunciation\/[a-f0-9]{24}\.mp3$/.test(source.slice(base.length+1))) ? source : '';
   let installed = '';
   // #ifdef MP-WEIXIN
   installed = cachedMiniVoice(input.audioUrl);
@@ -67,17 +71,18 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
   // #endif
   function play(src: string) {
     let current: UniApp.InnerAudioContext | undefined;
-    function interrupted() {
+    function pausedByDevice() {
       // An OS audio interruption is not a broken file. Never restart a new
       // stream behind a call, or let a stale player's event cancel a replay.
       if (!active || player !== current) return;
       cancel();
-      if (unavailable) unavailable();
+      if (interrupted) interrupted();
+      else if (unavailable) unavailable();
       else uni.showToast({ title: '声音被打断了，点一下再听', icon: 'none' });
     }
     function fail() {
       if (!active || player !== current) return;
-      if (!started && installed && src === installed) {
+      if (!started && installed && remote && src === installed) {
         // A newer textbook can reference a recording added after installation.
         disposePlayer();
         play(remote);
@@ -90,15 +95,17 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
     try {
       const audio = uni.createInnerAudioContext();
       player = current = audio;
+      let ordinary=false;
       audio.onPlay(() => {
         if (!active || started || player !== audio) return;
         started = true;
         clearTimeout(timer);
         ready?.();
+        if(ordinary)normalSpeed?.();
       });
       audio.onError(fail);
-      audio.onPause?.(interrupted);
-      audio.onStop?.(interrupted);
+      audio.onPause?.(pausedByDevice);
+      audio.onStop?.(pausedByDevice);
       audio.onEnded(() => {
         if (player !== audio) return;
         if (started) cancel();
@@ -108,12 +115,13 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
       audio.src = src;
       if (player !== audio) return;
       if (speed !== 1) {
-        try { audio.playbackRate = speed; } catch { /* Older players only support normal speed. */ }
+        try { audio.playbackRate = speed; ordinary=Math.abs(Number(audio.playbackRate)-speed)>.02 || !Number.isFinite(Number(audio.playbackRate)); } catch { ordinary=true; }
       }
       audio.play();
     } catch { fail(); }
   }
   stopNative = cancel;
+  if(!installed && !remote){cancel();unavailable?.();return cancel;}
   play(installed || remote);
   return cancel;
   // #endif

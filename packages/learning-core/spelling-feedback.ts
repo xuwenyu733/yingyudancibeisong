@@ -55,7 +55,7 @@ function letterTip(actual: string, target: string, specificOnly: boolean) {
   if (actual.length === target.length && actual.slice(i + 1) === target.slice(i + 1)) {
     return place + '写成了「' + actual[i] + '」，换成「' + target[i] + '」。';
   }
-  return specificOnly ? '' : '对照' + place + '，应该写「' + target[i] + '」。';
+  return specificOnly ? '' : '有多处字母不同。先把「'+target+'」分段读一遍，再逐段和你的答案对照。';
 }
 
 function phraseTip(actual: string, target: string, shown: string) {

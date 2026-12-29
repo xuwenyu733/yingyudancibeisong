@@ -1,34 +1,54 @@
 import { spawn, fork } from 'node:child_process';
-import { readFile, open } from 'node:fs/promises';
+import { readFile, open, rename, stat, mkdir } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { networkInterfaces } from 'node:os';
+import { privateAddress } from './certificate.mjs';
 import { identify, stopGateway } from './control.mjs';
 import { inventoryBackups } from './sealed-backup.mjs';
 import { backupPreview } from './backup.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
-const [configPath,command='start',flag]=process.argv.slice(2);
+const [configPath,command='start',flag,requestedIp]=process.argv.slice(2);
 
 async function startComputer(config) {
+  if(!config.previewLauncher||!config.previewPlan)throw Error('需要在连接配置中指定受检的 previewLauncher 和 previewPlan。普通联调请先用 start.mjs。');
+  console.log('正在启动并检查电脑上的学习、小屋与数据服务…');
   const entry=resolve(config.previewLauncher);
   const args=[entry,'--plan='+resolve(config.previewPlan)];
   // The existing preview starts only verified workers on their own ports.
   // Run it with the original plan and working directory, never a seeded database.
   await new Promise((ok,fail)=>{
     const child=spawn(process.execPath,args,{cwd:dirname(entry),windowsHide:true,stdio:'inherit'});
-    child.once('error',fail);
-    child.on('exit',code=>code===0 ? ok() : fail(Error('请先检查原电脑版启动器、数据库及端口。')));
+    const timer=setTimeout(()=>{fail(Error('电脑端响应较慢，请查看原预览日志，确认服务后再试。本次没有关闭其他进程。'));child.unref();},90000);
+    child.once('error',e=>{clearTimeout(timer);fail(e);});
+    child.once('exit',code=>{clearTimeout(timer);code===0?ok():fail(Error('请先检查原电脑版启动器、数据库及端口。'));});
   });
 }
 
 async function startMobile(config) {
-  const log=await open(join(config.state,'launcher.log'),'a',0o600);
+  const address=requestedIp||((flag&&flag!=='--check')?flag:undefined);
+  if(address&&!privateAddress(address))throw Error('请选择列出的家庭 IPv4 地址。');
+  await mkdir(config.state,{recursive:true,mode:0o700});
+  const logFile=join(config.state,'launcher.log');
+  const old=await stat(logFile).catch(e=>{if(e.code!=='ENOENT')throw e;});
+  if(old&&(old.size>=1024*1024||Date.now()-old.birthtimeMs>30*86400000))await rename(logFile,logFile+'.previous');
+  const log=await open(logFile,'a',0o600);
   try {
     const ready=await new Promise((ok,fail)=>{
-      const child=fork(join(root,'start.mjs'),[resolve(configPath)],{
+      const child=fork(join(root,'start.mjs'),[resolve(configPath),...(address?[address]:[])],{
         cwd:root,detached:true,windowsHide:true,execArgv:[],stdio:['ignore',log.fd,log.fd,'ipc'],
       });
-      const timer=setTimeout(()=>finish(Error('连接手机超时，请核对电脑的 Wi-Fi 和启动记录。')),45000);
+      const timer=setTimeout(async()=>{
+        if(finished)return;
+        const owner=await readFile(join(config.state,'pairing.key')).then(s=>identify(config.ports.pair,s)).catch(()=>null);
+        if(finished)return;
+        if(owner&&owner.build===config.signature&&owner.gateway===config.ports.gateway&&(!address||owner.ip===address)){
+          finish(null,{ready:true,ip:owner.ip,existing:true});return;
+        }
+        if(child.exitCode===null&&child.connected) child.kill();
+        finish(Error('本次手机连接未就绪，请核对 Wi-Fi 和 launcher.log 后重试。'));
+      },45000);
       let finished=false;
       function finish(err,data) {
         if(finished)return;
@@ -39,7 +59,7 @@ async function startMobile(config) {
         if(err)fail(err); else ok(data);
       }
       child.once('error',finish);
-      child.once('exit',()=>finish(Error('联调入口未启动。请确认连上家庭 Wi-Fi，端口 5943 和 5944 由本项目使用。')));
+      child.once('exit',()=>finish(Error('联调入口未启动。请确认连上家庭 Wi-Fi，端口 '+config.ports.pair+' 和 '+config.ports.gateway+' 由本项目使用。请检查 launcher.log。')));
       child.once('message',data=>data?.ready&&finish(null,data));
     });
     const owner=await identify(config.ports.pair,await readFile(join(config.state,'pairing.key')));
@@ -52,7 +72,10 @@ async function startMobile(config) {
 
 try {
   const config=JSON.parse(await readFile(resolve(configPath),'utf8'));
-  if(command==='stop') {
+  if(command==='addresses'){
+    for(const [name,entries] of Object.entries(networkInterfaces()))for(const x of entries||[])if(!x.internal&&privateAddress(x.address))console.log(name,x.address);
+    console.log('在 start 后填写同一家庭网络的地址，例如 start 192.168.1.20。');
+  }else if(command==='stop') {
     console.log(await stopGateway(config)?'手机连接已关闭。电脑版和原档案保留。':'家庭联调当前没有运行。');
   } else if(command==='backup') {
     await startComputer(config);

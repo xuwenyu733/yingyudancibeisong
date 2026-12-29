@@ -5,7 +5,7 @@ import type { RoomActivity } from './room-lesson';
 
 export type CorrectionSupport = 'independent' | 'choice' | 'hint' | 'reading';
 export interface PracticeCorrection { wordId: string; support: CorrectionSupport; exercise?: PracticeExercise }
-export interface RecapWord { wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; usageCue?: string; answerCue?: string }
+export interface RecapWord { unavailable?:boolean;audioUrl?:string;wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; usageCue?: string; answerCue?: string }
 
 export interface PracticeRecap {
   sessionId: string;
@@ -17,7 +17,7 @@ export interface PracticeRecap {
   dailyPractice?: boolean;
   evidenceVersion?: 2;
   first: { independent: number; choice?: number; hinted: number; reading: number };
-  corrected: string[];
+  corrected: string[];correctedIds?:string[];
   correctionCounts?: { choice: number; hint: number; reading: number };
   wrongs: RecapWord[];
 }
@@ -49,7 +49,7 @@ export function practiceEvidence(word: { exercise: PracticeExercise; showSpellin
 
 export function testReceipt(sessionId: string, childId: string, result: SessionResult): PracticeRecap {
   if (!result.unitTest) throw new Error('没有找到单元测试记录。');
-  return { sessionId, childId, completedAt: Date.now(), result, evidenceVersion: 2,
+  return { sessionId, childId, completedAt:Date.parse(result.unitSubmittedAt||'')||Date.parse((result.day||'')+'T00:00:00+08:00')||Date.now(), result, evidenceVersion: 2,
     first: { independent: result.correct, hinted: 0, reading: 0 },
     corrected: [], wrongs: result.unitTest.wrongs };
 }
@@ -68,7 +68,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
     const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
-      ? matchesPracticeSpelling(response.answer,word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles',
+      ? matchesPracticeSpelling(response.answer,word.exercise==='context'?(word.contextAnswer||word.spelling):word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles',
         word.exercise === 'context' ? word.contextPrompt : undefined) : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
@@ -77,13 +77,13 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     } else {
       const contrast = word.usageContrasts?.find(other => matchesPracticeSpelling(response.answer, other.spelling, word.meaning));
       wrongs.push({
-        wordId:word.id, spelling:word.spelling, meaning:word.meaning, exercise:word.exercise, userAnswer:response.answer,
+        wordId:word.id, audioUrl:word.audioUrl,spelling:word.spelling, meaning:word.meaning+(word.contextAnswer?' · 本次填空 '+word.contextAnswer:''), exercise:word.exercise, userAnswer:response.answer,
         ...(word.usageCue ? {usageCue:word.usageCue} : {}), ...(contrast ? {answerCue:contrast.cue} : {}),
       });
       wrongWords.set(word.id,word);
     }
   }
-  const corrected: string[] = [];
+  const corrected:string[]=[], correctIds:string[]=[];
   const correctionCounts = {choice:0,hint:0,reading:0};
   // Count a missed word once. A choice followed by an unaided spelling
   // demonstrates more than a choice alone, but never rewrites the first try.
@@ -98,7 +98,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     if (!best || weight[kind] > weight[best]) strongest.set(word.id,kind);
   }
   for (const [id,kind] of strongest) {
-    if (kind === 'independent') corrected.push(wrongWords.get(id)!.spelling);
+    if (kind === 'independent') {corrected.push(wrongWords.get(id)!.spelling);correctIds.push(id);}
     else correctionCounts[kind]++;
   }
   const courseId = draft.courseId ?? (isSampleCourseId(draft.preparedLesson) ? draft.preparedLesson : undefined);
@@ -110,11 +110,11 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(word.id) &&
     courseRoomActivity([word], undefined, courseId, draft.grade) === roomActivity)?.id : undefined;
   return {sessionId:draft.sessionId,childId:draft.childId,completedAt:draft.finishedAt || Date.now(),
-    result,dailyPractice:draft.dailyPractice,roomActivity,...(roomWordId ? {roomWordId} : {}),evidenceVersion:2,first,corrected,correctionCounts,wrongs};
+    result,dailyPractice:draft.dailyPractice,roomActivity,...(roomWordId ? {roomWordId} : {}),evidenceVersion:2,first,corrected,correctedIds:correctIds,correctionCounts,wrongs};
 }
 
 export function checkedFirstEvidence(recap: PracticeRecap | null, correct: number) {
-  if (recap?.evidenceVersion !== 2 || recap.result.assessment) return;
+  if (recap?.evidenceVersion !== 2 || !recap.first || recap.result.assessment) return;
   const {independent,choice = 0,hinted,reading} = recap.first;
   if (independent + choice + hinted + reading !== correct) return;
   const score = recap.result;
@@ -149,8 +149,8 @@ export function practiceHighlight(recap: PracticeRecap | null, completedActivity
   }
   const { total, correct } = recap.result;
   const corrected = recap.evidenceVersion === 2 ? recap.corrected : [];
-  const missed = recap.wrongs.find(item => !corrected.includes(item.spelling)) || recap.wrongs[0];
-  const title = correct === total ? '第一遍就全答对了！'
+  const missed = recap.wrongs.find(item => recap.correctedIds?!recap.correctedIds.includes(item.wordId):!corrected.includes(item.spelling)) || recap.wrongs[0];
+  const title = correct===total&&total>0&&recap.first?.hinted===total ? '跟着提示完成了 '+total+' 个词！' : correct === total ? '第一遍就全答对了！'
     : corrected.length ? '再试时自己改对 ' + corrected.length + ' 词 · ' + corrected.slice(0,3).join('、')
     : '这一组练完了 ' + total + ' 个词';
   let tip = '';
@@ -162,7 +162,7 @@ export function practiceHighlight(recap: PracticeRecap | null, completedActivity
     tip = recap.roomActivity === 'room-water' ? '还记得「给小苗浇水」用英语怎么说吗？'
       : recap.roomActivity === 'room-share' ? '还记得「和宠物分享草莓」用英语怎么说吗？'
       : '你在小屋里用过这些词了。还记得哪一句英语？';
-  } else if (correct === total && !recap.roomActivity && !recap.first.independent && recap.first.choice) {
+  } else if (correct === total && !recap.roomActivity && !recap.first?.independent && recap.first?.choice) {
     tip = '已经认出来了。下次试试合上选项，自己拼一遍。';
   } else if (correct === total) {
     tip = recap.roomActivity ? '去小屋试试刚学会的词吧。' : '挑一个喜欢的词，试着说一句话。';
@@ -174,7 +174,8 @@ export function practiceHighlight(recap: PracticeRecap | null, completedActivity
 
 export function retestAction(recap: PracticeRecap | null) {
   if (recap && (recap.result.assessment || recap.result.unitTest)) {
-    return { focus: 'rewrite' as const, label: '再默写 ' + recap.wrongs.length + ' 个词' };
+    const count=recap.wrongs.filter(w=>!w.unavailable).length;
+    return { focus: 'rewrite' as const, label: count?'再默写 ' + count + ' 个词':'这些词已调整，请从当前单元练习' };
   }
   return { focus: undefined, label: '重测这些错词' };
 }

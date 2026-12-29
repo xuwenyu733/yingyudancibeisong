@@ -1,3 +1,4 @@
+import { read as localRead, write as localWrite,remove as localRemove } from '@client/utils/platform-storage';
 import { ref } from '@client/utils/reactivity';
 
 export const accountHint = '4–32 位，首位用英文字母或数字，其余还可用 . _ -。';
@@ -14,24 +15,30 @@ const key = 'wq-family-unconfirmed-v1';
 // Never retain the account, password, recovery code, or an authentication response.
 function read(): Attempt | undefined {
   try {
-    if (typeof sessionStorage === 'undefined') return;
-    const value = JSON.parse(sessionStorage.getItem(key) || 'null') as Attempt | null;
+    let saved='';
+    try {if(typeof sessionStorage!=='undefined')saved=sessionStorage.getItem(key)||'';}catch{/* storage disabled */}
+    if(!saved)saved=localRead(key)||'';
+    const value=JSON.parse(saved||'null') as Attempt|null;
     if (value && (value.action==='create'||value.action==='reset') && typeof value.id==='string' &&
         Number.isFinite(value.at) && Date.now()>=value.at && Date.now()-value.at<15*60_000) return value;
-    sessionStorage.removeItem(key);
+    try {if(typeof sessionStorage!=='undefined')sessionStorage.removeItem(key)}finally{localRemove(key)}
   } catch { /* Allow sign-in when tab storage is unavailable. */ }
 }
 export function useFamilyEntry() {
   const uncertain = ref<Action|''>(read()?.action ?? '');
   function begin(action:Action) {
     const attempt = { action, at:Date.now(), id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2) };
-    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key,JSON.stringify(attempt)); } catch { /* In-memory only. */ }
+    try {
+      if(typeof sessionStorage!=='undefined')sessionStorage.setItem(key,JSON.stringify(attempt));
+      else localWrite(key,JSON.stringify(attempt));
+    }catch{try{localWrite(key,JSON.stringify(attempt));}catch{/* leave only a page-local status */}}
     return attempt;
   }
   function clear(attempt?:Attempt) {
     const recorded = read();
     if (attempt && recorded && recorded.id!==attempt.id) return;
     uncertain.value='';
+    try{localRemove(key);}catch{/* Optional fallback. */}
     try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key); } catch { /* Optional marker. */ }
   }
   function failed(attempt:Attempt|undefined, error:unknown) {

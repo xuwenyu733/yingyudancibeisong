@@ -26,6 +26,20 @@ public final class Entry extends Activity {
   private byte[] pending;
   private String authority;
   private boolean exiting, reporting;
+  private int pickerCode=100, pickerKind, pendingPicker, backGeneration;
+  private String triedAddress="";
+  private static String address(String text) {
+    String value=text.trim();
+    if(!value.contains("://"))value="https://"+value;
+    try{
+      java.net.URI uri=new java.net.URI(value);
+      String host=uri.getHost();
+      if(!"https".equals(uri.getScheme())||!allowed(host)||uri.getUserInfo()!=null||uri.getQuery()!=null||
+          uri.getFragment()!=null||(!uri.getPath().isEmpty()&&!"/".equals(uri.getPath())))return "";
+      int port=uri.getPort()<0?Host.PORT:uri.getPort();
+      return port>1024&&port<=65535?host+":"+port:"";
+    }catch(Exception e){return "";}
+  }
   private View connectionView;
   private Runnable slowHint;
 
@@ -44,11 +58,11 @@ public final class Entry extends Activity {
     setContentView(surface);
     if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::goBack);
     String saved=getPreferences(0).getString("address","");
-    if(allowed(saved)) open(saved);
+    if(!address(saved).isEmpty()) open(address(saved));
     else settings("请在电脑上打开「启动家庭联调」，手机和电脑连接同一个 Wi-Fi。");
   }
 
-  private boolean allowed(String ip) {
+  private static boolean allowed(String ip) {
     if("127.0.0.1".equals(ip))return true;
     if(ip==null||!ip.matches("(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2[0-9]|3[01])\\.)[0-9.]+"))return false;
     String[] parts=ip.split("\\.",-1);
@@ -104,7 +118,7 @@ public final class Entry extends Activity {
     WebView old=browser;browser=null;
     if(old!=null){surface.removeView(old);old.destroy();}
     surface.removeAllViews();
-    reporting=exiting=false;
+    reporting=exiting=false;backGeneration++;pending=null;
   }
   private void settings(String tip) {
     if(isDestroyed()||isFinishing())return;
@@ -119,17 +133,22 @@ public final class Entry extends Activity {
     EditText entry=new EditText(this);
     entry.setSingleLine();entry.setTextSize(22);entry.setTextColor(GREEN);
     entry.setContentDescription("电脑上的 IPv4 地址");
-    entry.setInputType(InputType.TYPE_CLASS_PHONE);
+    entry.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
     entry.setSelectAllOnFocus(true);
-    entry.setText(getPreferences(0).getString("address",Host.DEFAULT_IP));
+    String saved=getPreferences(0).getString("address",Host.DEFAULT_IP+":"+Host.PORT);
+    entry.setText(triedAddress.isEmpty()?saved:triedAddress);
     box.addView(entry,new LinearLayout.LayoutParams(-1,dp(62)));
-    box.addView(label("只填电脑地址中的四段数字和点，不用填端口。家里换了网络，可以在这里更新。",14));
+    box.addView(label("可填局域网 IPv4，或粘贴本机连接页的完整 HTTPS 地址（含端口）。",14));
+    if(!saved.equals(entry.getText().toString())){
+      Button restore=new Button(this);restore.setText("恢复上次地址");restore.setOnClickListener(v->entry.setText(saved));box.addView(restore);
+    }
     Button connect=new Button(this);connect.setText("连接电脑");connect.setTextSize(17);
     connect.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GREEN));connect.setTextColor(Color.WHITE);
     box.addView(connect,new LinearLayout.LayoutParams(-1,dp(62)));
     connect.setOnClickListener(v->{
-      String ip=entry.getText().toString().trim();
-      if(!allowed(ip)){entry.setError("请输入家庭网络内的电脑 IPv4 地址");return;}
+      triedAddress=entry.getText().toString().trim();
+      String ip=address(triedAddress);
+      if(ip.isEmpty()){entry.setError("请核对电脑 IPv4 和端口，或粘贴完整手机地址");return;}
       open(ip);
     });
     box.addView(label("仅用于测试。原离线版的档案仍在原应用内。",14));
@@ -145,7 +164,7 @@ public final class Entry extends Activity {
   }
   private void open(String ip) {
     clearBrowser();
-    authority=ip+":"+Host.PORT;
+    authority=ip;triedAddress=ip;
     WebView page;
     try { page=new WebView(this); }
     catch(Throwable failure){settings("请先更新或启用 Android 系统 WebView。");return;}
@@ -179,9 +198,10 @@ public final class Entry extends Activity {
         if(image==json||(json&&!mayImport(v)))return false;
         selector=c;
         Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-        if(json)open.setType("application/json");
+        if(json)open.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
         else open.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,IMAGES);
-        try {startActivityForResult(open,json?STUDY:AVATAR);}
+        pendingPicker=++pickerCode;pickerKind=json?STUDY:AVATAR;
+        try {startActivityForResult(open,pendingPicker);}
         catch(RuntimeException e){finishSelection(null);toast("请启用系统的文件选择器后再试。");}
         return true;
       }
@@ -195,7 +215,7 @@ public final class Entry extends Activity {
         Uri u=request.getUrl();
         return !local(u) || (request.isForMainFrame()&&!Arrays.asList("/","/index.html","/connect").contains(u.getPath()));
       }
-      @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){orient(url);}
+      @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){if(v==browser)orient(url);}
       private boolean failed;
       @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap favicon){
         if(v==browser&&url!=null&&local(Uri.parse(url)))failed=false;
@@ -223,15 +243,25 @@ public final class Entry extends Activity {
     });
     page.setDownloadListener((url,agent,disposition,type,size)->{
       if(page!=browser||page.getUrl()==null||!local(Uri.parse(page.getUrl())))return;
-      final String head="data:image/jpeg;base64,";
-      if(pending!=null||url==null||!url.startsWith(head)||url.length()>2200000)return;
-      try {
-        byte[] data=Base64.decode(url.substring(head.length()),Base64.DEFAULT);
-        if(data.length<128||data[0]!=(byte)0xff||data[1]!=(byte)0xd8)return;
+      if(pending!=null||url==null)return;
+      final boolean archive=url.startsWith("data:application/json;base64,");
+      final boolean png=url.startsWith("data:image/png;base64,");
+      if(!archive&&!png&&!url.startsWith("data:image/jpeg;base64,"))return;
+      Uri top=Uri.parse(page.getUrl());String route=top.getFragment();
+      if(archive&&(route==null||!route.startsWith("/pages/room/index")))return;
+      if(url.length()>(archive?11200000:2200000)){toast("文件较大，请改用电脑版导出。");return;}
+      try{
+        byte[] data=Base64.decode(url.substring(url.indexOf(',')+1),Base64.DEFAULT);
+        if(archive){
+          org.json.JSONObject v=new org.json.JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
+          if(!v.has("profile")||!v.has("estate")||!"pet-estate-save".equals(v.optString("format")))return;
+        }else if(data.length<128|| (png ? data[0]!=(byte)0x89||data[1]!=0x50||data[2]!=0x4e||data[3]!=0x47 : data[0]!=(byte)0xff||data[1]!=(byte)0xd8))return;
         pending=data;
+        pendingPicker=++pickerCode;pickerKind=PHOTO;
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-          .setType("image/jpeg").putExtra(Intent.EXTRA_TITLE,"WordQuest-"+System.currentTimeMillis()+".jpg"),PHOTO);
-      } catch(RuntimeException e){pending=null;toast("请先保存到小屋相册，再试着导出。");}
+          .setType(archive?"application/json":png?"image/png":"image/jpeg")
+          .putExtra(Intent.EXTRA_TITLE,"WordQuest-"+System.currentTimeMillis()+(archive?".json":png?".png":".jpg")),pendingPicker);
+      }catch(Exception e){pending=null;toast("无法开始导出，请确认系统文件选取器可用。");}
     });
     surface.addView(page,new FrameLayout.LayoutParams(-1,-1));
     showConnection(page,ip);
@@ -254,17 +284,19 @@ public final class Entry extends Activity {
     return local(u)&&u.getFragment()!=null&&u.getFragment().matches("/pages/(parent/index|child/create)(\\?.*)?");
   }
   private void finishSelection(Uri target){
-    ValueCallback<Uri[]> prev=selector;selector=null;if(prev!=null)prev.onReceiveValue(target==null?null:new Uri[]{target});
+    ValueCallback<Uri[]> prev=selector;selector=null;pendingPicker=0;if(prev!=null)prev.onReceiveValue(target==null?null:new Uri[]{target});
   }
   @Override protected void onActivityResult(int request,int result,Intent data){
     super.onActivityResult(request,result,data);
+    if(request!=pendingPicker||pendingPicker==0)return;
+    pendingPicker=0;request=pickerKind;
     Uri u=(result==RESULT_OK&&data!=null)?data.getData():null;
     if(u!=null&&!"content".equals(u.getScheme()))u=null;
     if(request==AVATAR||request==STUDY){
       try {
         if(u!=null){
           String mime=getContentResolver().getType(u);
-          if(request==STUDY?(!mayImport(browser)||!"application/json".equals(mime)):!Arrays.asList(IMAGES).contains(mime)){
+          if(request==STUDY?(!mayImport(browser)||!isStudyFile(u,mime)):!Arrays.asList(IMAGES).contains(mime)){
             u=null;toast(request==STUDY?"请选择从离线版导出的 JSON 学习文件。":"请选择 JPG、PNG 或 WebP 图片。");
           }
         }
@@ -275,10 +307,30 @@ public final class Entry extends Activity {
     if(request==PHOTO){
       byte[] bytes=pending;pending=null;
       if(bytes==null||u==null)return;
-      try(OutputStream out=getContentResolver().openOutputStream(u)){
-        if(out==null)throw new IOException();
-        out.write(bytes);toast("照片已保存");
-      } catch(Exception e){toast("未能导出，请检查剩余空间。");}
+      final Uri destination=u;
+      toast("正在写入文件…");
+      new Thread(()->{
+        boolean ok=false;
+        try{
+          try(OutputStream out=getContentResolver().openOutputStream(destination)){
+            if(out==null)throw new IOException();
+            out.write(bytes);
+          }
+          ok=true;
+        }catch(Exception ignored){ }
+        final boolean success=ok;
+        runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())toast(success?"文件已保存":"未能导出，请检查剩余空间。");});
+      },"WordQuest-export").start();
+    }
+  }
+  private boolean isStudyFile(Uri u,String mime){
+    if(!Arrays.asList("text/plain","application/json","application/octet-stream").contains(mime))return false;
+    String[] fields={android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE};
+    try(android.database.Cursor c=getContentResolver().query(u,fields,null,null,null)){
+      if(c==null||!c.moveToFirst())return false;
+      int name=c.getColumnIndex(fields[0]),size=c.getColumnIndex(fields[1]);
+      if(name<0||c.isNull(name)||!c.getString(name).toLowerCase(java.util.Locale.ROOT).endsWith(".json"))return false;
+      return size<0||c.isNull(size)||c.getLong(size)<=204800;
     }
   }
   private void goBack(){
@@ -286,7 +338,16 @@ public final class Entry extends Activity {
     if(browser==null){finish();return;}
     if(connectionView!=null){settings("请检查家庭电脑地址，或按返回键离开。");return;}
     exiting=true;
+    final int generation=++backGeneration;final WebView active=browser;
+    surface.postDelayed(()->{
+      if(active==browser&&generation==backGeneration&&exiting&&!isFinishing()&&!isDestroyed()){
+        backGeneration++;exiting=false;
+        new AlertDialog.Builder(this).setTitle("页面响应较慢").setMessage("留在本页可以保留未保存内容。")
+          .setNegativeButton("留在本页",null).setPositiveButton("重新连接",(d,k)->settings("请检查连接地址。")).show();
+      }
+    },4500);
     browser.evaluateJavascript("typeof window.wordQuestGoBack==='function'&&window.wordQuestGoBack()",result->{
+      if(active!=browser||backGeneration!=generation)return;
       exiting=false;
       if(!"true".equals(result)&&!isFinishing()&&!isDestroyed()){
         new AlertDialog.Builder(this).setTitle("家庭联调").setMessage("已同步的学习记录会保留。换网络前，请先确认进度已保存。")

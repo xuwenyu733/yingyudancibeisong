@@ -8,15 +8,41 @@ export async function registerPocketRecovery(check, { child, older, wallet, norm
     await page.locator('.profile-name').filter({hasText:older.nickname}).waitFor();
   };
 
+  let offline = true;
+  const retries = [];
+  const releaseRetry = Promise.withResolvers();
   await check('new-pocket-offline-child-switch-hides-previous-balance', async (page,go) => {
     await go('pet/index');
     await page.locator('.points-row .num').filter({ hasText:/^36$/ }).waitFor();
     await chooseSibling(page,go);
     await go('pet/index');
     await page.getByText('学习赚积分，装扮伙伴小屋').waitFor();
-    assert.equal(await page.locator('.points-row .num').innerText(),'0','another child’s prior balance must not appear during an outage');
+    const retry = page.getByRole('button',{name:'暂时查不到商城积分，点此重试'});
+    await retry.waitFor();
+    const amount = page.locator('.points-row .num');
+    assert.equal(await amount.count(),0,'do not label a failed read as zero or show the previous balance');
+    assert.equal(await page.getByText(/上次核对（/).count(),0,'the sibling has no confirmed balance yet');
+    offline = false;
+    try {
+      await retry.tap();
+      await page.getByText('正在核对商城积分…',{exact:true}).waitFor();
+      assert.equal(await amount.count(),0,'no unverified balance while retrying');
+      assert.equal(await retry.count(),0,'do not allow a second simultaneous retry');
+    } finally { releaseRetry.resolve(); }
+    await amount.filter({hasText:/^89$/}).waitFor();
+    assert.deepEqual(retries,[older.id]);
+    offline = true;
+    await page.reload({waitUntil:'domcontentloaded'});
+    await retry.waitFor();
+    await page.getByText(/上次核对（\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}）为\s*89\s*分，当前余额待确认/).waitFor();
+    assert.equal(await amount.count(),0,'last verified amount must not be marked as current on reload');
   }, { intercept(key,current) {
-    if (current.id === older.id && ['/economy/wallet','/economy/missions'].includes(key)) return {abort:'internetdisconnected'};
+    if (current.id !== older.id) return;
+    if (key === '/economy/missions' || (offline && key === '/economy/wallet')) return {abort:'internetdisconnected'};
+    if (key === '/economy/wallet') {
+      retries.push(current.id);
+      return releaseRetry.promise.then(() => ({json:{...wallet,childId:current.id,balance:89}}));
+    }
   } });
 
   let openWallet, firstWalletStarted;

@@ -10,15 +10,15 @@ import type { TodayTask } from '../types/api';
 const emit = defineEmits<{ (event: 'review'): void }>();
 const props = defineProps<{ grade?: number; childId?: string; locked?: boolean; receipt?: string; plan?: TodayTask | null }>();
 const router = useRouter();
-const { packs, covers, offers, challenges, beginChallenge, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare } = useCourseShelf(props);
+const { packs, covers, offers, challenges, beginChallenge, suggested, changing, prepared, ready, unfinished, checking, opening, message, messageFor, blockedByPreparation,failed, load, refresh, reset, prepare } = useCourseShelf(props);
 onMounted(load);
 watch(() => props.childId, reset);
 watch(() => props.receipt, () => { void refresh(); });
 
 function start(pack: CoursePack) {
-  if (props.locked || opening.value || changing.value || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
+  if (props.locked || opening.value || blockedByPreparation(pack) || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
   opening.value = true;
-  void router.push({ path: '/study', query: { from: 'tasks', course: pack.id, unitId: pack.unitId } })
+  void router.push({ path: '/study', query: { from: 'tasks', course: pack.id, unitId: pack.unitId } }).then(failure=>{if(failure)failed(pack,'暂时无法打开本课，请稍后重试。')}).catch(()=>failed(pack,'暂时无法打开本课，请稍后重试。'))
     .finally(() => { opening.value = false; });
 }
 function openChallenge(pack: CoursePack) {
@@ -38,7 +38,7 @@ defineExpose({ suggested, startSuggestion });
   <section v-if="packs.length" class="card course-packs" aria-labelledby="course-heading">
     <h2 id="course-heading">主题课包</h2>
     <article v-for="pack in packs" :key="pack.id" class="course-row" :data-course-id="pack.id">
-      <button type="button" class="course-intro" :disabled="locked || opening || !!changing" @click="offers[pack.id]?.blocked ? emit('review') : start(pack)">
+      <button type="button" class="course-intro" :disabled="locked || opening || blockedByPreparation(pack) || offers[pack.id]?.blocked" @click="start(pack)">
         <span class="course-cover" aria-hidden="true"><img :src="covers[pack.id]?.src" :style="covers[pack.id]?.style" alt="" /></span>
         <span class="course-copy">
           <strong>{{ pack.title }}</strong>
@@ -50,18 +50,19 @@ defineExpose({ suggested, startSuggestion });
         </span>
       </button>
       <div v-if="offers[pack.id]?.blocked" class="course-actions">
-        <button class="btn line" type="button" @click="emit('review')" :disabled="locked || opening || !!changing">回顾学过的词</button>
+        <button class="btn line" type="button" @click="emit('review')" :disabled="locked || opening || !!changing">回顾学过的词（不限本课）</button>
       </div>
       <div v-else class="course-actions">
-        <button class="btn" type="button" :disabled="locked || opening || !!changing" @click="start(pack)">{{ unfinished.includes(pack.id) ? '继续本课' : ready.includes(pack.id) ? '进入离线课' : prepared.includes(pack.id) ? '继续本课' : offers[pack.id]?.action || '开始本课' }}</button>
+        <button class="btn" type="button" :disabled="locked || opening || blockedByPreparation(pack)" @click="start(pack)">{{ unfinished.includes(pack.id) ? '继续本课' : ready.includes(pack.id) ? '进入离线课' : prepared.includes(pack.id) ? '继续本课' : offers[pack.id]?.action || '开始本课' }}</button>
         <button v-if="!ready.includes(pack.id) && !(checking && prepared.includes(pack.id))" class="btn line" type="button" :disabled="locked || opening || !!changing" @click="prepare(pack)">{{ changing === pack.id ? '正在准备…' : prepared.includes(pack.id) ? '补齐音频和图片' : '准备离线课' }}</button>
       </div>
+      <span v-if="message && messageFor===pack.id" class="muted" role="status">{{pack.title}} · {{message}}</span>
       <div v-if="challenges[pack.id]" class="course-room-action">
         <span class="challenge-state">{{ challenges[pack.id]?.done ? '小屋任务已完成' : '把学过的词用起来' }}</span>
         <button class="course-challenge" type="button" :disabled="locked || opening || !!changing" @click="openChallenge(pack)">{{ challenges[pack.id]?.label }}</button>
       </div>
     </article>
-    <p v-if="message" class="muted" role="status">{{ message }}</p>
+    <p v-if="message && !messageFor" class="muted" role="status">{{ message }}</p>
   </section>
 </template>
 

@@ -2,7 +2,7 @@
   <view class="page">
     <view class="page-head">
       <button class="page-back" aria-label="返回" @click="goBack" />
-      <text class="page-title">学习周报</text>
+      <text class="page-title" role="heading" aria-level="1">学习周报</text>
     </view>
 
     <view v-if="loading" class="card muted" role="status">正在加载学习周报…</view>
@@ -13,7 +13,7 @@
 
     <view v-else-if="report" class="card weekly">
       <text class="kicker">近 7 天</text>
-      <view class="heading">{{ title }}</view>
+      <view class="heading" role="heading" aria-level="1">{{ title }}</view>
       <view class="snapshot-note muted" role="status">
         <text>{{ checking ? '正在核对最新周报…' : stale ? '暂时无法更新，已暂停生成海报。以下记录截至 ' + checkedAt : '最后核对 ' + checkedAt }}</text>
         <button class="btn btn-line" :disabled="checking || making" @click="refreshReport">刷新周报</button>
@@ -50,7 +50,7 @@
     </view>
     <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
       <view class="preview-head">
-        <view class="heading">海报预览</view>
+        <view class="heading" role="heading" aria-level="1">海报预览</view>
         <button class="btn" :disabled="checking || stale" @click="savePoster">保存海报</button>
       </view>
       <text class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}保存后不会自动分享。</text>
@@ -62,13 +62,13 @@
 
     <LearningEvidence v-if="report" :report="report" />
     <view v-if="report" class="card">
-      <view class="heading">近 7 天答错的词</view>
+      <view class="heading" role="heading" aria-level="1">近 7 天答错的词</view>
       <text v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</text>
       <view v-for="(word, index) in report.wrongTop" :key="index" class="weak">
         <text>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</text>
         <text class="count">答错 {{ word.wrongCount }} 次</text>
       </view>
-      <text class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</text>
+      <text class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</text><button v-if="wrongSelection.length" class="btn" :disabled="stale || checking" @click="reviewWeekly">练本周错词 · {{wrongSelection.length}} 词</button><text class="muted" v-if="wrongSelection.length">只练现在能用的词。</text>
     </view>
 
     <canvas
@@ -91,6 +91,7 @@ import { ensureLogin } from "../../utils/auth";
 import { drawWeeklyPoster } from "../../utils/poster";
 import { useGuardianPage } from "../../utils/use-guardian-page";
 
+import { rememberWordSelection } from "../../utils/practice-storage"
 const report = ref<WeeklyReport | null>(null);
 const posterPath = ref("");
 const familyPoster = ref(false);
@@ -128,6 +129,15 @@ function goBack() {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
+const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && item.id?[item.id]:[]).slice(0,20)??[])
+function reviewWeekly(){
+  const owner=scope.start()
+  if(!owner || stale.value || checking.value || !wrongSelection.value.length || report.value?.child?.id!==owner.childId)return
+  try{
+    const selection=rememberWordSelection(wrongSelection.value)
+    uni.navigateTo({url:'/pages/study/play?mode=review&selection='+encodeURIComponent(selection)})
+  }catch{posterError.value='暂时不能打开，请检查存储后重试。'}
+}
 async function makePoster(familyOnly = false) {
   const profile = scope.start();
   if (!profile || !report.value || making.value) return;
@@ -151,6 +161,28 @@ async function makePoster(familyOnly = false) {
     if (!live()) return;
     if (!path || path === "data:,") return fail();
     clearTimeout(exportTimer);
+    // #ifdef H5
+    if(import.meta.env.VITE_PAIRED_LAN==='1') {
+      if (!/^data:image\/(png|jpeg);base64,/i.test(path)) {
+        try {
+          const picture=await new Promise<HTMLImageElement>((ok,no)=>{
+            const image=new Image()
+            image.onload=()=>ok(image)
+            image.onerror=no
+            image.src=path
+          })
+          if(!live())return
+          const canvas=document.createElement('canvas')
+          canvas.width=picture.naturalWidth;canvas.height=picture.naturalHeight
+          const renderer=canvas.getContext('2d')
+          if(!renderer)throw Error()
+          renderer.drawImage(picture,0,0)
+          path=canvas.toDataURL('image/png')
+        } catch { fail();return }
+      }
+      if(!/^data:image\/(png|jpeg);base64,/i.test(path) || path.length>2200000){fail();return}
+    }
+    // #endif
     posterPath.value = path;
     await nextTick();
     if (!live()) return;
@@ -194,17 +226,24 @@ function savePoster() {
   if (!scope.start() || !posterPath.value || stale.value || checking.value) return;
   // #ifdef H5
   const link = document.createElement("a");
-  link.download = familyPoster.value ? '家庭学习周报.png' : '单词成长周记.png';
+  link.download = (familyPoster.value ? '家庭学习周报' : '单词成长周记')+'-'+(report.value?.period.start||'')+'-'+(report.value?.period.end||'')+'.png';
   link.href = posterPath.value;
   document.body.append(link);
   link.click();
+  if(import.meta.env.VITE_PAIRED_LAN==='1')posterError.value='请在系统中确认保存或分享。若没有打开窗口，可点海报预览后长按保存。';
   link.remove();
   // #endif
   // #ifndef H5
   uni.saveImageToPhotosAlbum({
     filePath: posterPath.value,
     success: () => uni.showToast({ title: "已保存", icon: "success" }),
-    fail: () => {
+    fail: (reason) => {
+      const message=reason?.errMsg||''
+      if(/cancel|取消/i.test(message))return
+      if(!/auth|permission|authorize|deny|权限/i.test(message)){
+        posterError.value=/quota|space|full|磁盘|空间/i.test(message)?'手机空间不足，请腾出空间后再试。':'保存未完成，请重新生成海报，或点开预览保存。'
+        return
+      }
       uni.showModal({
         title: "需要相册权限",
         content: "请在设置里允许保存到相册后重试",

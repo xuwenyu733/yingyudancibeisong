@@ -130,7 +130,7 @@ function rank(key: string) {
 }
 
 export function practiceChoices(sessionId: string, words: readonly ChoiceWord[], index: number,
-  field: 'spelling' | 'meaning', retry: boolean, picked = '', pool: readonly ChoiceWord[] = [], grade = 1) {
+  field: 'spelling' | 'meaning', retry: boolean, picked = '', pool: readonly ChoiceWord[] = [], grade = 1, round = 1) {
   const target = words[index];
   if (!target) return [];
   const answer = target[field];
@@ -158,7 +158,7 @@ export function practiceChoices(sessionId: string, words: readonly ChoiceWord[],
   if (picked && picked !== answer && !alternatives.includes(picked)) {
     alternatives[Math.max(0, alternatives.length - 1)] = picked;
   }
-  const shift = retry && alternatives.length ? 1 + rank(key + ':retry') % alternatives.length : 0;
+  const shift = retry && alternatives.length ? 1 + (rank(key + ':retry') + Math.max(0,round-1)) % alternatives.length : 0;
   const slot = (rank(key) + shift) % (alternatives.length + 1);
   alternatives.splice(slot, 0, answer);
   return alternatives;
@@ -185,6 +185,9 @@ const symbols: Record<string, string> = {
   踢足球:'⚽', 放风筝:'🪁', 骑自行车:'🚴', 堆雪人:'⛄', 游泳:'🏊', 跑:'🏃', 读:'📖', 看:'👀', 听:'👂', 说:'🗣️',
   下雨的:'🌧️', 多云的:'☁️', 下雪的:'🌨️', 有风的:'🌬️', 晴朗的:'☀️', 雨伞:'☂️', 春天:'🌷', 夏天:'🏖️', 秋天:'🍂', 冬天:'⛄',
   礼物:'🎁', 圣诞老人:'🎅', 圣诞树:'🎄', 起床:'⏰', 去睡觉:'😴',
+  兄弟:'👬',姐妹:'👭',爸爸:'👨',妈妈:'👩',老师:'🧑‍🏫',先生:'👨‍💼',对不起:'🙇',洗:'🫧',刷:'🪥',飞:'🪽',喜欢:'💓',是的:'✅',不:'❌',
+  玩偶:'🧸',鱼肉:'🐟',饿的:'🍽️',口渴的:'🥤',半身裙:'👗',打扫:'🧹',玩具:'🧸',推:'🫸',大喊:'📣',攀爬:'🧗',拍球:'🏀',湖:'🏞️',小山:'⛰️',圣诞节:'🎄',卡片:'💌',新年:'🎆',
+  欢乐的:'😊',快乐的:'😄',天气:'🌤️',最喜欢的:'💖',吃早饭:'🥣',去上学:'🎒',吃午饭:'🍱',回家:'🏡',吃晚饭:'🍽️',
   一:'①', 二:'②', 三:'③', 四:'④', 五:'⑤', 六:'⑥', 七:'⑦', 八:'⑧', 九:'⑨', 十:'⑩',
   十一:'⑪', 十二:'⑫', 十三:'⑬', 十四:'⑭', 十五:'⑮', 二十:'⑳', 三十:'㉚', 四十:'㊵', 五十:'㊿',
 };

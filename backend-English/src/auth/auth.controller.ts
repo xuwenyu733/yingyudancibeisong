@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Query, Headers, Ip, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { EraseDto, GuardianRoomDto, RoomApprovalDto, GuardianService } from './guardian';
 import { AuthGuard } from './auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -92,8 +92,15 @@ export class AuthController {
 
   @Get('devices')
   @UseGuards(AuthGuard)
-  devices(@CurrentUser() parent: ParentUser) {
-    return this.authService.devices(parent);
+  devices(@CurrentUser() parent: ParentUser,@Query('cursor') cursor?:string) {
+    return this.authService.devices(parent,cursor);
+  }
+
+  @Post('devices/:id/alias')
+  @UseGuards(AuthGuard)
+  alias(@CurrentUser() parent:ParentUser,@Param('id',ParseUUIDPipe) id:string,@Body('alias') alias:unknown,@Headers('x-guardian-grant') grant?:string){
+    this.guardian.require(parent,grant);
+    return this.authService.alias(parent,id,alias);
   }
 
   @Post('devices/:id/revoke')

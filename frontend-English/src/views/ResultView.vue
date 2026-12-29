@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useRevisit } from "../utils/revisit"
+import { validPracticeReceipt } from "../utils/practice-recap"
+
 import { useResultAction } from '../utils/today-plan'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../utils/room-lesson'
@@ -22,8 +25,11 @@ const temporary = ref(false)
 const completedActivity = ref<RoomActivity>()
 const followUp = useResultAction()
 const { action } = followUp
+const {selected,warning,checking,playable,toggle,begin,retrieve,reset,pronounce,playing,hint,cancel}=useRevisit(()=>recap.value,id=>void router.push({path:'/study',query:{mode:'review',selection:id}}))
+onUnmounted(cancel)
 function refreshReceipt(event?: Event) {
   const id = route.query.receipt
+  if(recap.value?.sessionId!==id)reset()
   recap.value = typeof id === 'string' ? readResultReceipt(id) : null
   followUp.refresh(recap.value, event?.type === 'storage' && (event as StorageEvent).key?.startsWith('wq-practice-recap-v1:'))
   temporary.value = !!recap.value && resultOnlyOnPage(recap.value)
@@ -41,9 +47,11 @@ onUnmounted(() => window.removeEventListener('storage', refreshReceipt))
 const highlight = computed(() => practiceHighlight(recap.value, completedActivity.value))
 const result = computed(() => recap.value?.result)
 const breakdown = computed(() => practiceBreakdown(result.value))
+const receiptRequested=computed(()=>!!route.query.receipt)
+const linkIncomplete=computed(()=>!receiptRequested.value && ('total' in route.query || 'correct' in route.query))
 const correct = computed(() => result.value?.correct ?? Number(route.query.correct))
 const total = computed(() => result.value?.total ?? Number(route.query.total))
-const valid = computed(() => (!('receipt' in route.query) || !!recap.value) && Number.isInteger(correct.value) && Number.isInteger(total.value) && total.value > 0 && correct.value >= 0 && correct.value <= total.value)
+const valid = computed(() => (!('receipt' in route.query) || !!recap.value) && (!!recap.value || /^\d+$/.test(String(route.query.correct)) && /^\d+$/.test(String(route.query.total))) && Number.isSafeInteger(correct.value) && Number.isInteger(total.value) && total.value > 0 && correct.value >= 0 && correct.value <= total.value)
 const retest = computed(() => retestAction(recap.value))
 const isAssessment = computed(() => !!result.value?.assessment)
 const assessmentDays = computed(() => result.value?.assessmentDays ?? 7)
@@ -70,7 +78,7 @@ const accuracy = computed(() =>
 <template>
   <section class="result-page">
     <div v-if="!valid" class="card result">
-      <h1 ref="resultHeading" tabindex="-1">还没有练习结果</h1><p class="muted">完成一组练习后，就可以在这里查看表现。</p>
+      <h1 ref="resultHeading" tabindex="-1">{{linkIncomplete?"成绩链接不完整":"还没有练习结果"}}</h1><span class="muted" v-if="route.query.receipt">这台设备暂时没有这组明细，请核对当前档案。</span><span class="muted" v-else>{{linkIncomplete?"原链接中的题数或答对数有误，请回到学习页查看记录。":"完成一组练习后，就可以在这里查看表现。"}}</span><button v-if="validPracticeReceipt(route.query.receipt)" class="btn line" :disabled="checking" @click="retrieve(route.query.receipt,refreshReceipt)">{{checking?"正在核对…":"核对本组成绩"}}</button><span v-if="warning" role="status">{{warning}}</span>
       <router-link to="/home" class="btn">回到今日冒险</router-link>
     </div>
     <div v-else class="card result">
@@ -93,7 +101,11 @@ const accuracy = computed(() =>
       <p v-if="recap?.correctionCounts?.hint" class="muted">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</p>
       <p v-if="recap?.correctionCounts?.reading" class="muted">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</p>
       <p v-if="breakdown">{{ breakdown }}</p>
-      <p v-if="result?.uncreditedAnswers" class="muted">其中 {{ result.uncreditedAnswers }} 题已保存为巩固练习。</p>
+      <p v-if="result?.priorSubmission" role="status" class="muted">另一页已交过不同答案，当前显示第一次交卷的成绩，没有重复结算。</p>
+        <p v-if="result?.submittedDay" class="muted">跨日补交 · 计入原练习日 {{result.day}}，于 {{result.submittedDay}} 同步。</p>
+        <p v-if="result?.archivedScore" class="muted">词表有过调整。成绩保留交卷时的题目，覆盖进度按当前可学词计算。</p>
+        <p v-if="result?.activeSeconds && result.activeSeconds>0" class="muted">本次有效练习约 {{Math.ceil(result.activeSeconds/60)}} 分钟，按前台操作估算。</p>
+        <p v-if="result?.uncreditedAnswers" class="muted">其中 {{ result.uncreditedAnswers }} 题已保存为巩固练习。</p>
       <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="points-earned">+{{ result.earnedPoints }} 商城积分</p>
       <p v-if="result && !isAssessment && (result.earnedPoints ?? 0) > 0" class="muted">进屋时会同步同额小屋积分，两边可以分开使用。</p>
       <p v-if="isAssessment && result?.independentCorrect != null" class="muted">首答独立答对 {{ result.independentCorrect }} 词</p>
@@ -114,6 +126,7 @@ const accuracy = computed(() =>
           <strong lang="en">{{ item.spelling }}</strong> · {{ item.meaning }}
           <div class="muted">{{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</div>
           <div v-if="reviewMistake(item)" class="fix-suggestion">{{ reviewMistake(item) }}</div>
+          <template v-if="!item.unavailable"><button class="word-sound" v-if="item.audioUrl" :aria-label="'听发音 '+item.spelling" @click="pronounce(item)">听发音</button><button class="word-sound" v-if="item.audioUrl" :aria-label="'慢速听 '+item.spelling" @click="pronounce(item,true)">慢速听</button><button class="word-sound" :aria-pressed="selected.includes(item.wordId)" @click="toggle(item.wordId)">{{selected.includes(item.wordId)?"已选择":"选入复习"}}</button><span v-if="playing===item.wordId" role="status">{{hint}}</span></template><span v-else>词条已更新，保留原成绩，暂不重练。</span>
         </div>
       </details>
       <button v-if="route.query.from === 'tasks' || route.query.from === 'partner'" type="button" class="btn line" @click="backToTasks">
@@ -124,7 +137,7 @@ const accuracy = computed(() =>
         <router-link v-if="activity" class="btn line" :to="{ path: '/partner', query: { activity, returnReceipt: recap?.sessionId }, state: { openRoomForReceipt: recap?.sessionId || '' } }">{{ completedActivity ? '回看小屋任务' : activityLabel(activity) }}</router-link>
         <router-link v-else class="btn line" to="/partner">去伙伴小屋</router-link>
         <button v-if="recap" type="button" class="btn line" @click="again">{{ action.label }}</button>
-        <router-link v-if="recap?.wrongs.length" :to="{path:'/study',query:{mode:'review',focus:retest.focus,retestReceipt:recap.sessionId}}" class="btn line">{{ retest.label }}</router-link>
+        <span v-if="warning" role="status">{{warning}}</span><button class="btn line" v-if="selected.length" @click="begin">只练选中 {{selected.length}} 词</button><router-link v-if="recap && playable.length" :to="{path:'/study',query:{mode:'review',focus:retest.focus,retestReceipt:recap.sessionId}}" class="btn line">{{ retest.label }}</router-link>
       </div>
     </div>
   </section>
@@ -213,4 +226,5 @@ const accuracy = computed(() =>
 .unit-coverage{display:grid;gap:6px;margin:14px 0;padding:14px;border:1px solid #b0d7c9;border-radius:16px;color:#154e42;background:#f3fbf8;text-align:left}
 .unit-coverage>*{margin:0;line-height:1.5}
 .unit-coverage .btn{min-height:44px;margin:2px 0 0}
+.word-sound{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:5px 6px 2px 0;border:1px solid #b7dacf;background:#effaf6;border-radius:12px;color:#164941;font-size:14px;padding:6px 10px;cursor:pointer}.word-sound[aria-pressed=true]{background:#12634f;color:white}
 </style>

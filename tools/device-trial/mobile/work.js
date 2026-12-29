@@ -20,80 +20,140 @@ import { ReportsService } from 'svc/reports/reports.service';
 import { RemindersService } from 'svc/reminders/reminders.service';
 
 import { zlibSync, unzlibSync } from 'fflate';
-let usePhone=false,request=0;
+import plan from '../build/snapshot.json';
+import {needsSnapshotUpgrade,upgradeSnapshot} from './upgrade.mjs';
+let usePhone=false,request=0,readOnlyBackup=false;
 const jobs=new Map();
+const failure=(message,status=503)=>Object.assign(Error(message),{status});
 function native(storage,payload) {
  return new Promise((ok,no)=>{
    const rid=++request;
-   jobs.set(rid,result=>result===false ? no(Error('Cannot persist locally')):ok(result));
+   const timer=setTimeout(()=>{
+     jobs.delete(rid);
+     no(failure('设备尚未确认本地存档，请重新打开核对，勿反复提交。'));
+   },11000);
+   jobs.set(rid,result=>{
+     clearTimeout(timer);
+     if(!result || typeof result!=='object'){no(failure('设备存储未响应，请重新打开。'));return}
+     if(result.error){no(failure(result.error,result.conflict?409:503));return}
+     ok(result.value);
+   });
    postMessage({storage,revision,payload,rid});
  });
 }
 const encode=bytes=>Buffer.from(zlibSync(bytes,{level:1})).toString('base64');
-async function readLocal() {
- if(usePhone) {
-   const text=await native('read');
-   if(text){
-     const ix=text.indexOf('\n');
-     if(ix<=0||!/^\d+$/.test(text.slice(0,ix)))throw Error('Snapshot unavailable');
-     return {revision:Number(text.slice(0,ix)),bytes:unzlibSync(Buffer.from(text.slice(ix+1),'base64'))};
-   }
- }
- if(!disk)disk=await openDisk();
- const raw=await new Promise((ok,no)=>{
-   const q=disk.transaction('data').objectStore('data').get(KEY);
+const KEY='family.sqlite',BACKUP='prior.sqlite';
+let disk,memory,revision=0,app,engine;
+const sha=s=>createHash('sha256').update(s).digest('hex');
+async function openDisk(){
+ if(!disk)disk=await new Promise((resolve,reject)=>{
+   const req=indexedDB.open('wq-mobile-learning',1);
+   req.onupgradeneeded=()=>req.result.createObjectStore('data');
+   req.onsuccess=()=>{const db=req.result; db.onversionchange=()=>{db.close();disk=undefined;};resolve(db);};
+   req.onblocked=()=>reject(failure('请关闭其他正在使用同一档案的页面，再重新打开。'));
+   req.onerror=()=>reject(req.error);
+ }).catch(error=>{disk=undefined;throw error});
+ return disk;
+}
+async function fromBrowser(key){
+ const store=await openDisk();
+ return new Promise((ok,no)=>{
+   const q=store.transaction('data').objectStore('data').get(key);
    q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);
  });
- if(usePhone&&raw){
+}
+function unpack(text){
+ const ix=text.indexOf('\n');
+ if(ix<=0||!/^\d+$/.test(text.slice(0,ix)))throw Error('Snapshot unavailable');
+ return {revision:Number(text.slice(0,ix)),bytes:unzlibSync(Buffer.from(text.slice(ix+1),'base64'))};
+}
+async function readLocal(backup=false){
+ if(usePhone){
+   const text=await native(backup?'readBackup':'read');
+   if(text)return unpack(text);
+ }
+ const raw=await fromBrowser(backup?BACKUP:KEY);
+ if(usePhone&&raw&&!backup){
+   // Do not install an unreadable legacy file as the phone's primary copy.
+   const legacy=new engine.Database(raw.bytes.slice());
+   try{if(legacy.exec('PRAGMA quick_check(1)')[0]?.values[0]?.[0]!=='ok')throw Error('Invalid legacy file')}
+   finally{legacy.close()}
    revision=0;
-   await native('write',encode(raw.bytes));
-   return {...raw,revision:1};
+   await verifiedWrite(encode(raw.bytes),0);
+   const verified=unpack(await native('read'));
+   if(verified.revision!==1||sha(verified.bytes)!==sha(raw.bytes))throw Error('Transfer verification failed');
+   // Delete only the exact legacy revision copied above.
+   const tx=disk.transaction('data','readwrite');
+   const source=tx.objectStore('data'),latest=source.get(KEY);
+   latest.onsuccess=()=>{if(latest.result?.revision===raw.revision && latest.result.bytes && sha(latest.result.bytes)===sha(raw.bytes))source.delete(KEY)};
+   return verified;
  }
  return raw;
 }
-const KEY='family.sqlite';
-let disk, memory, revision=0, app, engine;
-const sha=s=>createHash('sha256').update(s).digest('hex');
-async function openDisk(){
- return new Promise((resolve,reject)=>{
-  const req=indexedDB.open('wq-mobile-learning',1);
-  req.onupgradeneeded=()=>req.result.createObjectStore('data');
-  req.onsuccess=()=>{const db=req.result; db.onversionchange=()=>{db.close();disk=undefined;};resolve(db);};
-  req.onblocked=()=>reject(Error('Storage is busy'));
-  req.onerror=()=>reject(req.error);
+async function verifiedWrite(payload,expected){
+ try{await native('write',payload)}catch(error){
+   // A lost receipt is not a failed write. Check that exactly this payload and
+   // the next revision were durably recorded. Never replay a mutation here.
+   if(error?.status===409)throw error;
+   const current=await native('read').catch(()=>null);
+   if(current!==(expected+1)+'\n'+payload)throw error;
+ }
+}
+async function commitSnapshot(bytes,expected,backup) {
+ if(usePhone){
+   if(backup)await native('backup',encode(backup.bytes));
+   await verifiedWrite(encode(bytes),expected);
+   return;
+ }
+ const target=await openDisk();
+ await new Promise((resolve,reject)=>{
+   const tx=target.transaction('data','readwrite',{durability:'strict'});
+   const table=tx.objectStore('data'),get=table.get(KEY);
+   let conflict=false;
+   get.onsuccess=()=>{
+     if((get.result?.revision||0)!==expected){conflict=true;tx.abort();return}
+     if(backup)table.put(backup,BACKUP);
+     table.put({bytes,revision:expected+1},KEY);
+   };
+   tx.oncomplete=resolve;
+   tx.onabort=()=>reject(conflict?failure('另一页已有更新。请重新读取最新档案后再操作。',409):failure('本机未能保存，请检查可用空间。'));
  });
 }
-async function load(){
- const prev=await readLocal();
- revision=prev?.revision||0;
- const sqlite = new engine.Database(prev?prev.bytes:library.slice());
- if(sqlite.exec('PRAGMA quick_check')[0]?.values[0][0]!=='ok') throw Error('Storage check failed');
- // Offline snapshots predate the new optional family reminder time. Apply
- // the additive change in memory; the ordinary revision-safe write persists it.
- if(prev && !sqlite.exec("PRAGMA table_info('ReminderSetting')")[0]?.values.some(row=>row[1]==='reminderTime')){
-   sqlite.run('ALTER TABLE "ReminderSetting" ADD COLUMN "reminderTime" TEXT');
+async function load(prev=undefined){
+ prev=prev||await readLocal(readOnlyBackup);
+ if(readOnlyBackup&&!prev)throw failure('升级前备份不可用，原件未替换。');
+ const priorRevision=revision=prev?.revision||0;
+ const db=new engine.Database(prev?prev.bytes.slice():library.slice());
+ try {
+   if(needsSnapshotUpgrade(db,plan)){
+     const seed=new engine.Database(library.slice());
+     try{upgradeSnapshot(db,seed,plan)}finally{seed.close()}
+     if(prev && !readOnlyBackup){
+       const next=db.export();
+       const check=new engine.Database(next.slice());
+       try{if(needsSnapshotUpgrade(check,plan))throw Error('Verification failed')}finally{check.close()}
+       await commitSnapshot(next,priorRevision,prev);revision++;
+     }
+   }
+   const old=memory;
+   setDatabase(db); memory=db;
+   old?.close();
+ }catch(error){
+   db.close();
+   if(error.status)throw error;
+   throw failure('本机存档升级未完成，原件未替换。请保留应用与档案，使用新版重试或向管理员寻求协助。');
  }
- if(memory)memory.close();
- memory=sqlite;
- setDatabase(sqlite);
 }
-function commit(){
+async function commit(){
  const bytes=memory.export();
  memory.run('PRAGMA foreign_keys=ON;');
- return new Promise((resolve,reject)=>{
-  if(usePhone){
-    native('write',encode(bytes)).then(()=>{revision++;resolve()},reject);return;
-  }
-  const tx=disk.transaction('data','readwrite',{durability:'strict'});
-  const table=tx.objectStore('data');
-  const get=table.get(KEY);
-  get.onsuccess=()=>{
-    if((get.result?.revision||0)!==revision){tx.abort();return;}
-    table.put({bytes,revision:revision+1},KEY);
-  };
-  tx.oncomplete=()=>{revision++;resolve()};
-  tx.onabort=()=>reject(tx.error||Error('Phone storage busy'));
- });
+ await commitSnapshot(bytes,revision);
+ revision++;
+}
+async function checkRevision(){
+ if(usePhone || readOnlyBackup)return;
+ const stored=await fromBrowser(KEY);
+ if(stored && stored.revision!==revision)await load(stored);
 }
 async function boot(){
  globalThis.DATABASE_URL='file:learning.db';
@@ -118,9 +178,11 @@ async function boot(){
 const token=parent=>btoa(JSON.stringify({sub:parent.id})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')+'.'+sha(parent.openid);
 function denied(){throw Object.assign(Error('请重新进入本机体验。'),{status:401});}
 async function run({path,method='GET',data={},header={}}){
+ const [route,qs]=path.split('?');path=route;const search=new URLSearchParams(qs);
  if(path==='/auth/options')return {browserEnabled:true};
  const {prisma,study,children,books,weekly,econ,reminders}=app;
  const post=method==='POST';
+ if(readOnlyBackup&&post&&path!=='/auth/browser')throw failure('正在只读检查旧档案，请到家长中心导出，重启后返回原应用。',409);
  let parent=await prisma.parent.findFirst();
  if(path==='/auth/browser' && post) {
    if(!parent) parent=await prisma.parent.create({data:{id:randomUUID(),openid:sha(randomUUID()+randomUUID()),nickname:'本机体验'}});
@@ -158,18 +220,18 @@ async function run({path,method='GET',data={},header={}}){
  if(path==='/wrong-words')return study.wrongWords(parent);
  if(path==='/reports/weekly')return weekly.weekly(parent);
  if(path==='/economy/missions')return econ.missionStatus(parent);
- if(path==='/economy/wallet')return econ.getWallet(parent);
+ if(path==='/economy/wallet')return econ.getWallet(parent,search.get('cursor')||undefined);
  if(path==='/economy/shop')return econ.catalog(parent);
  if(path==='/economy/inventory')return econ.inventory(parent);
  if(path==='/economy/check-in'&&post)return econ.checkIn(parent);
  if(a[1]==='economy'&&post){
-    if(a[2]==='tasks'&&a[4]==='claim')return econ.claimTask(parent,a[3]);
+    if(a[2]==='tasks'&&a[4]==='claim')return econ.claimTask(parent,a[3],data.day);
     if(a[2]==='shop'&&a[4]==='buy')return econ.buy(parent,a[3],data?.expectedPrice);
     if(a[2]==='inventory'&&['equip','disable'].includes(a[4]))return econ.equip(parent,a[3],a[4]==='equip');
  }
  if(path==='/reminders/status')return reminders.status(parent);
- if(path==='/reminders/enabled'&&post)return reminders.setEnabled(parent,data.enabled,data.reminderTime);
- if(path==='/reminders/accept'&&post)return reminders.markAccepted(parent);
+ if(path==='/reminders/enabled'&&post)return reminders.setEnabled(parent,data.enabled,data.reminderTime,data.expectedVersion);
+ if(path==='/reminders/accept'&&post)return reminders.markAccepted(parent,data.expectedVersion);
  if(path==='/reminders/preview'&&post)return reminders.preview(parent);
  throw new BadRequestException('此功能需要在线家庭服务，当前是本机测试版。');
 }
@@ -178,22 +240,26 @@ async function handle(msg) {
  let saving=false;
  try{
    if(!app)app=await boot();
+   else await checkRevision();
+   const before=memory.exec('SELECT total_changes()')[0].values[0][0];
    const data=await run(msg);
-   if(msg.method==='POST'||msg.path==='/economy/wallet'||msg.path==='/economy/missions'){
+   if(!readOnlyBackup && memory.exec('SELECT total_changes()')[0].values[0][0]!==before){
       saving=true;
       await commit();
       saving=false;
    }
    postMessage({id:msg.id,statusCode:200,data:JSON.parse(JSON.stringify(data))});
  }catch(e){
-
-   if(saving||!e.status||msg.method==='POST'){
-    try {await load()} catch{app=null}
+   if(app && (saving||!e.status||msg.method==='POST')){
+      try {await load()} catch{app=null}
    }
-   postMessage({id:msg.id,statusCode:e.status||500,data:{message:e.status?e.message:saving?'手机空间不足或正在写入，请留出空间再试。':'本机学习资料暂时无法打开，请重新进入。'}});
+   let backupAvailable=false;
+   if(!app && !readOnlyBackup){try{backupAvailable=!!await readLocal(true)}catch{}}
+   postMessage({id:msg.id,backupAvailable,statusCode:e.status||500,data:{message:e.status?e.message:saving?'手机空间不足或正在写入，请留出空间再试。':'本机学习资料暂时无法打开，请保留原应用并重试。'}});
  }
 }
 self.onmessage=e=>{
+ if(e.data.storage==='recover'){if(!app)readOnlyBackup=true;return;}
  if(e.data.storage==='native'){if(!app)usePhone=true;return;}
  if(e.data.storage==='reply'){const job=jobs.get(e.data.rid);jobs.delete(e.data.rid);job?.(e.data.result);return;}
  tail=tail.then(()=>handle(e.data),()=>handle(e.data))};

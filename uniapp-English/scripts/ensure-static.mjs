@@ -38,6 +38,16 @@ export function ensureStaticAssets(source, output) {
     }
   }
   walk(source, output);
+  // Keep the generated app voice library under its own manifest verifier.
+  function checkExtra(from,to,top=false){
+    for(const entry of readdirSync(to,{withFileTypes:true})){
+      if(top && entry.name==='pronunciation' && entry.isDirectory() && process.argv[2]==='app')continue;
+      const input=join(from,entry.name),file=join(to,entry.name);
+      if(!stat(input)) throw new Error('Unexpected stale static asset: '+file+'; rebuild into a clean output directory');
+      if(entry.isDirectory())checkExtra(input,file);
+    }
+  }
+  checkExtra(source,output,true);
   if (!total) throw new Error('No static assets found');
   return { total, restored };
 }

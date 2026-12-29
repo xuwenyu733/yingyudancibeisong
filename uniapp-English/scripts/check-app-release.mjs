@@ -43,6 +43,15 @@ export function clientReleaseProblems(target, env, manifest = {}) {
   if ((target === 'h5' || target === 'pc') && env.WQ_LOCAL_VOICE_PORT) {
     problems.push('正式网页不能使用本机试玩录音服务，请取消 WQ_LOCAL_VOICE_PORT');
   }
+  if (target==='app' || target==='mp-weixin') {
+    if(typeof manifest.versionName!=='string' || !/^\d+\.\d+\.\d+$/.test(manifest.versionName) ||
+      !/^[1-9]\d*$/.test(String(manifest.versionCode)) || !Number.isSafeInteger(Number(manifest.versionCode))) {
+      problems.push('manifest.json 需要三段版本名和正整数版本号');
+    } else if(env.WQ_PREVIOUS_VERSION_CODE &&
+      (!/^[1-9]\d*$/.test(env.WQ_PREVIOUS_VERSION_CODE) || Number(manifest.versionCode)<=Number(env.WQ_PREVIOUS_VERSION_CODE))) {
+      problems.push('本次版本号必须大于上个发布版本');
+    }
+  }
   if (target === 'app' && (typeof manifest.appid !== 'string' || !/^__UNI__[A-F0-9]{7,}$/i.test(manifest.appid))) {
     problems.push('manifest.json 缺少已注册的 DCloud 应用 ID');
   }
@@ -67,7 +76,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const targets = target === 'all' ? ['pc','h5','app','mp-weixin'] : [target];
   for (const client of targets) {
     const base = client === 'pc' ? '../../frontend-English/' : '../';
-    const env = loadEnv('production', fileURLToPath(new URL(base, import.meta.url)), ['VITE_', 'WQ_LOCAL_VOICE_PORT']);
+    const env = loadEnv('production', fileURLToPath(new URL(base, import.meta.url)), ['VITE_', 'WQ_LOCAL_VOICE_PORT','WQ_PREVIOUS_VERSION_CODE']);
     const manifest = client === 'pc' || client === 'h5' ? {} :
       uniCli.parseJson(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'), true);
     const problems = clientReleaseProblems(client, env, manifest);

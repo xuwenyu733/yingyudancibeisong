@@ -12,7 +12,7 @@ import { pairPage } from './pages.mjs';
 // These are application routes, never a general-purpose forwarder. In
 // particular a LAN request must not be treated like a local database admin.
 const learning = [
-  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|review|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/revoke)?|logout)$/,
+  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|review|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/(?:revoke|alias))?|logout)$/,
   /^\/api\/children\/offline-import$/,
   /^\/api\/children(?:\/[A-Za-z0-9_-]+\/(?:current|daily-goal|textbook))?$/,
   /^\/api\/(?:textbooks|units\/[\w.-]+\/words|wrong-words|reports\/weekly|reminders\/(?:status|enabled|accept|preview))$/,
@@ -23,7 +23,7 @@ const learning = [
 const rooms = [
   /^\/api\/v1\/room-access\/(?:ticket|redeem|status|revoke|heartbeat|guardian)$/,
   /^\/api\/v1\/(?:save|economy\/action|life\/(?:state|gallery|action)|designs\/(?:publish|revoke|current|s[0-9a-f]{24}|\d{4}))$/,
-  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|messages-read|clear-chat|visit|request|respond|remove|block|report|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
+  /^\/api\/v1\/social\/(?:enter|me|overview|visitors|search|messages|messages-read|clear-chat|visit|request|respond|withdraw|remove|block|report|reports|invite|invitation|visit-presence|visit-action|host-presence|name|updates-ticket)$/,
 ];
 const mime = { '.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript',
   '.webmanifest':'application/manifest+json','.json':'application/json','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml',
@@ -125,8 +125,9 @@ async function proxy(req,res,service,port,origin) {
     res.writeHead(response.statusCode||502,allowed);
     response.pipe(res);
   });
-  target.on('error',()=>fail(res,502,'家庭电脑上的服务暂时没启动，请稍后重试。'));
-  target.on('timeout',()=>target.destroy());
+  let timedOut=false;
+  target.on('error',()=>fail(res,timedOut?504:502,timedOut?(write?'等待结果较久，可能已经保存。请先核对记录再决定是否重试。':'读取超时，请重新加载。'):'家庭电脑上的服务暂时没启动，请稍后重试。'));
+  target.on('timeout',()=>{timedOut=true;target.destroy();});
   res.once('close',()=>{ if(!res.writableFinished) target.destroy(); });
   target.end(payload || undefined);
 }
@@ -204,11 +205,13 @@ export async function createGateway({host,port,tls,ports,directory,pair}) {
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')) return fail(res,415);
         const data=await body(req,96).then(b=>JSON.parse(b.toString('utf8'))).catch(()=>({}));
         const {status,cookie}=pair.exchange(data?.code,req.socket.remoteAddress);
-        if (status!==200) return fail(res,status,status===429?'尝试太多，请等一分钟再试。':'配对码已用过、已过期或不正确，请看电脑上的新码。');
+        if(status===429)res.setHeader('Retry-After','60');
+      if (status!==200) return fail(res,status,status===429?'尝试太多，请等一分钟再试。':'配对码已用过、已过期或不正确，请看电脑上的新码。');
         res.writeHead(200,{'Content-Type':'application/json','Set-Cookie':cookie}).end('{"ok":true}');
         return;
       }
       const paired=pair.authorized(req);
+    if(path==='/connection'&&req.method==='GET')return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({paired}));
       if (!paired && (path==='/' || path==='/connect' || path==='/index.html') && req.method==='GET') return html(res,pairPage());
       if (!paired) return fail(res,428,'请在家庭电脑上打开配对页，用手机重新配对。');
       if (path==='/connect') return res.writeHead(303,{Location:'/'}).end();

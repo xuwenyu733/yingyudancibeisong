@@ -2,7 +2,7 @@
   <view ref="profileForm" class="page">
     <button v-if="fromParent" class="return-parent" @click="backParent">‹ 返回家长中心</button>
     <view class="intro">
-      <view class="heading">先认识一下，未来的单词探险家</view>
+      <view class="heading" role="heading" aria-level="1">先认识一下，未来的单词探险家</view>
       <text class="muted">家长可协助填写，学习计划以后也能调整</text>
     </view>
 
@@ -19,12 +19,13 @@
         </view>
         <template v-if="transfer">
           <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
+        <text class="muted">{{transfer.summary}}</text>
           <text class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</text>
           <text data-native-input-label="restore-name">家庭账号</text>
           <input id="restore-name" class="field" v-model.trim="importAccount" aria-label="家庭账号" maxlength="32" placeholder="接收档案的家庭账号" />
           <text data-native-input-label="restore-password">家庭密码</text>
           <input id="restore-password" class="field" :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" :password="true" aria-label="家庭密码" maxlength="128" placeholder="输入家庭密码确认" />
-          <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
+          <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在迁入…' : transfer.count ? '确认导入，开始学习' : '只迁入档案设置' }}</button>
           <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消导入</button>
         </template>
         <text v-if="transferMessage" role="status" class="form-error">{{ transferMessage }}</text>
@@ -51,9 +52,9 @@
         </button>
       </view>
 
-      <text class="hint avatar-help">头像上会显示昵称的第一个字</text>
+      <text class="hint avatar-help">头像显示昵称首字。头像颜色保存在本机，换设备可重新选择。</text>
       <text class="label" data-native-input-label="child-nickname">你的昵称</text>
-      <input id="child-nickname" :disabled="locked" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
+      <text v-if="submitError==='请填写孩子昵称'" role="alert">请填写孩子昵称</text><input id="child-nickname" :focus="nameFocus" @blur="nameFocus=false" :disabled="locked" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
       <text id="child-nickname-help" class="hint">伙伴会这样称呼你</text>
 
       <text class="label">正在读哪个学段？</text>
@@ -103,12 +104,14 @@
           {{ goal }}词
         </button>
       </view>
+      <OptionPicker label="自选新词数" :range="targetOptions" :value="dailyGoal-1" :disabled="locked" @change="dailyGoal=Number($event.detail.value)+1"><view class="field picker">自选每天 {{dailyGoal}} 个新词 ▾</view></OptionPicker>
+      <button v-if="fromParent" class="btn btn-line" :disabled="locked" :aria-pressed="backAfter" @click="backAfter=!backAfter">{{backAfter?"建档后回到家长中心":"建档后去学习，点此改为返回家长中心"}}</button>
       <button class="pill pace-choice" :aria-pressed="paceWithReviews" :disabled="locked"
         :class="{active: paceWithReviews}" @click="paceWithReviews = !paceWithReviews">
         给复习留时间 · {{ paceWithReviews ? '已开启' : '已关闭' }}
       </button>
       <text class="hint">开启后，复习多时首页会少推荐新词。家长可随时调整开关和每日目标（1–30 词）。</text>
-      <text v-if="submitError" class="form-error" role="alert">{{ submitError }}</text>
+      <text v-if="submitError && nickname.trim()" class="form-error" role="alert">{{ submitError }}</text>
 
       <button class="btn submit" :disabled="loading || loadingBooks || !!bookError || !gradeBooks[volumeIndex]" @click="submit">
         {{ loading ? "保存中..." : retry ? "查询保存结果" : "创建档案，开始冒险" }}
@@ -146,7 +149,7 @@
 <script setup lang="ts">
 import OptionPicker from "../../components/OptionPicker.vue";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
-import { computed, ref, watch, onUnmounted } from "vue";
+import { computed, ref, watch, nextTick, onUnmounted } from "vue";
 import { useFirstTransfer } from "../../utils/family-devices";
 const { canRestore, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, choosingArchive, restoreArchive, clearTransfer, disposeTransfer,
   transfer, transferMessage, importAccount, importPassword, importing } = useFirstTransfer(() => {
@@ -165,7 +168,11 @@ const profileForm = ref<unknown>(null);
 useH5InputLabels(profileForm,['child-nickname','restore-name','restore-password']);
 // #endif
 
-const goals = [10, 15, 20];
+const goals = [5,10,15,20];
+const targetOptions=Array.from({length:30},(_,i)=>(i+1)+' 词');
+const backAfter=ref(false);
+const nameFocus=ref(false);
+const preferred=new Map<string,{grade:number;book:string}>();
 function backParent() { uni.switchTab({ url: "/pages/parent/index" }); }
 const fromParent = ref(false);
 onLoad(query => { fromParent.value = query?.from === "parent"; });
@@ -207,16 +214,17 @@ const passMeta = computed(() => {
   return book ? `${gradeLabel(book.grade)} · ${book.volume}` : gradeLabels.value[gradeIndex.value];
 });
 
-watch(stage, () => {
-  gradeIndex.value = stage.value === "junior" ? 0 : 2;
-  volumeIndex.value = 0;
-});
-
-watch(gradeIndex, () => {
-  volumeIndex.value = 0;
-});
+watch(stage,(value)=>{
+  const next=preferred.get(value)
+  gradeIndex.value=next?.grade??(value==='junior'?0:2)
+})
+watch(gradeIndex,()=>{
+  const selected=preferred.get(stage.value)?.book
+  volumeIndex.value=Math.max(0,gradeBooks.value.findIndex(book=>book.id===selected))
+})
 
 function setStage(next: "primary" | "junior") {
+  preferred.set(stage.value,{grade:gradeIndex.value,book:gradeBooks.value[volumeIndex.value]?.id||''})
   stage.value = next;
   try { uni.setStorageSync("wq_stage", next); } catch { /* The form remains usable. */ }
 }
@@ -231,7 +239,11 @@ async function submit() {
   submitError.value = "";
   const name = nickname.value.trim();
   if (!name) {
-    submitError.value = "请填写孩子昵称";
+    submitError.value='请填写孩子昵称';nameFocus.value=false;
+    await nextTick();nameFocus.value=true;
+    // #ifdef H5
+    document.querySelector<HTMLInputElement>('#child-nickname input')?.focus();
+    // #endif
     return;
   }
   const book = gradeBooks.value[volumeIndex.value];
@@ -256,7 +268,8 @@ async function submit() {
       uni.setStorageSync("wq_goal_"+child.id, selectedGoal);
       uni.setStorageSync("wq_stage", selectedStage);
     } catch { /* Optional preferences must not trigger a second creation. */ }
-    uni.switchTab({ url: "/pages/home/index" });
+    if(child.checkPacing)await new Promise<void>(ok=>uni.showModal({title:'已找回原档案',content:'原来的复习安排保持不变，请到家长中心核对。',showCancel:false,complete:()=>ok()}));
+    if(fromParent.value&&backAfter.value)backParent();else uni.switchTab({ url: "/pages/home/index" });
   } catch (error) {
     const status = (error as {status?:number})?.status;
     retry.value = learningSessionIsCurrent(owner) && (!status || status >= 500 || status === 408);

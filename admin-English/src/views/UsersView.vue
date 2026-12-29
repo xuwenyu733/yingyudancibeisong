@@ -28,61 +28,149 @@ const receiptKey = 'wq-admin-credit:' + session.user?.id
 const pending = ref<Credit | null>(null)
 try {
   const saved = JSON.parse(sessionStorage.getItem(receiptKey) || 'null')
-  if (typeof saved?.childId === 'string' && typeof saved.reason === 'string' &&
-      typeof saved.eventId === 'string' && Number.isSafeInteger(saved.amount) && saved.amount > 0) {
+  if (
+    typeof saved?.childId === 'string' &&
+    typeof saved.reason === 'string' &&
+    typeof saved.eventId === 'string' &&
+    Number.isSafeInteger(saved.amount) &&
+    saved.amount > 0
+  ) {
     pending.value = saved
     creditForm.value = { childId: saved.childId, amount: saved.amount, reason: saved.reason }
   }
-} catch { /* A new operation checks that it can persist before sending. */ }
-
-const target = computed(()=>children.value.find(c=>c.id===creditForm.value.childId))
-const lookup=ref('')
-const records=ref<Awaited<ReturnType<typeof manualCredits>>['items']>()
-const lookupNote=ref('')
-const childError=ref('')
-const parentError=ref('')
-let receiptVersion=0
-watch(()=>creditForm.value.childId,()=>{receiptVersion++;records.value=undefined;lookupNote.value='';lookup.value=''}, {flush:'sync'})
-watch(childQ,()=>{childrenVersion++;children.value=[];childTotal.value=0;if (!pending.value) creditForm.value.childId=''}, {flush:'sync'})
-async function checkHistory() {
-  if(!target.value && !pending.value)return
-  const version=++receiptVersion
-  records.value=undefined
-  lookupNote.value='正在核对…'
-  try {
-    const matches=await manualCredits(creditForm.value.childId, lookup.value.trim() || undefined)
-    if(version!==receiptVersion)return
-    records.value=matches.items
-    lookupNote.value=matches.items.length?'已入账的人工发放记录':'暂未查到入账记录，请核对孩子与编号，勿直接重复发放。'
-  } catch {if(version===receiptVersion)lookupNote.value='查询失败，请稍后重新查询。'}
+} catch {
+  /* A new operation checks that it can persist before sending. */
 }
+
+const target = computed(() => children.value.find((c) => c.id === creditForm.value.childId))
+const lookup = ref('')
+const records = ref<Awaited<ReturnType<typeof manualCredits>>['items']>()
+const lookupNote = ref('')
+const childError = ref('')
+const parentError = ref('')
+let receiptVersion = 0
+watch(
+  () => creditForm.value.childId,
+  (next, prior) => {
+    receiptVersion++
+    records.value = undefined
+    lookupNote.value = lookup.value = ''
+    if (!pending.value && prior && prior !== next) {
+      creditForm.value.amount = 10
+      creditForm.value.reason = '后台手动加积分'
+    }
+  },
+  { flush: 'sync' },
+)
+watch(
+  lookup,
+  () => {
+    receiptVersion++
+    records.value = undefined
+    lookupNote.value = ''
+  },
+  { flush: 'sync' },
+)
+const receipt = ref<Credit & { balance?: number; blocked?: boolean }>()
+const copied = ref('')
+async function copyReceipt() {
+  if (!receipt.value) return
+  try {
+    await navigator.clipboard.writeText(receipt.value.eventId)
+    copied.value = '编号已复制'
+  } catch {
+    copied.value = '请选中编号复制'
+  }
+}
+const unsearched = ref(false)
+watch(
+  childQ,
+  () => {
+    unsearched.value = true
+    childrenVersion++
+    children.value = []
+    childTotal.value = 0
+    if (!pending.value) creditForm.value.childId = ''
+  },
+  { flush: 'sync' },
+)
+const lookupDay = ref(''),
+  next = ref<string>(),
+  lookupAmount = ref<number>()
+watch([lookupAmount, lookupDay], () => {
+  receiptVersion++
+  records.value = undefined
+  lookupNote.value = ''
+  next.value = undefined
+})
+async function checkHistory(append = false) {
+  if (!target.value && !pending.value) return
+  const version = ++receiptVersion
+  if (!append) {
+    records.value = undefined
+    next.value = undefined
+  }
+  lookupNote.value = '正在核对…'
+  try {
+    const matches = await manualCredits(
+      creditForm.value.childId,
+      lookup.value.trim() || undefined,
+      append ? next.value : undefined,
+      lookupAmount.value || undefined,
+      lookupDay.value || undefined,
+    )
+    if (version !== receiptVersion) return
+    next.value = matches.next
+    records.value = [...(records.value || []), ...matches.items]
+    lookupNote.value = matches.items.length
+      ? '已入账的人工发放记录'
+      : '暂未查到入账记录，请核对孩子与编号，勿直接重复发放。'
+  } catch {
+    if (version === receiptVersion) lookupNote.value = '查询失败，请稍后重新查询。'
+  }
+}
+let parentUntil: string | undefined, childUntil: string | undefined
+const childSearching = ref(false)
 let parentsVersion = 0
 let childrenVersion = 0
 async function loadParents() {
   const version = ++parentsVersion
   try {
     const res = await fetchParents({
-      q: parentQ.value.trim() || undefined, page: parentPage.value, pageSize,
+      until: parentUntil,
+      q: parentQ.value.trim() || undefined,
+      page: parentPage.value,
+      pageSize,
     })
     if (version !== parentsVersion) return
-    parentError.value=''
+    parentUntil = res.until
+    parentError.value = ''
     parents.value = res.items
     parentTotal.value = res.total
-  } catch (error) { if (version === parentsVersion) throw error }
+  } catch (error) {
+    if (version === parentsVersion) throw error
+  }
 }
 
 async function loadChildren() {
   const version = ++childrenVersion
   try {
     const res = await fetchChildren({
-      q: childQ.value.trim() || undefined, page: childPage.value, pageSize,
+      until: childUntil,
+      q: childQ.value.trim() || undefined,
+      page: childPage.value,
+      pageSize,
     })
     if (version !== childrenVersion) return
-    childError.value=''
+    childUntil = res.until
+    childError.value = ''
     children.value = res.items
-    if(!pending.value && !target.value)creditForm.value.childId=''
+    unsearched.value = false
+    if (!pending.value && !target.value) creditForm.value.childId = ''
     childTotal.value = res.total
-  } catch (error) { if (version === childrenVersion) throw error }
+  } catch (error) {
+    if (version === childrenVersion) throw error
+  }
 }
 
 async function reload() {
@@ -100,6 +188,7 @@ async function reload() {
 onMounted(reload)
 
 async function searchParents() {
+  parentUntil = undefined
   parentPage.value = 1
   try {
     await loadParents()
@@ -109,11 +198,15 @@ async function searchParents() {
 }
 
 async function searchChildren() {
+  childUntil = undefined
+  childSearching.value = true
   childPage.value = 1
   try {
     await loadChildren()
   } catch (e) {
     childError.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    childSearching.value = false
   }
 }
 
@@ -157,12 +250,19 @@ function pickChild(c: ChildRow) {
 
 function clearCredit() {
   pending.value = null
-  try { sessionStorage.removeItem(receiptKey) } catch { /* replay is idempotent */ }
+  try {
+    sessionStorage.removeItem(receiptKey)
+  } catch {
+    /* replay is idempotent */
+  }
 }
 
 async function doCredit() {
   if (crediting.value || !session.isSuper) return
-  if(!pending.value && (!target.value || loading.value)) {error.value='请在当前列表重新选择要加分的孩子。';return}
+  if (!pending.value && (!target.value || loading.value)) {
+    error.value = '请在当前列表重新选择要加分的孩子。'
+    return
+  }
   const { childId, amount, reason } = pending.value || creditForm.value
   if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !reason.trim()) {
     error.value = '请填写孩子 ID、正整数积分和发放原因'
@@ -172,7 +272,9 @@ async function doCredit() {
   message.value = ''
   if (!pending.value) {
     try {
-      const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+      const eventId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+        n.toString(16).padStart(2, '0'),
+      ).join('')
       const operation = { childId: childId.trim(), amount, reason: reason.trim(), eventId }
       sessionStorage.setItem(receiptKey, JSON.stringify(operation))
       pending.value = operation
@@ -185,21 +287,34 @@ async function doCredit() {
   crediting.value = true
   try {
     const result = await creditWallet(operation.childId, {
-      amount: operation.amount, reason: operation.reason, eventId: operation.eventId,
+      amount: operation.amount,
+      reason: operation.reason,
+      eventId: operation.eventId,
     })
+    receipt.value = { ...operation, balance: result.balance }
+    copied.value = ''
     clearCredit()
     creditForm.value.childId = ''
     message.value = result.applied ? '积分已发放' : '这笔积分已入账，没有重复发放。'
-    try { await loadChildren() }
-    catch { error.value = '列表暂时无法刷新，积分已入账，请勿重新发放。' }
+    try {
+      await loadChildren()
+    } catch {
+      error.value = '列表暂时无法刷新，积分已入账，请勿重新发放。'
+    }
   } catch (e) {
     if (e instanceof AdminRequestError && e.status >= 400 && e.status < 500 && e.status !== 408) {
+      if (e.status === 409) {
+        receipt.value = { ...operation, blocked: true }
+        copied.value = ''
+      }
       clearCredit()
       error.value = e.message
     } else {
       error.value = '未收到发放结果，请核对这笔操作。重试不会重复发放。'
     }
-  } finally { crediting.value = false }
+  } finally {
+    crediting.value = false
+  }
 }
 </script>
 
@@ -217,9 +332,24 @@ async function doCredit() {
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
       <div class="toolbar"><strong>手动加积分</strong></div>
-      <p v-if="target" role="status">发给 {{target.nickname}} · {{target.grade}} 年级 · 家长 {{target.parentNickname}} · 当前 {{target.balance}} 分</p>
+      <div v-if="receipt" class="receipt">
+        <strong>{{ receipt.blocked ? '该编号存在冲突，请核对原单，勿重复发放' : '发放回单' }}</strong>
+        · 档案尾号 {{ receipt.childId.slice(-6) }} · {{ receipt.blocked ? '申请' : '入账' }}
+        {{ receipt.amount }} 分
+        <span v-if="!receipt.blocked"> · 余额 {{ receipt.balance }}</span>
+        <div>
+          <code>{{ receipt.eventId }}</code>
+          <button class="btn ghost sm" type="button" @click="copyReceipt">复制编号</button> {{ copied }}
+        </div>
+      </div>
+      <p v-if="target" role="status">
+        发给 {{ target.nickname }} · 尾号 {{ target.id.slice(-6) }} · {{ target.grade }} 年级 · 家长
+        {{ target.parentNickname }} · 当前 {{ target.balance }} 分
+      </p>
       <p v-else-if="!pending" class="hint">请先在下方孩子列表选中并核对档案。</p>
-      <p v-if="pending" style="overflow-wrap:anywhere">原操作编号 {{pending.eventId}} · 孩子 {{pending.childId}} · {{pending.amount}} 分</p>
+      <p v-if="pending" style="overflow-wrap: anywhere">
+        原操作编号 {{ pending.eventId }} · 孩子 {{ pending.childId }} · {{ pending.amount }} 分
+      </p>
       <p v-if="pending && !crediting" role="status">上次发放结果待确认，请用原操作编号核对。</p>
       <div class="form-grid">
         <label>
@@ -231,23 +361,69 @@ async function doCredit() {
             </option>
           </datalist>
         </label>
-        <label>数量<input :disabled="crediting || !!pending" ref="creditInput" v-model.number="creditForm.amount" type="number" min="1" /></label>
-        <label class="full">原因<input :disabled="crediting || !!pending" v-model="creditForm.reason" maxlength="200" /></label>
+        <label
+          >数量<input
+            :disabled="crediting || !!pending"
+            ref="creditInput"
+            v-model.number="creditForm.amount"
+            type="number"
+            min="1"
+        /></label>
+        <label class="full"
+          >原因<input :disabled="crediting || !!pending" v-model="creditForm.reason" maxlength="200"
+        /></label>
       </div>
-      <button class="btn" type="button" @click="doCredit" :disabled="crediting || (!pending && (!target || loading)) || !creditForm.childId.trim() || !creditForm.reason.trim() || !Number.isSafeInteger(creditForm.amount) || creditForm.amount < 1">{{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}</button>
-      <details v-if="target || pending" style="margin-top:12px">
+      <button
+        class="btn"
+        type="button"
+        @click="doCredit"
+        :disabled="
+          crediting ||
+          (!pending && (!target || loading)) ||
+          !creditForm.childId.trim() ||
+          !creditForm.reason.trim() ||
+          !Number.isSafeInteger(creditForm.amount) ||
+          creditForm.amount < 1
+        "
+      >
+        {{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}
+      </button>
+      <details v-if="target || pending" style="margin-top: 12px">
         <summary>查这位孩子的人工加分记录</summary>
-        <div class="toolbar"><input aria-label="操作编号" v-model="lookup" placeholder="留空查最近 20 笔" maxlength="200" />
-        <button class="btn line" type="button" @click="checkHistory">只查入账结果</button></div>
-        <p role="status">{{lookupNote}}</p>
-        <p v-for="r in records" :key="r.eventId">{{beijingTime(r.createdAt)}} · 加 {{r.delta}} 分 · 余额 {{r.balanceAfter}} · 编号 {{r.eventId}}</p>
+        <div class="toolbar">
+          <input aria-label="操作编号" v-model="lookup" placeholder="留空查最近 20 笔" maxlength="200" />
+          <button class="btn line" type="button" @click="checkHistory()">只查入账结果</button>
+          <input type="date" aria-label="按北京时间查账" v-model="lookupDay" />
+          <input
+            aria-label="按加分金额"
+            v-model.number="lookupAmount"
+            placeholder="可选金额"
+            type="number"
+            min="1"
+          />
+          <button
+            class="btn line"
+            type="button"
+            v-if="records?.length && next"
+            :disabled="lookupNote === '正在核对…'"
+            @click="checkHistory(true)"
+          >
+            更早的记录
+          </button>
+        </div>
+        <p role="status">{{ lookupNote }}</p>
+        <p v-for="r in records" :key="r.eventId">
+          {{ beijingTime(r.createdAt) }} · 加 {{ r.delta }} 分 · 余额 {{ r.balanceAfter }} · 编号
+          {{ r.eventId }}
+        </p>
       </details>
     </div>
 
     <div class="panel" style="margin-bottom: 14px">
       <div class="toolbar">
-        <strong>家长</strong><span role="alert" class="err" v-if="parentError">{{parentError}}</span>
+        <strong>家长</strong><span role="alert" class="err" v-if="parentError">{{ parentError }}</span>
         <input
+          aria-label="搜索家长"
           v-model="parentQ"
           placeholder="昵称 / 完整账号标识 / ID"
           @keyup.enter="searchParents"
@@ -263,16 +439,16 @@ async function doCredit() {
               <th>账号标识（尾号）</th>
               <th>孩子数</th>
               <th>订单数</th>
-
             </tr>
           </thead>
           <tbody>
             <tr v-for="p in parents" :key="p.id">
-              <td>{{ p.nickname }}</td>
+              <td>
+                {{ p.nickname }} <small>· 家庭尾号 {{ p.id.slice(-6) }}</small>
+              </td>
               <td>{{ p.openid }}</td>
               <td>{{ p.childrenCount }}</td>
               <td>{{ p.ordersCount }}</td>
-
             </tr>
             <tr v-if="!parents.length">
               <td colspan="5" class="hint">暂无数据</td>
@@ -298,14 +474,17 @@ async function doCredit() {
 
     <div class="panel">
       <div class="toolbar">
-        <strong>孩子</strong><span role="alert" class="err" v-if="childError">{{childError}}</span>
+        <strong>孩子</strong><span role="alert" class="err" v-if="childError">{{ childError }}</span>
         <input
+          aria-label="搜索孩子"
           v-model="childQ"
           placeholder="搜索昵称 / 家长 / ID"
           @keyup.enter="searchChildren"
         />
         <button class="btn ghost sm" type="button" @click="searchChildren">搜索</button>
-        <span class="hint">共 {{ childTotal }}</span>
+        <span class="hint">{{
+          childSearching ? '正在查找…' : unsearched ? '输入后请搜索' : '共 ' + childTotal
+        }}</span>
       </div>
       <div class="table-wrap" tabindex="0">
         <table>
@@ -321,18 +500,26 @@ async function doCredit() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in children" :key="c.id">
+            <tr v-for="c in children" data-child-row :key="c.id" :class="{ selected: target?.id === c.id }">
               <td>{{ c.nickname }}</td>
               <td>{{ c.grade }}</td>
               <td>{{ c.parentNickname }}</td>
               <td>{{ c.balance }}</td>
-              <td>{{ c.sets ?? "—" }} / {{ c.attempts }} / {{c.diagnostic ?? "—"}}</td>
+              <td>{{ c.sets ?? '—' }} / {{ c.attempts }} / {{ c.diagnostic ?? '—' }}</td>
               <td>{{ c.id }}</td>
               <td v-if="session.isSuper">
-                <button class="btn ghost sm" type="button" :disabled="crediting || !!pending" @click="pickChild(c)">选中加分</button>
+                <button
+                  class="btn ghost sm"
+                  type="button"
+                  :disabled="crediting || !!pending"
+                  @click="pickChild(c)"
+                  :aria-description="c.nickname + ' · 档案尾号 ' + c.id.slice(-6)"
+                >
+                  选中加分
+                </button>
               </td>
             </tr>
-            <tr v-if="!children.length">
+            <tr v-if="!children.length && !unsearched">
               <td :colspan="session.isSuper ? 7 : 6" class="hint">暂无数据</td>
             </tr>
           </tbody>
@@ -355,3 +542,61 @@ async function doCredit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.receipt {
+  padding: 14px;
+  border-radius: 14px;
+  background: #e5f6ec;
+  overflow-wrap: anywhere;
+}
+tr.selected td {
+  background: #e3f5ec;
+}
+@media (max-width: 680px) {
+  .table-wrap:has([data-child-row]) table,
+  .table-wrap:has([data-child-row]) tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .table-wrap:has([data-child-row]) thead {
+    display: none;
+  }
+  tr[data-child-row] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-bottom: 2px solid #bfdbd2;
+  }
+  tr[data-child-row] td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    padding: 8px;
+  }
+  tr[data-child-row] td:first-child {
+    font-weight: bold;
+  }
+  tr[data-child-row] td:nth-child(2)::after {
+    content: ' 年级';
+  }
+  tr[data-child-row] td:nth-child(3)::before {
+    content: '家长 ';
+  }
+  tr[data-child-row] td:nth-child(4)::after {
+    content: ' 分';
+  }
+  tr[data-child-row] td:nth-child(5),
+  tr[data-child-row] td:nth-child(6) {
+    grid-column: 1/-1;
+  }
+  tr[data-child-row] td:nth-child(5)::before {
+    content: '组 / 正式 / 诊断　';
+  }
+  tr[data-child-row] td:nth-child(7) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+</style>

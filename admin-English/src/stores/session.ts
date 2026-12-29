@@ -13,17 +13,25 @@ export const useSessionStore = defineStore('session', () => {
   const isSuper = computed(() => user.value?.role === 'SUPER_ADMIN')
   const isLoggedIn = computed(() => Boolean(token.value))
 
-  async function login(username: string, password: string) {
+  async function login(username: string, password: string, temporary = true) {
     const res = await api.login(username, password)
-    saveLogin(res.token)
+    saveLogin(res.token, temporary)
     token.value = res.token
     user.value = res.user
   }
 
   function logout() {
-    endLogin(token.value)
-    token.value = ''
-    user.value = null
+    let cleared = false
+    try {
+      cleared = endLogin(token.value)
+    } finally {
+      token.value = ''
+      user.value = null
+      if (!cleared) {
+        document.documentElement.style.visibility = 'hidden'
+        window.location.replace('/login?clear=failed')
+      }
+    }
   }
 
   async function refreshMe() {

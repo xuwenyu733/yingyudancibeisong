@@ -1,16 +1,14 @@
 <template>
   <view class="room-page">
     <view class="bar" :style="barStyle">
-      <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : sharedDesign ? '返回今日冒险' : '返回伙伴页'" @click="back" />
+      <button class="page-back" :aria-label="fromTaskList ? '返回任务列表' : fromPracticeResult ? '返回练习结果' : sharedDesign ? '返回今日冒险' : fromBag ? '返回背包' : '返回伙伴页'" @click="back" />
       <text class="title" :class="{ 'title-feedback': roomSrc && tip, fade: roomSrc && tipFading }" role="status" aria-live="polite">{{ roomSrc && tip ? tip : slowEntry ? "小屋还没显示？" : "学习小屋" }}</text>
       <view class="bar-actions">
         <button v-if="roomSrc && !profileChanged && !fromTaskList" class="back task-entry" @click="openTasks">任务列表</button>
         <!-- #ifdef APP-PLUS -->
         <button class="back ghost" @click="toggleOrientation">横竖切换</button>
         <!-- #endif -->
-        <!-- #ifdef H5 -->
         <button v-if="!profileChanged && slowEntry" class="back ghost" :disabled="connecting" @click="reload">重新连接</button>
-        <!-- #endif -->
         <button v-if="!profileChanged && !slowEntry" class="back ghost" :disabled="connecting" @click="reload">刷新</button>
       </view>
     </view>
@@ -75,6 +73,7 @@ const tip = ref("");
 const tipFading = ref(false);
 import { designReference } from '../../utils/shared-design';
 let sharedDesign = '';
+const fromBag=ref(false);
 let activity: RoomActivity | undefined;
 let lessonReceipt = '';
 let handoff: Awaited<ReturnType<typeof buildAuthenticatedRoomUrl>> | undefined;
@@ -82,6 +81,7 @@ const fromPracticeResult = ref(false);
 const fromTaskList = ref(false);
 onLoad(query => {
   const pages = getCurrentPages();
+  fromBag.value=query?.from==='bag'&&pages[pages.length-2]?.route==='pages/bag/index';
   fromTaskList.value = query?.from === 'tasks' && pages[pages.length - 2]?.route === 'pages/pet/tasks';
   activity = fromTaskList.value ? takeCourseActivity() : roomActivity(query?.activity);
   // #ifdef H5
@@ -206,6 +206,7 @@ function checkRoomProfile() {
   sharedDesign = '';
   fromPracticeResult.value = false;
   fromTaskList.value = false;
+  fromBag.value=false;
   clearLayoutTimer();
   dismissTip();
   signedOut.value = !capturePracticeProfile().session.token;
@@ -231,10 +232,7 @@ async function refresh() {
     const wordId = activity && recap && recap.childId === entry.childId && recap.roomActivity === activity ? recap.roomWordId : undefined;
     const term = wordId && /^pep-g[1-9](?:[ab](?:-classic|-start)?|-all)-v1-u\d{2}-w\d{3}$/.test(wordId) ? wordId : '';
     roomSrc.value = entry.url + (term ? (entry.url.includes('#') ? '&' : '#') + 'roomWord=' + term : '');
-    // #ifdef H5
-    // Unreachable iframes can still fire load. Never reload a slow or lightweight room automatically.
     entryTimer = setTimeout(() => { slowEntry.value = true; }, 12000);
-    // #endif
     dismissTip();
     await nextTick();
     if (serial === roomGeneration) scheduleLayout();
@@ -258,6 +256,12 @@ function reload() {
   }
   profileChanged.value = false;
   signedOut.value = false;
+  // The slow-entry retry precedes the first trusted room-ready event. There is no active editor yet.
+  if(roomSrc.value && !profileChanged.value && !slowEntry.value){
+    const current=roomGeneration
+    uni.showModal({title:'确定刷新小屋吗？',content:'未保存的试摆和本页临时作品可能丢失。先回小屋保存，再刷新更稳妥。',cancelText:'先不刷新',confirmText:'确认刷新',success:r=>{if(r.confirm && current===roomGeneration && pageActive)void refresh()}})
+    return
+  }
   void refresh();
 }
 
@@ -292,7 +296,7 @@ function back() {
   clearLayoutTimer();
   ++roomGeneration;
   roomOrientation.leave();
-  let returnToPreviousPage = fromPracticeResult.value || fromTaskList.value ||
+  let returnToPreviousPage = fromBag.value || fromPracticeResult.value || fromTaskList.value ||
     (!!sharedDesign && !profileChanged.value && getCurrentPages().length > 1);
   // #ifdef APP-PLUS
   returnToPreviousPage = !profileChanged.value && getCurrentPages().length > 1;
@@ -402,6 +406,7 @@ onShow(() => {
       sharedDesign = '';
       fromPracticeResult.value = false;
       fromTaskList.value = false;
+  fromBag.value=false;
     } else checkRoomProfile();
   }
   if (profileChanged.value || (fromTaskList.value && !activity)) return;

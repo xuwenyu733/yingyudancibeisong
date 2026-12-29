@@ -70,7 +70,9 @@ export async function registerLearningCloseout(check, dependencies) {
     await page.getByText(dateLabel(receipt.nextReview.day) + '有 2 个词到期。',{exact:true}).waitFor();
     const seconds = payloads[0]?.activeSeconds;
     assert.ok(Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= Math.ceil((Date.now() - startedAt) / 1000));
-    assert.deepEqual(payloads,[{sessionId:packet.sessionId,activeSeconds:seconds,answers:[
+    const finishedAt=payloads[0]?.finishedAt;
+    assert.ok(Number.isSafeInteger(finishedAt)&&finishedAt>=startedAt&&finishedAt<=Date.now());
+    assert.deepEqual(payloads,[{sessionId:packet.sessionId,activeSeconds:seconds,finishedAt,answers:[
       {wordId:wrongId,answer:firstWrong},{wordId:hintId,answer:'pond',assisted:true},
     ]}]);
     const params = new URLSearchParams(new URL(page.url()).hash.split('?').at(-1));

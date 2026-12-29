@@ -46,7 +46,7 @@ export function parseBackups(value) {
   if (!Array.isArray(raw) || raw.length > MAX_BACKUPS + 8) return { ok: false, message: '备份列表损坏，已忽略' };
   const backups = raw.filter(validEntry);
   backups.sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : 0));
-  return { ok: true, backups };
+  return { ok: true, backups, ...(backups.length!==raw.length?{damaged:true,message:'部分备份损坏，保留原记录，请先核对。'}:{}) };
 }
 
 export function readBackups(adapter, key) {
@@ -54,7 +54,7 @@ export function readBackups(adapter, key) {
   let value = null;
   try { value = adapter.getItem(key); } catch { return { ok: false, backups: [], message: '无法读取备份列表' }; }
   const parsed = parseBackups(value);
-  return parsed.ok ? { ok: true, backups: parsed.backups } : { ok: true, backups: [], message: parsed.message };
+  return parsed.ok ? parsed : { ok: true, backups: [], damaged:true, message: '备份列表损坏，已暂停自动覆盖，请先保留原档并核对。' };
 }
 
 const encodeBackups = backups => JSON.stringify(backups.map(entry => ({ id: entry.id, at: entry.at, note: entry.note, archive: entry.archive })));
@@ -70,7 +70,7 @@ export function writeBackups(adapter, key, backups) {
 /** 追加一份备份：新备份放最前，超出 MAX_BACKUPS 时丢弃最旧，总量超限时也丢最旧。 */
 export function addBackup({ adapter, key, archive, note = '', now = new Date() }) {
   const current = readBackups(adapter, key);
-  if (!current.ok) return current;
+  if (!current.ok || current.damaged) return {...current,ok:false};
   if (!plain(archive)) return { ok: false, message: '备份内容无效' };
   let backups = current.backups;
   const entry = {
@@ -79,14 +79,19 @@ export function addBackup({ adapter, key, archive, note = '', now = new Date() }
     note: String(note).slice(0, 120),
     archive: jsonCopy(archive),
   };
-  backups = [entry, ...backups.filter(item => item.id !== entry.id)].slice(0, MAX_BACKUPS);
-  while (backups.length > 1 && bytes(encodeBackups(backups)) > MAX_BACKUP_BYTES) backups.pop();
+  const pin = note !== '手动备份' && backups.find(item=>item.note==='手动备份');
+  backups = [entry, ...backups.filter(item => item.id !== entry.id)];
+  while(backups.length>MAX_BACKUPS || (backups.length>1 && bytes(encodeBackups(backups))>MAX_BACKUP_BYTES)){
+    const index=backups.at(-1)===pin ? backups.length-2 : backups.length-1;
+    if(index===0)return {ok:false,message:'空间不足，保留了你的手动备份。请先导出或整理旧备份。'};
+    backups.splice(index,1);
+  }
   return writeBackups(adapter, key, backups);
 }
 
 export function removeBackup(adapter, key, id) {
   const current = readBackups(adapter, key);
-  if (!current.ok) return current;
+  if (!current.ok || current.damaged) return {...current,ok:false};
   const backups = current.backups.filter(entry => entry.id !== id);
   if (backups.length === current.backups.length) return { ok: false, backups: current.backups, message: '没有找到这份备份' };
   return writeBackups(adapter, key, backups);

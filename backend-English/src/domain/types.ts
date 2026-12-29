@@ -9,6 +9,8 @@ export interface ParentUser {
 }
 
 export interface ChildProfile {
+  previousGrade?:number|null;
+  previousBook?:string|null;
   id: string;
   parentId: string;
   nickname: string;
@@ -78,6 +80,9 @@ export interface OrderRecord {
 }
 
 export interface AttemptRecord {
+  spellingSnapshot?:string;
+  meaningSnapshot?:string;
+  deferredDay?:string;
   delayedRecall?: boolean;
   recallAssessment?: boolean;
   assessmentDays?: 7 | 30;
@@ -124,6 +129,7 @@ export interface ReviewStateRecord {
 }
 
 export interface ReminderSettingRecord {
+  version?:number;
   parentId: string;
   reminderTime: string | null;
   enabled: boolean;
@@ -134,6 +140,8 @@ export interface ReminderSettingRecord {
 }
 
 export interface PublicChild {
+  previousGrade?:number|null;
+  previousBook?:string|null;
   id: string;
   paceWithReviews: boolean;
   newWordsPerDay: number;
@@ -145,6 +153,7 @@ export interface PublicChild {
 export function toPublicChild(child: ChildProfile): PublicChild {
   return {
     id: child.id,
+    ...(child.previousBook && child.previousGrade ? {previousGrade:child.previousGrade,previousBook:child.previousBook}:{}),
     newWordsPerDay: child.newWordsPerDay,
     paceWithReviews: child.paceWithReviews ?? false,
     nickname: child.nickname,

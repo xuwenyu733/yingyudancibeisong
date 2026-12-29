@@ -4,8 +4,9 @@ import type { VoiceStatus } from './browser-audio';
 export function voicePackLabel(status?: VoiceStatus, playbackFailed = false) {
   if (!status) return '';
   const count = status.saved + ' / ' + status.total;
+  if(status.unbundled && status.state!=='loading')return '已准备 '+status.saved+' 段录音，另有 '+status.unbundled+' 个词暂无离线词音。';
   switch (status.state) {
-    case 'loading': return '正在准备本组录音…';
+    case 'loading': return status.saved?'录音准备中 · '+count:'正在准备本组录音…';
     case 'ready': return (playbackFailed ? '本组录音已保存' : '本组录音可离线听') + ' · ' + status.saved + ' 段';
     case 'offline': return status.saved ? '已缓存 ' + count + ' 段，联网后可补齐' :
       '还没存好录音，可以试试播放，或联网后补齐';
@@ -18,7 +19,7 @@ export function voicePackLabel(status?: VoiceStatus, playbackFailed = false) {
 }
 
 export function canRetryVoicePack(status?: VoiceStatus) {
-  return !!status && ['partial', 'limited', 'manual', 'full'].includes(status.state);
+  return !!status && !(status.unbundled && !status.missing?.length) && ['partial', 'limited', 'manual', 'full'].includes(status.state);
 }
 
 type Book = Pick<Textbook, 'id' | 'name'> & Partial<Pick<Textbook, 'publisher' | 'volume' | 'grade'>>;
@@ -30,9 +31,11 @@ export function isStudyBook(book: Pick<Textbook, 'id'>, current?: string | null)
 }
 
 // One rough, bounded estimate for the group actually behind the primary action.
-export function studyMinutes(size: number) {
-  const min = Math.max(1, Math.ceil(size * 0.25));
-  return min + '–' + Math.max(min + 1, Math.ceil(size * 0.5)) + ' 分钟';
+export function studyMinutes(size: number,focus?:string, difficulty?:number) {
+  const effort = focus==='writeSkill'||focus==='unitTest'||focus==='dictation'||focus==='rewrite'?1.8:focus==='tiles'||focus==='buildSkill'||focus==='useSkill'?1.4:1
+  const units = Math.max(1,size)*effort*(difficulty&&difficulty===1?1.2:1)
+  const min = Math.max(1, Math.ceil(units * 0.25));
+  return min + '–' + Math.max(min + 1, Math.ceil(units * 0.5)) + ' 分钟';
 }
 
 // Only the built-in sample series is renamed. Preserve titles supplied by teachers.

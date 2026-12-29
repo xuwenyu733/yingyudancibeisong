@@ -78,8 +78,8 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report, familyOnly
   label('词', 58, 63, 26, ink, 40, 'center', true);
   label('单词闯关', 94, 63, 25, '#FFFFFF', 186, 'left', true);
   const days = report.daily.slice(-7);
-  const period = days.length ? days[0].date.slice(5) + ' 至 ' + days[days.length - 1].date.slice(5) : '近 7 天';
-  label(period, 558, 62, 20, '#D8F7E6', 265, 'right');
+  const period = days.length ? days[0].date + ' 至 ' + (days[0].date.slice(0,4)===days[days.length-1].date.slice(0,4)?days[days.length-1].date.slice(5):days[days.length-1].date) : '近 7 天';
+  label(period, 558, 62, 18, '#D8F7E6', 334, 'right');
   // Never paint a child's nickname, grade, score or error list on a shareable image.
   label(familyOnly ? title : '我的单词成长周记', 40, 132, 34, '#FFFFFF', 520, 'left', true);
 
@@ -120,7 +120,7 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report, familyOnly
     label('单词闯关   ·   每次进步都值得记录', 300, 875, 21, muted, 530, 'center');
     return;
   }
-  label('近 7 天答错的词', 54, 615, 25, ink, 360, 'left', true);
+  label(report.wrongTop.length>3?'近 7 天错词（先看 3 个）':'近 7 天答错的词', 54, 615, 25, ink, 360, 'left', true);
   const words = report.wrongTop.slice(0, 3);
   if (!words.length) {
     box(54, 647, 492, 150, '#EFF8F3', 18);

@@ -27,6 +27,7 @@ export function certificate(folder, ip, openssl = 'openssl') {
   }
   const ca = read('home-ca.pem');
   const issuer = new X509Certificate(ca);
+  if(Date.parse(issuer.validTo)<=Date.now())throw Error('家庭根证书已到期，请保留旧资料、更新证书并重新构建本机联机版。');
   const current = exists('gateway.pem') ? new X509Certificate(read('gateway.pem')) : null;
   if (!current?.checkIP(ip) || !current.verify(issuer.publicKey) || Date.parse(current.validTo) < Date.now()+86400000 || !exists('gateway.key')) {
     save('gateway.ext', [
@@ -41,5 +42,5 @@ export function certificate(folder, ip, openssl = 'openssl') {
     for (const ext of ['key','pem']) renameSync(join(cwd,'gateway.tmp.'+ext),join(cwd,'gateway.'+ext));
   }
   const cert = read('gateway.pem');
-  return {key:read('gateway.key'),cert,ca,fingerprint:new X509Certificate(cert).fingerprint256};
+  return {key:read('gateway.key'),cert,ca,rootExpires:issuer.validTo,fingerprint:new X509Certificate(cert).fingerprint256};
 }

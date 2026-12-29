@@ -9,7 +9,9 @@ export async function buildAuthenticatedRoomUrl(activity?: RoomActivity, _design
   const url = new URL(handoff.url,location.href);
   url.searchParams.set('roomHostId',hostId);
   url.searchParams.set('childId',profile.childId);
-  url.searchParams.set('nickname',home.child.nickname);
+  const target=window as Window & {questTrialDisplay?:(id:string)=>string};
+  target.questTrialDisplay=id=>id===hostId&&practiceProfileIsCurrent(profile)?home.child.nickname:'';
+  window.addEventListener('pagehide',()=>{ delete target.questTrialDisplay },{once:true});
   url.searchParams.set('grade',String(home.child.grade));
   url.searchParams.set('storage','local');
   if(activity)url.searchParams.set('activity',activity);

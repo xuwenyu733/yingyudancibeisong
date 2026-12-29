@@ -64,9 +64,11 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
    // Ownership is already committed. Place through the fresh scene controller,
    // which validates collisions and persists the layout without spending again.
    if(action.type==='purchase'&&room.api.getShop?.().stored?.includes(action.sku)){
+    try {
     const placed=await room.api.purchaseFurniture(action.sku,undefined,placement);
     if(!placed.ok)result.message='兑换成功，家具已放入仓库。'+(placed.message||'整理出空位后就能摆放');
     else {const layoutSaved=await transport.flush();if(!layoutSaved.ok)result.message='兑换成功，摆放尚未同步；请保留此页面并重试保存';}
+    }catch{result.message='兑换已成功，摆放结果未确认。请核对房间和仓库，别重复购买。';result.placementPending=true;}
    }
    // reloadFromStorage mounted fresh controls. Restore them after releasing the
    // transaction so the new shop does not snapshot a stale busy flag.
@@ -75,7 +77,7 @@ export function createEconomyClient({fetcher,getRoom,getTransport,doc=globalThis
    const answer={...result,state:room.api.getShop?.(),balance:room.api.getShop?.().balance};
    if(callerKey){completed.set(callerKey,{scope,result:{...answer,home:undefined}});if(completed.size>100)completed.delete(completed.keys().next().value);}
    return answer;
-  }catch(error){return {...fail(error.code||'ECONOMY_NETWORK',error.message||'尚未确认服务器结果，请重试同一项；不会重复扣分'),...(error.code==='SYNC_CONFLICT'&&error.recovery?{recovery:error.recovery}:{})};}
+  }catch(error){return {...fail(error.code||'ECONOMY_NETWORK',(/[^\x00-\x7F]/u.test(error.message||'')?error.message:'')||'尚未确认服务器结果，请重试同一项；不会重复扣分'),...(error.code==='SYNC_CONFLICT'&&error.recovery?{recovery:error.recovery}:{})};}
   finally{
    busy=false;
    if(!pending&&deferred.size){

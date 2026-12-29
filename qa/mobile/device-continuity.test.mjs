@@ -1,0 +1,223 @@
+import {readFileSync, readdirSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {upgradeSnapshot, needsSnapshotUpgrade} from '../../tools/device-trial/mobile/upgrade.mjs';
+
+const root=new URL('../../',import.meta.url);
+const read=f=>readFileSync(new URL(f,root),'utf8');
+const sqlRoot='backend-English/prisma/migrations/';
+const steps=readdirSync(new URL(sqlRoot,root)).filter(s=>/^\d{12}_/.test(s)).sort();
+const plan={migrations:steps.filter(k=>k>='202612150001').map(version=>({version,statements:read(sqlRoot+version+'/migration.sql').replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)})),catalog:'fixture-v1'};
+
+function snapshot(last='2099'){
+  const db=new DatabaseSync(':memory:');
+  for(const name of steps.filter(id=>id<=last))db.exec(read(sqlRoot+name+'/migration.sql'));
+  const request=sql=>{const st=db.prepare(sql);st.setReturnArrays(true);return st.all()};
+  return {
+    db, run:(s,params)=>params?db.prepare(s).run(...params):db.exec(s),
+    exec:s=>[{values:request(s)}],
+    prepare(s){const q=db.prepare(s);return {run:params=>q.run(...params),free(){}}},
+    list:request,
+  };
+}
+test('old device snapshot migrates once without losing settled records, changed words use fresh progress',()=>{
+  const old=snapshot('202612270002_family_reminder_time'),fresh=snapshot();
+  try{
+    for(const s of [old,fresh])s.run("INSERT INTO Textbook VALUES ('book','课堂','演示',3,'上'); INSERT INTO Unit VALUES ('unit','book','第一课',1,1);");
+    old.run("INSERT INTO Word(id,unitId,spelling,meaning,phonetic,example) VALUES ('term','unit','hello','你好','',''); INSERT INTO Parent(id,openid,nickname) VALUES('p','school','练习'); INSERT INTO Child(id,parentId,nickname,grade) VALUES('c','p','孩子',3); INSERT INTO StudyAttempt(id,childId,wordId,correct,day) VALUES ('a','c','term',1,'2026-12-25'); INSERT INTO Wallet(childId,balance,updatedAt) VALUES ('c',123,1)");
+    fresh.run("INSERT INTO Word(id,unitId,spelling,meaning,phonetic,example) VALUES ('term','unit','window','窗户','','')");
+    assert.equal(needsSnapshotUpgrade(old,plan),true);
+    upgradeSnapshot(old,fresh,plan);
+    assert.equal(needsSnapshotUpgrade(old,plan),false);
+    assert.deepEqual(old.list("SELECT spelling,sortOrder FROM Word WHERE id='term'"),[['window',null]]);
+    assert.deepEqual(old.list('SELECT a.freshContext,w.spelling,w.retired FROM StudyAttempt a JOIN Word w ON a.wordId=w.id'),[[0,'hello',1]]);
+    assert.deepEqual(old.list('SELECT balance FROM Wallet'),[[123]]);
+    assert.throws(()=>upgradeSnapshot(old,fresh,{catalog:'other',migrations:[{version:'9999',statements:['ALTER TABLE "Missing" ADD COLUMN "name" TEXT']}]}));
+    assert.equal(needsSnapshotUpgrade(old,plan),false);
+    assert.deepEqual(old.list('SELECT balance FROM Wallet'),[[123]]);
+  }finally{fresh.db.close();old.db.close()}
+});
+
+test('device trial caches one room shell, both root paths and offline MP3 byte ranges',async()=>{
+  const events={};
+  const scope='https://web.example.test';
+  const keys=[];
+  const caches={open:async()=>({match:async k=>{keys.push(k);return new Response('abcdef',{headers:{'Content-Type':'audio/mpeg'}})}})};
+  new Function('self','location','caches','cacheName','essential',read('tools/device-trial/mobile/phone-worker.js'))({addEventListener(k,v){events[k]=v}},{origin:scope},caches,'wordquest-static-test',[]);
+  const get=(path,range)=>{let p;events.fetch({request:new Request(scope+path,{headers:range?{Range:range}:{}}),respondWith(v){p=v}});return p};
+  for(const request of ['/','/index.html','/room/index.html?roomHostId=one','/room/index.html?roomHostId=two'])await get(request);
+  assert.deepEqual(keys,['/index.html','/index.html','/room/index.html','/room/index.html']);
+  const addr='/api/pronunciation/fake.mp3';
+  for(const [request,expected] of [['bytes=1-3','bcd'],['bytes=-2','ef'],['bytes=3-','def']]){
+    const response=await get(addr,request);assert.equal(response.status,206);assert.equal(await response.text(),expected);
+  }
+  assert.equal((await get(addr,'bytes=10-')).status,416);
+});
+test('native navigation failure can be retried without sending duplicate host commands',()=>{
+  const txt=read('uniapp-English/scripts/bootstrap-app.template.js');
+  const bind=new Function('window','document','notifyHost',txt.slice(txt.indexOf('let roomExitDispatched'),txt.indexOf('// Native webviews'))+'; return notifyAppHost');
+  const callbacks=[],actions=[],pending=[],button={};
+  const w={plus:{},setTimeout:fn=>pending.push(fn),uni:{navigateBack:options=>callbacks.push(options)}};
+  const document={getElementById:id=>id==='wq-host-exit'?button:null,createElement:()=>({setAttribute(){}}),body:{appendChild(){}},addEventListener(){},removeEventListener(){}};
+  const dispatch=bind(w,document,(name)=>actions.push(name));
+  dispatch('room-access-exit');dispatch('room-access-exit');
+  assert.equal(callbacks.length,1);
+  callbacks[0].fail();
+  assert.equal(button.disabled,false);
+  dispatch('room-access-exit');
+  assert.equal(callbacks.length,2);
+  assert.equal(actions.length,0);
+  const unavailable=bind({...w,uni:{}},document,()=>{});
+  unavailable('room-access-exit');
+  pending.at(-1)();
+  assert.equal(button.disabled,false);
+});
+
+test('clearing one child removes only that child’s same-origin image and editor data',async()=>{
+  const {stripTypeScriptTypes}=await import('node:module');
+  const code=stripTypeScriptTypes(read('packages/learning-core/child-privacy.ts')).replace(/^import .*$/gm,'').replace(/^export /gm,'');
+  const state=new Map()
+  const api=new Function('capturePracticeProfile','keys','read','remove','write',code+'\nreturn {clearPrivateCopies,localWorkKinds}')(
+    ()=>({account:'family-test',childId:'first'}),()=>[...state.keys()],k=>state.get(k),k=>state.delete(k),(k,v)=>state.set(k,v)
+  )
+  const prefix=id=>'wq-life-photo-draft-v1:'+encodeURIComponent(JSON.stringify(['room-'+id,id,'room-1']))
+  const sample=id=>[prefix(id),prefix(id)+':'+'f'.repeat(32),prefix(id)+':'+'f'.repeat(32)+':image']
+  const guard=[prefix('first')+':unsupported',prefix('first')+':'+'a'.repeat(32)+':test',...sample('other'),'unrelated']
+  for(const k of [...sample('first'),...sample('second'),...guard])state.set(k,'synthetic')
+  assert.deepEqual(api.localWorkKinds('first'),['小屋相片草稿'])
+  api.clearPrivateCopies('family-test',['first','second'],'first')
+  for(const k of sample('first'))assert.equal(state.has(k),false)
+  for(const k of [...sample('second'),...guard])assert.equal(state.has(k),true)
+  assert.deepEqual(api.localWorkKinds('first'),[])
+  assert.deepEqual(api.localWorkKinds('second'),['小屋相片草稿'])
+  api.clearPrivateCopies('family-test',['first','second'])
+  assert.deepEqual([...state.keys()],guard)
+})
+
+async function loadTrial(file,args,expose){
+  const {stripTypeScriptTypes}=await import('node:module')
+  const code=stripTypeScriptTypes(read('tools/device-trial/mobile/'+file+'.ts')).replace(/^import .*$/gm,'').replace(/^export /gm,'')
+  return new Function(...Object.keys(args),code+'\nreturn '+expose)(...Object.values(args))
+}
+
+test('trial worker creation and active timeout are recoverable without skipping queued requests',async()=>{
+  const timers=[],seen=[],workers=[]
+  let attempt=0
+  class Worker{
+    constructor(){if(!attempt++)throw Error('unavailable');workers.push(this)}
+    postMessage(message){seen.push(message)}
+    terminate(){this.closed=true}
+  }
+  const study=await loadTrial('phone-client',{location:new URL('https://example.test/'), Worker, window:{setTimeout:fn=>{timers.push(fn);return fn}},clearTimeout:()=>{}},'studyOnDevice')
+  const run=url=>new Promise((success,fail)=>study({url:'https://example.test/api/'+url,success,fail}))
+  assert.match((await run('first')).data.message,/未启动/)
+  const active=run('current'),queued=run('next')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(timers.length,1)
+  assert.deepEqual(seen.map(m=>m.path),['/current'])
+  timers.shift()()
+  assert.match((await active).data.message,/保存确认/)
+  assert.equal(workers[0].closed,true)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(seen.map(m=>m.path),['/current','/next'])
+  workers[1].onmessage({data:{id:seen[1].id,statusCode:200,data:'ok'}})
+  assert.equal((await queued).data,'ok')
+})
+
+test('trial verifies a native lost-write receipt by revision and exact bytes, never writes twice',async()=>{
+  const src=read('tools/device-trial/mobile/work.js')
+  for(const [stored,recovered] of [['3\nsnapshot',true],['4\nsnapshot',false],['3\ndifferent',false]]){
+    const ops=[]
+    const verify=new Function('native',src.slice(src.indexOf('async function verifiedWrite('),src.indexOf('async function commitSnapshot('))+'\nreturn verifiedWrite')(async op=>{
+      ops.push(op);if(op==='write')throw Error('lost');return stored
+    })
+    if(recovered)await verify('snapshot',2)
+    else await assert.rejects(verify('snapshot',2),/lost/)
+    assert.deepEqual(ops,['write','read'])
+  }
+})
+
+test('trial export shows the selected child, textbook and excluded work, then reuses sealed data after cancel only for this child',async()=>{
+  let text='',reads=0,encryptions=0,listener
+  const files=[],owner={childId:'student-111111'}
+  const data={format:'wordquest.review.v1',textbookId:'test',nickname:'示例学生',grade:5,count:14}
+  const api=await loadTrial('export-study',{
+    uni:{showModal:options=>{text=options.content;options.success({confirm:true})}},
+    request:async()=>{reads++;return data},
+    sealArchive:async()=>{encryptions++;return {protected:'sealed'}},
+    window:{addEventListener:(_,fn)=>{listener=fn},DevicePhotos:{saveStudy:(value,name)=>{files.push([value,name]);return true}}},
+    onUnmounted:()=>{},ref:value=>({value}),
+    localWorkKinds:()=>['未完成的练习'],localPracticeChoices:()=>[{fresh:false},{fresh:true},{fresh:true,waiting:true}]
+  },'useTrialExport')
+  let valid=true
+  const adapter=api(()=>({start:()=>owner,current:p=>valid&&p===owner}),()=>'五年级下册')
+  adapter.passcode.value=adapter.repeatPasscode.value='test-password'
+  await adapter.exportStudy()
+  assert.match(text,/示例学生 · 5 年级 · 五年级下册 · 已学 14 词/)
+  assert.match(text,/未完成或待提交 2 组/)
+  assert.equal(adapter.passcode.value,'')
+  assert.match(files[0][1],/^WordQuest-111111-\d{14}\.json$/)
+  listener({detail:'cancel'});assert.match(adapter.exportMessage.value,/已取消/)
+  adapter.saveAgain()
+  assert.equal(reads,1)
+  assert.equal(encryptions,1)
+  assert.deepEqual(files[0],files[1])
+  valid=false;adapter.saveAgain()
+  assert.equal(files.length,2)
+  assert.equal(adapter.savedName.value,'')
+})
+
+test('trial album keeps the eight photos and bilingual metadata outside ordinary life writes',async()=>{
+  const file=read('tools/device-trial/mobile/on-device.js')
+  const slot=new Map(),writes=[]
+  const vault={
+    read:name=>slot.get(name)||'',
+    write(name,version,value){
+      const current=Number(this.read(name).split('\n')[0])
+      if(current!==version)return false
+      writes.push([name,value.length])
+      slot.set(name,(version+1)+'\n'+value);return true
+    }
+  }
+  const bind=()=>new Function('window','location','newLifeState','room','BUILTIN_STORAGE','SHOP_CATALOG','validateLifeState','HOME_CHALLENGES','LIFE_CATALOG',
+    "const childId='alpha',key='local-alpha';\n"+file.slice(file.indexOf('const storageId='),file.indexOf('async function start()'))+'\nreturn {album,service}')(
+      {QuestVault:vault},{hostname:'appassets.androidplatform.net'},()=>({ticks:0}),
+      {api:{getEstate:()=>({estate:{rooms:[{id:'room'}],activeRoomId:'room'}}),getShop:()=>({owned:[]}),getCompanion:()=>({})}},
+      [],[],v=>v,[],{}
+    )
+  slot.set('album-alpha','1\n'+JSON.stringify({photos:[],state:{ticks:0},version:1}))
+  const client=bind()
+  for(let i=0;i<8;i++)await client.service.act({type:'photo-save',draftId:'pic'+i,title:'相册'+i,caption:'花园',phraseId:'garden',frame:'star',image:'data:image/jpeg;base64,'+'X'.repeat(5800)})
+  await assert.rejects(client.service.act({type:'photo-save',draftId:'ninth'}),/8 张/)
+  const again=bind(),page=await again.service.refresh()
+  assert.equal(page.photos.length,8)
+  assert.deepEqual(page.photos.map(photo=>photo.frame+':'+photo.phraseId+':'+photo.caption),Array(8).fill('star:garden:花园'))
+  const original=vault.read('album-alpha')
+  const state=await again.album.read()
+  state.state.ticks++
+  await again.album.write(state)
+  assert.equal(writes.at(-1)[0],'life-alpha')
+  assert.ok(writes.at(-1)[1]<100)
+  assert.equal(vault.read('album-alpha'),original)
+})
+
+test('trial room nickname stays in the matching current profile and frame',async()=>{
+  const owner={childId:'alpha',session:{token:'synthetic'}}
+  let current=true,leave
+  const host={}
+  const open=await loadTrial('phone-room',{
+    capturePracticeProfile:()=>owner,request:async()=>({child:{id:'alpha',nickname:'示例昵称',grade:3}}),
+    requirePracticeProfile:()=>{},roomHostSequence:0,location:{href:'https://test.invalid/'},
+    buildRoomUrl:()=>({url:'/room/index.html',pendingIds:[]}),practiceProfileIsCurrent:()=>current,
+    window:Object.assign(host,{addEventListener:(_,method)=>{leave=method}})
+  },'buildAuthenticatedRoomUrl')
+  const result=await open()
+  assert.ok(!decodeURIComponent(result.url).includes('示例昵称'))
+  assert.equal(host.questTrialDisplay(result.hostId),'示例昵称')
+  assert.equal(host.questTrialDisplay('other'),'')
+  current=false
+  assert.equal(host.questTrialDisplay(result.hostId),'')
+  leave()
+  assert.equal(host.questTrialDisplay,undefined)
+})

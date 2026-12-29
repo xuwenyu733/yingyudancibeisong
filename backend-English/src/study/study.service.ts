@@ -42,6 +42,7 @@ type PracticeWord = PublicStudyWord & {
   exercise: Exercise;
   skill?: LearningSkill;
   contextPrompt?: string;
+  contextAnswer?:string;
   showSpellingHint?: boolean;
   timeWindowClosesAt?: string;
   freshContext?: boolean;
@@ -127,8 +128,8 @@ export class StudyService {
         (item) => item.grade === child.grade && item.volume === '上册',
       ) ??
       textbooks.find((item) => item.grade === child.grade) ??
-      textbooks[0];
-    const units = await this.store.listUnits(book?.id);
+      undefined;
+    const units = book ? await this.store.listUnits(book.id) : [];
 
     const reviewSlots = Math.max(0, reviewLimit - usedToday);
     // The daily shortcut follows the suggestion. Unit selection and the
@@ -194,14 +195,17 @@ export class StudyService {
   async review(parent: ParentUser, day = shanghaiDate()) {
     const child = await this.currentChild(parent);
     if (!child) return { needChild: true, child: null, words: [], optionalWords: [], totalWrong: 0 };
+    const quota = await this.store.reviewLoad(child,day);
+    const reviewRemaining = Math.max(0,quota.reviewLimit-quota.reviewed);
     const [due, mistakes, optional] = await Promise.all([
-      this.queries.due(child.id, day, 40), this.queries.wrong(child.id), this.queries.optional(child.id, day),
+      this.queries.due(child.id, day, reviewRemaining), this.queries.wrong(child.id), this.queries.optional(child.id, day),
     ]);
     const missed = new Set(mistakes.map(word => word.id));
     return {
       needChild: false,
       child: toPublicChild(child),
-      words: due.length ? due : mistakes.slice(0, 20).map(word => ({ ...word, queueKind: 'review' as const })),
+      reviewRemaining, totalDue:quota.due, mistakeWords:mistakes,
+      words: due.length || quota.due>0 ? due : mistakes.slice(0, Math.min(20,reviewRemaining)).map(word => ({ ...word, queueKind: 'review' as const })),
       optionalWords: optional.filter(word => !missed.has(word.id)),
       totalWrong: mistakes.length,
     };
@@ -217,6 +221,7 @@ export class StudyService {
     const now = new Date();
     const child = await this.currentChild(parent);
     if (!child) throw new BadRequestException('请先创建孩子档案');
+    await this.store.requireActiveLearning(parent.id,child.id);
     if (dto.focus === 'units' && (!dto.unitId || dto.mode === 'review')) throw new BadRequestException('请选择要学习的单元。');
     if (isSkillFocus(dto.focus)) {
       if (dto.mode !== 'review' || dto.unitId || dto.wordIds || dto.group !== undefined) {
@@ -268,8 +273,9 @@ export class StudyService {
         throw new BadRequestException('请从已完成的小测或单元测试选择要再写的词。');
       }
       const items = await this.queries.retest(child.id, dto.wordIds, dto.unitId);
+      const remaining=await this.reviewBudget(child);
       return this.savePractice(child, 'review', '错词再默写',
-        items.map(word => ({ ...word, exercise: 'write', skill: 'spelling', showSpellingHint: false })));
+        items.map(word => ({ ...word, exercise: 'write', skill: 'spelling', showSpellingHint: false })),undefined,Math.min(items.length,remaining));
     }
     const mode = dto.mode ?? 'normal';
     const today = await this.today(parent, now);
@@ -285,7 +291,8 @@ export class StudyService {
       const selected = learned.filter(word => !ids || ids.has(word.id)).slice(offset, offset + 20);
       if (practice !== 'learned') {
         return this.savePractice(child, 'review', practice === 'tiles' ? '听音拼词' : '单词听写',
-          selected.map(word => ({ ...word, exercise: practice, skill: 'spelling' })));
+          selected.map(word => ({ ...word, exercise: practice==='tiles' && new Set(word.spelling.toLowerCase().replace(/[^a-z0-9]/g,'')).size<2?'dictation':practice, skill: 'spelling' })),
+          undefined, Math.min(availableReviews,selected.length));
       }
       words = selected;
       title = '复习学过的单词';
@@ -309,7 +316,7 @@ export class StudyService {
       const candidates = new Map([...due, ...selectedMistakes.map(word => ({ ...word, queueKind: 'review' as const })), ...optional]
         .map(word => [word.id, word]));
       words = [...candidates.values()].filter((word) => (!dto.unitId || word.unitId === dto.unitId) &&
-        (!dto.wordIds?.length || dto.wordIds.includes(word.id))).slice(0, availableReviews);
+        (!dto.wordIds?.length || dto.wordIds.includes(word.id))).slice(0, onlyMistakes?20:availableReviews);
       title = onlyMistakes ? '错词专练' : dto.unitId ? '单元复习' : dto.wordIds?.length ? '错词重测' : due.length ? '到期复习' : '错词复习';
     } else if (dto.unitId) {
       const unit = await this.store.findUnit(dto.unitId);
@@ -337,7 +344,9 @@ export class StudyService {
       title = `先复习 ${words.length} 个词`;
     }
 
-    const selected = words.slice(0, 40);
+    const limit = child.grade<=2 ? 5 : child.grade<=6 ? 8 : 10;
+    const quickBatch = dto.focus==='units' || mode==='review' && !dto.focus && !dto.wordIds?.length && !dto.unitId;
+    const selected = words.slice(0, quickBatch ? limit : 40);
     const ids = selected.filter(word => word.queueKind === 'review').map(word => word.id);
     const [outcomes, history] = await Promise.all([
       ids.length ? this.prisma.wordSkillState.findMany({
@@ -346,7 +355,15 @@ export class StudyService {
       }) : [],
       this.queries.recentFormats(child.id, ids),
     ]);
-    return this.savePractice(child, mode, title, chooseExercises(child.grade, selected, outcomes, today.day, history));
+    const variant=selected.length===1 && selected[0].queueKind==='new'
+      ? (await this.prisma.reviewState.count({where:{childId:child.id,fromArchive:false}})) : 0;
+    const planned=chooseExercises(child.grade,selected,outcomes,today.day,history,variant);
+    return this.savePractice(child,mode,title,planned,undefined,mode==='review'?Math.min(selected.length,availableReviews):undefined);
+  }
+
+  private async reviewBudget(child:Parameters<DataStore['reviewLoad']>[0]){
+    const load=await this.store.reviewLoad(child,shanghaiDate());
+    return Math.max(0,load.reviewLimit-load.reviewed);
   }
 
   private recallScope(childId: string, days: AssessmentDays, now: Date) {
@@ -374,24 +391,40 @@ export class StudyService {
     const snapshot = { childId: child.id, grade: child.grade, title, words: questions, assessmentDays,
       ...(creditableReviews !== undefined ? { creditableReviews } : {}) };
     if (!questions.length) return { sessionId: '', ...snapshot };
-    const session = await this.prisma.practiceSession.create({
-      data: { id: randomUUID(), childId: child.id, mode, questions: JSON.stringify(questions), createdAt: new Date() },
+    // Build the visible pool before issuing the lesson. A failed read must
+    // not turn a lesson the child never opened into an exposure.
+    const units = [...new Set(questions.map(question => question.unitId))];
+    const choicePool = assessmentDays || questions.length >= 8 || units.length > 6 ||
+      questions.every(q => q.exercise === 'tiles' || q.exercise === 'dictation') ? [] :
+      await this.prisma.word.findMany({
+        where: { unitId: { in: units }, retired: false },
+        orderBy: [{sortOrder:'asc'}, { id: 'asc' }], take: 48,
+        select: { unitId: true, spelling: true, meaning: true },
+      });
+    const id=randomUUID(), createdAt=new Date();
+    const session=await this.prisma.$transaction(async db=>{
+      const recallKey=assessmentDays?JSON.stringify([child.id,assessmentDays,questions.map(q=>[q.id,q.timeWindowClosesAt,q.meaning])]):null;
+      if(recallKey){
+        const existing=await db.practiceSession.findUnique({where:{recallKey}});
+        if(existing&&!existing.result)return existing;
+        if(existing?.result)throw new ConflictException('这批小测已完成，请返回首页查看最新成绩。');
+      }
+      if(!assessmentDays){
+        const contexts=questions.filter(w=>w.contextPrompt).map(w=>'sentence:'+w.contextPrompt);
+        const prior=contexts.length?await db.wordExposure.findMany({where:{childId:child.id,cue:{in:contexts}},select:{cue:true}}):[];
+        const known=new Set(prior.map(r=>r.cue));
+        for(const q of questions)if(q.freshContext&&known.has('sentence:'+q.contextPrompt))q.freshContext=false;
+        const names=[...new Set([...contexts,...questions.map(w=>'card:'+w.id)])];
+        // SQLite has a per-statement parameter budget. At most 40 questions
+        // and 40 sentences share one short transaction with the paper.
+        await db.wordExposure.deleteMany({where:{childId:child.id,cue:{in:names.filter(n=>n.startsWith('card:'))}}});
+        const fresh=names.filter(k=>!known.has(k));
+        if(fresh.length)await db.wordExposure.createMany({data:fresh.map(cue=>({childId:child.id,cue,issuedAt:createdAt,sessionId:id}))});
+      }
+      return db.practiceSession.create({data:{id,childId:child.id,mode,questions:JSON.stringify(questions),createdAt,recallKey}});
     });
-    if (!assessmentDays) {
-      // Even a one-word review gets plausible distractors from its book.
-      // These are not additional questions or part of the grading snapshot.
-      const units = [...new Set(questions.map(question => question.unitId))];
-      const choicePool = questions.length >= 8 || units.length > 6 ||
-        questions.every(q => q.exercise === 'tiles' || q.exercise === 'dictation') ? [] :
-        await this.prisma.word.findMany({
-          where: { unitId: { in: units }, retired: false },
-          orderBy: [{sortOrder:'asc'}, { id: 'asc' }], take: 48,
-          select: { unitId: true, spelling: true, meaning: true },
-        });
-      return { sessionId: session.id, ...snapshot, choicePool };
-    }
-    // Like the unit paper, a delayed recall draft can be saved offline without
-    // putting the key, an audio URL or a revealing example on the device.
+    if (!assessmentDays) return { sessionId: session.id, ...snapshot, choicePool };
+    // The client never receives ungraded keys.
     return {
       ...snapshot, sessionId: session.id,
       words: questions.map(({ id, unitId, meaning, usageCue, exercise, skill, timeWindowClosesAt }) => ({
@@ -420,15 +453,19 @@ export class StudyService {
       if (!session) throw new NotFoundException('找不到这组练习');
       if (reservation.count) await closeCheckpoint(db, session, dto, parent);
       const { child } = session;
+      await this.store.requireActiveLearning(parent.id,child.id,db);
       if (isUnitTest(session.mode)) {
         if (!reservation.count) {
-          if (session.result) return readStoredResult(session.result);
+          if (session.result) return session.answerHash===answerHash ? readStoredResult(session.result)
+            : {...readStoredResult(session.result),priorSubmission:true};
           throw new ConflictException('测试正在交卷，请稍后重试。');
         }
         return gradeUnitTest(db, session, dto.answers, this.store.resolveDailyNewLimit(child), new Date());
       }
       if (!reservation.count) {
-        if (!session.result || session.answerHash !== answerHash) throw new ConflictException('这组练习已用另一份答案提交');
+        if(session.result&&(session.mode==='recall'||session.mode==='recall30')&&session.answerHash!==answerHash)
+          return {...readStoredResult(session.result),priorSubmission:true};
+        if (!session.result || session.answerHash !== answerHash) throw new ConflictException({code:'PRACTICE_SETTLED_DIFFERENT',message:'这组练习已用另一份答案提交'});
         return readStoredResult(session.result);
       }
 
@@ -436,11 +473,17 @@ export class StudyService {
       if (dto.answers.length !== questions.length || dto.answers.length === 0) throw new BadRequestException('请完成本组全部题目');
       const now = new Date();
       const assessmentDays = session.mode === 'recall30' ? 30 : session.mode === 'recall' ? 7 : undefined;
-      const day = shanghaiDate(now);
+      const receivedDay=shanghaiDate(now);
+      // Never trust a device to choose an arbitrary budget day. After a
+      // disconnect, only the original server-issue date is eligible.
+      const openedDay=shanghaiDate(session.createdAt);
+      const deferred=!assessmentDays && openedDay!==receivedDay && typeof dto.finishedAt==='number' &&
+        dto.finishedAt>=+session.createdAt && dto.finishedAt<=+now && shanghaiDate(new Date(dto.finishedAt))===openedDay;
+      const day=deferred?openedDay:receivedDay;
       const newLimit = this.store.resolveDailyNewLimit(child);
       const reviewLimit = this.store.resolveDailyReviewLimit(child);
       const dayStart = new Date(day + 'T00:00:00+08:00');
-      const dailyNew = await db.reviewState.count({ where: { childId: child.id, createdAt: { gte: dayStart, lte: endOfShanghaiDay(day) } } });
+      const dailyNew = await db.reviewState.count({ where: { childId: child.id, fromArchive:false,createdAt: { gte: dayStart, lte: endOfShanghaiDay(day) } } });
       const dailyReviews = await db.studyAttempt.count({ where: { childId: child.id, day, review: true, diagnosticOnly: false } });
       // The session reservation owns this transaction. Load the child's
       // history once for the entire packet, never once per exercise.
@@ -452,6 +495,9 @@ export class StudyService {
       })).map(word => [word.id, word]));
       const reviews = new Map((await db.reviewState.findMany({ where: scope })).map(row => [row.wordId, row]));
       const units = assessmentDays ? await unitExposures(db, child.id, questions.map(item => item.unitId)) : undefined;
+      const presented=assessmentDays ? await db.wordExposure.findMany({
+        where:{childId:child.id,cue:{in:ids.map(id=>'card:'+id)}},select:{cue:true,issuedAt:true}
+      }) : [];
       const skills = assessmentDays ? [] : await db.wordSkillState.findMany({ where: scope });
       const pace = !assessmentDays && [...reviews.values()].some(r => r.lapses >= 2 && r.box >= 3 && r.nextReviewAt <= endOfShanghaiDay(day))
         ? await recentPace(db,child.id,now) : undefined;
@@ -471,17 +517,22 @@ export class StudyService {
           answerSupport: { in:['choice','reading','hint'] } }, _count:{ _all:true },
       });
       const rewarded = new Map(repeats.map(row=>[row.wordId,row._count._all]));
+      const production = assessmentDays?[]:await db.studyAttempt.groupBy({
+        by:['wordId'],where:{...scope,day,correct:true,review:true,diagnosticOnly:false,recallAssessment:false,answerSupport:'independent'},_count:{_all:true},
+      });
+      const independentlyRewarded=new Map(production.map(row=>[row.wordId,row._count._all]));
       let reviewPoints = 0, reducedRewards = 0, lateSyncPending = 0, changedWords = 0;
       let uncreditedAnswers = 0, choiceCorrect = 0, hintedCorrect = 0, fallbackCorrect = 0;
-      const assessmentWrongs: Array<{ wordId: string; meaning: string; spelling: string; exercise: 'write'; userAnswer: string; usageCue?: string; answerCue?: string }> = [];
+      const assessmentWrongs: Array<{ wordId: string; meaning: string; spelling: string; exercise: 'write'; userAnswer: string;audioUrl?:string; usageCue?: string; answerCue?: string }> = [];
       const records: AttemptRecord[] = [];
       const states: { wordId: string; box: number }[] = [];
       for (const [index, word] of questions.entries()) {
         const answer = dto.answers[index];
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = reviews.get(word.id) ?? null;
+        const target=word.exercise==='context'&&word.contextAnswer?word.contextAnswer:word.spelling;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
-          ? judgeZhToEn(answer.answer, word.spelling, [], word.meaning, word.exercise === 'write', word.exercise !== 'tiles',
+          ? judgeZhToEn(answer.answer, target, [], word.meaning, word.exercise === 'write', word.exercise !== 'tiles',
             word.exercise === 'context' ? word.contextPrompt : undefined)
           : answer.answer.trim() === word.meaning.trim();
         if (answer.readingFallback && !['listen', 'dictation', 'tiles'].includes(word.exercise)) throw new BadRequestException('本题无需切换为看词');
@@ -489,21 +540,16 @@ export class StudyService {
         const assisted = !!answer.assisted || readingFallback || word.exercise === 'spell' || word.exercise === 'tiles' || !!word.showSpellingHint;
         const exercise = word.exercise;
         const skill = skillFor(exercise, readingFallback);
-        const errorKind = correct ? null : identifyError(skill, answer.answer.trim(), word.spelling);
+        const errorKind = correct ? null : identifyError(skill, answer.answer.trim(), target);
         const answerSupport: AttemptRecord['answerSupport'] = readingFallback ? 'reading'
           : answer.assisted ? 'hint' : independentRecall(exercise, assisted) ? 'independent' : 'choice';
         // An alternate sentence counts for transfer only on its first issue
         // to this child. A previous abandoned card is still an exposure.
-        const freshContext = exercise === 'context' && !assisted && word.freshContext === true &&
-          !!word.contextPrompt && !(await db.practiceSession.findFirst({
-            where:{childId:child.id, questions:{contains:'"contextPrompt":' + JSON.stringify(word.contextPrompt)},
-              OR:[{createdAt:{lt:session.createdAt}},{createdAt:session.createdAt,id:{lt:session.id}}],
-            }, select:{id:true},
-          }));
-        const firstAnswer = { exercise, skill, assisted, answerSupport, readingFallback, errorKind, freshContext };
+        const freshContext = exercise==='context' && !assisted && word.freshContext===true && !!word.contextPrompt;
+        const firstAnswer = { deferredDay:deferred ? receivedDay : undefined, exercise, skill, assisted, answerSupport, readingFallback, errorKind, freshContext, spellingSnapshot:word.spelling, meaningSnapshot:word.meaning };
         if (correct) correctAnswers++;
         else if (assessmentDays) assessmentWrongs.push({
-          ...gradedUsage(word, answer.answer),
+          ...gradedUsage(word, answer.answer),audioUrl:word.audioUrl,
           wordId: word.id, spelling: word.spelling, meaning: word.meaning, exercise: 'write', userAnswer: answer.answer.trim(),
         });
         const catalogWord = catalog.get(word.id);
@@ -545,7 +591,7 @@ export class StudyService {
             orderBy: { createdAt: 'desc' }, select: { createdAt: true },
           });
           const exposureGap = existing.exposureUnknown ? undefined : exposureGapSeconds(now, existing.lastStudiedAt ?? existing.createdAt,
-            previousAssessment, preserved?.createdAt, recentUnitTest(units?.get(word.id), now));
+            previousAssessment, preserved?.createdAt, presented.find(r=>r.cue==='card:'+word.id)?.issuedAt, recentUnitTest(units?.get(word.id), now));
           const late = now.getTime() >= window.close;
           const unconfirmed = late && typeof dto.finishedAt === 'number' && dto.finishedAt >= +session.createdAt &&
             dto.finishedAt >= window.open && dto.finishedAt < window.close;
@@ -574,11 +620,11 @@ export class StudyService {
         const previous = history.find(row => row.skill === skill) ?? null;
         const skillProgress = {
           ...updateSkill(previous, correct, assisted, now),
-          lastError: errorKind ?? (readingFallback && exercise === 'listen' ? 'audio-text' : assisted ? 'guided' : null),
+          lastError: errorKind ?? (assisted && previous?.lastError && !['guided','audio-text'].includes(previous.lastError) ? previous.lastError : readingFallback && exercise === 'listen' ? 'audio-text' : assisted ? 'guided' : null),
         };
         const guidedFormat = !readingFallback && !answer.assisted && (exercise === 'spell' || exercise === 'tiles');
         const state = await this.store.applyReviewRating(child.id, word.id, rating, db, correct, now, {
-          previous: existing,
+          previous: existing,introducedAt:deferred?endOfShanghaiDay(day):undefined,
           proof: {
             ...reviewEvidence(history, skill, skillProgress, guidedFormat),
             shortenHardWords: pace?.shortenHardWords,
@@ -597,7 +643,7 @@ export class StudyService {
             reviewedHits++;
             // Distinct first attempts still count. Repeated recognition of
             // the same word on one Shanghai day earns 5, then 2, then 0.
-            const repeatsToday = answerSupport === 'independent' ? 0 : rewarded.get(word.id) ?? 0;
+            const repeatsToday = (answerSupport==='independent'?independentlyRewarded:rewarded).get(word.id)??0;
             reviewPoints += repeatsToday === 0 ? 5 : repeatsToday === 1 ? 2 : 0;
             if (repeatsToday > 0) reducedRewards++;
           } else learnedHits++;
@@ -631,8 +677,8 @@ export class StudyService {
       const result = {
         activeSeconds, correct, total, accuracy: Math.round((correct / total) * 100), mode: assessmentDays || extraUnit ? 'review' : session.mode,
         ...(coverage ? {coverage} : {}),
-        day,
-        nextReview: assessmentDays ? undefined : await this.nextScheduledReview(db, child.id, day),
+        day, ...(deferred?{submittedDay:receivedDay}:{}),
+        nextReview: assessmentDays ? undefined : await this.nextScheduledReview(db, child.id, receivedDay),
         studiedToday: await db.studyAttempt.count({ where: { childId: child.id, day, recallAssessment: false, diagnosticOnly: false } }),
         dailyLimit: newLimit, boxes: states, earnedPoints: payout.delta, balance: payout.balance,
         eventId, assessment: !!assessmentDays, assessmentDays, independentCorrect, outsideWindow, uncreditedAnswers,

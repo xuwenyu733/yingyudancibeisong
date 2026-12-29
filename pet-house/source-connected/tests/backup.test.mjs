@@ -43,10 +43,10 @@ test('corrupt backup lists are ignored without crashing', () => {
   const list = readBackups(storage, key);
   assert.equal(list.ok, true);
   assert.deepEqual(list.backups, []);
-  // 坏列表也可以继续追加（重新写入干净列表）
+  // 损坏目录必须保留，连自动写入也不能静默覆盖。
   const added = addBackup({ adapter: storage, key, archive: sampleArchive(1), note: 'recover', now: fixedNow() });
-  assert.equal(added.ok, true);
-  assert.equal(readBackups(storage, key).backups[0].note, 'recover');
+  assert.equal(added.ok, false);
+  assert.equal(storage.getItem(key), '{broken');
 });
 
 test('parseBackups filters invalid entries and keeps valid JSON archives', () => {

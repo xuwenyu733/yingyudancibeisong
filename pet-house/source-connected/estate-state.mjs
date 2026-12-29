@@ -71,7 +71,7 @@ function validateEstate(input){
   if(value.version!==1||!['courtyard','castle'].includes(value.mode)||!Array.isArray(value.rooms)||!value.rooms.length||value.rooms.length>LEGACY_ESTATE_ROOMS)throw fail('ESTATE_INVALID','庄园格式或房间数量无效');
   if(!plain(value.bank)||!plain(value.companion))throw fail('ESTATE_INVALID','庄园共享记录无效');
   only(value.bank,['version','balance','owned','claims','totalSpent','petOwned','activePet','studyStyle']);
-  only(value.bank.claims,['learning','requests','rewards','spends']);
+  only(value.bank.claims,['learning','learningArchive','requests','rewards','spends']);
   if(!Array.isArray(value.bank.claims.requests)||value.bank.claims.requests.some(request=>!['purchase','purchase-pet','grant-gift','grant-furniture','create-room'].includes(request.operation)))throw fail('ESTATE_INVALID','共享交易记录不能包含房间操作');
   const ids=new Set();
   for(const room of value.rooms){

@@ -21,12 +21,16 @@ export async function drawLifePhoto(canvas,{image,title='',caption='',phraseId='
  if(sticker){c.font='56px system-ui';c.textAlign='right';c.fillText(sticker,920,83);}return canvas;
 }
 export function photoJpeg(canvas){let quality=.78,image=canvas.toDataURL('image/jpeg',quality);while(image.length>175000&&quality>.30){quality-=.10;image=canvas.toDataURL('image/jpeg',quality);}if(image.length>180000)throw new Error('这张照片太大，试试降低缩放或重新拍摄');return image;}
-export async function exportLifePhoto({image,title='我的小屋作品',doc=document}={}){
+export async function exportLifePhoto({image,title='我的小屋作品',doc=document,draft=false}={}){
  const win=doc.defaultView,plus=win.plus;
  if(plus?.nativeObj?.Bitmap&&plus?.gallery?.save){
-  const id='room-photo-'+createRequestId(win.crypto),bitmap=new plus.nativeObj.Bitmap(id);
-  try{await new Promise((resolve,reject)=>bitmap.loadBase64Data(image,resolve,reject));const saved=await new Promise((resolve,reject)=>bitmap.save('_doc/'+id+'.jpg',{overwrite:false,format:'jpg',quality:90},resolve,reject));await new Promise((resolve,reject)=>plus.gallery.save(saved.target,resolve,reject));return {ok:true,message:'作品已保存到手机相册'};}
-  catch{throw new Error('手机相册保存未完成，请确认相册权限；作品仍保留在小屋相册中');}finally{bitmap.clear();}
+  const id='room-photo-'+createRequestId(win.crypto),bitmap=new plus.nativeObj.Bitmap(id);let temporary;
+  try{await new Promise((resolve,reject)=>bitmap.loadBase64Data(image,resolve,reject));const saved=await new Promise((resolve,reject)=>bitmap.save('_doc/'+id+'.jpg',{overwrite:false,format:'jpg',quality:90},resolve,reject));temporary=saved.target;await new Promise((resolve,reject)=>plus.gallery.save(saved.target,resolve,reject));return {ok:true,message:'作品已保存到手机相册'};}
+  catch{throw new Error(draft?'手机相册保存未完成，草稿仍在本页，请重试或先保存到小屋相册。':'手机相册保存未完成，请检查相册权限后重试。');}
+  finally{
+   bitmap.clear();
+   if(temporary&&temporary.endsWith('/'+id+'.jpg'))plus.io?.resolveLocalFileSystemURL?.(temporary,file=>file.remove(()=>{},()=>{}),()=>{});
+  }
  }
  const link=doc.createElement('a');link.href=image;link.download=title.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'').slice(0,40)+'.jpg';doc.body.append(link);link.click();link.remove();return {ok:true,message:'已开始下载作品；若浏览器显示图片，可长按或右键保存'};
 }

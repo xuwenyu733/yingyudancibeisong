@@ -34,6 +34,23 @@ function startFromHub(query: HubQuery) {
 }
 const books = ref<Textbook[]>([])
 const weekly = ref<WeeklyReport | null>(null)
+const wrongFailed=ref(false), weekFailed=ref(false)
+const retrying=ref('')
+async function retrySection(section:'week'|'wrong'){
+  if(retrying.value)return
+  const owner=capturePracticeProfile()
+  retrying.value=section
+  try{
+    if(section==='week'){
+      const result=await fetchWeekly()
+      if(practiceProfileIsCurrent(owner)&&result.child?.id===owner.childId){weekly.value=result;weekFailed.value=false}
+    }else{
+      const result=await fetchWrongWords()
+      if(practiceProfileIsCurrent(owner)){wrongCount.value=result.items.length;wrongFailed.value=false}
+    }
+  }catch{/* The original, scoped retry stays visible. */}
+  finally{retrying.value=''}
+}
 const wrongCount = ref<number>()
 const errorText = ref('')
 const router = useRouter()
@@ -82,12 +99,22 @@ const currentBook = computed(() => {
   return books.value.find((item) => item.id === id) || null
 })
 const routeUnits = computed(() => currentBook.value?.units || [])
+watch([routeUnits,()=>task.value?.unit?.id],async ([list,active],[previous,prior])=>{
+  if(!active || !list.length || (active===prior && previous?.length))return
+  await nextTick()
+  const pane=document.querySelector<HTMLElement>('.route-scroll')
+  const current=pane?.querySelector<HTMLElement>('.current')
+  if(pane && current){
+    const rect=current.getBoundingClientRect(),box=pane.getBoundingClientRect()
+    if(rect.bottom>box.bottom||rect.top<box.top)pane.scrollTop+=rect.top-box.top-(box.height-rect.height)/2
+  }
+})
 const dailyGoal = computed(() => task.value?.suggestedNew ?? task.value?.dailyLimit ?? 0)
 const weeklyCount = computed(() => weekly.value?.studiedCount ?? 0)
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || '小朋友'
   return isJunior.value
-    ? `今天，也进步一点点`
+    ? name + '，今天也进步一点点'
     : `你好，${name}！`
 })
 const heroTitle = computed(() =>
@@ -163,6 +190,7 @@ async function readHome(keepCurrent: boolean) {
   if (!keepCurrent) {
     task.value = null
     weekly.value = null
+    wrongFailed.value=weekFailed.value=false
     wrongCount.value = undefined
   }
   refreshPractice()
@@ -183,8 +211,8 @@ async function readHome(keepCurrent: boolean) {
     async function readPlan() {
       const serial = ++request
       const latest = () => inView() && serial === request
-      void fetchWeekly().then(result => { if (latest() && current()) weekly.value = result }).catch(() => {})
-      void fetchWrongWords().then(result => { if (latest() && current()) wrongCount.value = result.items.length }).catch(() => {})
+      void fetchWeekly().then(result => { if (latest() && current()) {weekly.value=result;weekFailed.value=false} }).catch(()=>{if(latest()&&current())weekFailed.value=true})
+      void fetchWrongWords().then(result => { if (latest() && current()) {wrongCount.value=result.items.length;wrongFailed.value=false} }).catch(()=>{if(latest()&&current())wrongFailed.value=true})
       try {
         const today = await fetchToday()
         if (latest() && current()) {
@@ -276,6 +304,7 @@ function openRecap() {
 
 <template>
   <section class="page page-wide home" :class="gradeTheme(task?.child?.grade)">
+    <p v-if="$route.query.oldLink" role="status" class="card">原链接已失效，已返回今日冒险。可从下方继续练习。</p>
     <header class="top">
       <div>
         <h1>{{ greeting }}</h1>
@@ -340,13 +369,14 @@ function openRecap() {
             <p class="muted">
               {{ pacedGoal(task) ? '今日建议' : '今日新词目标' }} {{ dailyGoal }}{{ pacedGoal(task) ? ' 个新词' : ' 个' }}，已学 {{ newToday }} 个
             </p>
+            <span class="muted" v-if="dueCount">新词进度，复习另外记录</span>
             <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
             <p v-if="homePractice.current" class="muted batch-hint">{{ practiceReturnLabel(homePractice.current) }}</p>
             <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
               <button class="btn wq-start" @click="start">{{ ctaLabel }}</button>
               <button v-if="dueCount && task?.newBatchSize && !localDraft" class="batch-new" @click="startNewBatch">先学 {{ task.newBatchSize }} 个新词</button>
-              <p v-if="canStart && !homePractice.current?.waiting" class="muted motto">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</p>
+              <p v-if="canStart && !homePractice.current?.waiting" class="muted motto">预计 {{ studyMinutes(homePractice.current ? homePractice.current.total-homePractice.current.position+1 : dueCount ? Math.min(3,dueCount) : task?.newBatchSize || task?.words.length || 1,homePractice.current?.query.focus,task?.child?.grade) }}</p>
             </div>
           </div>
           <img class="hero-illustration" :src="isJunior ? '/illustrations/home-junior.webp' : '/illustrations/home-primary.webp'" alt="" />
@@ -365,7 +395,7 @@ function openRecap() {
             <ol>
               <li v-for="(unit, index) in routeUnits" :key="unit.id" :class="{ current: task?.unit?.id === unit.id }">
                 <button class="route-select" type="button" @click="showHub('units', unit.id)">
-                  <span class="dot">{{ index + 1 }}</span>
+                  <span class="dot">{{ unit.order ?? index + 1 }}</span>
                   <span class="unit-details">
                     <strong>{{ unit.title }}</strong>
                     <small>已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</small>
@@ -386,8 +416,9 @@ function openRecap() {
       </div>
 
       <LearningHub v-if="task.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
-        :status="routeStatus" :mistakes="wrongCount" @start="startFromHub" @retry="loadRoute" />
+        :status="routeStatus" :mistakes="wrongCount" :mistakes-failed="wrongFailed" @retry-mistakes="retrySection('wrong')" @start="startFromHub" @retry="loadRoute" />
 
+      <button v-if="weekFailed" :disabled="!!retrying" class="btn line" @click="retrySection('week')">周报暂未读到，点此重新读取</button>
       <div v-if="isJunior" class="card rhythm">
         <div class="row">
           <div>
@@ -413,7 +444,7 @@ function openRecap() {
         <div class="row">
           <div>
             <h3>每一点努力都算数</h3>
-            <p class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</p>
+            <p class="muted">{{weekFailed ? '暂时无法读取最近的练习记录' : '最近 '+(recentDays.length || 5)+' 天的学习记录'}}</p>
           </div>
           <router-link class="link" to="/report">查看学习周报 ›</router-link>
         </div>

@@ -52,7 +52,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     case 'check-in':result=success(profile.checkIn(today(now)));success(companion.checkin(profile.getState().streakDays));break;
     case 'makeup-check-in':{const date=today(now),target=previousDay(date);result=success(profile.makeUp(target,date));if(!result.unchanged)success(economy.spend({eventId:'makeup:'+target,points:100,reason:'profile'}));success(companion.checkin(profile.getState().streakDays));break;}
     case 'redeem-secret':if(typeof a.code!=='string'||a.code.length>40)throw fail('口令格式无效');result=success(companion.redeem(a.code));break;
-    case 'claim-learning':{if(typeof a.eventId!=='string'||!economy.getState().claims.learning.includes(a.eventId))throw fail('学习积分需由学习服务器核验，请从学习页面重新进入小屋','LEARNING_UNVERIFIED');result={ok:true,unchanged:true,code:'ALREADY_CLAIMED',message:'这笔学习奖励已由服务器核验入账'};break;}
+    case 'claim-learning':{if(typeof a.eventId!=='string'||!(economy.getState().claims.learning.includes(a.eventId)||economy.getState().claims.learningArchive?.includes(a.eventId)))throw fail('学习积分需由学习服务器核验，请从学习页面重新进入小屋','LEARNING_UNVERIFIED');result={ok:true,unchanged:true,code:'ALREADY_CLAIMED',message:'这笔学习奖励已由服务器核验入账'};break;}
     case 'restore-decoration':{
      const restored=createEstateStore({storageAdapter:null,storageKey:account});success(restored.importArchive(a.archive));const incoming=restored.exportArchive().archive,baseline=estate.exportArchive().archive;
      for(const current of baseline.estate.rooms){const old=incoming.estate.rooms.find(x=>x.id===current.id);if(!old)continue;const snapshot=snapshotRoom(old,{storageKey:account});if(snapshot.scene.roomLevel>current.scene.maxRoomLevel){snapshot.scene.roomLevel=current.scene.maxRoomLevel;snapshot.scene.layout=snapshot.scene.layouts[String(snapshot.scene.roomLevel)]||null;}applyRoomSnapshot(current,snapshot,{owned:baseline.estate.bank.owned,rewards:baseline.estate.companion.rewards,storageKey:account});current.world=old.world;for(const style of Object.values(current.companion.furnitureStyles||{})){if(style.skinId&&!baseline.profile.badges.includes(style.skinId)){style.skinId="";style.achievementSkin=false;}if(style.achievementSkin&&!baseline.profile.badges.length)style.achievementSkin=false;}}
@@ -118,7 +118,7 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     const home=await repository.load(account,{connection:c});
     let ctx=context(account,home.entries,null,now),changed=0;
     for(const row of rows){
-     if(persistentCursor&&row.sequence<=committed||ctx.economy.getState().claims.learning.includes(row.eventId))continue;
+     if(persistentCursor&&row.sequence<=committed||ctx.economy.getState().claims.learning.includes(row.eventId)||ctx.economy.getState().claims.learningArchive?.includes(row.eventId))continue;
      success(ctx.economy.reward({eventId:'upstream:'+row.eventId,points:row.delta,reason:'verified-learning'}));
      const storage=ctx.estate.storageForRoom(ctx.room),key=account+'-account-v1';
      const raw=JSON.parse(storage.getItem(key));

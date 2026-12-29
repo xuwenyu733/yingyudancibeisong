@@ -6,15 +6,15 @@ const env = {
   VITE_API_BASE: 'https://learning.qa-wordquest.net/study/api',
   VITE_ROOM_API_BASE: 'https://room.qa-wordquest.net/',
 };
-const manifest = { appid:'__UNI__A1B2C3D' };
+const manifest = { versionCode:'100',versionName:'1.0.0', appid:'__UNI__A1B2C3D' };
 
 test('release accepts a deliberate learning path and a separate HTTPS room origin', () => {
   assert.deepEqual(appReleaseProblems(env, manifest), []);
 });
 
 test('release checks both configured services and the native app ID', () => {
-  assert.equal(appReleaseProblems({}, {}).length, 3);
-  assert.match(appReleaseProblems(env, { appid:['__UNI__A1B2C3D'] })[0], /DCloud/);
+  assert.equal(appReleaseProblems({}, {}).length, 4);
+  assert.match(appReleaseProblems(env, { ...manifest, appid:['__UNI__A1B2C3D'] })[0], /DCloud/);
 });
 
 for (const [name, address] of [
@@ -63,7 +63,7 @@ test('browser releases require explicit HTTPS learning and room entries and no t
 
 test('mini program release targets its own ID and supported room entry port',()=>{
   const config={...env,VITE_ROOM_URL:'https://room.qa-wordquest.net/'};
-  const app={'mp-weixin':{appid:'wxabcdef0123456789'}};
+  const app={versionCode:'100',versionName:'1.0.0','mp-weixin':{appid:'wxabcdef0123456789'}};
   assert.deepEqual(clientReleaseProblems('mp-weixin',config,app),[]);
   assert.equal(clientReleaseProblems('mp-weixin',config,manifest).length,1);
   for(const key of ['VITE_ROOM_URL','VITE_ROOM_API_BASE']){
@@ -71,4 +71,10 @@ test('mini program release targets its own ID and supported room entry port',()=
     assert.equal(errors.length,1);assert(errors[0].includes(key));
   }
   assert.equal(clientReleaseProblems('other',config).length,1);
+});
+
+test('native builds need a readable version and monotonic release code',()=>{
+  assert.match(appReleaseProblems(env,{...manifest,versionCode:''})[0],/版本/);
+  assert.match(appReleaseProblems({...env,WQ_PREVIOUS_VERSION_CODE:'100'},manifest)[0],/上个/);
+  assert.deepEqual(appReleaseProblems({...env,WQ_PREVIOUS_VERSION_CODE:'99'},manifest),[]);
 });

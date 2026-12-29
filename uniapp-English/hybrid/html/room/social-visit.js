@@ -8,7 +8,14 @@ import {visitAction,postVisit,createVisitSnapshotGate,applyVisitSnapshot} from '
 
 /** Render public decoration in memory. The owner's storage and save endpoint never enter this view. */
 export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isActive=()=>true,signal}){
- const win=doc.defaultView,returnFocus=doc.activeElement;let data=await client.visit(id,{signal});if(signal?.aborted||!isActive())throw new Error('参观已取消');
+ const win=doc.defaultView,returnFocus=doc.activeElement;const entering=new win.AbortController();
+ const cancelEntry=()=>entering.abort();
+ signal?.addEventListener('abort',cancelEntry,{once:true});
+ const timeout=win.setTimeout(cancelEntry,10000);
+ let data;
+ try{data=await client.visit(id,{signal:entering.signal});}
+ catch(error){if(entering.signal.aborted&&!signal?.aborted)throw new Error('连接朋友家较慢，已返回邀请页，可以重试。');throw error;}
+ finally{win.clearTimeout(timeout);signal?.removeEventListener('abort',cancelEntry);}if(signal?.aborted||!isActive())throw new Error('参观已取消');
  if(!Array.isArray(data.floors)||!data.floors.length)throw new Error('这间小屋暂时没有可以参观的楼层');
  const overlay=doc.createElement('section');overlay.className='social-visit';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','好友房间参观');
  const title=doc.createElement('strong'),status=doc.createElement('span'),floors=doc.createElement('nav'),stage=doc.createElement('div'),controls=doc.createElement('div');
@@ -61,7 +68,7 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  const close=async(leave=true,message='')=>{
   if(closed)return;closed=true;renderGeneration++;cancelCheck();cancelAction();cancelRefresh();cancelFollow();unsubscribe?.();ticker.dispose();win.removeEventListener('pagehide',hide);doc.removeEventListener('keydown',visitKeydown);signal?.removeEventListener('abort',abortVisit);clearActors();void presence(false,{keepalive:true}).catch(()=>{});mounted?.dispose();overlay.remove();onClose(message);
   if(returnFocus?.isConnected&&!returnFocus.closest('[hidden], [inert]'))returnFocus.focus({preventScroll:true});
-  if(leave)try{await client.post('invitation',{id,action:'leave'});}catch{}
+  if(leave)try{await client.post('invitation',{id,action:'leave'});}catch{if(isActive())onClose('已经回家，邀请状态暂未确认。请打开参观邀请核对。');}
  };
  const closeUnavailable=()=>close(false,'参观已结束，已回到自己的小屋。');
  const abortVisit=()=>void close(false);signal?.addEventListener('abort',abortVisit,{once:true});win.addEventListener('pagehide',hide);

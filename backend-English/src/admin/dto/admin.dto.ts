@@ -28,6 +28,9 @@ const practiceId = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,128}$/;
 const practiceIdHint = { message: '编号请使用 1 至 128 个英文字母、数字、点、短横线或下划线。' };
 
 export class UpsertTextbookDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedVersion?:string;
   @IsString()
   @Matches(/^(?!\.{1,2}$)[^\s?#/\\]{1,128}$/, { message: '教材编号需为 1 至 128 个字符，不能含空格或网址分隔符。' })
   id!: string;
@@ -50,6 +53,9 @@ export class UpsertTextbookDto {
 }
 
 export class UpsertUnitDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedVersion?:string;
   @IsString()
   @Matches(practiceId, practiceIdHint)
   id!: string;
@@ -73,6 +79,9 @@ export class UpsertUnitDto {
 
 export class UpsertWordDto {
   @IsOptional()
+  @Matches(/^[a-f0-9-]{32,36}$/)
+  requestId?:string;
+  @IsOptional()
   @Matches(/^[a-f0-9]{64}$/)
   expectedVersion?: string;
 
@@ -85,8 +94,8 @@ export class UpsertWordDto {
   unitId!: string;
 
   @IsString()
-  @Matches(/\S/)
-  @MaxLength(200)
+  @Matches(/[a-zA-Z]/,{message:'拼写需含英文字母'})
+  @MaxLength(80)
   spelling!: string;
 
   @IsString()
@@ -102,6 +111,9 @@ export class UpsertWordDto {
 }
 
 export class UpsertShopItemDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedVersion?:string;
   @IsIn(['edit', 'create'], { message: '请刷新页面并明确选择新增或编辑。' })
   mode!: 'edit' | 'create';
 
@@ -134,6 +146,9 @@ export class UpsertShopItemDto {
 }
 
 export class UpsertTaskDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  expectedVersion?:string;
   @IsIn(['edit', 'create'], { message: '请刷新页面并明确选择新增或编辑。' })
   mode!: 'edit' | 'create';
 
@@ -214,8 +229,8 @@ export class CreateAdminDto {
   @MinLength(6)
   password!: string;
 
-  @IsIn(['ADMIN', 'SUPER_ADMIN'])
-  role!: 'ADMIN' | 'SUPER_ADMIN';
+  @IsIn(['ADMIN','SUPER_ADMIN','EDITOR','SUPPORT'])
+  role!: 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT';
 }
 
 export class UpdateAdminDto {
@@ -225,8 +240,8 @@ export class UpdateAdminDto {
   password?: string;
 
   @IsOptional()
-  @IsIn(['ADMIN', 'SUPER_ADMIN'])
-  role?: 'ADMIN' | 'SUPER_ADMIN';
+  @IsIn(['ADMIN','SUPER_ADMIN','EDITOR','SUPPORT'])
+  role?: 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT';
 
   @IsOptional()
   @IsBoolean()

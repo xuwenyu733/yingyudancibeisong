@@ -10,8 +10,15 @@ import { recordingPhonetic, schoolPhonetic } from '../data/pep-phonetics';
 // Preserve the stored textbook, teachers' edits and issued question snapshots.
 const index = new Map<string, { en: string; zh: string; clip: string; spoken: string }>();
 const clips = new Set<string>();
+const bySpelling=new Map<string,Set<string>>();
+function includePronunciation(spelling:string,clip:string){
+ const key=spelling.normalize('NFC');
+ const list=bySpelling.get(key)??new Set<string>();
+ list.add(clip);bySpelling.set(key,list);
+}
 for (const [spelling, meaning, en, zh, clip, spoken] of scenes) {
   clips.add(clip);
+  includePronunciation(spelling,clip);
   clips.add(spoken);
   index.set(spelling + '\0' + meaning, { en, zh, clip, spoken });
 }
@@ -20,6 +27,7 @@ for (const [spelling, meaning, en, zh, clip, spoken] of scenes) {
 // only for the exact seed identity, spelling and sense that it was made for.
 const lessonAudio = new Map(lessons.map(([id, spelling, meaning, example, clip, spoken]) => {
   clips.add(clip);
+  includePronunciation(spelling,clip);
   clips.add(spoken);
   return [id, { spelling, meaning, example, clip, spoken }] as const;
 }));
@@ -63,7 +71,8 @@ export function publishedPronunciation(key: string) {
 }
 
 export function wordAudioUrl(spelling: string): string {
-  return `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(spelling)}&type=2`;
+  const list=bySpelling.get(spelling.normalize('NFC'));
+  return list?.size===1?'pronunciation/'+[...list][0]+'.mp3':'';
 }
 
 export function toPublicWord(word: Word) {

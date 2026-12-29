@@ -2,7 +2,7 @@
   <view class="page">
     <view class="page-head">
       <button class="page-back" aria-label="返回" @click="goBack" />
-      <text class="page-title">积分商城</text>
+      <text class="page-title" role="heading" aria-level="1">积分商城</text>
     </view>
 
     <view v-if="changed" class="card" role="status">
@@ -17,11 +17,12 @@
       </view>
 
       <text class="muted wallet-note">在这里兑换摆放方案和外观。家具方案需要在背包里应用，不会增加一件新家具。小屋商店另用小屋积分。</text>
-      <view class="tabs">
+      <view class="card" v-if="buying" role="status">正在兑换「{{buyName}}」，请勿重复操作。</view>
+    <view class="tabs">
         <button
           v-for="tab in tabs"
           :key="tab.id"
-          class="tab" :aria-pressed="category === tab.id"
+          class="tab" :disabled="buying" :aria-pressed="category === tab.id"
           :class="{ on: category === tab.id }"
           @click="selectTab(tab.id)"
         >
@@ -30,7 +31,7 @@
       </view>
 
       <view v-if="!loading && !errorText && list.length && category !== 'furniture'" class="card look-guide">
-        <text class="name">{{ category === 'outfit' ? '同一只云朵兔，试试三种毛色' : '同一间小屋，看看灯光变化' }}</text>
+        <text class="name">{{ category === 'outfit' ? '示例伙伴为云朵兔，实际以你的伙伴为准' : '同一间小屋，看看灯光变化' }}</text>
         <image class="look-image" mode="widthFix" :src="category === 'outfit' ? '/static/illustrations/shop-coats.jpg' : '/static/illustrations/shop-lights.jpg'"
           :aria-label="category === 'outfit' ? '云朵兔原色、薄荷绿、樱花粉对比' : '正常开灯和暖光夜灯对比'" />
         <view class="look-names" v-if="category === 'outfit'"><text>原色</text><text>薄荷绿</text><text>樱花粉</text></view>
@@ -49,22 +50,23 @@
           <view class="price">{{ item.price ? item.price + " 积分" : "免费" }}</view>
         </view>
         <view v-if="offer && offer.id === item.id" id="shop-offer" class="offer"
-          aria-live="polite" @keydown.esc="cancelOffer">
+          aria-live="polite" @keydown.esc="restoreButton">
           <text class="name">兑换「{{ item.name }}」？</text>
           <text>花 {{ item.price }} 商城积分，兑换后还剩 {{ player.points - item.price }} 分。</text>
           <text class="muted">{{ offerDetail(item) }}</text>
           <view class="offer-actions">
-            <button class="btn btn-line" @click="cancelOffer">再想想</button>
+            <button class="btn btn-line" @click="restoreButton">再想想</button>
             <button class="btn" :disabled="buying || item.price > player.points" @click="confirmOffer(item)">确认兑换</button>
           </view>
         </view>
         <button v-else
-          class="btn"
+          class="btn" :id="'buy-'+item.id"
           :disabled="buying || (item.equipped && item.category === 'outfit') || (!item.owned && item.price > player.points)"
           @click="buy(item)"
         >
           {{ buttonText(item) }}
         </button>
+      <button v-if="!item.owned && item.price>player.points" class="btn btn-line" @click="earn">去做任务赚积分</button>
       </view>
     </template>
   </view>
@@ -87,6 +89,16 @@ const category = ref<ShopCategory>("furniture");
 const loading = ref(false);
 const errorText = ref("");
 const buying = ref(false);
+const buyName=ref('')
+function earn(){if(action())uni.navigateTo({url:'/pages/pet/tasks'})}
+async function restoreButton(){
+  const id=offer.value?.id
+  cancelOffer()
+  // #ifdef H5
+  await nextTick()
+  if(id)document.getElementById('buy-'+id)?.focus()
+  // #endif
+}
 // Keep the offer inside its owning page. A platform modal can outlive a child switch.
 type ShopProfile = NonNullable<ReturnType<typeof action>>;
 const offer = shallowRef<{ id: string; price: number; profile: ShopProfile }>();
@@ -111,8 +123,8 @@ const list = computed(() =>
 function buttonText(item: ShopGoods) {
   if (item.equipped && item.category === "outfit") return "已装备";
   if (!item.owned && item.price > player.points) return `还差 ${item.price-player.points} 积分`;
-  if (item.owned && item.price > 0) return "已拥有 · 去背包";
-  if (item.category === "outfit" && item.price === 0) return "装备原色";
+  if (item.owned && item.id!=="outfit-default") return "已拥有 · 去背包";
+  if (item.category === "outfit" && item.price === 0) return item.id==="outfit-default" ? "装备原色" : "免费装备 · "+item.name;
   return `兑换 · ${item.price}`;
 }
 
@@ -126,7 +138,7 @@ function goBack() {
 }
 
 function offerDetail(item: ShopGoods) {
-  if (item.category === "furniture") return "这是摆放方案。空间不足时保留原布局，整理后可以免费再试。";
+  if (item.category === "furniture") return "本楼层是否已有未锁定的"+(item.id==="sofa-left"?"沙发":"矮桌")+"尚未核对。需要先有对应家具和位置，兑换的是摆放方案。";
   return item.category === "decor" ? "兑换后从背包开启，进屋时生效。" : "兑换后自动穿戴，可随时恢复原色。";
 }
 
@@ -134,8 +146,8 @@ function buy(item: ShopGoods) {
   const profile = action();
   if (!profile || loading.value || errorText.value || buying.value) return;
   cancelOffer();
-  if (item.owned && item.price > 0) {
-    uni.navigateTo({ url: "/pages/bag/index" });
+  if (item.owned && item.id!=="outfit-default") {
+    uni.navigateTo({url:"/pages/bag/index?item="+encodeURIComponent(item.id)});
     return;
   }
   if (item.price === 0) return redeem(item, profile);
@@ -160,6 +172,7 @@ function confirmOffer(item: ShopGoods) {
 
 async function redeem(item: ShopGoods, profile: ShopProfile) {
   if (buying.value || loading.value || !current(profile)) return;
+  buyName.value=item.name;
   buying.value = true;
   try {
     const result = await player.redeem(item);

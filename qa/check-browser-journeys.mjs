@@ -995,7 +995,7 @@ try {
     if (includePc && !useWebKit) await checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobileDevice });
   }
   if (!onlyFamily && (onlyFirstProfile || process.env.QA_FIRST_PROFILE_TEST === '1')) await checkFirstProfileAfterLostResponse(browser);
-  if (onlyExperience || process.env.QA_LEARNING_EXPERIENCE === '1') {
+  if (!onlyFamily && (onlyExperience || process.env.QA_LEARNING_EXPERIENCE === '1')) {
     const includePc=process.env.QA_JOURNEY_MOBILE_ONLY !== '1';
     await checkLearningExperience(browser,includePc);
     await checkEvidenceBreakdown(browser,includePc);

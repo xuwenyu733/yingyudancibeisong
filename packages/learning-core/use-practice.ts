@@ -16,7 +16,7 @@ import { voicePackLabel, canRetryVoicePack } from './learning-copy';
 import { playWordAudio, prepareWordAudio } from '@client/utils/audio';
 import { errorMessage } from '@client/utils/format';
 
-type PracticeRequest = Parameters<typeof startPractice>[0];
+type PracticeRequest = Parameters<typeof startPractice>[0] & { alternate?:string };
 const captions: Record<PracticeExercise, string> = { dictation: '听发音，写出单词', tiles: '听发音，按顺序点字母', read: '看单词，选中文', listen: '听发音，选中文', spell: '看中文，选正确拼写', write: '看提示，写出英文', context: '读句子，填入合适的单词' };
 const expressions: Record<string, string> = {
   learn: 'learn → learned → learning · learn English（学英语）',
@@ -194,7 +194,11 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const completedContext = computed(() => {
     const item = word.value;
     if (assessment.value || !draft.value?.picked || exercise.value !== 'context' || !item?.contextPrompt) return '';
-    const sentence = item.contextPrompt.replace(/_____/g, () => item.spelling);
+    const source=item.example;
+    const parts=item.contextPrompt.split('_____');
+    if(source && parts.length===2 && source.startsWith(parts[0]) && source.endsWith(parts[1]) &&
+       source.slice(parts[0].length,source.length-parts[1].length).toLowerCase()===item.spelling.toLowerCase())return source;
+    const sentence = item.contextPrompt.replace(/_____/g, () => item.contextAnswer || item.spelling);
     return sentence.charAt(0).toUpperCase() + sentence.slice(1);
   });
   function speakAlong() {
@@ -221,7 +225,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const prompt = computed(() => preview.value ? '读一读，再合上卡片试试' : assessment.value ? '看中文，独立写出英文'
     : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
     : exercise.value === 'listen' && showPictures.value ? '听发音，选图或词义' : captions[exercise.value]);
-  const expected = computed(() => typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
+  const expected = computed(() => exercise.value==='context' && word.value?.contextAnswer ? word.value.contextAnswer : typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
   const tiles = computed(() => isTiles.value && word.value && draft.value
     ? letterBank(word.value.spelling, draft.value.sessionId + ':' + draft.value.cursor, typed.value, draft.value.tileIds) : []);
   const tileAnswer = computed(() => formatTileAnswer(word.value?.spelling ?? '', typed.value));
@@ -247,7 +251,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const state = draft.value, step = currentStep.value;
     if (!state || !step || typedExercise.value || preview.value) return [];
     return practiceChoices(state.sessionId, state.words, step.word,
-      exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked, state.choicePool, state.grade);
+      exercise.value === 'spell' ? 'spelling' : 'meaning', step.retry, state.picked, state.choicePool, state.grade,step.round);
   });
   const usageCue = computed(() => {
     const cue = word.value?.usageCue;
@@ -256,11 +260,11 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   });
   const cloze = computed(() => {
     if (assessment.value || revealed.value || exercise.value !== 'context') return '';
-    return word.value?.contextPrompt || '';
+    return word.value?.contextPrompt ? word.value.contextPrompt+(word.value.contextAnswer?'（仅填空缺的一个词）':'') : '';
   });
   const wordLengths = computed(() => {
     if (!cloze.value) return '';
-    const parts = word.value?.spelling.split('/')[0].trim().split(/\s+/) ?? [];
+    const parts = (word.value?.contextAnswer||word.value?.spelling)?.split('/')[0].trim().split(/\s+/) ?? [];
     const counts = parts.map(part => part.replace(/[^a-z]/gi, '').length);
     if (!counts.length || counts.includes(0)) return '';
     const phrase = counts.length > 1 ? counts.length + ' 个词 · ' : '';
@@ -276,13 +280,13 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     !draft.value.assisted && (word.value?.spelling.length ?? 0) > 1 &&
     (exercise.value === 'write' || exercise.value === 'context' ||
       (exercise.value === 'spell' && (word.value?.showSpellingHint || draft.value.grade <= 2))));
-  const spellingHint = computed(() => !revealed.value && !assessment.value && draft.value?.initialHint ? word.value?.spelling.slice(0, 1) : '');
+  const spellingHint = computed(() => !revealed.value && !assessment.value && draft.value?.initialHint ? (exercise.value==='context' && word.value?.contextAnswer || word.value?.spelling)?.slice(0, 1) : '');
   const listeningReady = computed(() => !hearing.value || !!draft.value?.audioStarted || !!draft.value?.picked);
   const courseImage = (choice: string) => (draft.value?.grade ?? 9) <= 2 && ['read', 'listen'].includes(exercise.value)
     ? draft.value?.words.find(item => item.meaning === choice)?.courseImage : undefined;
   const showPictures = computed(() => (draft.value?.grade ?? 9) <= 2 &&
     (exercise.value === 'read' || exercise.value === 'listen') &&
-    (options.value.some(courseImage) || completePictures(options.value)));
+    ((options.value.length>1 && options.value.every(courseImage)) || (!options.value.some(courseImage) && completePictures(options.value))));
   const memoryPicture = computed(() => revealed.value && word.value && (draft.value?.grade ?? 9) <= 3
     ? pictureFor(word.value.meaning) : undefined);
   function pictureStyle(choice: string) {
@@ -322,6 +326,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const kind = support(state);
     if (kind === 'reading') return audioSpelling.value ? '看中文答对了' : '看词答对了';
     if (isTiles.value) return '拼对了！';
+    if(typedExercise.value && word.value?.spelling && /[\u0300-\u036f]/.test(state.picked.normalize('NFD')) &&
+      !/[\u0300-\u036f]/.test(word.value.spelling.normalize('NFD')))return '意思对了，教材拼写不加重音符号，写作 '+word.value.spelling+'。';
     if (kind === 'hint') return '借助提示答对了';
     if (kind === 'choice' && currentStep.value?.retry) return '这次从选项里认对了';
     return currentStep.value?.retry ? '这次自己答对了' : '答对了';
@@ -441,9 +447,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     const profile = capturePracticeProfile();
     loadedProfile = profile;
     originalRequest = next;
-    const { sourceReceipt, ...parameters } = next;
+    const { sourceReceipt,alternate,...parameters } = next;
     request = coursePracticeRequest(parameters, prepareId);
-    track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + (next.group ? ':group:' + next.group : '') + courseTrackSuffix(prepareId);
+    track = [next.mode, next.unitId || '', next.focus || '', next.wordIds?.join(',') || ''].join('|') + (next.group ? ':group:' + next.group : '') + courseTrackSuffix(prepareId) + (alternate && /^[a-f0-9-]{36}$/i.test(alternate)?':session:'+alternate:'');
     resolvedSession = '';
     loading.value = true; error.value = ''; draft.value = null;
     clearDeferred();
@@ -496,8 +502,9 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         else prepareAudio();
         return;
       }
-      const prepared = lesson && readPreparedLesson(lesson);
-      const catalog = prepared ? [] : await loadCourseCatalog().catch(() => []);
+      if(alternate&&!saved)throw new Error('这份进度已变化，请回首页重新选择。');
+    const prepared = lesson && readPreparedLesson(lesson);
+      const catalog = prepared || !lesson && !next.unitId?.startsWith('original-') ? [] : await loadCourseCatalog().catch(() => []);
       if (!active || serial !== sequence) return;
       requirePracticeProfile(profile);
       // A test can be completed on another device. Check the server before
@@ -591,7 +598,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       const version = !state.syncedResult && familyDeviceSession(started.session.token)
         ? await beforeSubmit(started, savedTrack, state) : undefined;
       if (!practiceProfileIsCurrent(started) || checkSettled()) return;
-      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state), version, state.assessmentDays ? state.finishedAt : undefined);
+      const result = state.syncedResult ?? await submitPracticeOnce(state.sessionId, state.answers, practiceSeconds(state), version, state.finishedAt);
       if (!learningSessionIsCurrent(started.session)) return;
       if (serial === sequence && checkSettled()) return;
       const recap = practiceRecap(state, result);
@@ -722,6 +729,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       audioWaiting.value = example ? 'example' : speed < 1 ? 'slow' : 'word';
       audioNotice.value = example ? '正在准备例句发音…' : speed < 1 ? '正在准备慢速发音…' : '正在准备发音…';
     }, 450);
+    let normalSpeed=false;
     const cancel = playWordAudio(example ? { ...item, spelling: item.example, audioUrl: item.exampleAudioUrl } : item, () => {
       if (!current()) return;
       clearAudioWait();
@@ -739,12 +747,20 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     }, () => {
       if (!current()) return;
       clearAudioWait();
-      audioNotice.value = '';
+      audioNotice.value = normalSpeed?'设备不支持变速，已用原速播放。':'';
       if (!example && hearing.value) {
         state.audioStarted = true;
         persist();
       }
-    }, speed);
+    }, speed,()=>{
+      if(!current())return;
+      normalSpeed=true;
+      audioNotice.value='设备不支持变速，已用原速播放。';
+    },()=>{
+      if(!current())return;
+      clearAudioWait();
+      audioNotice.value='播放被打断，请点发音按钮再听一次。';
+    });
     if (attempt === audioAttempt) cancelPlayback = cancel;
     else cancel();
   }

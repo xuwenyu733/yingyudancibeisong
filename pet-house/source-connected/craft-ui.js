@@ -21,8 +21,23 @@ export function createCraftView({container,data,filter='all',setFilter,perform,n
   if(have)button(placed.has(b.id)?'调整这件家具':'摆进房间并调整',()=>placeFurniture(b.id),actions,'craft-primary');
   else if(recover)button('免费找回家具',()=>perform({type:'craft',id:b.id}),actions,'craft-primary');
   else if(!goal.unlocked)button('去完成小目标',()=>navigate(goal.tab,{filter:goal.filter}),actions,'craft-primary');
-  else if(missing.length)button('去补齐材料',()=>navigate('garden',{sub:'market'}),actions,'craft-primary');
+  else if(missing.length)button('去补齐材料',()=>navigate('garden',{sub:'market',blueprint:b.id}),actions,'craft-primary');
   else button('制作这件家具',()=>perform({type:'craft',id:b.id}),actions,'craft-primary');
+  if(have&&!state.crafted.includes(b.id)){
+   const start=button('练习组装 · 不扣材料',()=>{
+    start.disabled=true;
+    const parts=Object.keys(b.cost);
+    const hint=el('span','按顺序选择材料：'+parts.map(lifeItemName).join(' → '),actions);
+    for(const id of [...parts].reverse()){
+     const part=button(lifeItemName(id),()=>{
+      if(id!==parts[0]){hint.textContent='先选'+lifeItemName(parts[0]);return;}
+      part.disabled=true;parts.shift();
+      if(!parts.length)void perform({type:'practice-craft',id:b.id});
+      else hint.textContent='再选'+lifeItemName(parts[0]);
+     },actions);
+    }
+   },actions);
+  }
   if(!have)button('放进家里试试',()=>preview(b.id),actions);
  }
  return {dispose(){events.abort();root.remove();}};

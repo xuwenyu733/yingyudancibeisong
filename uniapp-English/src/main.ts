@@ -11,6 +11,29 @@ if (retired) {
   if (retired[1] !== 'member') requestSection(retired[1] === 'wrong' ? 'learned' : 'units');
   history.replaceState(history.state, '', location.pathname + location.search + '#/pages/home/index');
 }
+const routes:Record<string,string>={
+  '/pages/home/index':'今日冒险','/pages/auth/login':'家庭登录','/pages/child/create':'创建学习档案',
+  '/pages/pet/index':'我的伙伴','/pages/pet/tasks':'任务列表','/pages/room/index':'学习小屋',
+  '/pages/parent/index':'家长中心','/pages/shop/index':'积分商城','/pages/bag/index':'我的背包',
+  '/pages/study/play':'单词练习','/pages/study/result':'练习结果','/pages/report/index':'学习周报',
+}
+function updatePage(initial=false){
+  if(typeof document==='undefined')return
+  const path=location.hash.slice(1).split('?')[0]
+  if(path && path!=='/' && !routes[path] && path.startsWith('/')){
+    if(initial){
+      history.replaceState(history.state,'',location.pathname+location.search+'#/pages/home/index')
+      setTimeout(()=>uni.showToast({title:'原链接已失效，已返回学习入口',icon:'none'}),300)
+    }else uni.reLaunch({url:'/pages/home/index'})
+    return
+  }
+  document.title=(routes[path]||'今日冒险')+' - 单词闯关'
+}
+if(typeof document!=='undefined'){
+  updatePage(true)
+  window.addEventListener('hashchange',()=>updatePage())
+  window.addEventListener('learning-route-change',()=>updatePage())
+}
 startLearningShell();
 if (import.meta.env.VITE_PAIRED_LAN === '1') {
   Object.assign(window,{wordQuestGoBack:() => {
@@ -57,6 +80,7 @@ if (import.meta.env.VITE_PAIRED_LAN === '1') {
       return true;
     }
     if (!route || ['pages/home/index','pages/auth/login'].includes(route)) return false;
+    if (route==='pages/parent/index' && (window as Window & {wordQuestParentBack?:()=>boolean}).wordQuestParentBack?.())return true;
     if (route==='pages/parent/index'||route==='pages/pet/index') { uni.switchTab({url:'/pages/home/index'});return true; }
     if (pages.length>1) { uni.navigateBack(); return true; }
     if (route==='pages/child/create') return false;
@@ -80,6 +104,10 @@ window.addEventListener('online', syncOnReconnect);
 export function createApp() {
   const app = createSSRApp(App);
   app.use(createPinia());
+  // #ifdef H5
+  // Uni also writes the app title during navigation, after the hash has changed.
+  app.mixin?.({onShow(){ if(typeof document!=='undefined')setTimeout(()=>updatePage(),50) }})
+  // #endif
   // #ifndef H5
   uni.onNetworkStatusChange?.(event => { if (event.isConnected) syncOnReconnect(); });
   // #endif

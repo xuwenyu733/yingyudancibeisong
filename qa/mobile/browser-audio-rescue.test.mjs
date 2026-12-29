@@ -49,18 +49,20 @@ function player(t) {
     play() { return Promise.reject(new DOMException('No player', 'NotSupportedError')); }
     pause() {}
   };
+  const notices=[];
   function hear(audioUrl = clip, speed = 1) {
     return new Promise(resolve => playBrowserAudio({spelling:'hello', audioUrl},
-      () => resolve(false), () => resolve(true), speed, source));
+      () => resolve(false), () => resolve(true), speed, source,()=>notices.push('normal')));
   }
-  return {attempts, output, downloads, contexts, hear};
+  return {attempts, output, downloads, contexts, hear, notices};
 }
 
 test('a rejected Blob uses the verified offline bytes even when the installed HTTP library is unreachable', async t => {
-  const {attempts, output, downloads, contexts, hear} = player(t);
+  const {attempts, output, downloads, contexts, hear, notices} = player(t);
   assert.equal(await hear(clip, 0.8),true);
   assert.equal(await hear(),true);
-  assert.deepEqual(output,[0.8,1]);
+  assert.deepEqual(output,[1,1]);
+  assert.deepEqual(notices,['normal']);
   assert.ok(attempts.length === 2 && attempts.every(path=>path.startsWith('blob:')));
   assert.deepEqual(downloads,[]);
   stopBrowserAudio();
@@ -228,7 +230,7 @@ test('complete streamed recordings are verified, partial ranges and oversized bo
 
 for (const failure of ['open', 'put', 'denied']) {
   test('verified recordings still work offline when CacheStorage fails at ' + failure, async t => {
-    const { hear, downloads, output } = player(t);
+    const { hear, downloads, output, notices } = player(t);
     window.navigator.onLine = true;
     const entries = fakeClips(t);
     window.caches = {
@@ -247,7 +249,8 @@ for (const failure of ['open', 'put', 'denied']) {
     window.navigator.onLine = false;
     assert.equal(await hear(clip, 0.8), true);
     assert.deepEqual(downloads, [clip]);
-    assert.deepEqual(output, [0.8]);
+    assert.deepEqual(output, [1]);
+    assert.deepEqual(notices,['normal']);
   });
 }
 
@@ -264,4 +267,61 @@ test('blocked storage finishes with a clear outcome and a later attempt can open
   const entries = fakeClips(t);
   assert.deepEqual(await prepareOne(), { total:1, saved:1, state:'ready' });
   assert.equal(entries.size,1);
+});
+
+test('a later local English voice replaces an initially Chinese-only voice list',async t=>{
+ const {hear}=player(t);
+ const engine=new EventTarget(),heard=[];
+ window.navigator.onLine=true;
+ window.speechSynthesis=engine;
+ window.SpeechSynthesisUtterance=globalThis.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+ engine.getVoices=()=>[{lang:'zh-CN',localService:true}];
+ engine.speak=s=>{heard.push(s.lang);s.onstart()};
+ engine.cancel=()=>{};
+ const answer=hear('/none.mp3');
+ await sleep(35);engine.dispatchEvent(new Event('voiceschanged'));
+ await sleep(30);engine.getVoices=()=>[{lang:'en',localService:true}];engine.dispatchEvent(new Event('voiceschanged'));
+ assert.equal(await answer,true);assert.deepEqual(heard,['en']);
+});
+test('a stopped recording, a stall and a user interruption are distinguishable',async t=>{
+ player(t);const events=[];const timers=new Map();let serial=0,a;
+ window.setTimeout=(fn,n)=>{timers.set(++serial,{fn,n});return serial};
+ window.clearTimeout=id=>timers.delete(id);
+ globalThis.Audio=class{constructor(){a=this;this.currentTime=.01}play(){return Promise.resolve()}pause(){}}
+ function go(){return playBrowserAudio({spelling:'test',audioUrl:'/test.mp3'},()=>events.push('failed'),()=>events.push('ready'),1,source,undefined,()=>events.push('interrupted'))}
+ go();await Promise.resolve();a.paused=true;a.onpause();assert.deepEqual(events,['ready','interrupted']);
+ go();await Promise.resolve();a.onwaiting();
+ const wait=[...timers.values()].find(item=>item.n===4000);assert.ok(wait);
+ wait.fn();assert.deepEqual(events,['ready','interrupted','ready','failed']);
+ const stop=go();await Promise.resolve();a.onstalled();stop();
+ assert.equal(timers.size,0);
+});
+test('two overlapping preparations share one download and report the unbundled word',async t=>{
+ player(t);window.navigator.onLine=true;let fetches=0;let stored;
+ window.fetch=async()=>{fetches++;await sleep(40);return response()};
+ window.caches={open:async()=>({keys:async()=>[],match:async()=>stored?.clone(),put:async(k,r)=>{stored=r}})};
+ const run=()=>new Promise(resolve=>prepareBrowserAudio([{audioUrl:name},{audioUrl:''}],source,s=>{if(s.state!=='loading')resolve(s)}));
+ const [a,b]=await Promise.all([run(),run()]);
+ assert.equal(fetches,1);
+ for(const s of [a,b])assert.deepEqual([s.state,s.saved,s.total,s.unbundled],['partial',1,2,1]);
+});
+test('manual retry can retire only stale app recordings to recover available space',async t=>{
+ player(t);window.navigator.onLine=true;const old={url:source+'/pronunciation/'+ '0'.repeat(24)+'.mp3'};
+ let stale=true,stored;
+ window.caches={open:async()=>({
+  keys:async()=>stale?[old]:[],match:async()=>stored?.clone(),
+  delete:async r=>{assert.equal(r,old);stale=false;return true},
+  put:async(k,r)=>{if(stale)throw new DOMException('fixture','QuotaExceededError');stored=r}
+ })};
+ const ready=await new Promise(resolve=>prepareBrowserAudio([{audioUrl:name}],source,s=>{if(s.state!=='loading')resolve(s)},true));
+ assert.equal(ready.state,'ready');assert.equal(stale,false)
+});
+test('a stalled pair cannot block the rest of the audio queue',async t=>{
+ player(t);window.navigator.onLine=true;window.document=undefined;
+ const wait=['1','2'].map(c=>'pronunciation/'+c.repeat(24)+'.mp3');
+ const requests=[];let stored;
+ window.caches={open:async()=>({keys:async()=>[],match:async k=>k===clip?stored?.clone():undefined,put:async(k,r)=>{stored=r}})};
+ window.fetch=async(url,{signal})=>{requests.push(url);if(url===clip)return response();return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted'))))};
+ const value=await new Promise(resolve=>prepareBrowserAudio([...wait,name].map(audioUrl=>({audioUrl})),source,s=>{if(s.state!=='loading')resolve(s)}));
+ assert.equal(requests.length,3);assert.equal(value.saved,1);assert.deepEqual(value.missing,wait)
 });

@@ -13,10 +13,10 @@ export function createChildRequestTracker(storage: {
   write(key: string, value: string): void;
   remove(key: string): void;
 }) {
-  let memory: { key: string; attempt: StoredAttempt } | undefined;
+  const memory=new Map<string,StoredAttempt>();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   function load(key: string): StoredAttempt | undefined {
-    if (memory?.key === key) return memory.attempt;
+    if(memory.has(key))return memory.get(key);
     try {
       const attempt = JSON.parse(storage.read(key) || 'null') as StoredAttempt | null;
       if (attempt && typeof attempt.checksum === 'string' && uuid.test(attempt.requestId)) return attempt;
@@ -53,9 +53,11 @@ export function createChildRequestTracker(storage: {
 
   return {
     start(account: string, form: ChildForm) {
-      const key = account ? 'wq-create-child-v1:' + account : '';
-      const fingerprint = checksum(form);
-      const prior = key && load(key);
+      const fingerprint=checksum(form);
+    const base=account?'wq-create-child-v1:'+account:'';
+    const key=base?base+':'+fingerprint:'';
+    const legacyFingerprint=checksum({...form,paceWithReviews:undefined});
+    const prior=key && (load(key)||load(base+':'+legacyFingerprint)||load(base));
       if (prior && prior.checksum === fingerprint) return prior.requestId;
       // An upgrade may follow a lost response from before the pacing control.
       if (prior && form.paceWithReviews !== undefined && prior.checksum === checksum({ ...form, paceWithReviews: undefined })) {
@@ -64,7 +66,15 @@ export function createChildRequestTracker(storage: {
       const requestId = createId();
       if (key) {
         const attempt = { checksum: fingerprint, requestId };
-        memory = { key, attempt };
+        memory.set(key,attempt);
+      const index=base+':attempts';
+      try {
+        const old=JSON.parse(storage.read(index)||'[]');
+        const ids=Array.isArray(old)?old.filter((s:unknown)=>typeof s==='string'&&/^[a-z0-9]+\.[a-z0-9]+$/.test(s)):[];
+        const next=[...new Set([...ids,fingerprint])];
+        for(const stale of next.slice(0,-20)){storage.remove(base+':'+stale);memory.delete(base+':'+stale)}
+        storage.write(index,JSON.stringify(next.slice(-20)));
+      }catch{/* Storage may be unavailable. */}
         try { storage.write(key, JSON.stringify(attempt)); } catch { /* Retain the in-process retry. */ }
       }
       return requestId;
@@ -72,11 +82,19 @@ export function createChildRequestTracker(storage: {
     confirmed(account: string, requestId: string) {
       if (!account) return;
       const key = 'wq-create-child-v1:' + account;
-      try {
-        const saved = JSON.parse(storage.read(key) || 'null') as StoredAttempt | null;
-        if (saved?.requestId === requestId) storage.remove(key);
-      } catch { /* The same server receipt can still be replayed. */ }
-      if (memory?.key === key && memory.attempt.requestId === requestId) memory = undefined;
+    const indexes=new Set([...memory.keys()].filter(item=>item.startsWith(key+':')));
+    indexes.add(key);
+    try{
+      const all=JSON.parse(storage.read(key+':attempts')||'[]');
+      if(Array.isArray(all))for(const s of all)if(typeof s==='string'&&/^[a-z0-9]+\.[a-z0-9]+$/.test(s))indexes.add(key+':'+s);
+    }catch{/* No disk index. */}
+    for (const source of indexes) {
+      try{
+        const saved=JSON.parse(storage.read(source)||'null');
+        if(saved?.requestId===requestId)storage.remove(source);
+      }catch{/* Same receipt can be replayed. */}
+      if(memory.get(source)?.requestId===requestId)memory.delete(source);
+    }
     },
   };
 }

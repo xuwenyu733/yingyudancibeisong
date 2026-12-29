@@ -52,12 +52,13 @@ async function fixture(t,custom){
     await page.goto(url+'/login');
     await page.locator('input[autocomplete=username]').fill(name);
     await page.locator('input[type=password]').fill('fixture-password');
+    await page.getByRole('checkbox',{name:/仅本标签登录/}).uncheck();
     await page.getByText('进入后台',{exact:true}).click();
     await page.locator('.topbar-user').filter({hasText:name}).waitFor();
   };
   await login(p,'qa-owner');
   await p.goto(url+'/users');
-  await p.getByText('选中加分').waitFor();
+  await p.getByText('选中加分').first().waitFor();
   return {p,context,login};
 }
 test('后台退出及换账号会使旧标签里的用户资料与发放表单失效',async t=>{
@@ -265,3 +266,19 @@ test('stale import data after word changed within the same unit',async t=>{
  assert.equal(await p.locator('#editor-wordForm input').nth(3).inputValue(),'树木');
  await p.locator('#editor-wordForm input').last().fill('A green tree.');await click(p,'保存单词');await p.getByText('单词已保存',{exact:true}).waitFor();assert.deepEqual([posted.meaning,posted.example],['树木','A green tree.']);
 });
+
+test('换发放对象时必须重新填写上一人的特别金额和原因',async t=>{
+ const {p}=await fixture(t,async({path,send})=>{
+   if(path!=='children')return false;
+   await send({...empty,total:2,items:[child(),{...child(),id:'child2'}]});return true;
+ })
+ const select=p.getByText('选中加分',{exact:true});
+ await select.first().click();
+ await p.locator('input[type=number]').first().fill('123')
+ const reason=p.locator('input[maxlength="200"]').first()
+ await reason.fill('仅第一人')
+ await select.last().click()
+ assert.equal(await p.locator('input[type=number]').first().inputValue(),'10')
+ assert.equal(await reason.inputValue(),'后台手动加积分')
+ await p.getByText(/发给 .*child2/).waitFor()
+})

@@ -156,11 +156,14 @@ export class WalletService {
     return { ledger, nextCursor: ledger.at(-1)?.sequence ?? after, hasMore: page.length > ledger.length };
   }
 
-  async listLedger(childId: string, take = 30) {
+  async listLedger(childId: string, take = 30,before?:string) {
+    if(before!==undefined && (typeof before!=='string'||!before||before.length>160||
+      !await this.prisma.walletLedger.findFirst({where:{childId,id:before},select:{id:true}})))
+      throw new BadRequestException('积分记录已变化，请重新读取。');
     const rows = await this.prisma.walletLedger.findMany({
       where: { childId },
-      orderBy: { createdAt: 'desc' },
-      take,
+      orderBy: [{ createdAt:'desc' },{id:'desc'}],
+      ...(before?{cursor:{id:before},skip:1}:{}), take,
     });
     return rows.map((row) => ({
       id: row.id,

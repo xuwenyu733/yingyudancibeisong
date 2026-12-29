@@ -25,8 +25,9 @@ export function createStudioPanel({root,api}){
    const item=shop.catalog.find(product=>product.sku===sku);if(!item)continue;
    const b=el('button',null,row);
    const img=el('img',null,b);img.src=new URL(`./assets/products/previews/${sku}.png`,import.meta.url).href;img.alt='';
-   el('span',item.name,b);el('small',shop.owned.includes(sku)?'已拥有 · 试摆':item.price+' 积分 · 先试摆',b);
-   b.onclick=async()=>{b.disabled=true;try{const result=await api.beginFurnitureTrial(sku);if(!result?.ok)output.textContent=result?.message||'暂时无法试摆';}catch(error){output.textContent=error.message;}finally{b.disabled=false;}};
+   const placed=Boolean(api.getFurniture?.('shop-'+sku));
+   el('span',item.name,b);el('small',placed?'已在房间 · 去调整':shop.owned.includes(sku)?'已拥有 · 免费试摆':item.price+' 积分 · 先试摆',b);
+   b.onclick=async()=>{b.disabled=true;try{if(placed){if(await api.setDecorationMode(true)){api.selectDecorationFurniture('shop-'+sku);panel.hidden=true;}else output.textContent='请先完成当前操作';return;}const result=await api.beginFurnitureTrial(sku);if(!result?.ok)output.textContent=result?.message||'暂时无法试摆';}catch(error){output.textContent=error.message;}finally{b.disabled=false;}};
   }
  }
  for(const art of ROOM_ART){const b=el('button',null,themes,'studio-theme-card');b.dataset.art=art.id;b.style.setProperty('--art-paper',art.colors[0]);b.style.setProperty('--art-wood',art.colors[1]);b.style.setProperty('--art-accent',art.colors[2]);const mini=el('span',null,b,'studio-room-mini');mini.setAttribute('aria-hidden','true');el('i',art.icon,mini,'studio-mini-picture');el('i','',mini,'studio-mini-desk');el('i','',mini,'studio-mini-stool');el('strong',art.name,b);el('small',art.subtitle,b);b.addEventListener('click',()=>{const result=api.updateCompanion({roomArt:art.id});output.textContent=result.ok?'已应用 '+art.name+'，当前楼层会保存这个主题':result.message;if(result.ok)complete('theme');refreshThemes();},listen);}
@@ -34,7 +35,9 @@ export function createStudioPanel({root,api}){
  const trialTitle=el('strong','试摆',trial),trialStatus=el('output','',trial);trialStatus.setAttribute('role','status');
  const trialControls=el('div',null,trial,'studio-trial-controls');
  const action=(text,fn,cls)=>{const b=el('button',text,trialControls,cls);b.addEventListener('click',fn,listen);return b;};
- for(const [text,key,delta]of [['←','x',-.2],['→','x',.2],['↑','z',-.2],['↓','z',.2]]){const b=action(text,()=>{const t=api.getFurnitureTrial();api.moveFurnitureTrial({[key]:t.placement[key]+delta});});b.setAttribute('aria-label',({'←':'试摆向左','→':'试摆向右','↑':'试摆向后','↓':'试摆向前'})[text]);b.dataset.trialMove='true';}
+ for(const [text,key,delta]of [['←','x',-.2],['→','x',.2],['↑','z',-.2],['↓','z',.2]]){const b=action(text,()=>{const t=api.getFurnitureTrial();const axis=t.category!=='wall'?key:key==='z'?'y':t.placement.wallSide==='left'?'z':'x';
+    const value=t.placement[axis]+(axis==='y'?-delta:delta);
+    api.moveFurnitureTrial({[axis]:axis==='y'?Math.max(.5,Math.min(4.8,value)):value});});b.setAttribute('aria-label',({'←':'试摆向左','→':'试摆向右','↑':'试摆向后','↓':'试摆向前'})[text]);b.dataset.trialMove='true';b.dataset.arrow=text;}
  const rotate=action('转90°',()=>{const t=api.getFurnitureTrial();api.moveFurnitureTrial(t.category==='wall'?{wallSide:t.placement.wallSide==='left'?'back':'left'}:{rotation:t.placement.rotation+Math.PI/2});});rotate.dataset.trialMove='true';
  const cancel=action('取消试摆',()=>api.cancelFurnitureTrial(),'studio-cancel');
  const confirm=action('确认兑换并摆放',async()=>{await api.confirmFurnitureTrial();},'studio-primary');
@@ -53,6 +56,11 @@ export function createStudioPanel({root,api}){
     :t.message+' · 取消不扣积分';
   cancel.textContent=craft?'结束预览':'取消试摆';
   trial.dataset.valid=String(t.valid);
+  rotate.textContent=t.category==='wall'?'换墙':'转90°';
+  for(const item of trialControls.querySelectorAll('[data-arrow]')){
+    const up=t.category==='wall'?'试摆向上':'试摆向后',down=t.category==='wall'?'试摆向下':'试摆向前';
+    if(item.dataset.arrow==='↑'||item.dataset.arrow==='↓')item.setAttribute('aria-label',item.dataset.arrow==='↑'?up:down);
+  }
   trial.dataset.floor=String(t.category==='flooring');
   for(const b of trialControls.children)b.disabled=t.busy;
   for(const b of trialControls.querySelectorAll('[data-trial-move]'))b.hidden=t.category==='flooring';

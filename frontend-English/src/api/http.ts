@@ -15,11 +15,13 @@ interface RequestOptions {
 
 export class ApiResponseError extends Error {
   readonly status: number
+  readonly code?:string;
   readonly serverMessage: unknown
 
-  constructor(status: number, serverMessage: unknown) {
+  constructor(status: number, serverMessage: unknown,code?:string) {
     super(responseMessage(status, serverMessage))
     this.status = status
+    this.code=code;
     this.serverMessage = serverMessage
   }
 }
@@ -68,10 +70,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (payload === null || typeof payload !== 'object') throw new Error('数据暂时没读完整，请稍后重试。')
     return payload as T
   }
-  const body = payload as { message?: unknown } | null
+  const body = payload as { message?: unknown; code?:string } | null
   if (auth && response.status === 403 && protectedSetting(path) && !options.guardianRetried &&
       (payload as { code?:string } | null)?.code === 'GUARDIAN_REQUIRED') {
-    await askGuardian(path,started,owner)
+    await askGuardian(path,started,owner,options.data)
     requireLearningSession(session)
     return request<T>(path, { ...options, guardianRetried:true })
   }
@@ -82,5 +84,5 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     }
   }
 
-  throw new ApiResponseError(response.status, body?.message)
+  throw new ApiResponseError(response.status, body?.message,body?.code)
 }

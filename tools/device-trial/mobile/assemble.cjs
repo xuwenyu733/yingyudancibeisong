@@ -38,10 +38,11 @@ fs.copyFileSync(local('mobile/export-study.ts'),file('src/utils/export-study.ts'
 edit('src/pages/parent/index.vue',s=>s
  .replace('<script setup lang="ts">', `<script setup lang="ts">
 import { useTrialExport } from "../../utils/export-study";
-const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearExport } = useTrialExport(() => scope);`)
+const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearExport, saveAgain, savedName, unfinished } = useTrialExport(() => scope,id=>{const b=books.value.find(book=>book.id===id);return b?bookLabel(b):'词书 '+id});`)
+ .replace('function leaveParent() {','function leaveParent() {\n  clearExport();')
  .replace('<PrivacyCenter ref=', '<PrivacyCenter local-only ref=')
  .replace('const scope = useGuardianPage(() => {','const scope = useGuardianPage(() => {\n  clearExport();')
- .replace(/    <view class="card family-practice">\n      <button class="btn btn-line" @click="showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
+ .replace(/    <view class="card family-practice">\n      <button class="btn btn-line" [^\n]*showBind[^]*?(?=    <button class="btn btn-line logout")/,`    <view class="card family-practice">
       <text class="tip-title">本机档案</text>
       <text class="muted">学习记录和小屋仅在这台设备上保存。卸载或清除应用数据会删除记录。测试版不连接线上账号或好友。</text>
       <text class="muted">换到联机版时，先完成手上的练习，再为每个孩子单独导出。积分、测验、小屋和照片仍留在这里。</text>
@@ -50,6 +51,8 @@ const { passcode, repeatPasscode, exportStudy, exporting, exportMessage, clearEx
       <input class="field" v-model="repeatPasscode" password maxlength="128" placeholder="再次输入迁移口令" aria-label="重复迁移口令" />
       <button class="btn btn-line" :disabled="exporting" @click="exportStudy">导出学习记录</button>
       <text v-if="exportMessage" role="status" class="muted">{{ exportMessage }}</text>
+      <button v-if="unfinished" class="btn btn-line" :disabled="exporting" @click="goHome">返回首页继续未完成的练习</button>
+      <button v-if="savedName" class="btn btn-line" :disabled="exporting" @click="saveAgain">重新保存刚才的加密文件</button>
     </view>
 `).replaceAll('退出登录','返回开始页'));
 edit('src/pages/home/index.vue',s=>s.replace(/  if \(navigator\.onLine === false\) \{[^]*?\n  \}\n/,''));
@@ -73,3 +76,21 @@ edit('../packages/learning-core/learning-copy.ts',s=>s.replace("'本组录音可
 edit('src/components/TaskBoard.vue',s=>s.replace('已准备好的离线课可以继续学','已准备好的练习可以继续'));
 
 edit('../packages/learning-core/learning-copy.ts',s=>s.replace("'本组录音已保存'","(location.hostname==='appassets.androidplatform.net'||location.hostname==='127.0.0.1'?'本组录音已保存':'可以稍后再试')"));
+
+// Adapt multiple integration points per module. A successful replacement
+// elsewhere in a file must not mask a missing local route or privacy control.
+const required=[
+ ['src/api/http.ts',["export const BASE_URL = location.origin + '/api'",'studyOnDevice({']],
+ ['src/main.ts',['wordQuestGoBack:']],
+ ['src/pages/auth/login.vue',['开始本机体验','无需账号']],
+ ['src/pages/parent/index.vue',['<PrivacyCenter local-only','导出学习记录','重新保存刚才的加密文件','clearExport();','返回开始页']],
+ ['src/utils/room-bridge.ts',["location.origin + '/room/index.html'","questTrialDisplay"]],
+ ['src/pages/room/index.vue',['正在打开你的小屋…','重新打开']],
+ ['src/utils/audio.ts',['installedClips(words)']],
+ ['src/utils/course-packs.ts',['const files=assetsForCourse(pack).map(courseAssetUrl)','return !!receipt?.sessionId;']],
+ ['../packages/learning-core/room-lesson.ts',['任务已记在这台设备','已记入本机周报']],
+];
+for (const [name,markers] of required) {
+ const contents=fs.readFileSync(file(name),'utf8');
+ for(const label of markers)if(!contents.includes(label))throw Error('Offline integration missing in '+name+' ('+label+')');
+}

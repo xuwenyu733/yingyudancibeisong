@@ -5,12 +5,12 @@ import { errorMessage } from '@client/utils/format';
 import { capturePracticeProfile, familyDeviceSession, practiceProfileIsCurrent, rememberPracticeChild } from './practice-storage';
 import type { useGuardianPage } from './use-guardian-page';
 
-type Device = { id:string; name:string; createdAt:string; lastSeenAt:string; current:boolean };
+type Device = { alias?:string|null; id:string; name:string; createdAt:string; lastSeenAt:string; current:boolean };
 
 type ArchiveScope = Pick<ReturnType<typeof useGuardianPage>, 'start' | 'current' | 'load'>;
 
 function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => void) {
-  const transfer = ref<{nickname:string; grade:number; count:number; archive:string} | undefined>(undefined);
+  const transfer = ref<{nickname:string; grade:number; count:number; archive:string; summary:string} | undefined>(undefined);
   const importing = ref(false);
   const transferMessage = ref('');
   const importAccount = ref('');
@@ -39,7 +39,16 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
         f.newWordsPerDay<1 || f.newWordsPerDay>30 || Object.keys(f).length!==10) throw Error();
     const { format, source, nickname, grade, textbookId, newWordsPerDay, paceWithReviews, count, words, checksum } = f;
     const archive = JSON.stringify({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words,checksum});
-    transfer.value = {nickname,grade,count,archive};
+    let due=0,wrong=0,capped=0;
+    const data=atob(words);
+    const today=Math.floor((Date.now()+8*3600000)/86400000);
+    for(let offset=0;offset<data.length;offset+=14){
+      if(data.charCodeAt(offset+9))wrong++;
+      if(data.charCodeAt(offset+9)===255)capped++;
+      if(data.charCodeAt(offset+12)*256+data.charCodeAt(offset+13)<=today)due++;
+    }
+    const summary=count?'待复习 '+due+' 词 · 错词 '+wrong+' 个'+(capped?'，含 '+capped+' 个历史错数达 255 次以上的词':'')+'。原文件只精确到日期，不计入今天新词额度。':'这份文件不含学习记录，仅会新建档案并迁入学习设置。';
+    transfer.value = {nickname,grade,count,archive,summary};
   }
 
   async function unlockArchive() {
@@ -99,9 +108,14 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       const file = field.files?.[0];
       done();
       if (!file || pick !== seq || !page.current(owner)) return;
+      let failure='文件格式不匹配，请从旧版重新导出 JSON 文件。';
       try {
-        if (!/\.json$/i.test(file.name) || file.size < 120 || file.size > 136000) throw Error();
-        const f = JSON.parse(await file.text());
+        if (!/\.json$/i.test(file.name))throw Error();
+        if(file.size<120||file.size>136000){failure='请使用旧离线版从家长中心导出的学习文件。文件大小不符合当前版本，请重新导出。';throw Error();}
+        failure='没有读到文件，请检查文件是否已下载到本机并允许读取。';
+        const text=await file.text();
+        failure='请使用旧离线版从家长中心导出的学习文件（.json）。文件内容或版本不匹配。';
+        const f=JSON.parse(text);
         if (pick !== seq || !page.current(owner)) return;
         if (f?.format===sealedFormat) {
           lockedFile.value=JSON.stringify(f);
@@ -111,7 +125,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
           transferMessage.value='这是旧版未加密文件，请妥善保管，迁入并核对后再删除文件。';
         }
       } catch {
-        if (pick === seq && page.current(owner)) transferMessage.value = '请使用旧离线版从家长中心导出的学习文件（.json）。';
+        if (pick === seq && page.current(owner)) transferMessage.value = failure;
       }
     };
     try { field.click(); }
@@ -123,11 +137,13 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
     importing.value = true;
     transferMessage.value = '';
     const data = {username:importAccount.value.trim(),password:importPassword.value,archive:current.archive};
+    let received=false;
     importPassword.value = '';
     credentialRevision.value++;
     try {
       const result = await request<{childId:string;replayed:boolean;count:number}>('/children/offline-import',{ method:'POST',data });
       if(!page.current(owner))return;
+      received=true;
       if (onImported) {
         // The parent deliberately starts a new local profile from this file.
         // No server-side selection on a second device is overwritten.
@@ -142,7 +158,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       transferMessage.value = (result.replayed?'这份学习档案已导入，没有重复创建。':'已另建档案，迁入 '+result.count+' 个学过的词。') +
         ' 请在本页上方选择「'+current.nickname+'」继续学习。';
     } catch(e) {
-      if(page.current(owner))transferMessage.value = errorMessage(e) + ' 原档案不受影响，同一文件可以重试。';
+      if(page.current(owner))transferMessage.value = received?'档案已迁入，列表刷新失败。请刷新档案，不必重新提交文件。':errorMessage(e) + ' 原档案不受影响，同一文件可以重试。';
     } finally {
       if(page.current(owner)) importing.value = false;
     }
@@ -176,34 +192,58 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
   const deviceNotice = ref('');
   const loadingDevices = ref(false);
   const opened = ref(false);
+  const cursor=ref(''), renaming=ref(''), aliasText=ref(''), deviceCount=ref(0);
+  function editAlias(device:Device) {
+    cancelRevoke();renaming.value=device.id;aliasText.value=device.alias||'';
+  }
+  async function saveAlias() {
+    const id=renaming.value, p=guardian().start();
+    if(!p||!id||loadingDevices.value)return;
+    loadingDevices.value=true;
+    try{
+      const value=await request<{alias:string}>('/auth/devices/'+encodeURIComponent(id)+'/alias',{method:'POST',data:{alias:aliasText.value}});
+      if(guardian().current(p)){
+        const row=devices.value.find(d=>d.id===id);
+        if(row)row.alias=value.alias;
+        renaming.value='';deviceNotice.value='设备别称已保存。';
+      }
+    }catch(e){if(guardian().current(p))deviceNotice.value=errorMessage(e)}
+    finally{if(guardian().current(p))loadingDevices.value=false}
+  }
   const files = useArchiveTransfer(guardian);
   function cancelRevoke() {
+    renaming.value=aliasText.value='';
     deviceAccount.value = devicePassword.value = selectedDevice.value = '';
   }
   function closeDevices() {
     files.clearTransfer();
     cancelRevoke();
-    devices.value = [];
+    devices.value = [];cursor.value='';deviceCount.value=0;
     deviceNotice.value = '';
     connected.value = familyDeviceSession();
     loadingDevices.value = opened.value = false;
   }
   function deviceTime(time:string) {
-    const d = new Date(time);
+    const d = new Date(Date.parse(time)+8*3600000);
     const n = (num:number) => String(num).padStart(2,'0');
-    return (d.getMonth()+1) + '月' + d.getDate() + '日 ' + n(d.getHours()) + ':' + n(d.getMinutes());
+    return d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+n(d.getUTCHours())+':'+n(d.getUTCMinutes())+' 北京时间';
   }
-  async function listDevices() {
+  async function listDevices(more?:unknown) {
     const p = guardian().start();
     if (!p || !familyDeviceSession(p.session.token) || loadingDevices.value) return;
     opened.value = loadingDevices.value = true;
     cancelRevoke();
     deviceNotice.value = '';
     try {
-      const result = await request<{ items:Device[] }>('/auth/devices');
-      if (guardian().current(p)) devices.value = result.items;
+      const after=more===true?cursor.value:'';
+      const result = await request<{ items:Device[];nextCursor?:string;total?:number }>('/auth/devices'+(after?'?cursor='+encodeURIComponent(after):''));
+      if (guardian().current(p)){
+        devices.value=after?[...devices.value,...result.items]:result.items;
+        cursor.value=result.nextCursor||'';
+        deviceCount.value=result.total??devices.value.length;
+      }
     } catch (e) {
-      if (guardian().current(p)) deviceNotice.value = errorMessage(e);
+      if (guardian().current(p)){devices.value=[];cursor.value='';deviceNotice.value = errorMessage(e);}
     } finally {
       if (guardian().current(p)) loadingDevices.value = false;
     }
@@ -224,15 +264,22 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
     try {
       await request('/auth/devices/' + encodeURIComponent(id) + '/revoke',{ method:'POST', data });
       if (!guardian().current(p)) return;
-      devices.value = devices.value.filter(d => d.id !== id);
+      devices.value = devices.value.filter(d => d.id !== id);deviceCount.value=Math.max(0,deviceCount.value-1);
       cancelRevoke();
       deviceNotice.value = '已退出这次登录。该设备下次连接时需要重新登录。';
     } catch (e) {
-      if (guardian().current(p)) deviceNotice.value = errorMessage(e);
+      if(guardian().current(p)){
+        const check=await request<{items:Device[];nextCursor?:string}>('/auth/devices').catch(()=>null);
+        if(!guardian().current(p))return;
+        if(check&&!check.nextCursor&&!check.items.some(i=>i.id===id)){
+          devices.value=check.items;deviceCount.value=check.items.length;cursor.value='';cancelRevoke();
+          deviceNotice.value='已核对，这次登录已经退出。';
+        } else deviceNotice.value=errorMessage(e)+' 请刷新设备列表核对。';
+      }
     } finally {
       if (guardian().current(p)) loadingDevices.value = false;
     }
   }
-  return { ...files, connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
+  return { ...files, deviceCursor:cursor, deviceCount, renaming, aliasText, editAlias, saveAlias, connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
     closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice };
 }

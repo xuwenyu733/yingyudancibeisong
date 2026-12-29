@@ -1,8 +1,8 @@
 <template>
   <view class="page">
     <view v-if="!valid" class="card result">
-      <view ref="resultHeading" class="heading" role="heading" aria-level="1" tabindex="-1">还没有练习结果</view>
-      <text class="muted">完成一组练习后，就可以在这里查看表现。</text>
+      <view ref="resultHeading" class="heading" role="heading" aria-level="1" tabindex="-1">{{linkIncomplete?"成绩链接不完整":"还没有练习结果"}}</view>
+      <text class="muted" v-if="route.receipt">这台设备暂时没有这组明细，请核对当前档案。</text><text class="muted" v-else>{{linkIncomplete?"原链接中的题数或答对数有误，请回到学习页查看记录。":"完成一组练习后，就可以在这里查看表现。"}}</text><button v-if="validPracticeReceipt(route.receipt)" class="btn btn-line" :disabled="checking" @click="retrieve(route.receipt,refreshReceipt)">{{checking?"正在核对…":"核对本组成绩"}}</button><text v-if="warning" role="status">{{warning}}</text>
       <button class="btn" @click="home">回到今日冒险</button>
     </view>
     <template v-else>
@@ -39,6 +39,10 @@
         <text v-if="recap?.correctionCounts?.choice" class="muted balance">再试时从选项里认对 {{ recap.correctionCounts.choice }} 词</text>
         <text v-if="recap?.correctionCounts?.hint" class="muted balance">再试时借提示改对 {{ recap.correctionCounts.hint }} 词</text>
         <text v-if="recap?.correctionCounts?.reading" class="muted balance">再试时改看提示答对 {{ recap.correctionCounts.reading }} 词</text>
+        <view v-if="result?.priorSubmission" role="status" class="muted">另一页已交过不同答案，当前显示第一次交卷的成绩，没有重复结算。</view>
+        <view v-if="result?.submittedDay" class="muted">跨日补交 · 计入原练习日 {{result.day}}，于 {{result.submittedDay}} 同步。</view>
+        <view v-if="result?.archivedScore" class="muted">词表有过调整。成绩保留交卷时的题目，覆盖进度按当前可学词计算。</view>
+        <view v-if="result?.activeSeconds && result.activeSeconds>0" class="muted">本次有效练习约 {{Math.ceil(result.activeSeconds/60)}} 分钟，按前台操作估算。</view>
         <text v-if="uncredited" class="muted balance">其中 {{ uncredited }} 题已保存为巩固练习。</text>
         <text v-if="breakdown" class="muted balance">{{ breakdown }}</text>
         <text v-if="nextReview" class="muted balance next-review">{{ nextReview }}。</text>
@@ -60,8 +64,9 @@
           </view>
           <text class="muted small">{{ result?.unitTest || isAssessment ? '独立拼写' : modeName(item.exercise) }} · {{ item.userAnswer && item.userAnswer !== '—' ? '第一次答了「' + item.userAnswer + '」' : '第一次没想起来' }}</text>
           <text v-if="reviewMistake(item)" class="fix-suggestion">{{ reviewMistake(item) }}</text>
+          <template v-if="!item.unavailable"><button class="word-sound" v-if="item.audioUrl" :aria-label="'听发音 '+item.spelling" @click="pronounce(item)">听发音</button><button class="word-sound" v-if="item.audioUrl" :aria-label="'慢速听 '+item.spelling" @click="pronounce(item,true)">慢速听</button><button class="word-sound" :aria-pressed="selected.includes(item.wordId)" @click="toggle(item.wordId)">{{selected.includes(item.wordId)?"已选择":"选入复习"}}</button><text v-if="playing===item.wordId" role="status">{{hint}}</text></template><text v-else>词条已更新，保留原成绩，暂不重练。</text>
         </view>
-        <button class="btn btn-line" @click="retestWrong">{{ retest.label }}</button>
+        <text v-if="warning" role="status">{{warning}}</text><button class="btn btn-line" v-if="selected.length" @click="begin">只练选中 {{selected.length}} 词</button><button v-if="playable.length" class="btn btn-line" @click="retestWrong">{{ retest.label }}</button>
       </view>
 
       <button class="btn btn-line" @click="goPet">{{ completedActivity ? '回看小屋任务' : activity ? activityLabel(activity) : '去伙伴小屋' }}</button>
@@ -71,6 +76,9 @@
 </template>
 
 <script setup lang="ts">
+import { useRevisit } from "../../utils/revisit"
+import { validPracticeReceipt } from "../../utils/practice-recap"
+
 import { returnToReview } from '../../utils/home-section';
 import { useResultAction } from '../../utils/today-plan';
 import { activityLabel, roomActivity, roomTaskCompleted, type RoomActivity } from '../../utils/room-lesson';
@@ -92,8 +100,11 @@ const temporary = ref(false);
 const completedActivity = ref<RoomActivity>();
 const followUp = useResultAction()
 const { action } = followUp
+const {selected,warning,checking,playable,toggle,begin,retrieve,reset,pronounce,playing,hint,cancel}=useRevisit(()=>recap.value,id=>uni.redirectTo({url:'/pages/study/play?mode=review&selection='+encodeURIComponent(id)}))
+onUnmounted(cancel)
 function refreshReceipt(event?: Event) {
   const id = route.value.receipt;
+  if(recap.value?.sessionId!==id)reset()
   recap.value = typeof id === 'string' ? readResultReceipt(id) : null;
   followUp.refresh(recap.value, event?.type === 'storage' && (event as StorageEvent).key?.startsWith('wq-practice-recap-v1:'))
   temporary.value = !!recap.value && resultOnlyOnPage(recap.value);
@@ -122,9 +133,12 @@ onUnmounted(() => window.removeEventListener('storage', refreshReceipt));
 const highlight = computed(() => practiceHighlight(recap.value, completedActivity.value));
 const result = computed(() => recap.value?.result);
 function count(name: string) {
-  const value = Number(route.value[name] ?? 0);
-  return Number.isInteger(value) && value >= 0 ? value : 0;
+  const raw=route.value[name]; if(raw==null || !/^\d+$/.test(String(raw)))return Number.NaN;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 0 ? value : Number.NaN;
 }
+const receiptRequested=computed(()=>!!route.value.receipt)
+const linkIncomplete=computed(()=>!receiptRequested.value && ('total' in route.value || 'correct' in route.value))
 const correct = computed(() => result.value?.correct ?? count('correct'));
 const total = computed(() => result.value?.total ?? count('total'));
 const valid = computed(() => (!('receipt' in route.value) || !!recap.value) && total.value > 0 && correct.value <= total.value);
@@ -294,4 +308,5 @@ function goPet() {
 .unit-coverage{display:grid;gap:6px;margin:14px 0;padding:14px;border:1px solid #b0d7c9;border-radius:16px;color:#154e42;background:#f3fbf8;text-align:left}
 .unit-coverage>*{margin:0;line-height:1.5}
 .unit-coverage .btn{min-height:44px;margin:2px 0 0}
+.word-sound{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:5px 6px 2px 0;border:1px solid #b7dacf;background:#effaf6;border-radius:12px;color:#164941;font-size:14px;padding:6px 10px;cursor:pointer}.word-sound[aria-pressed=true]{background:#12634f;color:white}
 </style>

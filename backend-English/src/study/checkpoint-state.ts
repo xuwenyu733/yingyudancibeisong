@@ -14,7 +14,7 @@ const packs = ['garden-v1','science-v1','balcony-v1','garden-to-kitchen-v1','pla
 const focusValues = ['','today','recall','recall30','mistakes','dictation','tiles','unitTest','unitExtra','learned','units','rewrite','listenSkill','readSkill','buildSkill','writeSkill','useSkill'];
 
 function invalid(): never { throw new BadRequestException('这份续学进度不完整，请在原设备上继续。'); }
-export function changed(): never { throw new ConflictException('另一台设备已更新这组练习。'); }
+export function changed(): never { throw new ConflictException({code:'CHECKPOINT_CHANGED',message:'另一台设备已更新这组练习。'}); }
 function record(item:unknown): UnknownFields {
   if (!item || typeof item !== 'object' || Array.isArray(item)) invalid();
   return item as UnknownFields;

@@ -63,7 +63,11 @@ async function fetchDetail(profile: PracticeProfile, id: string) {
 
 async function install(profile: PracticeProfile, item: Detail, approved?: string): Promise<SyncStatus> {
   if (!active(profile) || item.childId !== profile.childId) return 'skipped';
-  const { route, sessionId, childId, state, packet, editId, version } = item;
+  const { sessionId, childId, state, packet, editId, version } = item;
+  const siblingTrack=item.route+':session:'+sessionId;
+  const existing=readPractice(item.route,true);
+  const route=readPractice(siblingTrack,true) || (existing && existing.sessionId!==sessionId && (edited(existing)||existing.waitingForSync))
+    ? siblingTrack : item.route;
   const writtenAt = Date.parse(item.updatedAt);
   const draft: PracticeDraft = { ...state, ...packet, title:packet.title || state.title,
     childId, sessionId, writtenAt, writeId:editId, audioStarted:false, sync:{ version, editId } };
@@ -77,7 +81,7 @@ async function install(profile: PracticeProfile, item: Detail, approved?: string
   }
   if (!route || item.finishedAt || !draft.steps?.[draft.cursor]) return 'skipped';
   if (readPracticeRecap(sessionId)) return 'settled';
-  if (!draft.assessmentDays && !draft.unitTest) {
+  if (!draft.assessmentDays && !draft.unitTest && (draft.courseId || draft.words.some(w=>w.unitId?.startsWith('original-')))) {
     const catalog = await loadCourseCatalog().catch(() => []);
     const pack = catalog.find(entry => entry.id === draft.courseId) ||
       catalog.find(entry => entry.words.some(w => packet.words.some(word => word.id === w.id)));
@@ -108,11 +112,11 @@ async function install(profile: PracticeProfile, item: Detail, approved?: string
 export async function latestPractice(profile: PracticeProfile, id: string, approved?: string): Promise<SyncStatus> {
   if (!active(profile)) return 'skipped';
   try { return await install(profile, await fetchDetail(profile,id), approved); }
-  catch { return 'offline'; }
+  catch(e) { return e instanceof ApiResponseError && e.status>=400 && e.status<500 ? 'local' : 'offline'; }
 }
 
 export function syncConflict(e: unknown) {
-  return e instanceof ApiResponseError && e.status === 409 && e.serverMessage === '另一台设备已更新这组练习。';
+  return e instanceof ApiResponseError && e.status === 409 && (e.code==='CHECKPOINT_CHANGED'||e.serverMessage === '另一台设备已更新这组练习。');
 }
 
 async function send(profile: PracticeProfile, route: string, id: string): Promise<SyncStatus> {
@@ -139,13 +143,13 @@ async function send(profile: PracticeProfile, route: string, id: string): Promis
         }
       }
       if (!setStamp(profile,route,id,{version,editId:d.sync?.editId ?? '',sending:editId})) return 'local';
-      const ack = await request<Ack>(base,{ method:'POST', data:{ sessionId:id,route,editId,version,state:input(d) } });
+      const ack = await request<Ack>(base,{ method:'POST', data:{ sessionId:id,route:route.split(':session:')[0],editId,version,state:input(d) } });
       if (ack.sessionId !== id || ack.version !== version + 1 || !active(profile)) return 'skipped';
       if (!setStamp(profile,route,id,{version:ack.version,editId})) return 'local';
       if (readPractice(route,true)?.writeId === editId) return 'saved';
     } catch (e) {
       if (syncConflict(e)) return latestPractice(profile,id);
-      return e instanceof ApiResponseError && e.status === 400 ? 'local' : 'offline';
+      return e instanceof ApiResponseError && e.status>=400 && e.status<500 && e.status!==408 ? 'local' : 'offline';
     }
   }
   return 'skipped';
@@ -204,7 +208,8 @@ export async function refreshContinuity(profile: PracticeProfile, track?: string
     const seen = new Set<string>();
     const note = (status:SyncStatus) => {
       if (status === 'settled') result.settled = true;
-      if (status === 'changed' || status === 'offline' || status === 'local') result.status = status;
+      if (status === 'changed' || (status === 'local' && result.status !== 'changed') ||
+        (status === 'offline' && !['changed','local'].includes(result.status))) result.status = status;
       else if (status === 'saved' && result.status === 'ready') result.status = status;
     };
     // A receipt is authoritative only for this child's exact session.
@@ -215,7 +220,7 @@ export async function refreshContinuity(profile: PracticeProfile, track?: string
       const d = readPractice(route);
       if (!d) continue;
       const remote = index.open.find(row => row.sessionId === d.sessionId);
-      if (remote || edited(d) || d.waitingForSync) seen.add(route);
+      if (remote || edited(d) || d.waitingForSync) seen.add(d.sessionId);
       if (index.recent.some(row => row.sessionId === d.sessionId) || (!remote && d.sync?.version)) {
         note(await latestPractice(profile,d.sessionId));
       } else if (remote && remote.version > (d.sync?.version ?? 0)) {
@@ -228,8 +233,8 @@ export async function refreshContinuity(profile: PracticeProfile, track?: string
     }
     for (const row of index.open) {
       if (!active(profile)) return result;
-      if ((track && row.route !== track) || seen.has(row.route) || readPracticeRecap(row.sessionId)) continue;
-      seen.add(row.route);
+      if ((track && row.route !== track && row.route+':session:'+row.sessionId!==track) || seen.has(row.sessionId) || readPracticeRecap(row.sessionId)) continue;
+      seen.add(row.sessionId);
       note(await latestPractice(profile,row.sessionId));
     }
     return result;
@@ -252,7 +257,7 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
     stop();
     if (!active(profile)) return false;
     const serial = revision;
-    let busy = false, requested = false;
+    let busy = false, requested = false, quiet=0;
     const current = () => serial === revision && active(profile);
     const hasPending = () => listPendingPractice().some(({draft}) =>
       draft.childId === profile.childId && !draft.settlementUnconfirmed);
@@ -272,6 +277,7 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
           if (!current()) return;
           result.settled ||= submitted;
         }
+        quiet=manual || hasPending() || result.settled || result.status!=='ready'?0:Math.min(4,quiet+1);
         if (visible() && result.status !== 'skipped') await updated(result.settled, manual && !offline(), result.plan);
         if (!current()) return;
         label(result.status === 'changed' ? '有新进度，点继续查看' :
@@ -283,7 +289,7 @@ export function createContinuityMonitor(visible: () => boolean, label: (value:st
         if (current() && visible()) {
           const again = requested;
           requested = false;
-          timer = setTimeout(() => void run?.(again), again ? 0 : 20000);
+          timer = setTimeout(() => void run?.(again), again ? 0 : 20000*Math.max(1,quiet));
         }
       }
     };

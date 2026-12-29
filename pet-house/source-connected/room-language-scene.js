@@ -133,6 +133,17 @@ export function createRoomLessonScene({ canvas, onPick, onFallback }) {
       add(new THREE.SphereGeometry(.67,16,8,0,Math.PI*2,0,Math.PI/2),color,0,1,0,group).scale.y=.68;
       ball(.06,cream,0,1.47,0,group);
       for (let i=0;i<8;i++) ball(.045,cream,.67*Math.cos(i*Math.PI/4),1,.67*Math.sin(i*Math.PI/4),group);
+    } else if (kind === 'plain-box' || kind==='star-box') {
+      box(.92,.72,.87,color,0,.38,0,group);
+      box(1,.16,.93,color,0,.8,0,group);
+      if(kind==='star-box'){
+        const star=new THREE.Shape();
+        for(let i=0;i<10;i++){
+          const a=Math.PI/2+i*Math.PI/5,r=i%2?.1:.22;
+          if(i)star.lineTo(r*Math.cos(a),r*Math.sin(a));else star.moveTo(0,r);
+        }
+        add(new THREE.ShapeGeometry(star),'#ffdf88',0,.4,.45,group);
+      }
     } else if (kind === 'gift') {
       box(.92,.72,.87,color,0,.38,0,group);
       box(1,.16,.93,color,0,.8,0,group);

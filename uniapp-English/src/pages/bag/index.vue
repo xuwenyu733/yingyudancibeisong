@@ -2,7 +2,7 @@
   <view class="page">
     <view class="page-head">
       <button class="page-back" aria-label="返回" @click="goBack" />
-      <text class="page-title">我的背包</text>
+      <text class="page-title" role="heading" aria-level="1">我的背包</text>
     </view>
 
     <view v-if="changed" class="card" role="status">
@@ -22,7 +22,7 @@
         <button class="btn" @click="goShop">去商城</button>
       </view>
 
-      <view v-for="item in (loading || errorText ? [] : player.ownedItems)" :key="item.id" class="card item">
+      <view v-for="item in (loading || errorText ? [] : player.ownedItems)" :key="item.id" :id="'owned-'+item.id" class="card item" :class="{target:destination===item.id}">
         <view class="product-row">
           <image class="product-image" :src="shopArt(item.id)" mode="aspectFit" aria-hidden="true" />
           <view class="product-copy">
@@ -46,7 +46,7 @@
         </view>
       </view>
 
-      <text v-if="!loading && !errorText && player.ownedItems.length" class="muted">下次进屋时应用。家具只移动一次，重新应用不扣分。</text>
+      <text v-if="!loading && !errorText && hasFurniture" class="muted">下次进屋时应用。家具只移动一次，重新应用不扣分。</text>
       <button class="btn room-btn" @click="goRoom">进入房间查看效果</button>
     </template>
   </view>
@@ -54,8 +54,8 @@
 
 <script setup lang="ts">
 import { shopArt, shopDescription } from "../../utils/shop-art";
-import { ref } from "vue";
-import { onShow } from "@dcloudio/uni-app";
+import { ref,computed,nextTick } from "vue";
+import { onShow, onLoad } from "@dcloudio/uni-app";
 import { CATEGORY_LABEL } from "../../data/catalog";
 import { usePlayerStore } from "../../stores/player";
 import { ensureLogin } from "../../utils/auth";
@@ -64,6 +64,15 @@ import { errorMessage } from "../../utils/format";
 
 const { changed, bind, current, action, check } = useCommerceProfile();
 const player = usePlayerStore();
+const hasFurniture=computed(()=>player.ownedItems.some(item=>item.category==='furniture'))
+const destination=ref('')
+onLoad(query=>{if(typeof query?.item==='string'&&/^[\w-]+$/.test(query.item))destination.value=query.item})
+async function showTarget(){
+ if(!destination.value)return
+ await nextTick()
+ if(player.ownedItems.some(item=>item.id===destination.value))uni.pageScrollTo({selector:'#owned-'+destination.value,duration:0})
+ else if(!errorText.value)uni.showToast({title:'未找到这件物品，已刷新背包。',icon:'none'})
+}
 const loading = ref(false);
 const working = ref(false);
 const errorText = ref("");
@@ -89,7 +98,7 @@ function goBack() {
 
 function goRoom() {
   if (!action()) return;
-  uni.navigateTo({ url: "/pages/room/index" });
+  uni.navigateTo({ url: "/pages/room/index?from=bag" });
 }
 
 function goShop() {
@@ -110,7 +119,7 @@ function load() {
       if (current(profile)) errorText.value = errorMessage(error);
     })
     .finally(() => {
-      if (current(profile)) loading.value = false;
+      if (current(profile)){loading.value = false;void showTarget()}
     });
 }
 onShow(() => {
@@ -120,6 +129,7 @@ onShow(() => {
 </script>
 
 <style scoped>
+.item.target{outline:3px solid #106b55;outline-offset:2px}
 .top {
   margin-bottom: 8rpx;
 }

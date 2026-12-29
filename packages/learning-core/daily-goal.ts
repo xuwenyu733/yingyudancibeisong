@@ -40,7 +40,9 @@ export function useDailyGoal(
     if (!resume || goalSaving.value) return;
     if (choice==='save') {
       await saveGoal();
-      resolveLeave(!goalChanged.value && !goalConflict.value);
+      // A rejected guardian request or a network failure must leave the same
+      // confirmation open. The parent can retry, keep editing or discard.
+      if(!goalChanged.value && !goalConflict.value) resolveLeave(true);
     } else {
       if (choice==='discard') resetGoal(current());
       resolveLeave(choice==='discard');

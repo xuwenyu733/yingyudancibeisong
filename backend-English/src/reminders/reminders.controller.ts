@@ -22,13 +22,13 @@ export class RemindersController {
     @CurrentUser() parent: ParentUser,
     @Body() dto: UpdateReminderDto,
   ) {
-    return this.remindersService.setEnabled(parent, dto.enabled, dto.reminderTime);
+    return this.remindersService.setEnabled(parent, dto.enabled, dto.reminderTime, dto.expectedVersion);
   }
 
   @Post('accept')
   @UseGuards(GuardianGuard)
-  accept(@CurrentUser() parent: ParentUser) {
-    return this.remindersService.markAccepted(parent);
+  accept(@CurrentUser() parent: ParentUser, @Body('expectedVersion') expectedVersion?:number) {
+    return this.remindersService.markAccepted(parent, expectedVersion);
   }
 
   // The old client calls mock-send. Both paths must remain read-only previews.

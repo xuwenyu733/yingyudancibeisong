@@ -11,8 +11,8 @@ const key=value=>typeof value==='string'&&/^[a-zA-Z0-9:_-]{1,80}$/.test(value);
 const hash=value=>createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))))).digest('hex');
 const schema={
  'focus-challenge':['id'],'claim-challenge':['id'],'collect-stamp':['id'],'feed-pet':['id'],
- 'accept-quest':['id'],'claim-quest':['id'],'claim-set':['id'],craft:['id'],'buy-material':['id','quantity'],plant:['slot','crop'],water:['slot'],harvest:['slot'],cook:['id'],deliver:['id'],'choose-job':['id'],'claim-career':['id'],'wear-career':['id'],'story-next':['choice'],
- 'photo-save':['title','image','draftId'],'photo-delete':['id'],'publish':['photoId','title','theme'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
+ 'starter-kit':[],'practice-craft':['id'],'accept-quest':['id'],'claim-quest':['id'],'claim-set':['id'],craft:['id'],'buy-material':['id','quantity'],plant:['slot','crop'],water:['slot'],harvest:['slot'],cook:['id'],deliver:['id'],'choose-job':['id'],'claim-career':['id'],'wear-career':['id'],'story-next':['choice','photoId'],
+ 'photo-save':['title','image','draftId','phraseId'],'photo-delete':['id'],'publish':['photoId','title','theme'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
 };
 export async function createRoomLifeService(pool,{repository,validate,sourceRoot,clock,managedSharing=false}={}){
  const load=name=>import(pathToFileURL(resolve(sourceRoot,name)).href);
@@ -32,6 +32,14 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
   await initialize(connection,account);
   const [rows]=await connection.execute('SELECT revision,state FROM room_life_accounts WHERE account_key=?',[account]),state=validateLifeState(parse(rows[0].state));
   const [photos]=await connection.execute('SELECT photo_id id,room_id roomId'+(album?',title,image,created_at createdAt':'')+' FROM room_life_photos WHERE owner_key=? ORDER BY created_at DESC,photo_id DESC',[account]);
+  if(album){
+   const [live]=await connection.execute('SELECT post_id postId,photo_id photoId, DATE_ADD(created_at,INTERVAL 7 DAY) expiresAt FROM room_life_posts WHERE owner_key=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 DAY)',[account]);
+   for(const photo of photos){
+     const post=live.find(p=>p.photoId===photo.id);
+     if(post)Object.assign(photo,{postId:post.postId,expiresAt:post.expiresAt});
+     if(state.phrases?.[photo.id])photo.phraseId=state.phrases[photo.id];
+   }
+  }
   const [receipts]=receipt?await connection.execute('SELECT 1 FROM room_life_requests WHERE account_key=? AND request_id=?',[account,receipt]):[[]];
   const home=await repository.load(account,{connection});let context=null;if(home.entries)context=homeContext(account,home);
   const roomPhotoCount=context?photos.filter(p=>p.roomId===context.room.id).length:0;const challenges=HOME_CHALLENGES.map(c=>evaluateHomeChallenge(c.id,{state,placed:context?.placed||[],roomArt:context?.room.companion.roomArt,hasDrawing:context?.hasDrawing,roomPhotoCount}));
@@ -41,13 +49,18 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
  const visibleSql=`p.created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) AND ${permittedOwner} AND (p.owner_key=? OR (EXISTS(SELECT 1 FROM social_friendships f WHERE f.state='accepted' AND ((f.user_a=? AND f.user_b=p.owner_key) OR (f.user_b=? AND f.user_a=p.owner_key))) AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=? AND b.peer_key=p.owner_key) OR (b.peer_key=? AND b.owner_key=p.owner_key))))`;
  const visibility=account=>[account,account,account,account,account];
  async function visiblePost(c,account,id){if(!/^[a-f0-9]{32}$/.test(id||''))throw fail(400,'作品编号无效');const [rows]=await c.execute(`SELECT p.* FROM room_life_posts p WHERE p.post_id=? AND ${visibleSql}`,[id,...visibility(account)]);if(!rows.length)throw fail(404,'作品已删除，或你与作者尚未互为好友');return rows[0];}
- async function gallery(account,{page=0,favorites=false}={}){
+ async function gallery(account,{page=0,favorites=false,cursor}={}){
   if(!Number.isInteger(page)||page<0||page>100)throw fail(400,'作品页码无效');
   const filter=favorites?' AND EXISTS(SELECT 1 FROM room_life_favorites f WHERE f.post_id=p.post_id AND f.account_key=?)':'';
   const args=[...visibility(account),...(favorites?[account]:[])];
   const [counts]=await pool.execute(`SELECT COUNT(*) count FROM room_life_posts p WHERE ${visibleSql}${filter}`,args);
-  const [posts]=await pool.execute(`SELECT p.post_id id,p.title,p.theme,p.image,p.owner_key authorKey,(SELECT d.design_code FROM social_room_designs d WHERE d.design_code=p.design_code AND d.owner_key=p.owner_key AND d.room_id=p.room_id AND d.updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)) designCode,p.room_id roomId,p.created_at createdAt,a.public_id authorId,a.display_name authorName,p.owner_key=? mine,(SELECT COUNT(*) FROM room_life_reactions r WHERE r.post_id=p.post_id) reactions,(SELECT reaction FROM room_life_reactions r WHERE r.post_id=p.post_id AND r.account_key=?) reaction,EXISTS(SELECT 1 FROM room_life_favorites f WHERE f.post_id=p.post_id AND f.account_key=?) favorite FROM room_life_posts p JOIN social_accounts a ON a.account_key=p.owner_key WHERE ${visibleSql}${filter} ORDER BY p.created_at DESC,p.post_id DESC LIMIT 12 OFFSET ${page*12}`,[account,account,account,...args]);
-  return {ok:true,posts:posts.map(({authorKey,...post})=>({...post,authorName:socialName(authorKey,post.authorId,post.authorName)})),page,pages:Math.max(1,Math.ceil(Number(counts[0].count)/12)),total:Number(counts[0].count)};
+  if(cursor&&!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}_[0-9a-f]{32}$/.test(cursor))throw fail(400,'请刷新作品列表');
+  const seek=cursor?' AND (p.created_at,p.post_id) < (?,?)':'';
+  const params=cursor?cursor.split('_'):[];
+  const [posts]=await pool.execute(`SELECT DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s.%f') marker,p.post_id id,p.title,p.theme,p.image,p.owner_key authorKey,(SELECT d.design_code FROM social_room_designs d WHERE d.design_code=p.design_code AND d.owner_key=p.owner_key AND d.room_id=p.room_id AND d.updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)) designCode,p.room_id roomId,p.created_at createdAt,a.public_id authorId,a.display_name authorName,p.owner_key=? mine,(SELECT COUNT(*) FROM room_life_reactions r WHERE r.post_id=p.post_id) reactions,(SELECT reaction FROM room_life_reactions r WHERE r.post_id=p.post_id AND r.account_key=?) reaction,EXISTS(SELECT 1 FROM room_life_favorites f WHERE f.post_id=p.post_id AND f.account_key=?) favorite FROM room_life_posts p JOIN social_accounts a ON a.account_key=p.owner_key WHERE ${visibleSql}${filter} ${seek} ORDER BY p.created_at DESC,p.post_id DESC LIMIT 13 OFFSET ${cursor?0:page*12}`,[account,account,account,...args,...params]);
+  const more=posts.length>12;if(more)posts.pop();
+  const nextCursor=more?posts.at(-1).marker+'_'+posts.at(-1).id:null;
+  return {ok:true,nextCursor,posts:posts.map(({authorKey,marker,...post})=>({...post,authorName:socialName(authorKey,post.authorId,post.authorName)})),page,pages:Math.max(1,Math.ceil(Number(counts[0].count)/12)),total:Number(counts[0].count)};
  }
  async function act(account,input){
   if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).some(x=>!['requestId','baseRevision','roomId','issuedAt','action'].includes(x))||!key(input.requestId)||input.requestId.startsWith('economy:')||!Number.isSafeInteger(input.baseRevision)||input.baseRevision<0)throw fail(400,'生活操作格式无效');
@@ -81,11 +94,15 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
      const bytes=Buffer.from(action.image.split(',')[1],'base64');if(bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.at(-2)!==255||bytes.at(-1)!==217)throw fail(400,'作品不是有效的JPEG图片');
      const id=durablePhotoId||randomBytes(16).toString('hex'),photoTitle=title(action.title);
      await c.execute('INSERT INTO room_life_photos(photo_id,owner_key,room_id,title,image) VALUES(?,?,?,?,?)',[id,account,context.room.id,photoTitle,action.image]);state.stats.photos++;result.message='作品已保存到摄影相册';
+     if(action.phraseId){
+       if(!['water','share','record'].includes(action.phraseId))throw fail(400,'未知的双语短句');
+       state.phrases??={};state.phrases[id]=action.phraseId;
+     }
      if(durablePhoto)Object.assign(result,{photoId:id,photoTitle});
     }else if(action.type==='photo-delete'){
      const [deleted]=await c.execute('DELETE FROM room_life_photos WHERE photo_id=? AND owner_key=?',[String(action.id),account]);if(!deleted.affectedRows)throw fail(404,'这张照片不存在或不属于你');
      const [posts]=await c.execute('DELETE FROM room_life_posts WHERE owner_key=? AND photo_id=?',[account,String(action.id)]);
-     result.message=posts.affectedRows?'照片已删除，好友展厅中的作品也已撤下':'照片已删除';
+     if(state.phrases)delete state.phrases[action.id];result.message=posts.affectedRows?'照片已删除，好友展厅中的作品也已撤下':'照片已删除';
     }else if(action.type==='publish'){
      await requireSharing(c,account,managedSharing);
      await c.execute('DELETE FROM room_life_posts WHERE owner_key=? AND created_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)',[account]);
@@ -103,7 +120,12 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
       if(post.owner_key===account)throw fail(400,'把表情留给朋友的作品吧');if(!['like','creative','cozy',null].includes(action.reaction))throw fail(400,'请使用好看、有创意或温馨表情');
       if(action.reaction===null)await c.execute('DELETE FROM room_life_reactions WHERE post_id=? AND account_key=?',[post.post_id,account]);else await c.execute('INSERT INTO room_life_reactions(post_id,account_key,reaction) VALUES(?,?,?) ON DUPLICATE KEY UPDATE reaction=VALUES(reaction)',[post.post_id,account,action.reaction]);
      }else{if(typeof action.enabled!=='boolean')throw fail(400,'收藏状态无效');if(action.enabled)await c.execute('INSERT IGNORE INTO room_life_favorites(post_id,account_key) VALUES(?,?)',[post.post_id,account]);else await c.execute('DELETE FROM room_life_favorites WHERE post_id=? AND account_key=?',[post.post_id,account]);}result.message='作品互动已保存';
-    }else result=applyLifeAction(state,action,{now:timestamp,owned:context.owned,placed:context.placed,hasDrawing:context.hasDrawing,photoCount:Number(photoCount[0].count),roomPhotoCount:Number(photoCount[0].room_count),roomArt:context.room.companion.roomArt,roomId:context.room.id,roomName:context.room.name});
+    }else {
+      if(action.type==='story-next'&&action.photoId){
+        const [selected]=await c.execute('SELECT photo_id FROM room_life_photos WHERE owner_key=? AND room_id=? AND photo_id=?',[account,context.room.id,action.photoId]);
+        if(!selected.length)throw fail(400,'请在这层选择仍在私人相册里的作品。');
+      }
+      result=applyLifeAction(state,action,{now:timestamp,owned:context.owned,placed:context.placed,hasDrawing:context.hasDrawing,photoCount:Number(photoCount[0].count),roomPhotoCount:Number(photoCount[0].room_count),roomArt:context.room.companion.roomArt,roomId:context.room.id,roomName:context.room.name});}
     let committed={ok:true,revision:home.revision,unchanged:true};
     if(result.grants.length||result.gifts.length||result.outfitHat){
      const map=new Map(Object.entries(home.entries)),adapter={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)},estate=createEstateStore({storageAdapter:adapter,storageKey:account}),facade=estate.storageForRoom(context.room.id),economy=createEconomy({storageAdapter:facade,storageKey:account+'-account-v1'});
@@ -117,7 +139,7 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
     response={ok:true,message:result.message,...(result.photoId?{photoId:result.photoId,photoTitle:result.photoTitle}:{}),homeChanged:!committed.unchanged,requestWindowUntil:input.issuedAt+5*60000};
     await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,input.requestId,digest,JSON.stringify(response)]);
    }
-   const data=await readState(account,{connection:c,album:['photo-save','photo-delete','publish'].includes(action.type)});if(response.homeChanged)response.home=await repository.load(account,{connection:c});
+   const data=await readState(account,{connection:c,album:['photo-save','photo-delete','publish','post-delete'].includes(action.type)});if(response.homeChanged)response.home=await repository.load(account,{connection:c});
    await c.commit();return {...response,...data};
   }catch(error){await c.rollback();throw error;}finally{c.release();}
  }

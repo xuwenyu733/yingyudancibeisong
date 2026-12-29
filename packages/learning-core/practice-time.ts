@@ -7,6 +7,7 @@ export interface TimedDraft {
 }
 
 const maxSessionMs = 4 * 60 * 60 * 1000;
+// Use a conservative cap when the screen stays open between two actions.
 const maxGapMs = 60 * 1000;
 
 function savedMs(draft: TimedDraft) {

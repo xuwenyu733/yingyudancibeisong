@@ -8,6 +8,9 @@ import { DataStore } from '../src/store/data.store';
 import { ReportsService } from '../src/reports/reports.service';
 import { StudyService } from '../src/study/study.service';
 import { StudyQueries } from '../src/study/study-queries';
+import { MissionService } from '../src/economy/mission.service';
+import { ShopService } from '../src/economy/shop.service';
+import { ContinuityService } from '../src/study/continuity.service';
 import { WalletService } from '../src/economy/wallet.service';
 import { pepBooks, pepUnits, pepWords } from '../src/data/pep-catalog';
 import { DAY_MS } from '../src/study/learning-evidence';
@@ -57,6 +60,80 @@ describe('child learning evidence across an isolated SQLite store', () => {
     }))});
     return parent;
   }
+  it('observes unsubmitted study exposure but never grants study points before completion',async()=>{
+    const p=await learner(7.5);
+    await study.start(p,{mode:'review',focus:'readSkill'});
+    const test=await study.start(p,{mode:'review',focus:'recall'});
+    const twin=await study.start(p,{mode:'review',focus:'recall'});
+    expect(test.sessionId).toBe(twin.sessionId);
+    await study.submit(p,{sessionId:test.sessionId,answers:test.words.map(w=>({wordId:w.id,answer:'—'}))});
+    const report=await reports.weekly(p);
+    expect(report).toMatchObject({studiedCount:0,activeDays:0,assessmentOnlyDays:1});
+    expect(report.recallWindows[0]).toMatchObject({tested:3,recentExposure:3,cleanSample:0});
+    expect(report.familyPractice).toHaveLength(3);
+    expect(report.practiceSuggestion).toContain('小测');
+    expect(await db.walletLedger.count({where:{childId:p.id}})).toBe(0);
+  });
+
+  it('keeps the review stage on successful guided tiles and prefers a later hint in family practice',async()=>{
+    const p=await learner(4);
+    await db.reviewState.updateMany({where:{childId:p.id},data:{box:6,intervalDays:30,nextReviewAt:new Date(Date.now()-1000)}});
+    const answer=async (focus:SkillFocus,assisted=false)=>{
+      const sheet=await study.start(p,{mode:'review',focus});
+      return study.submit(p,{sessionId:sheet.sessionId,answers:sheet.words.map(w=>({wordId:w.id,answer:w.spelling,assisted}))});
+    };
+    await answer('buildSkill');
+    expect(await db.reviewState.count({where:{childId:p.id,box:6,lapses:0,intervalDays:3}})).toBe(3);
+    for(const points of [15,6,0])expect(await answer('writeSkill')).toMatchObject({earnedPoints:points});
+    await new Promise(resolve=>setTimeout(resolve,3));
+    await answer('writeSkill',true);
+    expect((await reports.weekly(p)).familyPractice?.length).toBe(3);
+  });
+
+  it('honours one task receipt across edits and never reapplies the free outfit on a purchase replay',async()=>{
+    const p=await learner(3),wallet=new WalletService(db);
+    const gifts=new MissionService(db,wallet),shop=new ShopService(db,wallet);
+    const task=randomUUID();
+    await db.dailyTaskDef.create({data:{id:task,key:task,title:'原任务',desc:'模拟',metric:'review_correct',target:3,reward:25,sort:1}});
+    const answerOne=async()=>{
+      const pack=await study.start(p,{mode:'review',focus:'rewrite',wordIds:[words[0].id]});
+      await study.submit(p,{sessionId:pack.sessionId,answers:[{wordId:words[0].id,answer:words[0].spelling}]});
+    };
+    for(let i=0;i<3;i++)await answerOne();
+    expect((await gifts.status(p.id)).tasks[0]).toMatchObject({progress:1,complete:false});
+    const more=await study.start(p,{mode:'review',focus:'writeSkill'});
+    await study.submit(p,{sessionId:more.sessionId,answers:more.words.map(w=>({wordId:w.id,answer:w.spelling}))});
+    expect((await gifts.claimTask(p.id,task)).reward).toBe(25);
+    await db.dailyTaskDef.update({where:{id:task},data:{target:8,reward:80,title:'变更'}});
+    expect((await gifts.status(p.id)).tasks[0]).toMatchObject({target:3,reward:25,claimed:true,complete:true,title:'原任务'});
+    await db.shopItem.createMany({data:['outfit-default','outfit-mint'].map((id,i)=>({id,name:id,category:'outfit',price:i*5,desc:'',roomAction:'{}'}))});
+    await shop.buy(p.id,'outfit-default',0);await shop.buy(p.id,'outfit-mint',5);await shop.buy(p.id,'outfit-default',0);
+    expect((await shop.listInventory(p.id)).items.filter(r=>r.equipped).map(r=>r.id)).toEqual(['outfit-mint']);
+    await db.shopItem.update({where:{id:'outfit-mint'},data:{active:false}});
+    expect(await shop.buy(p.id,'outfit-mint',5)).toMatchObject({alreadyOwned:true});
+    const changes=await wallet.listLedger(p.id,2);
+    const lower=await wallet.listLedger(p.id,2,changes[1].id);
+    expect(new Set([...changes,...lower].map(r=>r.id)).size).toBe(4);
+  });
+
+  it('restores the review allowance, omits unused audio choices, and retains the seventeenth checkpoint',async()=>{
+    const p={...await learner(2),deviceId:'fixture'};
+    await db.child.update({where:{id:p.id},data:{reviewLimitPerDay:1}});
+    const sync=new ContinuityService(db);
+    for(let i=0;i<17;i++){
+      const packet=await study.start(p,{mode:'review',focus:'dictation',unitId:unit.id});
+      expect(packet).toMatchObject({creditableReviews:1});
+      await sync.save(p,{sessionId:packet.sessionId,version:0,route:'review|'+unit.id+'|dictation|',editId:randomUUID(),
+        state:{steps:packet.words.map((_,word)=>({word,retry:false})),cursor:0,answers:[],typed:'h',title:packet.title}});
+      if(i===0){
+        const detail=await sync.detail(p,packet.sessionId);
+        expect(detail.packet.creditableReviews).toBe(1);
+        expect(detail.packet.choicePool).toBeUndefined();
+      }
+    }
+    expect((await sync.list(p)).open).toHaveLength(17);
+  });
+
   it.each([7,30])('excludes a just-completed unit test from a day %i unprompted sample', async days=>{
     for (const mode of ['unit','control','regular']) {
       const parent = await learner(days);

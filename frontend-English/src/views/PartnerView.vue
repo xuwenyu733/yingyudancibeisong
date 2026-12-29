@@ -2,6 +2,7 @@
 import { activityLabel, takeCourseActivity, type RoomActivity, recordRoomReport, roomActivity, roomTaskCompleted, syncRoomEvidence } from '../utils/room-lesson'
 import { capturePracticeProfile, practiceProfileIsCurrent, readPracticeRecap, type PracticeProfile } from '../utils/practice-storage'
 import { validPracticeReceipt } from '../utils/practice-recap'
+import LearningShop from '../components/LearningShop.vue'
 import TaskBoard from '../components/TaskBoard.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
@@ -220,6 +221,7 @@ onUnmounted(() => {
       <article><img alt="" src="/illustrations/story-book.svg" /><div><h3>陪伴伙伴</h3><p class="muted">点「找互动」，看看这层楼有哪些家具能用。</p></div></article>
       <article><img alt="" src="/illustrations/trail.svg" /><div><h3>邀请朋友</h3><p class="muted">点「邀好友」，邀请已经添加的朋友来参观。</p></div></article>
     </div>
+    <LearningShop />
     <TaskBoard v-if="!loading" />
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">
@@ -233,7 +235,7 @@ onUnmounted(() => {
       <router-link v-if="!courseActivity" class="pill task-entry" to="/partner/tasks?via=room">任务列表</router-link>
       <span v-if="reportStatus" role="status" class="muted">{{ reportStatus }}</span>
     </header>
-    <iframe ref="frame" :src="roomUrl" title="我的仓鼠屋" allow="autoplay" allowfullscreen />
+    <iframe ref="frame" :src="roomUrl" title="我的学习小屋" allow="autoplay" allowfullscreen />
   </section>
 </template>
 <style scoped>

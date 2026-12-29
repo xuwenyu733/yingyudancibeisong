@@ -10,8 +10,8 @@ export class EconomyController {
   constructor(private readonly economy: EconomyService) {}
 
   @Get('wallet')
-  wallet(@CurrentUser() parent: ParentUser, @Query('rewardCursor') rewardCursor?: string) {
-    if (rewardCursor === undefined) return this.economy.getWallet(parent);
+  wallet(@CurrentUser() parent: ParentUser, @Query('rewardCursor') rewardCursor?: string,@Query('cursor') before?:string) {
+    if (rewardCursor === undefined) return this.economy.getWallet(parent,before);
     const cursor = Number(rewardCursor);
     if (typeof rewardCursor !== 'string' || !/^\d{1,10}$/.test(rewardCursor) || cursor > 2_147_483_647) {
       throw new BadRequestException('积分同步位置无效');
@@ -61,7 +61,8 @@ export class EconomyController {
   claimTask(
     @CurrentUser() parent: ParentUser,
     @Param('taskId') taskId: string,
+    @Body('day') day?:string,
   ) {
-    return this.economy.claimTask(parent, taskId);
+    return this.economy.claimTask(parent, taskId,day);
   }
 }

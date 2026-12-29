@@ -10,6 +10,8 @@
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic) BOOL room;
 @property(nonatomic) BOOL recovered;
+@property(nonatomic) BOOL localStartFailed;
+@property(nonatomic) BOOL waitingToShow;
 @end
 
 @implementation QuestScreen
@@ -17,16 +19,25 @@
     return self.room ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskPortrait;
 }
 - (void)showLoadError {
-    if(self.presentedViewController)return;
+    if(self.presentedViewController){
+        if(!self.waitingToShow){
+            self.waitingToShow=YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                if(self.waitingToShow){self.waitingToShow=NO;[self showLoadError];}
+            });
+        }
+        return;
+    }
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"单词闯关"
-        message:@"本机学习页面暂时没有打开。请稍后再试，或重新启动应用。" preferredStyle:UIAlertControllerStyleAlert];
+        message:(self.localStartFailed?@"本机学习服务未启动，可能端口已被占用。请关闭其他试用版再重开，不要卸载原应用。":@"本机学习页面暂时没有打开。请稍后再试，或重新启动应用。") preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"再试一次" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *item){[self openHome];}]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)openHome {
     NSString *dir=[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Web"];
-    if(!startFiles(dir.fileSystemRepresentation)){[self showLoadError];return;}
+    self.localStartFailed=!startFiles(dir.fileSystemRepresentation);
+    if(self.localStartFailed){[self showLoadError];return;}
     [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@QUEST_HOME "index.html"]]];
 }
 - (void)viewDidLoad {
@@ -64,7 +75,11 @@
     CGRect r=self.view.bounds;
     r.origin.x+=insets.left;r.origin.y+=insets.top;
     r.size.width-=insets.left+insets.right;r.size.height-=insets.top+insets.bottom;
+    // The shell owns safe areas. Keep the hosted page in the already
+    // inset bounds and disable a second scroll-view inset.
     self.web.frame=r;
+    self.web.scrollView.contentInset = UIEdgeInsetsZero;
+    self.web.scrollView.scrollIndicatorInsets = UIEdgeInsetsZero;
 }
 - (void)userContentController:(WKUserContentController *)ctrl didReceiveScriptMessage:(WKScriptMessage *)message {
     NSString *origin=message.frameInfo.request.URL.absoluteString;
@@ -93,6 +108,9 @@
         sheet.popoverPresentationController.sourceRect=self.view.bounds;
         sheet.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){
             [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+            NSString *status=error?@"failed":(completed?@"saved":@"cancel");
+            NSString *event=[NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('wq-export-result',{detail:'%@'}))",status];
+            [self.web evaluateJavaScript:event completionHandler:nil];
         };
         [self presentViewController:sheet animated:YES completion:nil];
     }
@@ -117,7 +135,7 @@
     }
     complete(local?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
 }
-- (void)webView:(WKWebView *)wv didFinishNavigation:(WKNavigation *)nav {self.recovered=NO;}
+- (void)webView:(WKWebView *)wv didFinishNavigation:(WKNavigation *)nav {self.recovered=NO;self.waitingToShow=NO;}
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)wv {
     if(self.recovered){[self showLoadError];return;}
     self.recovered=YES;self.room=NO;[self setNeedsUpdateOfSupportedInterfaceOrientations];[self openHome];

@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import SenseReview from "../components/SenseReview.vue"
+import { targetMeaning } from "../utils/sense-review"
 import { practiceFocus, practiceGroup } from '../utils/learning-drills';
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isCourseId } from '../utils/course-packs';
-import { resolveRetest } from '../utils/practice-storage';
+import { readWordSelection, resolveRetest } from '../utils/practice-storage';
 import { usePractice } from '../utils/use-practice'
 
 const route = useRoute()
@@ -81,9 +83,19 @@ async function showQuestionHelp(event: MouseEvent, action: () => void, opensSpel
   }
 }
 
+watch(()=>draft.value?.picked,async (picked,before)=>{
+  if(!picked&&!before)return
+  await nextTick()
+  const el=picked?document.querySelector<HTMLElement>('.study .foot'):document.querySelector<HTMLElement>('.study .bar')
+  if(!el)return
+  const box=el.getBoundingClientRect()
+  if(picked&&box.bottom>window.innerHeight-8)el.scrollIntoView({block:'nearest'})
+  if(!picked&&box.top<0)el.scrollIntoView({block:'start'})
+})
 function onKey(event: KeyboardEvent) {
   if (progressChanged.value || paused.value || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || typedExercise.value || draft.value?.picked || (event.target as HTMLElement)?.matches('input, button, textarea')) return
-  const option = options.value[Number(event.key) - 1]
+  const index=/^[a-d]$/i.test(event.key)?'ABCD'.indexOf(event.key.toUpperCase()):Number(event.key)-1
+  const option = options.value[index]
   if (option) void answer(option, true)
 }
 function onStudyStorage(event: StorageEvent) {
@@ -99,15 +111,21 @@ onMounted(() => {
   document.addEventListener('visibilitychange', practice.visibilityChanged)
   window.addEventListener('beforeunload', beforeUnload)
   const focus = route.query.focus
+  if (route.query?.selection!==undefined) {
+    const wordIds=readWordSelection(route.query.selection)
+    if(!wordIds || !review )retestUnavailable.value=true
+    else void practice.load({ mode:"review", wordIds })
+    return
+  }
   const course = route.query.course
   const { retestReceipt, retestDraft } = route.query
   if (retestReceipt !== undefined || retestDraft !== undefined || route.query.retest === '1') {
     const request = review && resolveRetest(retestReceipt, retestDraft, focus)
-    if (request) void practice.load(request)
+    if (request) void practice.load({...request,alternate:String(route.query.alternate || '')})
     else retestUnavailable.value = true
     return
   }
-  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: practiceFocus(focus), group: practiceGroup(route.query.group) }, isCourseId(course) ? course : undefined)
+  void practice.load({ mode: review ? 'review' : 'normal', unitId: typeof route.query.unitId === 'string' ? route.query.unitId : undefined, focus: practiceFocus(focus), group: practiceGroup(route.query.group), alternate:String(route.query.alternate||'') }, isCourseId(course) ? course : undefined)
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
@@ -119,7 +137,8 @@ function back() {
     const to = origin === 'tasks' ? '/partner/tasks' : '/partner'
     if (window.history.state?.back?.split('?')[0] === to) router.back()
     else void router.replace(to)
-  } else void router.push(review && route.query.focus !== 'today' ? '/home?section=review' : '/home')
+  } else if (window.history.state?.back?.split('?')[0]==='/home') router.back()
+  else void router.replace(review && route.query.focus !== 'today' ? '/home?section=review' : '/home')
 }
 </script>
 
@@ -154,7 +173,7 @@ function back() {
         <div>这组进度暂时没保存。答案还在当前页面，可以重新保存。离开后可能丢失。</div>
         <button class="btn line" type="button" @click="persist">重新保存进度</button>
       </aside>
-      <div v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。<button class="btn line" type="button" @click="back">回到今日冒险</button></div>
+      <div v-if="retestUnavailable" class="card" role="status">当前档案没有这组错词记录。自选练习若已过期，请回到首页重新选词。<button class="btn line" type="button" @click="back">回到今日冒险</button></div>
       <div v-else-if="loading" class="card" role="status">正在加载本组练习…</div>
       <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
@@ -166,13 +185,14 @@ function back() {
           <div class="quiz-body"><div>
             <button v-if="revealed || exercise === 'read'" type="button" class="spell sound-target" :aria-label="'听单词发音 ' + word.spelling" @click="replay">{{ word.spelling }}</button>
             <button v-else-if="hearing" type="button" class="spell ghost sound-target" aria-label="播放题目发音" @click="replay">🔊</button>
-            <div v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ word.meaning }}</div>
+            <div v-else class="meaning" :class="{ 'cloze-cue': cloze }">{{ targetMeaning(word,cloze) }}</div>
             <p v-if="usageCue" class="usage-cue">本课用法 · {{ usageCue }}</p>
             <p v-if="revealed && word.phonetic" class="phonetic"><span v-if="word.recordingPhonetic" class="clip-label">本课读音 </span><span lang="en">{{ word.phonetic }}</span></p>
             <p v-if="revealed" class="meaning-line"><span v-if="memoryPicture" aria-hidden="true" class="symbol">{{ memoryPicture }}</span>{{ word.meaning }}</p>
             <p v-if="revealed && word.example && speaking !== 2" lang="en" class="muted example"><span v-for="(part, i) in exampleParts" :key="i" :class="{ focusWord: part.mark }">{{ part.text }}</span></p>
             <p v-if="revealed && word.exampleZh" class="example-zh">{{ word.exampleZh }}</p>
             <p v-if="revealed && word.exampleForm && speaking !== 2" class="example-tip">用法 · {{ word.exampleForm.note }}</p>
+            <SenseReview v-if="revealed && !assessment && !draft.unitTest && draft.picked" :key="word.id" :word="word" />
             <p v-if="cloze" lang="en" class="blank">{{ cloze }}</p>
               <p v-if="soundCue" class="sound-cue" role="status">这里指「{{ soundCue }}」</p>
               <p v-if="hasGap" class="word-lengths">省略号不用写，前后用空格隔开。</p>
@@ -180,10 +200,11 @@ function back() {
             <p v-if="spellingHint" role="status" class="initial-hint">以 {{ spellingHint }} 开头</p>
             <p v-if="preview" class="preview-note" role="status">这次会记作借提示，合上后再试一次。</p>
             <p v-if="!assessment && expression" class="muted">{{ expression }}</p>
+            <p class="muted assist-status" v-if="!draft.picked && !assessment && !preview && (canPreview || draft.readingFallbackNow)" role="status">{{draft.readingFallbackNow ? "本题已看过文字，切回听音后仍记为改读。" : draft.assisted ? "本题已经使用提示。" : "点先学一遍会记作借提示。"}}</p>
             <div class="study-tools" :class="{ previewing: preview }">
               <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play" type="button" :class="{ preparing: audioWaiting === 'word' }" :aria-busy="audioWaiting === 'word'" @click="replay">{{ hearing && draft.audioStarted && !draft.picked ? '再听一次' : '听发音' }}</button>
               <button v-if="revealed || hearing || exercise === 'read' || (audioSpelling && !assessment)" class="play slow-play" type="button" :class="{ preparing: audioWaiting === 'slow' }" :aria-busy="audioWaiting === 'slow'" @click="replaySlow">慢速听</button>
-              <button v-if="revealed && word.exampleAudioUrl" class="play" type="button" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">听例句</button>
+              <button v-if="revealed && word.exampleAudioUrl" class="play" type="button" :class="{ preparing: audioWaiting === 'example' }" :aria-busy="audioWaiting === 'example'" @click="replayExample">{{completedContext && completedContext!==word.example ? "听教材例句" : "听例句"}}</button>
               <button v-if="canPreview" type="button" class="play memory-toggle" :aria-expanded="preview" @click="togglePreview">{{ preview ? '合上卡片，自己试试' : '先学一遍' }}</button>
               <button v-if="canShowHint" class="play" type="button" @click="showQuestionHelp($event, showHint, true)">看首字母提示</button>
               <button v-if="hearing && !draft.picked" class="play" type="button" @click="showQuestionHelp($event, useReading)">{{ audioSpelling ? '听不清？看中文继续' : '听不清？看词作答' }}</button>
@@ -210,7 +231,7 @@ function back() {
           <button class="btn" type="submit" :disabled="!listeningReady || !typed.trim()" @click.prevent="answer(typed, $event.detail === 0)">提交</button>
           <button class="btn line" type="button" :disabled="!listeningReady" @click="answer('—', $event.detail === 0)">我想不起来</button>
         </form>
-        <div v-else-if="options.length" class="choices">
+        <div v-else-if="options.length" class="choices" aria-label="可按 A 到 D 或数字 1 到 4 选择">
           <button v-for="(option, i) in options" :key="option" class="choice" :class="choiceState(option)" :disabled="!!draft.picked || !listeningReady" @click="answer(option, $event.detail === 0)">
             <span class="letter">{{ choiceMark(option, i) }}</span><span><span v-if="pictureStyle(option)" class="choice-illustration" :style="pictureStyle(option)" aria-hidden="true" /><span v-else-if="picture(option)" class="symbol" aria-hidden="true">{{ picture(option) }}</span>{{ option }}</span>
           </button>
@@ -219,7 +240,8 @@ function back() {
           <div id="question-feedback" role="status" :class="assessment ? 'muted' : draft.correct ? 'ok' : 'bad'">{{ answerFeedback }}</div>
           <button ref="nextButton" class="btn next" type="button" :aria-disabled="saving" aria-describedby="question-feedback" @click="advance">{{ saving ? '保存中…' : draft.settlementUnconfirmed ? '查看已提交的结果' : saveFailed ? '重试保存' : draft.cursor + 1 === draft.steps.length ? (draft.unitTest ? '交卷' : '完成练习') : '下一题' }}</button>
         </footer>
-        <span v-if="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">{{ completedContext }}</span>
+        <p v-if="draft.picked && typedExercise" class="own-answer" role="status">你的回答 · {{draft.picked==="—"?"已跳过":draft.picked}}</p>
+      <span v-if="completedContext && completedContext !== word.example && speaking !== 2" class="say-full" lang="en">本题完整句 · {{ completedContext }}</span>
         <div v-if="draft.picked && !assessment && word.example && !saving && !saveFailed" class="say-step" :class="{ open: !!speaking }">
           <div v-if="speaking" class="say-card" role="status" aria-live="polite">
             <span v-if="speaking === 1">{{ word.exampleAudioUrl ? '先听一句，跟着读一遍。' : '边看边读一遍。' }}</span>
@@ -594,4 +616,5 @@ function back() {
 .say-full{display:block;margin:10px 0 2px;color:#184d42;font-size:16px;overflow-wrap:anywhere;text-align:center}
 
 .review-notice{padding:8px 12px;background:#fff5d9;color:#765018;border:1px solid #e7d7a3;border-radius:12px;margin:8px 0;font-size:14px;line-height:1.5}
+.assist-status{margin:6px 0;font-size:13px;line-height:1.5;color:#765322}.own-answer{font-size:15px;text-align:center;overflow-wrap:anywhere;color:#183d36;user-select:text}
 </style>

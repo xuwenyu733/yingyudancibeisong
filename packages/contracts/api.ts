@@ -5,6 +5,9 @@ export interface PublicUser {
 }
 
 export interface Child {
+  checkPacing?:boolean;
+  previousGrade?:number|null;
+  previousBook?:string|null;
   id: string;
   nickname: string;
   grade: number;
@@ -18,6 +21,7 @@ export type PracticeFocus = SkillFocus | 'unitExtra' | 'today' | 'recall' | 'rec
 export type PracticeExercise = 'read' | 'listen' | 'spell' | 'write' | 'context' | 'dictation' | 'tiles';
 export type PracticeSkill = 'meaning' | 'listening' | 'spelling' | 'context';
 export interface PracticeWord extends Word {
+  contextAnswer?:string;
   freshContext?: boolean;
   exercise: PracticeExercise;
   skill?: PracticeSkill;
@@ -139,12 +143,17 @@ export interface TodayTask {
 
 // Explanations for mistakes are available only in a submitted result.
 export interface ScoredSpelling {
+  audioUrl?: string; unavailable?:boolean;
   wordId: string; spelling: string; meaning: string; userAnswer: string; exercise: 'write';
   usageCue?: string;
   answerCue?: string;
 }
 
 export interface SessionResult {
+  priorSubmission?:boolean;
+  unitSubmittedAt?:string;
+  submittedDay?:string;
+  archivedScore?:boolean;
   coverage?: { unitId: string; total: number; tested: number; extra: number; remaining: number };
   lateSyncPending?: number;
   reducedRewards?: number;
@@ -210,12 +219,15 @@ export interface ReviewLoad {
 }
 
 export interface WeeklyReport {
+  assessmentOnlyDays?: number;
+  historicalRecall?:{label:string;timely:number;activeSubmitted:number;activeTimely:number};
+  missedAssessment?:Array<{id:string;spelling:string;meaning:string}>;
   trainingBreakdown?: { silentReading: number; other: number; freshAttempted: number; freshCorrect: number };
   training?: Array<{ focus: SkillFocus; attempted: number; correct: number; supported: number }>;
   upcoming?: { days: Array<{ day: string; count: number }>; carry: number; dailyLimit: number; recommended: number; target: number; adaptive: boolean; hasLearned: boolean };
   reviewLoad?: ReviewLoad;
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
-  familyPractice?: { id: string; spelling: string; meaning: string; reason: string }[];
+  familyPractice?: { audioUrl?:string; id: string; spelling: string; meaning: string; reason: string }[];
   recallPace?: {tested:number; correct:number; shortenHardWords:boolean};
   recallWindows?: { lateSyncPending?:number; unknownExposure?:number; pending?:number; missed?:number; nextClose?:string; withoutEarlierTest?:number; withoutEarlierCorrect?:number; days: 7 | 30; assigned: number; tested: number; independentCorrect: number; recentExposure: number; cleanSample?: number; cleanCorrect?: number; late?: number }[];
   skills?: { skill: PracticeSkill; attempted: number; secure: number }[];
@@ -229,11 +241,15 @@ export interface WeeklyReport {
   accuracy: number;
   activeDays: number;
   streak: number;
-  wrongTop: { spelling: string; meaning: string; wrongCount: number; retired?: boolean }[];
+  wrongTop: { id?:string; audioUrl?:string; spelling: string; meaning: string; wrongCount: number; retired?: boolean }[];
   daily: { date: string; count: number }[];
 }
 
 export interface ReminderStatus {
+  version?:number;
+  refreshPending?:boolean;
+  latestState?:string;
+  nextGrantDay?:string;
   reminderTime?: string | null;
   unstudiedCount?: number;
   enabled: boolean;

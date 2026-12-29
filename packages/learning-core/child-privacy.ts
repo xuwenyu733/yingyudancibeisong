@@ -9,6 +9,16 @@ export const privacyNotice = [
   '如不同意，请不要创建或绑定家庭账号。未满 14 周岁请由监护人操作。如需处理历史订单或删除未绑定资料，请联系提供本次服务的管理员。',
 ];
 
+function ownedDraft(key:string, target:string[]) {
+  if(!key.startsWith('wq-life-photo-draft-v1:'))return false;
+  const parts=key.split(':')
+  if(parts.length>4 || (parts.length===4&&parts[3]!=='image') || (parts.length>=3&&!/^[a-f0-9]{32}$/i.test(parts[2])))return false
+  try {
+    const scope=JSON.parse(decodeURIComponent(parts[1]))
+    return Array.isArray(scope)&&scope.length===3&&scope.every(v=>typeof v==='string'&&v.length>0)&&target.includes(scope[1])
+  } catch {return false}
+}
+
 // Match the scope of the actual deletion, including the separate phone reward queue.
 export function localWorkKinds(only?:string, ids:string[] = []) {
   const kinds=new Set<string>();
@@ -18,6 +28,7 @@ export function localWorkKinds(only?:string, ids:string[] = []) {
     const allowed=only?[only]:ids.length?ids:[childId];
     for (const key of keys()) {
       try {
+        if(ownedDraft(key,allowed)){kinds.add('小屋相片草稿');continue;}
         if(key==='word-quest-room-pending-v1') {
           const queue=JSON.parse(read(key));
           if(queue.events?.some((e:{eventId?:string})=>allowed.some(id=>id && e?.eventId?.startsWith('study:'+id+':')))) kinds.add('待同步的小屋积分');
@@ -37,7 +48,7 @@ export function localWorkKinds(only?:string, ids:string[] = []) {
 
 export function hasLocalWork(only?:string, ids?:string[]) { return localWorkKinds(only,ids).length>0; }
 
-export interface LocalCopy {key:string; label:string; time:string; answers:string[]}
+export interface LocalCopy {stamp:number; key:string; label:string; time:string; answers:string[]}
 // Read-only answers. Never put an archived answer back in a live or settled session.
 export function listLocalCopies():LocalCopy[] {
   try {
@@ -50,13 +61,13 @@ export function listLocalCopies():LocalCopy[] {
         if(d?.childId!==childId || !Array.isArray(d.answers) || d.sessionId!==key.split(':')[3])return [];
         const answers:string[]=d.answers.map((e:{answer?:string})=>String(e?.answer??'').slice(0,160));
         if(d.typed)answers.push('未提交 · '+String(d.typed).slice(0,160));
-        return [{key, label:String(d.title||'练习副本'),time:d.writtenAt?new Date(d.writtenAt).toLocaleString():'时间未知',answers}];
+        return [{stamp:Number(d.writtenAt)||0,key, label:String(d.title||'练习副本'),time:d.writtenAt?new Date(d.writtenAt).toLocaleString():'时间未知',answers}];
       }catch{return [];}
-    });
+    }).sort((a,b)=>b.stamp-a.stamp || a.key.localeCompare(b.key));
   } catch {return [];}
 }
 export function removeLocalCopy(copy:LocalCopy) {
-  if(!listLocalCopies().some(row=>row.key===copy.key))throw Error('档案或副本已经变更，请重新核对。');
+  if(!listLocalCopies().some(row=>row.key===copy.key&&row.stamp===copy.stamp&&JSON.stringify(row.answers)===JSON.stringify(copy.answers)))throw Error('档案或副本已经变更，请重新核对。');
   remove(copy.key);
 }
 
@@ -68,6 +79,7 @@ export function clearPrivateCopies(account:string, children:string[], childOnly?
   const clearPreferences = current.account===account && (!childOnly || current.childId===childOnly);
   let partial=false;
   for (const k of keys()) {
+    if(k.startsWith('wq-life-photo-draft-v1:')) { if(ownedDraft(k,relevant))remove(k);continue; }
     const parts=k.split(':');
     if(k.startsWith('word-quest-player-mirror-v2:'+account+':') && (!childOnly || parts[2]===childOnly)) {
       remove(k);

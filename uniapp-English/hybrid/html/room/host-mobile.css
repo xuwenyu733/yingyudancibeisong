@@ -10,9 +10,9 @@
   padding: 0 8px;
   border: 0;
   border-radius: 999px;
-  background: #2eb086;
+  background: #075f4c;
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   box-shadow: 0 4px 10px rgba(46, 176, 134, 0.28);
 }
@@ -75,3 +75,5 @@ body,
   width: 100% !important;
   height: 100% !important;
 }
+
+#wq-host-status{position:fixed;inset:auto 12px max(20px,env(safe-area-inset-bottom));padding:10px;background:#fff9ec;color:#503c16;z-index:41;border-radius:12px;text-align:center;pointer-events:none}

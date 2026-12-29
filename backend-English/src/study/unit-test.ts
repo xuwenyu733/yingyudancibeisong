@@ -4,14 +4,14 @@ import { createHash } from 'crypto';
 import type { ChildProfile } from '../domain/types';
 import type { PrismaService } from '../prisma/prisma.service';
 import { shanghaiDate } from '../common/day';
-import { gradedUsage, schoolUsage } from '../common/word';
+import { gradedUsage, schoolUsage, toPublicWord } from '../common/word';
 import { readStudyQuestions, readUnitPaper, readStoredResult, type StoredResult } from './saved-practice';
 import { judgeZhToEn } from './answer-judge';
 import type { AnswerDto } from './dto/submit-session.dto';
 
 const PREFIX = 'unit-test:';
 const MAX_QUESTIONS = 40;
-type TestWord = { id: string; meaning: string; spelling: string; usageCue?: string; alternatives?: string[] };
+type TestWord = { audioUrl?:string;id: string; meaning: string; spelling: string; usageCue?: string; alternatives?: string[] };
 type Paper = { title: string; unitId: string; questions: TestWord[] };
 
 // The database primary key is also the reservation. A refresh, another tab or
@@ -76,7 +76,7 @@ export async function unitCoverage(db: Prisma.TransactionClient, childId: string
   }
   const outside = current.filter(w => !paper.has(identity(w)));
   const waiting = outside.filter(w => !extra.has(identity(w)));
-  return { waiting, coverage: {
+  return { waiting,current, coverage: {
     unitId, total:current.length, tested:current.length - outside.length,
     extra:outside.length - waiting.length, remaining:waiting.length,
   } };
@@ -85,14 +85,21 @@ export async function unitCoverage(db: Prisma.TransactionClient, childId: string
 async function packet(db: PrismaService, row: PracticeSession, child: ChildProfile, unitId: string) {
   if (row.childId !== child.id || row.mode !== PREFIX + unitId) throw new NotFoundException('没有找到这份单元测试');
   const { title, questions } = readUnitPaper(row.questions);
+  const checked=row.result?await unitCoverage(db,child.id,unitId,questions):undefined;
+  const score=row.result?readStoredResult(row.result):undefined;
+  const old=score?.unitTest as {wrongs:(TestWord & {wordId:string})[]}|undefined;
+  const examResults=old&&checked?{unitTest:{...old,wrongs:old.wrongs.map(item=>({
+    ...item,...(!checked.current.some(word=>word.id===item.wordId && word.spelling===item.spelling && word.meaning===item.meaning)
+      ? {unavailable:true}:{}),
+  }))}}:{};
   return {
     childId: child.id, sessionId: row.id, grade: child.grade, title, unitTest: true,
     // Keep answers, phonetics and example sentences on the server until grading.
     words: row.result ? [] : questions.map(({ id, meaning, usageCue }) => ({
       id, unitId, meaning, usageCue, spelling: '', phonetic: '', example: '', exercise: 'write', skill: 'spelling',
     })),
-    ...(row.result ? { completedTest: { ...readStoredResult(row.result),
-      coverage:(await unitCoverage(db,child.id,unitId,questions)).coverage } } : {}),
+    ...(score&&checked ? { completedTest: { ...score, ...examResults,
+      ...(checked.coverage.tested!==score.total?{archivedScore:true}:{}), coverage:checked.coverage } } : {}),
   };
 }
 
@@ -122,10 +129,12 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
   }
   const questions = unit.words.map(({ id: wordId, spelling, meaning, example }) => ({
     id: wordId, spelling, meaning, usageCue: schoolUsage({ id: wordId, spelling, meaning, example }),
+    audioUrl:toPublicWord({id:wordId,unitId,spelling,meaning,example,phonetic:''}).audioUrl,
     alternatives: meanings.get(meaning)?.filter(value => value !== spelling),
+    ...(meanings.get(meaning)!.length>1?{usageCue:'本题目标以 '+spelling[0]+' 开头，共 '+spelling.length+' 个字符'+(schoolUsage({id:wordId,spelling,meaning,example})?' · '+schoolUsage({id:wordId,spelling,meaning,example}):''),alternatives:[]}:{}),
     rank: createHash('sha256').update(JSON.stringify([id, wordId])).digest('hex'),
   })).sort((a, b) => a.rank.localeCompare(b.rank)).slice(0, MAX_QUESTIONS)
-    .map(({ id, spelling, meaning, usageCue, alternatives }) => ({ id, spelling, meaning, usageCue, alternatives }));
+    .map(({ id, spelling, meaning, usageCue, alternatives, audioUrl }) => ({ id, spelling, meaning, usageCue, alternatives, audioUrl }));
   const paper: Paper = { unitId, title: '单元测试 · ' + unit.title, questions };
   const row = await db.practiceSession.upsert({
     where: { id }, update: {},
@@ -137,13 +146,15 @@ export async function openUnitTest(db: PrismaService, child: ChildProfile, unitI
 export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeSession, answers: AnswerDto[], dailyLimit: number, now: Date) {
   const { questions, title, unitId } = readUnitPaper(row.questions);
   if (!questions.length || answers.length !== questions.length) throw new BadRequestException('请先完成全部测试题。');
+  const checked=await unitCoverage(db,row.childId,unitId,questions);
   const wrongs = questions.flatMap((word, index) => {
     const answer = answers[index];
     if (answer.wordId !== word.id || !answer.answer?.trim() || answer.assisted || answer.readingFallback) {
       throw new BadRequestException('测试题目或答案不完整，请回到原来的测试。');
     }
     return judgeZhToEn(answer.answer, word.spelling, word.alternatives, word.meaning, true) ? [] : [{
-      wordId: word.id, spelling: word.spelling, meaning: word.meaning,
+      wordId: word.id, spelling: word.spelling, meaning: word.meaning,audioUrl:(word as TestWord).audioUrl,
+      ...(!checked.current.some(w=>w.id===word.id&&w.meaning===word.meaning&&w.spelling===word.spelling)?{unavailable:true}:{}),
       ...gradedUsage(word, answer.answer),
       exercise: 'write' as const, userAnswer: answer.answer.trim(),
     }];
@@ -154,7 +165,8 @@ export async function gradeUnitTest(db: Prisma.TransactionClient, row: PracticeS
   const result = {
     day, total, correct, accuracy: Math.round(100 * correct / total), mode: 'review' as const,
     unitSubmittedAt: now.toISOString(),
-    coverage: (await unitCoverage(db,row.childId,unitId,questions)).coverage,
+    coverage: checked.coverage,
+    ...(checked.coverage.tested!==total?{archivedScore:true}:{}),
     unitTest: { unitId, title, wrongs }, independentCorrect: correct, earnedPoints: 0, retryWords: wrongs.length,
     dailyLimit, studiedToday: await db.studyAttempt.count({ where: { childId: row.childId, day, diagnosticOnly: false, recallAssessment: false } }),
   };

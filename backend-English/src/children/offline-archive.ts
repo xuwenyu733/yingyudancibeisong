@@ -11,9 +11,11 @@ const shanghai = 8*3600000;
 const serialDay = (d:Date)=>Math.floor((d.getTime()+shanghai)/day);
 const dateOf = (n:number)=>new Date(n*day-shanghai);
 const sha = (value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const keyFor=(word:WordKey)=>sha([word.id,word.spelling,word.meaning]).slice(0,16);
+export const keyFor=(word:WordKey)=>sha([word.id,word.spelling,word.meaning]).slice(0,16);
 
 export function makeOfflineArchive(child:Profile, progress:Progress[], wrongs:{wordId:string;wrongCount:number}[]) {
+  if(!child.textbookId || !/^[\w.-]{1,128}$/.test(child.textbookId))throw new BadRequestException('请先选择可用词书再导出，原设备记录已保留。');
+  if(!child.nickname.trim() || child.nickname.length>12 || /[<>\u0000-\u001f\u007f]/.test(child.nickname))throw new BadRequestException('请先改用 1–12 字的普通昵称再导出。');
   if(progress.length>maxWords)throw new BadRequestException('这份档案超过当前迁移容量，原进度已保留。');
   const mistakes = new Map(wrongs.map(w=>[w.wordId,w.wrongCount]));
   const bytes=Buffer.alloc(progress.length*width);
@@ -74,6 +76,7 @@ export function offlineRows(f:Archive,library:WordKey[],now=new Date()){
     const box=bytes[start+8],wrongCount=bytes[start+9];
     const first=bytes.readUInt16BE(start+10),due=bytes.readUInt16BE(start+12);
     if(box<1||box>7||first<18262||first>today||due<first||due>today+60)invalid();
-    return {wordId,box,wrongCount,createdAt:dateOf(first),nextReviewAt:dateOf(due)};
+    // Legacy dates have no clock. Never claim a full retention interval early.
+    return {wordId,box,wrongCount,createdAt:new Date(Math.min(+now,+dateOf(first+1)-1)),nextReviewAt:dateOf(due)};
   });
 }

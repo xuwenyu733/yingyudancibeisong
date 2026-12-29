@@ -10,7 +10,7 @@ const drains = new Map<string, Promise<boolean>>();
 let connectionRevision = 0;
 
 export function isSettlementConflict(error: unknown) {
-  return error instanceof ApiResponseError && error.status === 409 && error.serverMessage === '这组练习已用另一份答案提交';
+  return error instanceof ApiResponseError && error.status === 409 && (error.code==='PRACTICE_SETTLED_DIFFERENT' || error.serverMessage === '这组练习已用另一份答案提交');
 }
 
 export function submitPracticeOnce(sessionId: string, answers: PracticeAnswer[], activeSeconds?: number, syncVersion?: number, finishedAt?: number) {
@@ -47,12 +47,22 @@ export function syncPendingPractice(reason?: 'reconnect'): Promise<boolean> {
   const current = () => learningSessionIsCurrent(session) && practiceAccountScope() === account;
   const drain = (async () => {
     let submitted = false;
-    for (const { key, draft } of drafts) {
+    const groups=new Map<string,typeof drafts>();
+    for(const row of drafts) {
+      const rows=groups.get(row.draft.childId)??[];
+      rows.push(row); groups.set(row.draft.childId,rows);
+    }
+    const queue=[...groups.values()];
+    async function run(){
+      while(current() && queue.length){
+        const batch=queue.shift();
+        if(!batch)break;
+        for (const { key, draft } of batch) {
       if (!current()) break;
       if (clearSettledDraft(key, draft)) { submitted = true; continue; }
       if (draft.settlementUnconfirmed) continue;
       try {
-        const result = await submitPracticeOnce(draft.sessionId, draft.answers, practiceSeconds(draft), draft.sync?.version, draft.assessmentDays ? draft.finishedAt : undefined);
+        const result = await submitPracticeOnce(draft.sessionId, draft.answers, practiceSeconds(draft), draft.sync?.version, draft.finishedAt);
         if (current()) {
           savePendingResult(key, draft.sessionId, result);
           submitted = true;
@@ -63,6 +73,9 @@ export function syncPendingPractice(reason?: 'reconnect'): Promise<boolean> {
         else markPendingSettlementUnconfirmed(key, draft);
       }
     }
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(3,queue.length)},()=>run()));
     return submitted;
   })().finally(() => { drains.delete(drainKey); });
   drains.set(drainKey,drain);

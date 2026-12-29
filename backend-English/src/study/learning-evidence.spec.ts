@@ -21,7 +21,8 @@ describe('learning evidence boundaries', () => {
     const first = updateSkill(null, true, false, now);
     const repeat = updateSkill(first, true, false, new Date(+now + 250));
     const tomorrow = updateSkill(repeat, true, false, new Date(+now + 2000));
-    expect([first.independentStreak, repeat.independentStreak, tomorrow.independentStreak]).toEqual([1, 1, 2]);
+    expect([first.independentStreak, repeat.independentStreak, tomorrow.independentStreak]).toEqual([1, 1, 1]);
+    expect(updateSkill(tomorrow,true,false,new Date(+now+DAY_MS/4)).independentStreak).toBe(2);
   });
 
   it('keeps correct assisted work visible without moving it up the independent ladder', () => {

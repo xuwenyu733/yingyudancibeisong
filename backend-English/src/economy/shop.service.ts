@@ -50,13 +50,14 @@ export class ShopService {
     // purchase cannot leave a debit without the item or reset a newer outfit.
     return this.prisma.$transaction(async db => {
       const item = await db.shopItem.findUnique({ where: { id: itemId } });
-      if (!item?.active || !supported(item)) throw new NotFoundException('商品已下架，请刷新商城。');
+      if (!item) throw new NotFoundException('商品已下架，请刷新商城。');
       const key = { childId_itemId: { childId, itemId } };
       const existing = await db.inventoryItem.findUnique({ where: key });
-      if (existing && item.price > 0) {
+      if (existing) {
         const current = await db.wallet.findUnique({ where: { childId } });
         return { alreadyOwned: true, balance: current?.balance ?? 0, item: this.toPublicItem(item, true) };
       }
+      if (!item.active || !supported(item)) throw new NotFoundException('商品已下架，请刷新商城。');
       if (expectedPrice !== undefined && expectedPrice !== item.price) {
         throw new ConflictException('兑换价格已变化，未扣积分。请按新价格重新确认。');
       }

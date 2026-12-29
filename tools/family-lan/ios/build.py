@@ -42,7 +42,7 @@ plist = dict(
     CFBundlePackageType='APPL', CFBundleExecutable='WordQuest',
     CFBundleInfoDictionaryVersion='6.0', CFBundleShortVersionString='1.1.0',
     CFBundleVersion='11004', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
-    LSRequiresIPhoneOS=True, UILaunchScreen={}, UIRequiresFullScreen=True,
+    LSRequiresIPhoneOS=True, UILaunchScreen={}, UIRequiresFullScreen=False,
     UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait',
         'UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
     UIRequiredDeviceCapabilities=['arm64'], WQHost=str(ip), WQPort=port,
@@ -52,6 +52,8 @@ plist = dict(
     NSAppTransportSecurity={'NSAllowsLocalNetworking':True},
 )
 
+# iPad can coexist with other apps; the embedded page keeps learning vertical.
+plist['UISupportedInterfaceOrientations~ipad']=plist['UISupportedInterfaceOrientations']+['UIInterfaceOrientationPortraitUpsideDown']
 with zipfile.ZipFile(archive,'x',compression=zipfile.ZIP_DEFLATED) as z:
     for f in sorted(assets.rglob('*')):
         if f.is_file() and (f.name=='Contents.json' or re.fullmatch(r'Icon-\d+\.png', f.name)):

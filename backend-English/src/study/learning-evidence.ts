@@ -43,7 +43,14 @@ export function identifyError(skill: LearningSkill, answer: string, spelling: st
   if (found && expected && found !== expected && [...found].sort().join('') === [...expected].sort().join('')) {
     return 'letter-order';
   }
-  const forms = ['s', 'es', 'ed', 'ing'].map(suffix => expected + suffix);
+  const irregular:Record<string,string[]>={go:['went','gone'],write:['wrote','written'],take:['took','taken'],do:['did','done'],be:['am','is','are','was','were','been'],have:['had','has'],child:['children'],see:['saw','seen'],buy:['bought'],come:['came'],run:['ran'],eat:['ate','eaten'],make:['made'],foot:['feet'],tooth:['teeth'],mouse:['mice']};
+  const forms=[expected+'s',expected+'es',...(Object.hasOwn(irregular,expected)?irregular[expected]:[])];
+  if(/[^aeiou]y$/.test(expected))forms.push(expected.slice(0,-1)+'ies',expected.slice(0,-1)+'ied');
+  if(/^(?:run|swim|get|put|sit|stop|plan|cut|begin|win|forget|shop|drop|prefer|travel)$/.test(expected)){
+    forms.push(expected+expected.slice(-1)+'ing',expected+expected.slice(-1)+'ed');
+  }else{
+    forms.push(expected.replace(/([^e])e$/,'$1')+'ing',expected+(/e$/.test(expected)?'d':'ed'));
+  }
   if (found && expected && forms.includes(found)) return 'word-form';
   return skill;
 }
@@ -70,7 +77,7 @@ export function updateSkill(
   now: Date,
 ) {
   const firstIndependentToday = !prior?.lastIndependentAt ||
-    shanghaiDate(prior.lastIndependentAt) !== shanghaiDate(now);
+    (shanghaiDate(prior.lastIndependentAt)!==shanghaiDate(now) && +now - +prior.lastIndependentAt >= DAY_MS/4);
   let independentStreak = prior?.independentStreak ?? 0;
   let lastIndependentAt = prior?.lastIndependentAt ?? null;
   let step = 1;
@@ -78,7 +85,7 @@ export function updateSkill(
     independentStreak = 0;
   } else if (!assisted) {
     if (firstIndependentToday || independentStreak === 0) independentStreak += 1;
-    lastIndependentAt = now;
+    if(firstIndependentToday||!prior?.independentStreak)lastIndependentAt = now;
     step = REVIEW_GAPS[Math.min(independentStreak, REVIEW_GAPS.length) - 1];
   }
   return { independentStreak, lastIndependentAt, lastAt: now, dueAt: new Date(now.getTime() + step * DAY_MS) };
@@ -141,5 +148,9 @@ export function reviewEvidence(
       productionStreak = Math.max(productionStreak, row.independentStreak);
     }
   }
+  // Context familiarity cannot stand in for a word the child has
+  // only spelled with scaffolding.
+  const spelling=skill==='spelling'?progress:others.find(s=>s.skill==='spelling');
+  if (spelling && !spelling.independentStreak)productionStreak=0;
   return { productionStreak, unresolved, guidedFormat };
 }

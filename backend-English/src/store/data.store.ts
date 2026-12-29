@@ -53,7 +53,11 @@ export class DataStore implements OnModuleInit {
 
   private async seedCatalog() {
     await installPepCatalog(this.prisma);
+    const bookIds = new Set((await this.prisma.textbook.findMany({
+      where:{id:{in:TEXTBOOKS.map(item=>item.id)}},select:{id:true}
+    })).map(row=>row.id));
     for (const book of TEXTBOOKS) {
+      if(bookIds.has(book.id)) continue;
       await this.prisma.textbook.upsert({
         where: { id: book.id },
         create: {
@@ -67,7 +71,11 @@ export class DataStore implements OnModuleInit {
       });
     }
 
+    const unitIds = new Set((await this.prisma.unit.findMany({
+      where:{id:{in:UNITS.map(item=>item.id)}},select:{id:true}
+    })).map(row=>row.id));
     for (const unit of UNITS) {
+      if(unitIds.has(unit.id)) continue;
       await this.prisma.unit.upsert({
         where: { id: unit.id },
         create: {
@@ -81,7 +89,11 @@ export class DataStore implements OnModuleInit {
       });
     }
 
+    const wordIds = new Set((await this.prisma.word.findMany({
+      where:{id:{in:WORDS.map(item=>item.id)}},select:{id:true}
+    })).map(row=>row.id));
     for (const word of WORDS) {
+      if(wordIds.has(word.id)) continue;
       await this.prisma.word.upsert({
         where: { id: word.id },
         create: {
@@ -96,7 +108,11 @@ export class DataStore implements OnModuleInit {
       });
     }
 
+    const itemIds = new Set((await this.prisma.shopItem.findMany({
+      where:{id:{in:SHOP_CATALOG.map(item=>item.id)}},select:{id:true}
+    })).map(row=>row.id));
     for (const item of SHOP_CATALOG) {
+      if(itemIds.has(item.id)) continue;
       await this.prisma.shopItem.upsert({
         where: { id: item.id },
         create: {
@@ -113,7 +129,11 @@ export class DataStore implements OnModuleInit {
       });
     }
 
+    const taskIds = new Set((await this.prisma.dailyTaskDef.findMany({
+      where:{id:{in:DAILY_TASKS.map(item=>item.id)}},select:{id:true}
+    })).map(row=>row.id));
     for (const task of DAILY_TASKS) {
+      if(taskIds.has(task.id)) continue;
       await this.prisma.dailyTaskDef.upsert({
         where: { id: task.id },
         create: {
@@ -233,11 +253,20 @@ export class DataStore implements OnModuleInit {
     return { child: this.toChild(child), fingerprint: child.creationRequestFingerprint };
   }
 
+  async requireActiveLearning(parentId:string,childId:string,db:Prisma.TransactionClient=this.prisma) {
+    const pending=await db.familyCredential.findFirst({where:{parentId,erasureScope:{in:['family','child:'+childId]}},select:{erasureScope:true}});
+    if(pending)throw new ConflictException('档案清理中，学习已暂停。请家长在隐私中心继续核对。');
+  }
+
   async createChildAndSelect(child: ChildProfile, fingerprint?: string): Promise<void> {
     await this.prisma.$transaction(async db => {
+      if(await db.childRemoval.findUnique({where:{id:child.id}}))
+        throw new ConflictException('原建档请求对应的孩子已经删除。请刷新后重新建档。');
+      if(await db.familyCredential.findFirst({where:{parentId:child.parentId,erasureScope:'family'}}))
+        throw new ConflictException('家庭注销尚未完成，暂时不能增加档案。请先在隐私中心核对。');
       // Child.textbookId is retained for legacy imports, without a foreign key.
       if (child.textbookId && !await db.textbook.findFirst({
-        where: { id: child.textbookId, grade: child.grade }, select: { id: true },
+        where: { id: child.textbookId, grade: child.grade, units:{some:{words:{some:{retired:false}}}} }, select: { id: true },
       })) throw new ConflictException('教材已变化，请重新选择。');
       await db.child.create({ data: { ...child, creationRequestFingerprint: fingerprint } });
       await db.parent.update({ where: { id: child.parentId }, data: { currentChildId: child.id } });
@@ -248,14 +277,17 @@ export class DataStore implements OnModuleInit {
   // field being changed so a late response can't undo the other edit.
   async updateLearningPlan(
     parentId: string, id: string,
-    data: { newWordsPerDay: number; paceWithReviews?: boolean } | { textbookId: string },
+    data: { newWordsPerDay: number; paceWithReviews?: boolean } | { textbookId: string; fromTextbookId?:string },
     expected?: { newWordsPerDay: number; paceWithReviews?: boolean },
   ) {
     if ('textbookId' in data) {
       return this.prisma.$transaction(async db => {
-        const book = await db.textbook.findUnique({ where: { id: data.textbookId }, select: { grade: true } });
+        const book = await db.textbook.findFirst({ where: { id: data.textbookId,units:{some:{words:{some:{retired:false}}}} }, select: { grade: true } });
+        const prior=await db.child.findFirst({where:{parentId,id}});
+        if(prior && data.fromTextbookId!==undefined && (currentCatalogId(prior.textbookId)??'')!==data.fromTextbookId && prior.textbookId!==data.textbookId)
+          throw new ConflictException('词书已在另一台设备更新，请刷新档案后重新选择。');
         if (!book) throw new ConflictException('教材已变化，请重新选择。');
-        const result = await db.child.updateMany({ where: { parentId, id, grade: book.grade }, data });
+        const result = await db.child.updateMany({ where: { parentId, id, grade: book.grade }, data:{textbookId:data.textbookId} });
         if (!result.count) return undefined;
         return this.toChild(await db.child.findUniqueOrThrow({ where: { id } }));
       });
@@ -278,10 +310,21 @@ export class DataStore implements OnModuleInit {
       // The same child ID keeps all answer, review, test, wallet and room references.
       const changed = await db.child.updateMany({
         where: { id, parentId, grade, textbookId: child.textbookId },
-        data: { grade: grade + 1, textbookId: nextBook },
+        data: { grade: grade + 1, textbookId: nextBook, previousBook:child.textbookId, previousGrade:grade,promotedAt:new Date() },
       });
       if (!changed.count) throw new ConflictException('档案已变化，请刷新后重试。');
       return this.toChild(await db.child.findUniqueOrThrow({ where: { id } }));
+    });
+  }
+
+  async undoPromotion(parentId:string,id:string,bookId:string,expectedBook:string) {
+    return this.prisma.$transaction(async tx=>{
+      const current=await tx.child.findFirst({where:{parentId,id}});
+      const valid=current && current.previousBook===bookId && current.previousGrade===current.grade-1 &&
+        currentCatalogId(current.textbookId)===expectedBook && !!current.promotedAt;
+      if(!valid || !await tx.textbook.findFirst({where:{id:bookId,grade:current!.grade-1,units:{some:{words:{some:{retired:false}}}}}}))
+        throw new ConflictException('未找到可恢复的上次升级，请刷新并核对原教材。');
+      return this.toChild(await tx.child.update({where:{id},data:{grade:current!.grade-1,textbookId:bookId,previousGrade:null,previousBook:null,promotedAt:null}}));
     });
   }
 
@@ -457,6 +500,7 @@ export class DataStore implements OnModuleInit {
         answerSupport: record.answerSupport,
         lateSyncPending: record.lateSyncPending ?? false,
         freshContext: record.freshContext ?? false,
+        spellingSnapshot:record.spellingSnapshot,meaningSnapshot:record.meaningSnapshot,deferredDay:record.deferredDay,
         readingFallback: record.readingFallback ?? false,
         errorKind: record.errorKind,
         diagnosticOnly: record.diagnosticOnly ?? false,
@@ -524,7 +568,7 @@ export class DataStore implements OnModuleInit {
     db: Prisma.TransactionClient = this.prisma,
     correct = rating !== 1,
     now = new Date(),
-    packet?: { previous: ReviewState | null; proof: ReviewProof; exercise: string },
+    packet?: { previous: ReviewState | null; proof: ReviewProof; exercise: string; introducedAt?:Date },
   ): Promise<ReviewStateRecord> {
     const prev = packet ? packet.previous : await this.getReviewState(childId, wordId, db);
     const last = packet ? { lastExercise: packet.exercise, lastExerciseCorrect: correct } : {};
@@ -544,7 +588,7 @@ export class DataStore implements OnModuleInit {
     const progress = { ...next, ...last, exposureUnknown: false, lastStudiedAt: now };
     const row = await db.reviewState.upsert({
       where: { childId_wordId: { childId, wordId } },
-      create: { childId, wordId, createdAt: now, ...progress },
+      create: { childId, wordId, createdAt: packet?.introducedAt??now, ...progress },
       update: progress,
     });
 
@@ -606,7 +650,7 @@ export class DataStore implements OnModuleInit {
     const end = endOfShanghaiDay(day);
     return this.prisma.reviewState.count({
       where: {
-        childId,
+        childId, fromArchive:false,
         createdAt: { gte: start, lte: end },
       },
     });
@@ -676,6 +720,21 @@ export class DataStore implements OnModuleInit {
     return row ? this.toReminder(row) : undefined;
   }
 
+  async saveReminderChoice(parentId:string,fields:{enabled?:boolean;accepted?:boolean;acceptedAt?:Date|null;reminderTime?:string|null},expected?:number) {
+    return this.prisma.$transaction(async db=>{
+      const current=await db.reminderSetting.findUnique({where:{parentId}});
+      if (expected!==undefined && expected!==(current?.version??0) ||
+          fields.accepted===true && current && !current.enabled && expected===undefined)
+        throw new ConflictException('家庭提醒已在另一端变更，请先重新读取，再确认。');
+      return db.reminderSetting.upsert({where:{parentId},create:{parentId,...fields,version:1},
+        update:{...fields,version:{increment:1}}});
+    });
+  }
+
+  async reminderAttempt(parentId:string,day:string) {
+    return this.prisma.reminderLog.findFirst({where:{parentId,day},orderBy:{createdAt:'desc'},select:{status:true,createdAt:true}});
+  }
+
   async upsertReminder(
     parentId: string,
     data: Partial<{
@@ -718,7 +777,14 @@ export class DataStore implements OnModuleInit {
 
   async countUnstudiedChildren(parentId: string, day: string) {
     return this.prisma.child.count({
-      where: { parentId, attempts: { none: { day, diagnosticOnly: false } } },
+      where: { parentId, attempts: { none: { day, diagnosticOnly: false } },
+        practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}} },
+    });
+  }
+
+  async completedUnitToday(childId:string,day:string) {
+    return !!await this.prisma.practiceSession.findFirst({
+      where:{childId,mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}},select:{id:true},
     });
   }
 
@@ -730,7 +796,8 @@ export class DataStore implements OnModuleInit {
         where: {
           parentId, enabled: true, accepted: true, reminderTime,
           parent: {
-            children: { some: { attempts: { none: { day, diagnosticOnly: false } } } },
+            children: { some: { attempts: { none: { day, diagnosticOnly: false } },
+            practiceSessions:{none:{mode:{startsWith:'unit-test:'},result:{contains:'"day":"'+day+'"'}}} } },
             reminderLogs: { none: { day, status: { in: ['sending', 'failed', 'sent'] } } },
           },
           OR: [{ lastSentDay: null }, { lastSentDay: { not: day } }],
@@ -744,6 +811,18 @@ export class DataStore implements OnModuleInit {
       await db.reminderLog.create({ data: { id, parentId, day, status: 'sending' } });
       return id;
     });
+  }
+
+  async reminderBatch(day:string,now:string) {
+    const base={enabled:true};
+    const [checked,rows]=await Promise.all([
+      this.prisma.reminderSetting.count({where:base}),
+      this.prisma.reminderSetting.findMany({where:{...base,AND:[
+        {OR:[{lastSentDay:null},{lastSentDay:{not:day}}]},
+        {OR:[{reminderTime:{lte:now}},...(now>='20:00'?[{reminderTime:null}]:[])]}
+      ]},orderBy:[{reminderTime:'asc'},{parentId:'asc'}]}),
+    ]);
+    return {checked:Math.max(checked,rows.length),rows:rows.map(r=>this.toReminder(r))};
   }
 
   async listEnabledReminders(): Promise<ReminderSettingRecord[]> {
@@ -774,6 +853,7 @@ export class DataStore implements OnModuleInit {
   }
 
   private toReminder(row: {
+    version?:number;
     parentId: string;
     reminderTime: string | null;
     enabled: boolean;
@@ -784,7 +864,7 @@ export class DataStore implements OnModuleInit {
   }): ReminderSettingRecord {
     return {
       parentId: row.parentId,
-      reminderTime: row.reminderTime,
+      reminderTime: row.reminderTime, version:row.version??0,
       enabled: row.enabled,
       accepted: row.accepted,
       acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
@@ -810,6 +890,7 @@ export class DataStore implements OnModuleInit {
   }
 
   private toChild(child: {
+    previousGrade?:number|null; previousBook?:string|null;
     id: string;
     parentId: string;
     nickname: string;
@@ -825,6 +906,7 @@ export class DataStore implements OnModuleInit {
       nickname: child.nickname,
       grade: child.grade,
       textbookId: currentCatalogId(child.textbookId),
+      previousGrade:child.previousGrade,previousBook:child.previousBook,
       newWordsPerDay: child.newWordsPerDay ?? 10,
       reviewLimitPerDay: child.reviewLimitPerDay ?? 40,
       paceWithReviews: child.paceWithReviews ?? false,

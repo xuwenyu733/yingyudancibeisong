@@ -8,6 +8,7 @@ const clipPattern = /^pronunciation\/([a-f0-9]{24}\.mp3)$/;
 const ownFile = /^[a-f0-9]{24}\.mp3$/;
 const folder = () => wx.env.USER_DATA_PATH + '/wq-voice-v1';
 const limit = 100;
+const lastRead=new Map<string,number>();
 function valid(bytes: unknown, file: string): bytes is ArrayBuffer {
   return bytes instanceof ArrayBuffer && bytes.byteLength >= 1800 && bytes.byteLength <= 64000 &&
     sha256(new Uint8Array(bytes)).slice(0,24) + '.mp3' === file;
@@ -19,7 +20,9 @@ export function cachedMiniVoice(name?: string) {
   try {
     const path = folder() + '/' + file;
     const data = uni.getFileSystemManager().readFileSync(path);
-    return valid(data, file) ? path : '';
+    if(!valid(data,file))return '';
+    lastRead.set(file,Date.now());
+    return path;
   } catch { return ''; }
 }
 
@@ -30,6 +33,7 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
   let saved = 0;
   let stopped = false;
   let timeout = false;
+  const pending=new Set(items);
   const tasks = new Set<UniApp.RequestTask>();
   function stopRequests() {
     for (const task of tasks) task.abort();
@@ -58,16 +62,21 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
     try { files = fs.readdirSync(dir); }
     catch { fs.mkdirSync(dir,true); files = []; }
     const keep = new Set(items.map(name => name.slice('pronunciation/'.length)));
-    const old = files.filter(f => ownFile.test(f) && !keep.has(f));
+    const old = files.filter(f => ownFile.test(f) && !keep.has(f)).sort((a,b)=>(lastRead.get(a)??0)-(lastRead.get(b)??0));
+    let count=files.filter(f=>ownFile.test(f)).length;
     const missing: string[] = [];
     for (const name of items) {
-      if (files.includes(name.slice('pronunciation/'.length)) && cachedMiniVoice(name)) saved++;
+      if(stopped || timeout)return 'partial' as const;
+      if((missing.length+saved)%4===0)await new Promise(resolve=>setTimeout(resolve,0));
+      if (files.includes(name.slice('pronunciation/'.length)) && cachedMiniVoice(name)) {saved++;pending.delete(name)}
       else missing.push(name);
     }
     if (!missing.length) return 'ready' as const;
-    const connection = await new Promise<string>(resolve => uni.getNetworkType({
-      success: result => resolve(result.networkType), fail: () => resolve('unknown'),
-    }));
+    const connection = await new Promise<string>(resolve=>{
+      const timer=setTimeout(()=>resolve('unknown'),2500);
+      const finish=(type:string)=>{clearTimeout(timer);resolve(type)};
+      try{uni.getNetworkType({success:result=>finish(result.networkType),fail:()=>finish('unknown')})}catch{finish('unknown')}
+    });
     if (stopped || timeout || connection === 'none') return 'offline' as const;
     if (!manual && connection !== 'wifi') return 'manual' as const;
     let full = false;
@@ -79,8 +88,10 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
         const bytes = await getBytes(name);
         if (!stopped && !timeout && !full && valid(bytes,file)) {
           try {
-            while (old.length + keep.size > limit) fs.unlinkSync(dir + '/' + old.shift());
-            fs.writeFileSync(dir + '/' + file, bytes);
+          fs.writeFileSync(dir + '/' + file, bytes);
+          pending.delete(name);lastRead.set(file,Date.now());
+          if(!files.includes(file))count++;
+          while(count>limit && old.length){const key=old.shift()!;fs.unlinkSync(dir+'/'+key);lastRead.delete(key);count--;}
             saved++;
           } catch { full = true; }
         }
@@ -91,7 +102,7 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
   }
   report?.({ total, saved, state:'loading' });
   void prepare().then(state => {
-    if (!stopped) report?.({total,saved,state});
+    if (!stopped) report?.({total,saved,state,missing:[...pending]});
   }).catch(() => {
     if (!stopped) report?.({total,saved,state:'unsupported'});
   }).finally(() => clearTimeout(deadline));

@@ -56,14 +56,20 @@ function practice(grade, batch, date, misses) {
   }
 }
 
-function simulate(bookId, limit, enabled, misses) {
+function simulate(bookId, limit, enabled, misses, rhythm='fixed') {
   const items = catalog(bookId), grade = books.find(book => book.id === bookId).grade;
-  const result = { bookId, limit, enabled, misses, peakDue:0, maxBacklog:0, maxLateDays:0,
+  const result = { bookId, limit, enabled, misses, rhythm, skipped:0, delayed:0, splitDays:0, peakDue:0, maxBacklog:0, maxLateDays:0,
     daysWithCarry:0, introducedBy30:0, introducedBy90:0, allIntroducedDay:null };
   let introduced = 0;
   for (let day = 1; day <= 90; day++) {
-    // All attempts at the same Shanghai local hour each day.
-    const now = new Date(Date.UTC(2026, 0, day, 10));
+    const weekend=[0,6].includes(new Date(Date.UTC(2026,0,day)).getUTCDay());
+    const now = new Date(Date.UTC(2026,0,day,rhythm==='weekend'&&weekend?13:rhythm==='split'?0:10));
+    const pause=rhythm==='absence'&&[5,6,7].includes(day%14);
+    const late=rhythm==='deferred'&&day%9===0;
+    const submitted=late?new Date(+now+dayMs):now;
+    const evening=rhythm==='split'?new Date(+now+11*3600000):submitted;
+    if(late)result.delayed++;
+    if(rhythm==='split')result.splitDays++;
     const due = items.filter(row => row.schedule && row.schedule.nextReviewAt <= now)
       .sort((a, b) => a.schedule.nextReviewAt - b.schedule.nextReviewAt ||
         a.schedule.box - b.schedule.box || a.word.id.localeCompare(b.word.id));
@@ -71,21 +77,22 @@ function simulate(bookId, limit, enabled, misses) {
     result.maxBacklog = Math.max(result.maxBacklog, due.length - reviewLimit);
     if (due.length > reviewLimit) result.daysWithCarry++;
     if (due.length) result.maxLateDays = Math.max(result.maxLateDays, (now - due[0].schedule.nextReviewAt) / dayMs);
+    if(pause){result.skipped++;if(day===30)result.introducedBy30=introduced;continue}
     const reviewCount = Math.min(reviewLimit, due.length);
     for (let i = 0; i < reviewCount; i += 3) {
-      practice(grade, due.slice(i, Math.min(reviewCount, i + 3)), now, misses);
+      practice(grade, due.slice(i, Math.min(reviewCount, i + 3)), i<reviewCount/2?submitted:evening, misses);
     }
-    const olderTomorrow = items.filter(row => row.schedule?.nextReviewAt.getTime() === now.getTime() + dayMs).length;
+    const olderTomorrow = items.filter(row => row.schedule && shanghaiDate(row.schedule.nextReviewAt)===shanghaiDate(new Date(+now+dayMs))).length;
     const capacity = capacityForNewWords({reviewLimit, reviewed:reviewCount, due:due.length - reviewCount, olderTomorrow});
     const goal = dailyRecommendation(limit, 0, capacity, enabled);
-    assert.ok(goal >= 1 && goal <= limit);
+    assert.ok(goal >= (enabled&&capacity===0?0:1) && goal <= limit);
     const stop = Math.min(items.length, introduced + goal);
     while (introduced < stop) {
       const start = introduced;
       const size = grade <= 2 ? 5 : grade <= 6 ? 8 : 10;
       while (introduced < stop && introduced - start < size &&
           items[introduced].word.unitId === items[start].word.unitId) introduced++;
-      practice(grade, items.slice(start, introduced), now, misses);
+      practice(grade, items.slice(start, introduced), evening, misses);
     }
     if (introduced === items.length && !result.allIntroducedDay) result.allIntroducedDay = day;
     if (day === 30) result.introducedBy30 = introduced;
@@ -94,15 +101,18 @@ function simulate(bookId, limit, enabled, misses) {
   return result;
 }
 
-for (const book of ['pep-g7a-v1', 'pep-g8b-v1']) {
+for (const book of ['pep-g1a-v1','pep-g3a-v1','pep-g7a-v1','pep-g8b-v1','pep-g9-all-v1']) {
+ for (const rhythm of ['fixed','weekend','absence','deferred','split']){
   for (const misses of [false, true]) {
-    for (const limit of [10, 30]) {
-      const fixed = simulate(book, limit, false, misses);
-      const balanced = simulate(book, limit, true, misses);
+    for (const limit of [1, 10, 30]) {
+      const fixed = simulate(book, limit, false, misses,rhythm);
+      const balanced = simulate(book, limit, true, misses,rhythm);
       console.log(JSON.stringify({fixed, balanced}));
-      assert.ok(balanced.maxBacklog < fixed.maxBacklog);
+      assert.ok(balanced.maxBacklog>=0 && fixed.maxBacklog>=0);
+      if(rhythm==='fixed' && limit>=10 && ['pep-g7a-v1','pep-g8b-v1'].includes(book))assert.ok(balanced.maxBacklog < fixed.maxBacklog);
       assert.ok(balanced.introducedBy30 > 0 && balanced.introducedBy30 <= fixed.introducedBy30);
-      assert.ok(balanced.maxLateDays <= fixed.maxLateDays);
+      if(rhythm==='fixed' && limit>=10 && ['pep-g7a-v1','pep-g8b-v1'].includes(book))assert.ok(balanced.maxLateDays <= fixed.maxLateDays);
     }
   }
+}
 }

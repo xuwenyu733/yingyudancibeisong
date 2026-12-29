@@ -1,4 +1,5 @@
 import {acquireStorageLock} from './storage.mjs';
+import {itemBaseSku} from './inventory-key.mjs';
 import {giftProduct} from './gift-catalog.mjs';
 
 /**
@@ -93,10 +94,9 @@ export const BADGES = Object.freeze([
 export function badgeTest(badge, profile, economy) {
   const streak = profile.streakDays, total = profile.totalCheckIns, xp = profile.xp, level = profile.level;
   const hours = profile.totalStudySeconds / 3600;
-  const owned = Array.isArray(economy?.owned) ? economy.owned.filter(sku=>!giftProduct(sku)) : [];
+  const owned = Array.isArray(economy?.owned) ? [...new Set(economy.owned.filter(sku=>!giftProduct(sku)).map(itemBaseSku))] : [];
   const totalSpent = Number.isSafeInteger(economy?.totalSpent) ? economy.totalSpent : 0;
-  const expandCount = Array.isArray(economy?.claims?.requests)
-    ? economy.claims.requests.filter(request => request.operation === 'expand').length : 0;
+  const expandCount = Math.max(economy?.maxRoomLevel||0, (economy?.claims?.requests||[]).filter(r=>r.operation==='expand').length);
   switch (badge.id) {
     case 'first-checkin': return total >= 1;
     case 'streak-3': return streak >= 3;
@@ -112,7 +112,11 @@ export function badgeTest(badge, profile, economy) {
     case 'level-3': return level >= 3;
     case 'level-5': return level >= 5;
     case 'level-10': return level >= 10;
-    case 'first-purchase': return owned.length >= 1;
+    case 'first-purchase': {
+      const claims=economy?.claims?.requests || [];
+      return owned.some(sku=>!claims.some(r=>r.operation==='grant-furniture'&&r.sku===sku)
+        ||claims.some(r=>r.operation==='purchase'&&itemBaseSku(r.sku)===sku));
+    }
     case 'expand-1': return (economy?.maxRoomLevel ?? economy?.roomLevel ?? 0) >= 1;
     case 'collector': return owned.length >= 4;
     case 'spend-500': return totalSpent >= 500;
@@ -125,8 +129,7 @@ export function badgeHint(badge, profile, economy) {
   const streak = profile.streakDays, total = profile.totalCheckIns, level = profile.level;
   const hours = profile.totalStudySeconds / 3600;
   const totalSpent = Number.isSafeInteger(economy?.totalSpent) ? economy.totalSpent : 0;
-  const expandCount = Array.isArray(economy?.claims?.requests)
-    ? economy.claims.requests.filter(request => request.operation === 'expand').length : 0;
+  const expandCount = Math.max(economy?.maxRoomLevel||0, (economy?.claims?.requests||[]).filter(r=>r.operation==='expand').length);
   switch (badge.id) {
     case 'streak-3': case 'streak-7': case 'streak-14': case 'streak-30': {
       const need = Number(badge.id.slice(7));
@@ -151,7 +154,7 @@ export function badgeHint(badge, profile, economy) {
       return totalSpent >= need ? null : `再消费 ${need - totalSpent} 积分`;
     }
     case 'collector': {
-      const owned = Array.isArray(economy?.owned) ? economy.owned.filter(sku=>!giftProduct(sku)).length : 0;
+      const owned = Array.isArray(economy?.owned) ? [...new Set(economy.owned.filter(sku=>!giftProduct(sku)).map(itemBaseSku))].length : 0;
       return owned >= 4 ? null : `再收藏 ${4 - owned} 件商店物品`;
     }
     case 'expand-2': {
@@ -167,7 +170,7 @@ export function buildStats(checkInDates, anchorDate) {
   const anchor = Date.parse(`${anchorDate}T00:00:00Z`);
   const month = anchorDate.slice(0, 7);
   let monthDays = 0, last30Days = 0;
-  const days = Array.isArray(checkInDates) ? checkInDates.filter(isDate) : [];
+  const days = Array.isArray(checkInDates) ? [...new Set(checkInDates.filter(day=>isDate(day)&&day<=anchorDate))] : [];
   const checkedSet = new Set(days);
   for (const day of days) {
     if (day.slice(0, 7) === month) monthDays += 1;
@@ -382,7 +385,8 @@ export function createProfile({ storageAdapter, storageKey = 'original-pet-room-
       if (candidate.lastCheckIn !== null && day < candidate.lastCheckIn) fail('DATE_OUT_OF_ORDER', '签到日期早于已有记录，请检查宿主时区与设备日期');
       if (candidate.pending.length >= MAX_PENDING) fail('REWARD_QUEUE_FULL', '待入账积分过多，请稍后重试补账后再签到');
       const streak = daysBetween(candidate.lastCheckIn, day) === 1 ? candidate.streakDays + 1 : 1;
-      const reward = checkInReward(streak);
+      // Restoring a missed day fixes the calendar, not today's base reward.
+      const reward = checkInReward(candidate.makeups.lastDay===previousDay(day)?1:streak);
       const capped = candidate.level >= MAX_LEVEL;
       const expGained = capped ? 0 : reward.exp; // 满级停发经验，签到积分照发
       candidate.xp += expGained; candidate.lastCheckIn = day; candidate.streakDays = streak; candidate.totalCheckIns += 1;
@@ -410,6 +414,9 @@ export function createProfile({ storageAdapter, storageKey = 'original-pet-room-
     return transaction(candidate => {
       if (candidate.checkInDates.includes(day)) return { unchanged: true, code: 'ALREADY_CHECKED_IN', message: '这一天已经在签到记录里' };
       if (candidate.lastCheckIn === day) return { unchanged: true, code: 'ALREADY_CHECKED_IN', message: '这一天已签到' };
+      if (!candidate.checkInDates.some(d=>d<day) && !(candidate.totalCheckIns>candidate.checkInDates.length)) {
+        fail('MAKEUP_NO_HISTORY', '先从今天签到吧，不能补签第一次签到以前的日期。');
+      }
       const month = anchor.slice(0, 7);
       if (candidate.makeups.month !== month) { candidate.makeups = { month, count: 0 }; }
       if (candidate.makeups.count >= 3) fail('MAKEUP_LIMIT', '本月补签次数已用完');
@@ -418,6 +425,7 @@ export function createProfile({ storageAdapter, storageKey = 'original-pet-room-
       candidate.checkInDates.sort((a, b) => String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
       if (candidate.checkInDates.length > MAX_CHECKIN_HISTORY) candidate.checkInDates.splice(0, candidate.checkInDates.length - MAX_CHECKIN_HISTORY);
       candidate.makeups.count += 1;
+      candidate.makeups.lastDay=day;
       const previously = candidate.streakDays;
       const extendsPrevious = previousDay(day) === candidate.lastCheckIn;
       const latest = candidate.lastCheckIn && candidate.lastCheckIn > day ? candidate.lastCheckIn : day;
@@ -425,7 +433,7 @@ export function createProfile({ storageAdapter, storageKey = 'original-pet-room-
       let cursor = latest, contiguous = 0;
       while (signed.has(cursor)) { contiguous++; cursor = previousDay(cursor); }
       // 兼容只保存近 480 天历史的旧长连签，不能因裁剪历史而缩短它。
-      candidate.streakDays = Math.max(previously, contiguous, extendsPrevious ? previously + 1 : 1);
+      candidate.streakDays = Math.max(contiguous, extendsPrevious ? previously + 1 : 1);
       const streak = candidate.streakDays;
       candidate.totalCheckIns += 1;
       // lastCheckIn 随补签日往后延续（只进不退）：否则补签后当天再签到会按

@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Parent {
+  deletedChildren ChildRemoval[]
   id             String           @id
   openid         String           @unique
   nickname       String
@@ -32,6 +33,10 @@ model WechatConsent {
 }
 
 model FamilyCredential {
+  reviewOwner String?
+  reviewOutcome String?
+  reviewClosedAt DateTime?
+  erasureSubjects String?
   reviewTicket   String?
   reviewOpenedAt DateTime?
   reviewSeenAt   DateTime?
@@ -47,6 +52,11 @@ model FamilyCredential {
 }
 
 model Child {
+  exposures WordExposure[]
+  archiveSource String?
+  previousGrade Int?
+  previousBook String?
+  promotedAt DateTime?
   id                 String          @id
   parentId           String
   nickname           String
@@ -101,6 +111,7 @@ model DailyTaskDef {
 }
 
 model DailyTaskClaim {
+  snapshot String?
   childId   String
   taskId    String
   day       String
@@ -250,6 +261,7 @@ model Order {
 }
 
 model PracticeSession {
+  recallKey String? @unique
   id        String   @id
   childId   String
   mode      String
@@ -265,6 +277,7 @@ model PracticeSession {
 
 // No raw session credentials or answers used as grading keys are stored here.
 model FamilyDevice {
+  alias String?
   id          String   @id
   parentId    String
   revision    Int
@@ -292,6 +305,9 @@ model StudyCheckpoint {
 }
 
 model StudyAttempt {
+  spellingSnapshot String?
+  meaningSnapshot String?
+  deferredDay String?
   lateSyncPending Boolean @default(false)
   freshContext Boolean @default(false)
   id        String   @id
@@ -374,6 +390,7 @@ model WrongWord {
 
 /// 五格记忆 / SRS 调度状态
 model ReviewState {
+  fromArchive Boolean @default(false)
   exposureUnknown Boolean @default(false)
   childId       String
   wordId        String
@@ -400,6 +417,7 @@ model ReviewState {
 }
 
 model ReminderSetting {
+  version Int @default(0)
   parentId    String    @id
   reminderTime String?
   enabled     Boolean   @default(false)
@@ -424,6 +442,7 @@ model ReminderLog {
 
 /// 运营后台账号（与 C 端 Parent 分离）
 model AdminUser {
+  sessionRevision Int @default(0)
   id           String   @id
   username     String   @unique
   passwordHash String
@@ -459,4 +478,29 @@ model AdminAuditLog {
 
   @@index([createdAt])
   @@index([adminId, createdAt])
+}
+
+model AdminAuditQueue {
+  id String @id
+  data String
+  createdAt DateTime @default(now())
+}
+
+// Only retains opaque retired identities within their owning family.
+model ChildRemoval {
+  id String @id
+  parentId String
+  removedAt DateTime @default(now())
+  parent Parent @relation(fields:[parentId],references:[id],onDelete:Cascade)
+  @@index([parentId, removedAt])
+}
+
+// An issued lesson is not proof of a completed exercise.
+model WordExposure {
+  childId String
+  cue String
+  sessionId String
+  issuedAt DateTime @default(now())
+  child Child @relation(fields:[childId],references:[id],onDelete:Cascade)
+  @@id([childId,cue])
 }

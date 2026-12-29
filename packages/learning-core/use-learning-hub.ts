@@ -6,12 +6,13 @@ import { treasureRound } from './practice-choices';
 import { exampleSegments } from './learning-drills';
 import { studyDay } from './study-day';
 import { errorMessage } from '@client/utils/format';
-import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
+import { voiceStorageStats } from './browser-audio';
+import { capturePracticeProfile, practiceProfileIsCurrent, rememberWordSelection } from './practice-storage';
 import { bookLabel, isStudyBook, matchesBook, voicePackLabel, canRetryVoicePack } from './learning-copy';
 import type { Textbook, TodayTask, UnitView, Word } from '../contracts/api';
 
 export type HubPanel = 'learned' | 'dictation' | 'tiles' | 'unitTest' | 'units';
-export type HubQuery = { mode: 'normal' | 'review'; focus?: HubPanel | 'mistakes'; unitId?: string; group?: string };
+export type HubQuery = { mode: 'normal' | 'review'; focus?: HubPanel | 'mistakes'; unitId?: string; group?: string; selection?:string };
 export type HubProps = {
   plan: TodayTask; books: Textbook[]; mistakes?: number;
   status: 'loading' | 'ready' | 'failed';
@@ -83,6 +84,11 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     if (!Number.isFinite(at)) return '';
     const date = studyDay(at);
     const today = props.plan.day || studyDay();
+    if(date===today && at>Date.now()){
+      const shanghai=new Date(at+8*3600000);
+      const two=(n:number)=>String(n).padStart(2,'0');
+      return '今日计划 · 北京时间 '+two(shanghai.getUTCHours())+':'+two(shanghai.getUTCMinutes())+' 满间隔，可提前练';
+    }
     if (date <= today) return '今天可复习';
     return Number(date.slice(5,7)) + ' 月 ' + Number(date.slice(8)) + ' 日复习';
   }
@@ -136,6 +142,59 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   // A learner may open these cards on another device or long after the
   // original practice clips were evicted. Only prepare the visible batch.
   const cardPack = ref<VoiceStatus>();
+  // Keep the current session's selection out of URLs and learner history.
+  const lookup=ref(''),selectedIds=ref<string[]>([]),pickNotice=ref('')
+  const matches=computed(()=>{
+    const query=lookup.value.trim().toLowerCase()
+    return query?words.value.map((item,index)=>({item,index})).filter(hit=>
+      hit.item.spelling.toLowerCase().includes(query)||hit.item.meaning.includes(query)).slice(0,10):[]
+  })
+  const chosen=computed(()=>words.value.filter(item=>selectedIds.value.includes(item.id)))
+  function locate(index:number){
+    if(!Number.isInteger(index)||index<0||index>=words.value.length)return
+    pickGroup(Math.floor(index/20)); lookup.value=''
+    located.value=words.value[index].id
+  }
+  const located=ref('')
+  function selectWord(id:string){
+    if(!valid()||!words.value.some(x=>x.id===id))return
+    pickNotice.value=''
+    if(selectedIds.value.includes(id)){selectedIds.value=selectedIds.value.filter(key=>key!==id);return}
+    if(selectedIds.value.length>=20){pickNotice.value='一次最多选 20 个词，可先练已选的词。';return}
+    selectedIds.value=[...selectedIds.value,id]
+  }
+  function selectedReview(){
+    if(!valid()||!chosen.value.length)return
+    try{stopCardVoice();start({mode:'review',selection:rememberWordSelection(chosen.value.map(v=>v.id))})}
+    catch{pickNotice.value='选词暂未保存，请确认档案和设备可用空间。'}
+  }
+  const absent=computed(()=>{
+    const missing=cardPack.value?.missing||[]
+    return batch.value.flatMap(w=>[w.audioUrl&&missing.includes(w.audioUrl)?w.spelling+' 发音':'',w.exampleAudioUrl&&missing.includes(w.exampleAudioUrl)?w.spelling+' 例句':''].filter(Boolean))
+  })
+  const cacheNote=ref('')
+  async function showStorage(){
+    if(!valid())return
+    cacheNote.value='正在核对…'
+    try{const stats=await voiceStorageStats();if(valid())cacheNote.value='本机录音去重后 '+stats.distinct+' 段，缓存约 '+(stats.bytes/1048576).toFixed(1)+' MB。'}
+    catch{cacheNote.value='本机未提供录音占用信息。'}
+  }
+  let activeUnit='',oldCount=0,priorGroup=0
+  const excluded=ref<string[]>([]),lastMissed=ref<Word[]>([])
+  type Round={trail:Word[];choices:Word[];missed:string[];collected:number;found:boolean;clue:string;excluded:string[];last:Word[]}
+  let savedRound:Round|undefined
+  function suspendTrail(){
+    if(trail.value.length)savedRound={trail:trail.value,choices:choices.value,missed:missed.value,collected:collected.value,found:found.value,clue:clue.value,excluded:excluded.value,last:lastMissed.value}
+    endTrail()
+  }
+  function resumeTrail(){
+    if(!savedRound)return
+    trail.value=savedRound.trail;choices.value=savedRound.choices;missed.value=savedRound.missed
+    collected.value=savedRound.collected;found.value=savedRound.found;clue.value=savedRound.clue
+    excluded.value=savedRound.excluded;lastMissed.value=savedRound.last
+    savedRound=undefined
+  }
+
   const packLabel = computed(() => voicePackLabel(cardPack.value, !!feedback.value));
   const packRetry = computed(() => canRetryVoicePack(cardPack.value));
   let stopPack: (() => void) | undefined;
@@ -160,13 +219,13 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const groupLabels = computed(() => Array.from({ length: Math.ceil(words.value.length / 20) },
     (_, i) => '第 ' + (20 * i + 1) + '–' + Math.min(20 * (i + 1), words.value.length) + ' 词'));
   const remaining = computed(() => Math.max(0, (unit.value?.wordCount ?? 0) - (unit.value?.learnedCount ?? 0)));
-  const nextCount = computed(() => Math.min(remaining.value, props.plan.newRemaining ?? props.plan.dailyLimit));
+  const nextCount = computed(() => Math.min(remaining.value, props.plan.newRemaining ?? props.plan.dailyLimit, (props.plan.child?.grade??3)<=2?5:(props.plan.child?.grade??3)<=6?8:10));
   const test = computed(() => unit.value?.unitTest);
   const canTest = computed(() => !!unit.value && ready(unit.value));
   const testLabel = computed(() => test.value?.status === 'done' ? '查看测试成绩'
     : test.value?.status === 'started' ? '继续单元测试' : '开始单元测试');
   const due = computed(() => props.plan.reviewDue ?? 0);
-  const wrong = computed(() => Math.min(40, props.mistakes ?? 0, props.plan.reviewRemaining ?? 40));
+  const wrong = computed(() => Math.min(40, props.mistakes ?? 0));
   const reviewLeft = computed(() => props.plan.reviewRemaining ?? 40);
   // A local practice game: no extra attempt, score or changes to the study plan.
   const trail = ref<Word[]>([]);
@@ -193,6 +252,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   function endTrail() {
     stopCardVoice();
     exampleId.value = '';
+    excluded.value=[];
     trail.value = []; choices.value = []; missed.value = [];
     collected.value = 0; found.value = false; clue.value = '';
   }
@@ -200,6 +260,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     if (!valid() || active.value !== 'learned' || eligible.value.length < 2) return;
     // On a retry retain the original distractors. A new random round
     // could exclude a missed word in favour of a synonym.
+    lastMissed.value=retry?trail.value.filter(w=>missed.value.includes(w.id)):[];
     const pool = retry ? choices.value.slice() : treasureRound(shuffled(batch.value));
     const repeat = retry ? trail.value.filter(item => missed.value.includes(item.id)) : [];
     if (retry && !repeat.length) return;
@@ -213,6 +274,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     const current = target.value;
     if (!valid() || !current || found.value || !choices.value.some(w => w.id === item.id)) return;
     if (current.id !== item.id) {
+      if(!excluded.value.includes(item.id))excluded.value=[...excluded.value,item.id];
       if (!missed.value.includes(current.id)) missed.value.push(current.id);
       clue.value = '“' + item.meaning + '”是 ' + item.spelling + ' 的意思，再找找看。';
       return;
@@ -224,6 +286,14 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     if (!valid() || !found.value || !target.value) return;
     stopCardVoice();
     found.value = false; clue.value = ''; collected.value++;
+    excluded.value=[];
+    // Keep original targets for the retry, but add a fresh distractor
+    // on the last pick so eliminating earlier cards is no longer enough.
+    if(collected.value===trail.value.length-1 && target.value && choices.value.length<5) {
+      const unseen=shuffled(batch.value).find(other=>!choices.value.some(w=>w.id===other.id) &&
+        choices.value.every(w=>treasureRound([w,other]).length===2));
+      if(unseen)choices.value=[...choices.value,unseen];
+    }
     choices.value = shuffled(choices.value);
   }
   function valid() {
@@ -243,7 +313,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   }
   function pickBook(index: number) { bookId.value = books.value[index]?.id || ''; unitId.value = ''; }
   function pickUnit(index: number) { unitId.value = units.value[index]?.id || ''; }
-  function pickGroup(index: number) { endTrail(); group.value = index; revealed.value = []; prepareCards(); }
+  function pickGroup(index: number) { savedRound=undefined;located.value='';endTrail(); group.value = index; revealed.value = []; prepareCards(); }
   function flip(id: string) {
     if (!cover.value || !valid()) return;
     stopCardVoice();
@@ -259,8 +329,23 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     group.value = 0; cover.value = false; revealed.value = [];
   }
   async function load() {
-    clear();
-    const id = unit.value?.id;
+    const id=unit.value?.id
+    const count=unit.value?.learnedCount??0
+    if(id && valid() && drill.value && id===activeUnit && oldCount===count && words.value.length){
+      suspendTrail()
+      cancelPack()
+      revealed.value=[];cover.value=reverse.value=false
+      if(active.value==='learned')resumeTrail()
+      prepareCards()
+      return
+    }
+    priorGroup=group.value
+    const same=activeUnit===id
+    clear()
+    activeUnit=id||''
+    oldCount=count
+    selectedIds.value=[];lookup.value=pickNotice.value=located.value=cacheNote.value=''
+    savedRound=undefined
     if (!id || !drill.value || !valid()) return;
     const request = serial;
     loading.value = true;
@@ -268,6 +353,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
       const result = await fetchLearnedWords(id);
       if (request === serial && valid() && id === unit.value?.id && profile.childId === result.childId) {
         words.value = result.items;
+        if(same)group.value=Math.min(priorGroup,Math.max(0,Math.ceil(words.value.length/20)-1));
         prepareCards();
       }
     } catch (cause) {
@@ -292,7 +378,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
       start({ mode: 'review', focus: kind, unitId: id, group: group.value ? String(group.value) : undefined });
     }
   }
-  return { cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
+  return { lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
     search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
     flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,

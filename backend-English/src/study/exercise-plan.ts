@@ -47,7 +47,7 @@ function availableSkills(skills: LearningSkill[], recent: readonly RecentAttempt
 
 export function chooseExercises(
   grade: number, selected: PublicStudyWord[], outcomes: SkillRow[], day: string,
-  recentByWord: ReadonlyMap<string, readonly RecentAttempt[]> = new Map(),
+  recentByWord: ReadonlyMap<string, readonly RecentAttempt[]> = new Map(), variant = 0,
 ) {
   const byWord = new Map<string, SkillRow[]>();
   for (const row of outcomes) {
@@ -57,7 +57,7 @@ export function chooseExercises(
   }
   const todayEnd = endOfShanghaiDay(day);
   return selected.map((word, index) => {
-    let exercise = exerciseFor(grade, word, index);
+    let exercise = exerciseFor(grade, word, index+variant);
     const contextPrompt = grade >= 3 ? makeContextPrompt(word.spelling, word.example) : undefined;
     const history = byWord.get(word.id) ?? [];
     if (word.queueKind === 'review' && history.length) {
@@ -79,7 +79,7 @@ export function chooseExercises(
         exercise = needsHint || (!retry && grade <= 2) ? 'spell' : 'write';
       }
       if (skill === 'context') exercise = 'context';
-    } else if (contextPrompt && grade >= 7 && index % 4 === 3) {
+    } else if (contextPrompt && grade >= 7 && (index+variant) % 4 === 3) {
       exercise = 'context';
     }
     return {

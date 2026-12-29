@@ -8,7 +8,7 @@ const session = useSessionStore()
 const rows = ref<TaskDef[]>([])
 const error = ref('')
 const message = ref('')
-const empty = ():TaskDef=>({
+const empty = (): TaskDef => ({
   id: '',
   key: '',
   title: '',
@@ -20,34 +20,36 @@ const empty = ():TaskDef=>({
   active: true,
 })
 
-const form=ref(empty())
-const editing=ref(false)
-const stale=ref(false)
-const loading=ref(false)
+const form = ref(empty())
+const editing = ref(false)
+const stale = ref(false)
+const loading = ref(false)
 function clear() {
-  editing.value=false
-  form.value=empty()
+  editing.value = false
+  form.value = empty()
 }
 async function load() {
-  if(loading.value)return
-  loading.value=true
-  error.value=''
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
   try {
     rows.value = await fetchTasks()
-    stale.value=false
+    stale.value = false
   } catch {
-    rows.value=[]
-    stale.value=true
-    error.value='列表暂时无法刷新，请只重试读取，无需重复保存。'
-  } finally { loading.value=false }
+    rows.value = []
+    stale.value = true
+    error.value = '列表暂时无法刷新，请只重试读取，无需重复保存。'
+  } finally {
+    loading.value = false
+  }
 }
 onMounted(load)
 
 const editorInput = ref<HTMLInputElement | null>(null)
 
 function edit(row: TaskDef) {
-  if(savePending.value||stale.value)return
-  editing.value=true
+  if (savePending.value || stale.value) return
+  editing.value = true
   editorInput.value?.focus()
   form.value = { ...row, metric: row.metric === 'study_count' ? 'attempts' : row.metric }
 }
@@ -60,7 +62,8 @@ async function save() {
   message.value = ''
   savePending.value = true
   try {
-    await upsertTask({ mode:editing.value?'edit':'create',
+    await upsertTask({
+      mode: editing.value ? 'edit' : 'create',
       ...form.value,
       target: Number(form.value.target),
       reward: Number(form.value.reward),
@@ -80,14 +83,16 @@ async function remove(id: string) {
   if (!session.isSuper || !confirm('确认删除？')) return
   error.value = ''
   try {
-    savePending.value=true
+    savePending.value = true
     await deleteTask(id)
-    if(editing.value && form.value.id===id) clear()
+    if (editing.value && form.value.id === id) clear()
     message.value = '已删除'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '删除失败，请重试'
-  } finally {savePending.value=false}
+  } finally {
+    savePending.value = false
+  }
 }
 </script>
 
@@ -108,16 +113,38 @@ async function remove(id: string) {
         <label>ID<input v-model.trim="form.id" :disabled="editing" required /></label>
         <label>任务标识<input v-model.trim="form.key" required /></label>
         <label>标题<input ref="editorInput" v-model.trim="form.title" required /></label>
-        <label>进度按什么计算
+        <label
+          >进度按什么计算
           <select v-model="form.metric" required>
             <option value="attempts">完成练习题数</option>
             <option value="correct">答对题数</option>
             <option value="review_correct">复习答对题数</option>
           </select>
         </label>
-        <label>目标<input v-model.number="form.target" required min="1" max="2147483647" step="1" type="number" /></label>
-        <label>奖励<input v-model.number="form.reward" required min="0" max="2147483647" step="1" type="number" /></label>
-        <label>排序<input v-model.number="form.sort" type="number" min="-2147483648" max="2147483647" step="1" /></label>
+        <div class="full">
+          <strong>任务预估</strong>
+          <p class="hint">
+            只统计正式作答，不计单元测试与超额巩固。以每天 3 / 10 / 30 个新词为例，{{
+              form.metric === 'review_correct'
+                ? '只计答对的复习题'
+                : '假设新词全对，至少还需复习 ' +
+                  [3, 10, 30].map((n) => Math.max(0, form.target - n)).join(' / ') +
+                  ' 题'
+            }}。
+          </p>
+          <p role="alert" class="err" v-if="form.target > (form.metric === 'review_correct' ? 40 : 70)">
+            目标超过常规单日上限，请降低。
+          </p>
+        </div>
+        <label
+          >目标<input v-model.number="form.target" required min="1" max="2147483647" step="1" type="number"
+        /></label>
+        <label
+          >奖励<input v-model.number="form.reward" required min="0" max="2147483647" step="1" type="number"
+        /></label>
+        <label
+          >排序<input v-model.number="form.sort" type="number" min="-2147483648" max="2147483647" step="1"
+        /></label>
         <label>
           启用
           <select v-model="form.active">
@@ -127,8 +154,12 @@ async function remove(id: string) {
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
       </form>
-      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale">保存</button>
-      <button v-if="editing" type="button" class="btn ghost" :disabled="savePending" @click="clear">退出编辑</button>
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale">
+        保存
+      </button>
+      <button v-if="editing" type="button" class="btn ghost" :disabled="savePending" @click="clear">
+        退出编辑
+      </button>
     </div>
 
     <div class="panel">
@@ -136,6 +167,7 @@ async function remove(id: string) {
         <table>
           <thead>
             <tr>
+              <th>顺序 · 标识</th>
               <th>标题</th>
               <th>指标</th>
               <th>目标</th>
@@ -146,8 +178,19 @@ async function remove(id: string) {
           </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.id">
+              <td>{{ row.sort }} · {{ row.key }}</td>
               <td>{{ row.title }}</td>
-              <td>{{ row.metric === 'review_correct' ? '复习答对题数' : row.metric === 'correct' ? '答对题数' : ['attempts','study_count'].includes(row.metric) ? '完成练习题数' : '请重新选择指标' }}</td>
+              <td>
+                {{
+                  row.metric === 'review_correct'
+                    ? '复习答对题数'
+                    : row.metric === 'correct'
+                      ? '答对题数'
+                      : ['attempts', 'study_count'].includes(row.metric)
+                        ? '完成练习题数'
+                        : '请重新选择指标'
+                }}
+              </td>
               <td>{{ row.target }}</td>
               <td>{{ row.reward }}</td>
               <td>
@@ -156,8 +199,22 @@ async function remove(id: string) {
                 </span>
               </td>
               <td v-if="session.isSuper" style="white-space: nowrap">
-                <button class="btn ghost sm" type="button" :disabled="savePending || loading || stale" @click="edit(row)">编辑</button>
-                <button class="btn danger sm" type="button" :disabled="savePending || loading || stale" @click="remove(row.id)">
+                <button
+                  class="btn ghost sm"
+                  type="button"
+                  :disabled="savePending || loading || stale"
+                  @click="edit(row)"
+                >
+                  编辑
+                </button>
+                <span v-if="row.locked" class="hint">内置或已领奖，请停用</span
+                ><button
+                  v-else
+                  class="btn danger sm"
+                  type="button"
+                  :disabled="savePending || loading || stale"
+                  @click="remove(row.id)"
+                >
                   删
                 </button>
               </td>

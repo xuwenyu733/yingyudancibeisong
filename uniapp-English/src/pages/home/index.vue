@@ -59,7 +59,7 @@
     <view v-else-if="errorText" class="card">{{ errorText }}<button class="btn btn-line" @click="load">刷新今日计划</button></view>
 
     <view v-else-if="task?.needChild" class="card">
-      <view class="heading">先给孩子建档</view>
+      <view class="heading" role="heading" aria-level="1">先给孩子建档</view>
       <text class="muted">建档后才能开始今日任务。</text>
       <button class="btn action" @click="goCreate">创建档案</button>
     </view>
@@ -70,12 +70,13 @@
           <view class="hero-copy">
             <text class="tag green">{{ homePractice.tag || (dueCount ? '今日任务' : task?.textbook?.name || shortTitle.tag) }}</text>
             <text v-if="!taskHeading && (task?.textbook || localDraft) && shortTitle.number" class="unit-prefix">{{ shortTitle.number }}</text>
-            <view class="heading">{{ taskHeading || shortTitle.title }}</view>
+            <view class="heading" role="heading" aria-level="1">{{ taskHeading || shortTitle.title }}</view>
             <view class="muted goal-line">
               <text v-if="newToday > dailyGoal">今天已学 {{ newToday }} 个新词</text>
               <text v-else>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
-              <text v-if="canStart && !homePractice.current?.waiting" class="estimate">预计 {{ studyMinutes(dueCount ? Math.min(3, dueCount) : localDraft ? localDraft.steps.length - localDraft.cursor : task?.newBatchSize || task?.words.length || 1) }}</text>
+              <text v-if="canStart && !homePractice.current?.waiting" class="estimate">预计 {{ studyMinutes(homePractice.current ? homePractice.current.total-homePractice.current.position+1 : dueCount ? Math.min(3,dueCount) : task?.newBatchSize || task?.words.length || 1,homePractice.current?.query.focus,task?.child?.grade) }}</text>
             </view>
+            <text class="muted" v-if="dueCount">新词进度，复习另外记录</text>
             <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
             <text v-if="homePractice.current" class="muted batch-hint">{{ practiceReturnLabel(homePractice.current) }}</text>
             <text v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
@@ -94,16 +95,16 @@
 
       <view id="hub-anchor">
         <LearningHub v-if="task?.child" ref="hub" :key="task.child.id" :plan="task" :books="books"
-          :status="routeStatus" :mistakes="wrongCount" @start="startFromHub" @retry="loadRoute" />
+          :status="routeStatus" :mistakes="wrongCount" :mistakes-failed="wrongFailed" @retry-mistakes="retrySection('wrong')" @start="startFromHub" @retry="loadRoute" />
       </view>
       <view class="card route">
         <view class="route-header">
-          <view class="route-title">{{ isJunior ? "学习路线" : "我的冒险路线" }}</view>
+          <view class="route-title" role="heading" aria-level="2">{{ isJunior ? "学习路线" : "我的冒险路线" }}</view>
           <button class="pick-book" @click="showHub('units')">按词书选单元</button>
         </view>
         <button v-for="(unit, index) in routeUnits" :key="unit.id"
           class="route-item" :class="{ current: task?.unit?.id === unit.id }" @click="showHub('units', unit.id)">
-          <text class="dot">{{ index + 1 }}</text>
+          <text class="dot">{{ unit.order ?? index + 1 }}</text>
           <view class="unit-detail">
             <text class="unit-name">{{ unit.title }}</text>
             <text class="muted">已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</text>
@@ -117,8 +118,9 @@
         </view>
         <text v-else-if="!routeUnits.length" class="muted">这本词书暂时没有单元</text>
       </view>
+      <button v-if="weekFailed" :disabled="!!retrying" class="btn btn-line" @click="retrySection('week')">周报暂未读到，点此重新读取</button>
       <view v-if="isJunior" class="card">
-        <view class="heading sm">我的学习节奏</view>
+        <view class="heading sm" role="heading" aria-level="1">我的学习节奏</view>
         <view v-if="weekly" class="bars" aria-label="近 7 天每天练习的词次">
           <view v-for="item in weekly?.daily || []" :key="item.date" class="bar-col">
             <text class="bar-num">{{ item.count }}</text>
@@ -127,7 +129,7 @@
           </view>
         </view>
         <view class="goal-box">
-          <text class="mod-title">{{ weekly ? '近 7 天共练习 ' + weekly.studiedCount + ' 词次' : '周报暂时无法读取' }}</text>
+          <text class="mod-title" role="heading" aria-level="2">{{ weekly ? '近 7 天共练习 ' + weekly.studiedCount + ' 词次' : '周报暂时无法读取' }}</text>
           <button class="report-link" @click="goReport">查看周报 ›</button>
         </view>
       </view>
@@ -135,10 +137,10 @@
       <view v-else class="card">
         <view class="row-between">
           <view>
-            <view class="heading sm">每一点努力都算数</view>
-            <text class="muted">最近 {{ recentDays.length || 5 }} 天的学习记录</text>
+            <view class="heading sm" role="heading" aria-level="1">每一点努力都算数</view>
+            <text class="muted">{{weekFailed ? '暂时无法读取最近的练习记录' : '最近 '+(recentDays.length || 5)+' 天的学习记录'}}</text>
           </view>
-          <text class="parent" role="button" @click="goReport">查看学习周报 ›</text>
+          <button class="report-link" @click="goReport">查看学习周报 ›</button>
         </view>
         <view class="days">
           <view
@@ -225,6 +227,23 @@ function startFromHub(query: HubQuery) {
 }
 const books = ref<Textbook[]>([]);
 const weekly = ref<WeeklyReport | null>(null);
+const wrongFailed=ref(false), weekFailed=ref(false)
+const retrying=ref('')
+async function retrySection(section:'week'|'wrong'){
+  if(retrying.value)return
+  const owner=capturePracticeProfile()
+  retrying.value=section
+  try{
+    if(section==='week'){
+      const result=await fetchWeekly()
+      if(practiceProfileIsCurrent(owner)&&result.child?.id===owner.childId){weekly.value=result;weekFailed.value=false}
+    }else{
+      const result=await fetchWrongWords()
+      if(practiceProfileIsCurrent(owner)){wrongCount.value=result.items.length;wrongFailed.value=false}
+    }
+  }catch{/* The original, scoped retry stays visible. */}
+  finally{retrying.value=''}
+}
 const wrongCount = ref<number>();
 const errorText = ref("");
 const loading = ref(true);
@@ -269,7 +288,7 @@ const homePractice = computed(() => practiceHome(
 ));
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || "小朋友";
-  return isJunior.value ? "今天，也进步一点点" : `你好，${name}！`;
+  return isJunior.value ? name + '，今天也进步一点点' : `你好，${name}！`;
 });
 const heroTitle = computed(() =>
   isJunior.value ? "按自己的节奏，完成今天的学习" : "每天一点点，英语大不同",
@@ -365,6 +384,7 @@ async function readHome(keepCurrent: boolean) {
   if (!keepCurrent) {
     task.value = null;
     weekly.value = null;
+    wrongFailed.value=weekFailed.value=false
     wrongCount.value = undefined;
   }
   // #ifdef H5
@@ -388,8 +408,8 @@ async function readHome(keepCurrent: boolean) {
     async function readPlan() {
       const serial = ++request;
       const latest = () => current() && serial === request;
-      void fetchWeekly().then(result => { if (latest() && stillSelected()) weekly.value = result; }).catch(() => {});
-      void fetchWrongWords().then(result => { if (latest() && stillSelected()) wrongCount.value = result.items.length; }).catch(() => {});
+      void fetchWeekly().then(result => { if (latest() && stillSelected()) {weekly.value=result;weekFailed.value=false}; }).catch(()=>{if(latest()&&stillSelected())weekFailed.value=true});
+      void fetchWrongWords().then(result => { if (latest() && stillSelected()) {wrongCount.value=result.items.length;wrongFailed.value=false}; }).catch(()=>{if(latest()&&stillSelected())wrongFailed.value=true});
       try {
         const result = await fetchToday();
         if (latest() && stillSelected()) {

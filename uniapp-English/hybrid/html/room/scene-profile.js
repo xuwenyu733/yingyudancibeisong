@@ -387,7 +387,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   el('p', 'room-profile-parent-hint', '给家长的小抽屉：帮孩子保管小屋回忆。备份与恢复功能都在这里。', parentSettings);
   const archiveUi = el('section', 'room-profile-card room-profile-archive', null, parentSettings);
   el('h3', null, '存档管理', archiveUi);
-  el('p', 'room-profile-archive-hint', '会自动保留最近几次完整存档。换浏览器或误操作后，可从这里导出、恢复。', archiveUi);
+  el('p', 'room-profile-archive-hint', '最多保留 3 份小屋快照，优先保留最近的手动备份。联机恢复只应用现有楼层的装修，本机版恢复整屋；不含生活相册和好友。', archiveUi);
   const archiveActions = el('div', 'room-profile-archive-actions', null, archiveUi);
   const backupNow = el('button', 'edit-button', '立即备份', archiveActions);
   const exportSave = el('button', 'edit-button', '导出存档（下载 JSON）', archiveActions);
@@ -415,14 +415,16 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     for (const entry of list) {
       const item = el('li', 'room-profile-archive-item', null, archiveList);
       const copy = el('span', 'room-profile-archive-item-copy', null, item);
-      const when = new Date(entry.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const when = new Date(entry.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second:'2-digit' });
       el('strong', null, entry.note || '备份', copy);
-      el('small', null, when, copy);
+      el('small', null, when+' · '+entry.id.slice(-5), copy);
       const restore = el('button', 'edit-button', '恢复', item);
-      restore.addEventListener('click', () => void restoreFromBackup(entry), listen);
+      restore.setAttribute('aria-label','恢复 '+when+' '+entry.id.slice(-5));
+      restore.addEventListener('click', () => { if(win.confirm('恢复 '+when+' 的布置？这会替换对应房间，建议先导出当前存档。'))void restoreFromBackup(entry); }, listen);
       const remove = el('button', 'edit-button room-profile-archive-remove', '删除', item);
       remove.setAttribute('aria-label', `删除 ${entry.note || '备份'}`);
-      remove.addEventListener('click', () => void removeOneBackup(entry), listen);
+      remove.setAttribute('aria-label','删除 '+when+' '+entry.id.slice(-5));
+      remove.addEventListener('click', () => {if(win.confirm('删除 '+when+' 的备份？删除后不能恢复。'))void removeOneBackup(entry);}, listen);
     }
   }
   function refreshArchives(silent) {
@@ -431,7 +433,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     try {
       const result = api.listBackups();
       if (disposed) return;
-      if (result?.ok) renderArchiveList(result.backups);
+      if (result?.ok) {renderArchiveList(result.backups);if(result.message)archiveStatus.textContent=result.message;}
       else if (!silent) archiveStatus.textContent = result?.message || '暂时无法读取备份列表';
     } catch { if (!disposed && !silent) archiveStatus.textContent = '暂时无法读取备份列表'; }
   }
@@ -448,18 +450,24 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   }
   async function doExportSave() {
     if (disposed || pending || typeof api?.exportSave !== 'function') return;
+    if(!win.confirm('导出的文件可能含昵称、头像和房间记录，仅供家长保管。确认下载到本机？'))return;
     pending = true; setArchiveBusy(true); archiveStatus.textContent = '正在生成存档文件…';
     try {
       const result = await api.exportSave();
       if (disposed) return;
       if (result?.ok && typeof result.json === 'string') {
         const blob = new win.Blob([result.json], { type: 'application/json' });
-        const url = win.URL.createObjectURL(blob);
+        const paired=!!doc.querySelector?.('meta[name="wq-family-paired"]');
+      const url=paired
+        ? await new Promise((resolve,reject)=>{
+           const reader=new win.FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);
+          })
+        : win.URL.createObjectURL(blob);
         const link = doc.createElement('a');
         link.href = url; link.download = `pet-room-save-${new Date().toISOString().slice(0, 10)}.json`;
         doc.body.append(link); link.click(); link.remove();
-        win.URL.revokeObjectURL(url);
-        archiveStatus.textContent = '存档已导出为 JSON 文件';
+        if(!paired)win.setTimeout(()=>win.URL.revokeObjectURL(url),1500);
+      archiveStatus.textContent = '已请求导出 JSON 存档。请在系统保存界面确认，取消时不会写入文件。';
       } else archiveStatus.textContent = result?.message || '导出失败，请重试';
     } catch { if (!disposed) archiveStatus.textContent = '导出失败，请重试'; }
     finally { pending = false; if (!disposed) setArchiveBusy(false); }
@@ -489,6 +497,8 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   async function importFromFile(file) {
     if (disposed || pending || typeof api?.importSave !== 'function') return;
     if (!file) return;
+    if(file.size>8*1024*1024){archiveStatus.textContent='文件超过 8 MB，请核对是否为导出的小屋存档。';return;}
+    if(!win.confirm('使用所选文件恢复？联机版替换现有楼层的装修，本机版会替换整屋。建议先导出当前版本。'))return;
     pending = true; setArchiveBusy(true); archiveStatus.textContent = '正在读取存档文件…';
     try {
       const json = await file.text();
@@ -667,7 +677,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     const makeup = profile?.makeups || { count: 0 };
     const yesterday = previousDay(anchorToday());
     const yesterdaySigned = (profile?.checkInDates || []).includes(yesterday);
-    const canMakeup = !yesterdaySigned && makeup.count < 3 && number(profile?.balance) >= number(profile?.makeupCost || 100);
+    const canMakeup = (profile?.checkInDates || []).some(d=>d<yesterday) && !yesterdaySigned && makeup.count < 3 && number(profile?.balance) >= number(profile?.makeupCost || 100);
     makeupButton.hidden = !canMakeup;
     makeupButton.disabled = pending;
     makeupButton.textContent = `补签昨天（${number(profile?.makeupCost || 100)} ${label}，本月 ${3 - number(makeup.count)} 次）`;
@@ -830,6 +840,7 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   }
   function pickGender(gender) {
     if (pending || !profile || (profile.gender === gender && !profile.avatar)) return;
+    if(profile.avatar&&!win.confirm('选择默认形象会替换当前上传的头像，继续吗？'))return;
     saveIdentity(() => api.setProfileGender(gender));
   }
   function setName() {

@@ -9,6 +9,6 @@ export function prepareWordAudio(words: readonly Word[], report?: VoiceListener,
   return prepareBrowserAudio(words, BASE_URL, report, manual);
 }
 
-export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1) {
-  return playBrowserAudio(learningAudio(word, BASE_URL), unavailable, ready, speed, BASE_URL);
+export function playWordAudio(word: Word, unavailable?: () => void, ready?: () => void, speed: 1 | 0.8 = 1, normalSpeed?:()=>void, _interrupted?:()=>void) {
+  return playBrowserAudio(learningAudio(word, BASE_URL), unavailable, ready, speed, BASE_URL, normalSpeed, _interrupted);
 }

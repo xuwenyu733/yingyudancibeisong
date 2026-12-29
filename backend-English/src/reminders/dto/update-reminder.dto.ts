@@ -1,6 +1,7 @@
-import { IsBoolean, IsIn, ValidateIf } from 'class-validator';
+import { IsInt, Min, IsOptional, IsBoolean, IsIn, ValidateIf } from 'class-validator';
 
 export class UpdateReminderDto {
+  @IsOptional() @IsInt() @Min(0) expectedVersion?:number;
   @ValidateIf((dto: UpdateReminderDto, enabled) => dto.reminderTime === undefined || enabled !== undefined)
   @IsBoolean()
   enabled?: boolean;

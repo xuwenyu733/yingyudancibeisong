@@ -50,20 +50,43 @@ export class AdminController {
     return admin;
   }
 
+  @Post('auth/end-sessions')
+  endSessions(@CurrentAdmin() actor: AdminUserRecord) {
+    return this.auth.endSessions(actor);
+  }
+
   @Get('dashboard')
   dashboard(@CurrentAdmin() actor: AdminUserRecord) {
     return this.admin.dashboard(actor);
   }
 
+  @Get('audit-retention')
+  @Roles('SUPER_ADMIN')
+  auditRetention() {
+    return this.admin.auditRetention();
+  }
+
   @Get('audits')
   @Roles('SUPER_ADMIN')
   audits(
+    @Query('until') until?: string,
     @Query('q') q?: string,
+    @Query('start') start?: string,
+    @Query('end') end?: string,
+    @Query('method') method?: string,
+    @Query('outcome') outcome?: string,
+    @Query('action') action?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     return this.admin.listAudits({
+      until,
       q,
+      start,
+      end,
+      method,
+      outcome,
+      action,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
     });
@@ -99,6 +122,11 @@ export class AdminController {
     return this.admin.deleteUnit(id);
   }
 
+  @Get('catalog-snapshot')
+  snapshot() {
+    return this.admin.exportSnapshot();
+  }
+
   @Get('words')
   words(
     @Query('unitId') unitId?: string,
@@ -115,18 +143,28 @@ export class AdminController {
   }
 
   @Post('words/import/preview')
-  previewImport(@Body() dto: WordImportDto) { return this.admin.importPreview(dto); }
+  previewImport(@Body() dto: WordImportDto) {
+    return this.admin.importPreview(dto);
+  }
 
   @Get('words/import/latest/:unitId')
-  latestImport(@Param('unitId') unitId: string) { return this.admin.latestImport(unitId); }
+  latestImport(@Param('unitId') unitId: string) {
+    return this.admin.latestImport(unitId);
+  }
 
   @Post('words/import/rollback/:unitId')
-  rollbackImport(@Param('unitId') unitId: string, @Body('revision') revision: number) {
-    return this.admin.rollbackImport(unitId, revision);
+  rollbackImport(
+    @Param('unitId') unitId: string,
+    @Body('revision') revision: number,
+    @Body('keepEdited') keep?: boolean,
+  ) {
+    return this.admin.rollbackImport(unitId, revision, keep === true);
   }
 
   @Post('words/import/publish')
-  publishImport(@Body() dto: WordImportDto) { return this.admin.publishImport(dto); }
+  publishImport(@Body() dto: WordImportDto) {
+    return this.admin.publishImport(dto);
+  }
 
   @Post('words')
   upsertWord(@Body() dto: UpsertWordDto) {
@@ -140,11 +178,13 @@ export class AdminController {
 
   @Get('parents')
   parents(
+    @Query('until') until?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     return this.admin.listParents({
+      until,
       q,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
@@ -153,11 +193,13 @@ export class AdminController {
 
   @Get('children')
   children(
+    @Query('until') until?: string,
     @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     return this.admin.listChildren({
+      until,
       q,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
@@ -166,12 +208,14 @@ export class AdminController {
 
   @Get('orders')
   orders(
+    @Query('until') until?: string,
     @Query('q') q?: string,
     @Query('status') status?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     return this.admin.listOrders({
+      until,
       q,
       status,
       page: page ? Number(page) : undefined,
@@ -227,36 +271,41 @@ export class AdminController {
 
   @Patch('admins/:id')
   @Roles('SUPER_ADMIN')
-  updateAdmin(
-    @Param('id') id: string,
-    @Body() dto: UpdateAdminDto,
-    @CurrentAdmin() actor: AdminUserRecord,
-  ) {
+  updateAdmin(@Param('id') id: string, @Body() dto: UpdateAdminDto, @CurrentAdmin() actor: AdminUserRecord) {
     return this.admin.updateAdmin(id, dto, actor);
   }
 
   @Get('wallets/:childId/manual')
   @Roles('SUPER_ADMIN')
-  manual(@Param('childId') child:string,@Query('eventId') event?:string) {
-    return this.admin.manualCredits(child,event);
+  manual(
+    @Param('childId') child: string,
+    @Query('eventId') event?: string,
+    @Query('before') before?: string,
+    @Query('amount') amount?: string,
+    @Query('day') day?: string,
+  ) {
+    return this.admin.manualCredits(child, event, before, amount ? Number(amount) : undefined, day);
   }
 
   @Get('privacy-reviews')
   @Roles('SUPER_ADMIN')
-  reviews() { return this.admin.privacyTickets(); }
+  reviews(@Query('page') page?: string, @Query('q') q?: string, @Query('stage') stage?: string) {
+    return this.admin.privacyTickets(Number(page) || 1, q, stage);
+  }
 
   @Post('privacy-reviews/:ticket/acknowledge')
   @Roles('SUPER_ADMIN')
-  acknowledge(@Param('ticket') ticket:string) {
-    return this.admin.acknowledgePrivacy(ticket);
+  acknowledge(
+    @Param('ticket') ticket: string,
+    @CurrentAdmin() actor: AdminUserRecord,
+    @Body('outcome') outcome?: string,
+  ) {
+    return this.admin.acknowledgePrivacy(ticket, actor.username, outcome);
   }
 
   @Post('wallets/:childId/credit')
   @Roles('SUPER_ADMIN')
-  credit(
-    @Param('childId') childId: string,
-    @Body() dto: WalletCreditDto,
-  ) {
+  credit(@Param('childId') childId: string, @Body() dto: WalletCreditDto) {
     return this.admin.creditWallet(childId, dto);
   }
 }

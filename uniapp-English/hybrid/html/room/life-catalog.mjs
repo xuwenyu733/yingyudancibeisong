@@ -49,8 +49,19 @@ export const LIFE_CATALOG=Object.freeze({
  themes:[{id:'forest',name:'森林阅读'},{id:'stars',name:'星空探险'},{id:'sweet',name:'甜甜童话'},{id:'original',name:'我的原创'}],
 });
 export const lifeItemName=id=>id==='stars'?'小屋星星':LIFE_CATALOG.materials[id]||LIFE_CATALOG.market.find(x=>x.id===id)?.name||id;
-export function careerLevel(xp){return [0,5,15,30,60].filter(x=>xp>=x).length;}
-export function currentLifeOrder(state){const recipe=LIFE_CATALOG.recipes[state.orderSerial%3];return {id:'order-'+state.orderSerial,recipe:recipe.id,name:recipe.name,npc:['小鹿','月亮兔','小松鼠'][state.orderSerial%3],reward:{stars:5,wood:2,cloth:1}};}
+export function careerLevel(xp,job){return [0,5,15,30,job==='designer'?45:60].filter(x=>xp>=x).length;}
+export function currentLifeOrder(state){const i=state.orderSerial%6,recipe=LIFE_CATALOG.recipes[[0,1,2,1,0,2][i]];return {id:'order-'+state.orderSerial,recipe:recipe.id,name:recipe.name,npc:['小鹿','月亮兔','小松鼠','画画熊','小松鼠','糖糖'][i],reward:{stars:5,wood:2,cloth:1}};}
+
+// No saleable credit. Fill only the ingredients needed for the current order.
+export function starterKit(state){
+ const dish=currentLifeOrder(state).recipe;
+ if(state.inventory[dish]>0)return null;
+ const [crop,ingredient]=Object.keys(LIFE_CATALOG.recipes.find(r=>r.id===dish).cost);
+ const seed=state.inventory[crop]<2&&!state.seeds[crop]&&!state.plots.some(p=>p?.crop===crop);
+ const extra=!state.inventory[ingredient];
+ if(state.stars>=Number(seed)+Number(extra))return null;
+ return {seed:seed?crop:null,extra:extra?ingredient:null};
+}
 
 export function careerGoalHint(task,progress,xp){
  const left=Math.max(0,task.need-progress),xpLeft=Math.max(0,task.xp-xp);
@@ -64,14 +75,20 @@ export function careerGoalHint(task,progress,xp){
 
 export function storyStep(story){
  const chapter=LIFE_CATALOG.chapters[story.chapter],step=chapter?.steps[story.step];
- if(!step||story.step!==1)return step;
+ if(!step)return step;
+ if(chapter.id==='garden-tea'&&story.step===2){
+   const chosen=story.choices.find(c=>c.chapter===chapter.id&&c.step===0)?.choice;
+   const recipe=['juice','cookies','tea'][chapter.steps[0].choices.indexOf(chosen)];
+   if(recipe)return {...step,recipe,text:'请完成一份'+lifeItemName(recipe)+'的订单。若邻居点了别的，先送完当前单。做过也算。'};
+ }
+ if(story.step!==1)return step;
  if(chapter.id==='new-neighbor'&&story.detour==='look-around'){
   return {text:'小鹿想在晚上读书。哪一件能照亮书页？',choices:['书架','台灯','地毯'],answer:'台灯'};
  }
  if(chapter.id==='garden-tea'){
   const chosen=story.choices.find(c=>c.chapter===chapter.id&&c.step===0)?.choice;
   const crop=['berry','carrot','mint'][chapter.steps[0].choices.indexOf(chosen)];
-  if(crop)return {...step,crop,text:'你选了'+chosen+'。到花园看看吧！收获一次作物就能继续。'};
+  if(crop)return {...step,crop,text:'你选了'+chosen+'。收获一次这种作物就能继续，已经收过也算。'};
  }
  return step;
 }

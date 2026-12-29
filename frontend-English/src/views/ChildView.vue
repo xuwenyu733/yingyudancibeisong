@@ -9,7 +9,9 @@ import { AVATAR_OPTIONS, avatarDataUrl } from '../utils/avatar'
 import { errorMessage, gradeLabel } from '../utils/format'
 import { captureLearningSession, learningSessionIsCurrent } from '../utils/learning-session'
 
-const goals = [10, 15, 20]
+const goals = [5, 10, 15, 20]
+const backAfter=ref(false)
+const preferred=new Map<string,{grade:number;book:string}>()
 const nickname = ref('')
 const stage = ref<'primary' | 'junior'>(
   (localStorage.getItem('wq_stage') as 'primary' | 'junior') || 'primary',
@@ -36,6 +38,7 @@ const { canRestore, lockedFile, filePassword, credentialRevision, unlockArchive,
 onUnmounted(disposeTransfer)
 
 function afterCreate() {
+  if(backAfter.value&&route.query.from==='parent')return '/parent'
   const design = route.query.design
   return typeof design === 'string' && /^(?:\d{4}|s[0-9a-f]{24})$/.test(design)
     ? { path: '/partner', query: { design } } : '/home'
@@ -54,12 +57,15 @@ const volumeText = computed(() => {
   return book ? `${gradeLabel(book.grade)} · ${book.volume}` : gradeLabel(grade.value)
 })
 
-watch(stage, (value) => {
-  grade.value = value === 'junior' ? 7 : 3
+watch(stage, (value,prior) => {
+  preferred.set(prior,{grade:grade.value,book:textbookId.value})
+  const restored=preferred.get(value)
+  grade.value=restored?.grade ?? (value === 'junior' ? 7 : 3)
 })
 
 watch(grade, () => {
-  textbookId.value = gradeBooks.value[0]?.id || ''
+  const selected=preferred.get(stage.value)?.book
+  textbookId.value = gradeBooks.value.find(item=>item.id===selected)?.id|| gradeBooks.value[0]?.id || ''
 })
 
 async function submit() {
@@ -68,6 +74,7 @@ async function submit() {
   const name = nickname.value.trim()
   if (!name) {
     errorText.value = '请填写孩子昵称'
+    document.getElementById('child-nickname')?.focus()
     return
   }
   if (!textbookId.value || !gradeBooks.value.some(book=>book.id===textbookId.value)) {
@@ -89,6 +96,7 @@ async function submit() {
       localStorage.setItem('wq_avatar_id:' + child.id, selectedAvatar)
       localStorage.setItem('wq_stage', selectedStage)
     } catch { /* Optional preferences must not trigger a second creation. */ }
+    if(child.checkPacing)window.alert('已找回原档案。原来的复习安排保持不变，请到家长中心核对。')
     retry.value = false
     await router.replace(afterCreate())
   } catch (error) {
@@ -142,10 +150,11 @@ onMounted(() => {
           </div>
           <form v-if="transfer" @submit.prevent="restoreArchive">
             <strong>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</strong>
+        <span class="muted">{{transfer.summary}}</span>
             <p class="hint">将用旧教材、目标、复习进度和错词创建第一个档案。积分、测验、小屋及未完成的练习仍在旧设备。</p>
             <label>家庭账号<input class="field" v-model.trim="importAccount" autocomplete="username" maxlength="32" required /></label>
             <label>家庭密码<input class="field" :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" type="password" autocomplete="current-password" minlength="10" maxlength="128" required /></label>
-            <button class="btn block" :disabled="importing || !importAccount || importPassword.length < 10">{{ importing ? '正在迁入…' : '确认导入，开始学习' }}</button>
+            <button class="btn block" :disabled="importing || !importAccount || importPassword.length < 10">{{ importing ? '正在迁入…' : transfer.count ? '确认导入，开始学习' : '只迁入档案设置' }}</button>
             <button class="btn line" type="button" :disabled="importing" @click="clearTransfer">取消导入</button>
           </form>
           <p v-if="transferMessage" class="error" role="status">{{ transferMessage }}</p>
@@ -171,10 +180,10 @@ onMounted(() => {
             <span v-if="avatarId === item.id" class="tick">✓</span>
           </button>
         </div>
-        <p class="hint">头像上会显示昵称的第一个字</p>
+        <p class="hint">头像显示昵称首字。头像颜色保存在本机，换设备可重新选择。</p>
 
         <label class="label" for="child-nickname">你的昵称</label>
-        <input id="child-nickname" v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
+        <small role="alert" v-if="errorText==='请填写孩子昵称'">请填写孩子昵称</small><input id="child-nickname" v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
         <p class="hint">伙伴会这样称呼你</p>
 
         <label class="label">正在读哪个学段？</label>
@@ -225,17 +234,19 @@ onMounted(() => {
             {{ goal }}词
           </button>
         </div>
-        <button class="pill pace-choice" type="button" :aria-pressed="paceWithReviews"
+        <label class="label">自选新词数<select class="field" v-model.number="dailyGoal"><option v-for="i in 30" :key="i" :value="i">{{i}} 词</option></select></label>
+          <button class="pill pace-choice" type="button" :aria-pressed="paceWithReviews"
           :class="{active: paceWithReviews}" :disabled="loading" @click="paceWithReviews = !paceWithReviews">
           给复习留时间 · {{ paceWithReviews ? '已开启' : '已关闭' }}
         </button>
         <p class="hint">开启后，复习多时首页会少推荐新词。家长可随时调整开关和每日目标（1–30 词）。</p>
 
+          <label v-if="route.query.from==='parent'"><input type="checkbox" v-model="backAfter"> 建档后回到家长中心</label>
         </fieldset>
         <button class="btn block" :disabled="loading || loadingBooks || !!bookError || !textbookId" @click="submit">
           {{ loading ? '保存中...' : retry ? '查询保存结果' : '创建档案，开始冒险' }}
         </button>
-        <p v-if="errorText" class="error">{{ errorText }}</p>
+        <p role="alert" v-if="errorText && nickname.trim()" class="error">{{ errorText }}</p>
         </template>
       </div>
 

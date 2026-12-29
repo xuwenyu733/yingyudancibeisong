@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ParentUser } from '../domain/types';
+import { shanghaiDate } from '../common/day';
 import { currentCatalogId } from '../data/pep-catalog';
 import type { StudyCheckpointDto } from './dto/study-checkpoint.dto';
 import { readSavedCheckpoint, readStoredResult } from './saved-practice';
@@ -23,7 +24,7 @@ export class ContinuityService {
     // completing any lesson. Share just the plan fields, not the child profile.
     const [open, recent, plan] = await Promise.all([
       this.db.studyCheckpoint.findMany({
-        where:{session,finishedAt:null},select:visible,orderBy:[{updatedAt:'desc'},{sessionId:'asc'}],take:16,
+        where:{session,finishedAt:null},select:visible,orderBy:[{updatedAt:'desc'},{sessionId:'asc'}],
       }),
       this.db.studyCheckpoint.findMany({
         where:{session,finishedAt:{not:null}},select:visible,orderBy:[{finishedAt:'desc'},{sessionId:'asc'}],take:8,
@@ -34,18 +35,23 @@ export class ContinuityService {
       }),
     ]);
     if (!plan) throw missing();
-    return { childId:parent.currentChildId, open, recent, plan: { ...plan, textbookId: currentCatalogId(plan.textbookId) } };
+    return { childId:parent.currentChildId, open, openCount:open.length, recent, plan: { ...plan, textbookId: currentCatalogId(plan.textbookId) } };
   }
 
   async detail(parent:ParentUser, id:string) {
     const row=await this.db.studyCheckpoint.findFirst({
       where:{sessionId:id,session:scope(parent)},
-      include:{session:{select:{childId:true, child:{select:{grade:true}}, mode:true,questions:true,result:true}}},
+      include:{session:{select:{childId:true, child:{select:{grade:true,reviewLimitPerDay:true}}, mode:true,questions:true,result:true}}},
     });
     if (!row) throw missing();
     const {session} = row;
     const paper=checkpointPaper(session);
-    const choicePool = paper.assessmentDays || paper.unitTest || session.result || paper.words.length>=8 ||
+    const reviews=paper.words.filter(w=>(w as {queueKind?:string}).queueKind==='review').length;
+    const used=reviews && !paper.assessmentDays && !paper.unitTest ? await this.db.studyAttempt.count({where:{
+      childId:session.childId,day:shanghaiDate(),review:true,diagnosticOnly:false,
+    }}) : 0;
+    const creditableReviews=reviews?Math.min(reviews,Math.max(0,(session.child.reviewLimitPerDay??40)-used)):undefined;
+    const choicePool = paper.words.every(w=>['tiles','dictation'].includes((w as {exercise?:string}).exercise||''))|| paper.assessmentDays || paper.unitTest || session.result || paper.words.length>=8 ||
       new Set(paper.words.map(w=>w.unitId)).size>6 ? undefined : await this.db.word.findMany({
         where:{unitId:{in:[...new Set(paper.words.map(w=>w.unitId))]},retired:false},
         orderBy:[{sortOrder:'asc'},{id:'asc'}],take:48,select:{unitId:true,spelling:true,meaning:true},
@@ -53,7 +59,7 @@ export class ContinuityService {
     return {
       childId:session.childId,sessionId:id,version:row.version,route:row.route,editId:row.editId,
       updatedAt:row.updatedAt,finishedAt:row.finishedAt,
-      packet:{...paper,grade:session.child.grade,choicePool},
+      packet:{...paper,grade:session.child.grade,choicePool,creditableReviews},
       state:readSavedCheckpoint(row.state, !!row.finishedAt),
       result:row.finishedAt && session.result ? readStoredResult(session.result) : undefined,
     };

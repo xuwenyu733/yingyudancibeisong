@@ -2,52 +2,92 @@ interface PhoneOptions {
   url:string; method?:string; data?:Record<string,unknown>; header?:Record<string,string>;
   success:(value:{statusCode:number;data:unknown})=>void; fail:(reason:{errMsg:string})=>void;
 }
+type Receipt={statusCode:number;data:unknown}
+const unavailable=(message:string):Receipt=>({statusCode:503,data:{message}});
 let worker:Worker|undefined;
 let sequence=0;
-const jobs=new Map<number,{done:PhoneOptions;timeout:number}>();
-function reset(target:Worker) {
-  if(worker!==target)return;
-  worker.terminate();worker=undefined;
-  for(const {done,timeout} of jobs.values()){
-    clearTimeout(timeout);
-    done.success({statusCode:503,data:{message:'学习资料还没准备好，请重试。'}});
-  }
-  jobs.clear();
+let queued=Promise.resolve();
+let recovering=false;
+const nativeHost=()=>location.hostname==='appassets.androidplatform.net';
+const prefix='另一页已有更新，请先核对最新档案。';
+function nativeTransfer(storage:string,revision:number,payload:string) {
+  const vault=(window as any).QuestVault;
+  if(!vault || !nativeHost())return {error:'请从本机试用版重新进入。'};
+  const key=storage==='backup'||storage==='readBackup'?'study-backup':'study';
+  const current=vault.read(key);
+  if(storage==='read'||storage==='readBackup')return {value:current};
+  if(storage!=='write'&&storage!=='backup')return {error:'不支持的设备操作'};
+  if(current==='!')return {error:'档案未能核对，保留原文件。请勿卸载应用。'};
+  const version=current?Number(current.split('\n',1)[0]):0;
+  if(key==='study'&&version!==revision)return {error:prefix,conflict:true};
+  if(payload.length>24*1024*1024)return {error:'学习档案已达到本机单项上限，请先导出学习进度并保留原应用。'};
+  if(!vault.write(key,version,payload))return {error:'写入失败，请核对当前档案和手机空间。'};
+  if(key==='study-backup' && vault.read(key)!==(version+1)+'\n'+payload)
+    return {error:'升级前备份未核对成功。原档案未替换。'};
+  return {value:true,nearLimit:payload.length>20*1024*1024};
 }
-export function studyOnDevice(options:PhoneOptions) {
-  if(!worker){
-    const target=new Worker('/offline-study.js');
-    worker=target;
-    const vault=(window as any).QuestVault;
-    const localVault=location.hostname==='appassets.androidplatform.net';
-    if(localVault)target.postMessage({storage:'native'});
+function send(options:PhoneOptions):Promise<Receipt> {
+  return new Promise(resolve=>{
+    let target:Worker;
+    try {
+      if(!worker){
+        worker=new Worker('/offline-study.js');
+        if(nativeHost())worker.postMessage({storage:'native'});
+        if(recovering)worker.postMessage({storage:'recover'});
+      }
+      target=worker;
+    } catch{
+      worker?.terminate();worker=undefined;
+      resolve(unavailable('本机学习引擎未启动，请确认试用资源完整，或更新系统浏览器后重试。'));return;
+    }
+    const id=++sequence;
+    // The worker runs SQLite serially. Only the active job can time out.
+    const timer=window.setTimeout(()=>abort('没有收到本机保存确认。请刷新核对进度，暂勿重复提交。'),45000);
+    function finish(result:Receipt) {
+      clearTimeout(timer);
+      target.onerror=target.onmessageerror=target.onmessage=null;
+      resolve(result);
+    }
+    function abort(message:string) {
+      target.terminate();
+      if(worker===target)worker=undefined;
+      finish(unavailable(message));
+    }
     target.onmessage=event=>{
+      if(worker!==target)return;
       if(event.data?.storage){
         const {storage,revision,payload,rid}=event.data;
-        let result:string|boolean=false;
-        try {
-          if(localVault&&target===worker&&storage==='read')result=vault.read('study');
-          if(localVault&&target===worker&&storage==='write')result=vault.write('study',revision,payload);
-        } catch {}
-        target.postMessage({storage:'reply',rid,result});
+        let result:ReturnType<typeof nativeTransfer>;
+        try { result=nativeTransfer(storage,revision,payload); }
+        catch { result={error:'未能读取本机存储，请保持原应用并重试。'}; }
+        try{target.postMessage({storage:'reply',rid,result})}catch{abort('存储确认暂时未送达，请刷新核对进度。');return}
+        if(result.nearLimit)uni.showToast({title:'档案较大，请及时导出学习记录。',icon:'none'});
         return;
       }
-      const {id,statusCode,data}=event.data;
-      const job=jobs.get(id);if(!job)return;
-      jobs.delete(id);clearTimeout(job.timeout);
-      job.done.success({statusCode,data});
+      const reply=event.data;
+      if(!reply||reply.id!==id)return;
+      if(reply.backupAvailable && !recovering){
+        uni.showModal({
+          title:'原档案暂时无法打开',
+          content:'可以只读查看升级前的本机备份。不会覆盖原档案，进入后请先到家长中心导出进度。',
+          confirmText:'查看备份',cancelText:'保留原件',
+          success:answer=>{
+            if(!answer.confirm)return;
+            recovering=true;worker?.terminate();worker=undefined;
+            const banner=document.createElement('div');banner.setAttribute('role','alert');banner.textContent='升级前备份 · 只读，请先在家长中心导出，重启退出。';banner.style.cssText='position:sticky;top:0;z-index:2000;background:#fff0cd;color:#5a3317;padding:6px;text-align:center';document.body.prepend(banner);
+            uni.reLaunch({url:'/pages/auth/login'});
+          }
+        });
+      }
+      finish(reply);
     };
-    target.onerror=()=>reset(target);
-    target.onmessageerror=()=>reset(target);
-  }
-  const id=++sequence;
-  const target=worker;
-  const timeout=window.setTimeout(()=>reset(target),45000);
-  jobs.set(id,{done:options,timeout});
-  try {
-    const path=options.url.slice((location.origin+'/api').length);
-    worker.postMessage({path,id,method:options.method||'GET',header:options.header,data:options.data?JSON.parse(JSON.stringify(options.data)):{}});
-  } catch {
-    jobs.delete(id);clearTimeout(timeout);options.success({statusCode:500,data:{message:'无法保存本机资料，请重试。'}});
-  }
+    target.onerror=target.onmessageerror=()=>abort('本机学习服务中断，原档案仍保留。请重新打开。');
+    try{
+      const path=options.url.slice((location.origin+'/api').length);
+      target.postMessage({path,id,method:options.method||'GET',header:options.header,data:options.data?JSON.parse(JSON.stringify(options.data)):{}});
+    }catch{abort('无法读取本机资料，请重试。')}
+  });
+}
+export function studyOnDevice(options:PhoneOptions) {
+  queued=queued.then(()=>send(options)).then(reply=>options.success(reply)).catch(()=>{options.fail({errMsg:'本机学习服务暂不可用'});});
 }

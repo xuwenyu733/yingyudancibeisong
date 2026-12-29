@@ -3,8 +3,13 @@
     <view class="hero card">
       <image class="house-art" src="/static/illustrations/forest-house.svg" mode="aspectFit" aria-hidden="true" />
       <text class="kicker">我的伙伴</text>
-      <view class="heading">学习赚积分，装扮伙伴小屋</view>
-      <view class="points-row">
+      <view class="heading" role="heading" aria-level="1">学习赚积分，装扮伙伴小屋</view>
+      <text v-if="player.walletStatus === 'checking'" class="muted" role="status">正在核对商城积分…</text>
+      <view v-else-if="player.walletStatus !== 'ready'">
+        <text v-if="lastChecked" class="muted" role="status">上次核对（{{ lastChecked }}）为 {{ player.points }} 分，当前余额待确认</text>
+        <button class="btn btn-line" @click="updateBalance">暂时查不到商城积分，点此重试</button>
+      </view>
+      <view v-else class="points-row">
         <text class="num">{{ player.points }}</text>
         <text class="muted">商城积分</text>
       </view>
@@ -23,26 +28,39 @@
       <button class="btn btn-line" @click="goStudy">📚 去背单词赚积分</button>
     </view>
 
+    <PointLedger />
     <TaskBoard ref="board" />
     <BrandBar />
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
+import PointLedger from '../../components/PointLedger.vue';
 import BrandBar from "../../components/BrandBar.vue";
 import TaskBoard from "../../components/TaskBoard.vue";
 import { usePlayerStore } from "../../stores/player";
 import { ensureLogin } from "../../utils/auth";
 
 const player = usePlayerStore();
+const lastChecked = computed(() => {
+  if (!player.balanceCheckedAt) return "";
+  const date = new Date(player.balanceCheckedAt);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}/${two(date.getMonth() + 1)}/${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+});
+function updateBalance() {
+  void player.refreshWallet().catch(() => {
+    // The store exposes the retry action only when no newer receipt arrived.
+  });
+}
 const board = ref<InstanceType<typeof TaskBoard> | null>(null);
 onHide(() => board.value?.dismiss());
 onShow(() => {
   if (!ensureLogin()) return;
   player.hydrate();
-  void player.refreshWallet().catch(() => undefined);
+  updateBalance();
   void board.value?.reload();
 });
 

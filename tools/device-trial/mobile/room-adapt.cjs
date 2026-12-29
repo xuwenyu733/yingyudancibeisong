@@ -18,11 +18,18 @@ change(phone+'room.js',s=>s.includes('receiveCraftedReward(')?s:s.replace('getSt
 },resetView`));
 change(phone+'room-navigation.js',s=>s.replace("if(typeof api.openDesignPanel==='function'){","if(false){"));
 change(phone+'estate-house.js',s=>s.replace("if(actions){const row=doc.createElement('div');row.className='design-open-buttons';","if(actions&&designService){const row=doc.createElement('div');row.className='design-open-buttons';"));
-change(phone+'life-ui.js',s=>s.replace("const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');","")
- .replace(/button\(row,'发布展厅',.*?;button\(row,'下载',/,"button(row,'下载',")
+change(phone+'life-ui.js',s=>s.replace("const action={type:'photo-save',title:photoTitle,...(phraseId?{phraseId}:{})}","const action={type:'photo-save',title:photoTitle,caption,phraseId,frame}")
+ .replace("const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');","")
+ .replace(/el\('small',p\.postId\?[^]*?;button\(row,'下载',/,"if(!phrase&&p.caption)el('p',p.caption,n);el('small','仅自己可见',n);button(row,'下载',")
  .replace("如已发布，也将从好友展厅撤下。","")
  .replace("相册作品默认只有自己可查看。","相册仅保存在这台设备上。")
  .replace("['gallery','好友展厅'],","").replace("['photo','memories','gallery']","['photo','memories']")
  .replace("button(toolbar,'邀请朋友参观',()=>{close();onInvite?.();});","")
- .replace("async function download(image,name){try{const result=",`async function download(image,name){try{if(typeof window.DevicePhotos?.save==='function'){const ok=window.DevicePhotos.save(image);say(ok?'请在系统窗口中选择保存位置。':'这张相片暂时不能导出。',!ok);return;}const result=`));
+ .replace("async function download(image,name,draft=false){try{const result=",`async function download(image,name,draft=false){try{if(typeof window.DevicePhotos?.save==='function'){const ok=window.DevicePhotos.save(image);say(ok?'请在系统窗口中选择保存位置。':'这张相片暂时不能导出。',!ok);return;}const result=`));
 for(const file of ['on-device.js','profile-storage.mjs'])fs.copyFileSync(local('mobile/'+file),phone+file);
+
+for (const [name,markers] of [['room.js',['receiveCraftedReward(']],['life-ui.js',['window.DevicePhotos','action={type:\'photo-save\',title:photoTitle,caption,phraseId,frame}']]]) {
+ const contents=fs.readFileSync(phone+name,'utf8');
+ for(const label of markers)if(!contents.includes(label))throw Error('Room offline integration missing: '+name+' '+label);
+ if(name==='life-ui.js' && (contents.includes("button(row,'发布展厅'") || contents.includes("button(row,'从展厅撤下'") || contents.includes("['gallery','好友展厅']") || contents.includes("button(toolbar,'邀请朋友参观'")))throw Error('Online gallery cannot be included in the offline room');
+}

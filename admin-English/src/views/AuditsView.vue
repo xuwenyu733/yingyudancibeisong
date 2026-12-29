@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { beijingTime as shortTime } from '../beijing-time'
 import { onMounted, ref } from 'vue'
-import { fetchAudits } from '../api'
+import { fetchAudits, retention } from '../api'
 import type { AuditRow } from '../types'
 
 const rows = ref<AuditRow[]>([])
@@ -9,9 +9,51 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const q = ref('')
+const settings = ref<Awaited<ReturnType<typeof retention>>>()
+const start = ref(''),
+  end = ref(''),
+  outcome = ref(''),
+  method = ref(''),
+  action = ref('')
+const tags: Record<string, string> = {
+  outcome: '结果',
+  target: '对象尾号',
+  mode: '模式',
+  amount: '数量',
+  price: '价格',
+  enabled: '启用',
+  role: '角色',
+  active: '在用',
+  grade: '年级',
+  revision: '批次',
+  count: '总数',
+  updated: '已更新',
+  reward: '奖励',
+}
+function details(text: string) {
+  try {
+    const data = JSON.parse(text)
+    return (
+      Object.entries(data)
+        .filter(([k]) => tags[k])
+        .map(([k, v]) => tags[k] + ' ' + String(v))
+        .join(' · ') || '旧版摘要'
+    )
+  } catch {
+    return '旧版记录，详情不完整'
+  }
+}
+onMounted(() => {
+  void retention()
+    .then((data) => {
+      if (typeof data.pending === 'number') settings.value = data
+    })
+    .catch(() => {})
+})
 const loading = ref(false)
 const error = ref('')
 
+let until: string | undefined
 let requestId = 0
 async function load(target = page.value) {
   const id = ++requestId
@@ -20,10 +62,17 @@ async function load(target = page.value) {
   try {
     const res = await fetchAudits({
       q: q.value.trim() || undefined,
+      until,
       page: target,
+      start: start.value,
+      end: end.value,
+      outcome: outcome.value,
+      method: method.value,
+      action: action.value,
       pageSize,
     })
     if (id !== requestId) return
+    until = res.until
     page.value = target
     rows.value = res.items
     total.value = res.total
@@ -36,14 +85,13 @@ async function load(target = page.value) {
 }
 
 function search() {
+  until = undefined
   void load(1)
 }
 
 function changePage(delta: number) {
   if (!loading.value) void load(Math.max(1, page.value + delta))
 }
-
-
 
 onMounted(() => load())
 </script>
@@ -53,13 +101,33 @@ onMounted(() => load())
     <div class="page-head">
       <div>
         <h1>操作审计</h1>
-        <p>记录后台写操作（密码字段已脱敏）</p>
+        <p>记录变更、拒绝及重要资料查阅 · 北京时间</p>
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
+    <p class="hint" v-if="settings">
+      待补记 {{ settings.pending }} 条 · 审计保留 {{ settings.days ? settings.days + ' 天' : '待配置' }}（待处理
+      {{ settings.expired }}） · 地址保留 {{ settings.ipDays ? settings.ipDays + ' 天' : '待配置' }}（待处理
+      {{ settings.addresses }}）
+    </p>
     <div class="panel">
       <div class="toolbar">
+        <label>起始日<input type="date" v-model="start" /></label>
+        <label>结束日<input type="date" v-model="end" /></label>
+        <select v-model="method" aria-label="请求方法">
+          <option value="">所有方法</option>
+          <option v-for="v in ['GET', 'POST', 'DELETE', 'PATCH']" :key="v">{{ v }}</option>
+        </select>
+        <select v-model="outcome" aria-label="操作结果">
+          <option value="">所有结果</option>
+          <option>成功</option>
+          <option>拒绝</option>
+        </select>
+        <label>动作<input v-model="action" placeholder="例如 发布词表" /></label>
+      </div>
+      <div class="toolbar">
         <input
+          aria-label="搜索审计记录"
           v-model="q"
           placeholder="搜索账号 / 动作 / 路径"
           @keyup.enter="search"
@@ -90,7 +158,7 @@ onMounted(() => load())
               <td>{{ row.method }}</td>
               <td>{{ row.path }}</td>
               <td>{{ row.ip || '—' }}</td>
-              <td class="mono">{{ row.detail }}</td>
+              <td style="white-space: normal; min-width: 180px">{{ details(row.detail) }}</td>
             </tr>
             <tr v-if="!rows.length">
               <td colspan="8" class="hint">暂无审计记录</td>
@@ -99,16 +167,9 @@ onMounted(() => load())
         </table>
       </div>
       <div class="pager">
-        <button class="btn ghost sm" type="button" :disabled="page <= 1" @click="changePage(-1)">
-          上一页
-        </button>
+        <button class="btn ghost sm" type="button" :disabled="page <= 1" @click="changePage(-1)">上一页</button>
         <span>第 {{ page }} 页</span>
-        <button
-          class="btn ghost sm"
-          type="button"
-          :disabled="page * pageSize >= total"
-          @click="changePage(1)"
-        >
+        <button class="btn ghost sm" type="button" :disabled="page * pageSize >= total" @click="changePage(1)">
           下一页
         </button>
       </div>

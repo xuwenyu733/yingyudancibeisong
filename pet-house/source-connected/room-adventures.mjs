@@ -1,9 +1,9 @@
 /** Deterministic, explainable goals. They describe saved work, never taste, popularity or time online. */
 export const HOME_CHALLENGES=Object.freeze([
- {id:'cozy',name:'第一间温暖小屋',icon:'☀',art:'original',description:'给伙伴留一个能阅读、休息的小角落。',goals:[['reading','有一张阅读桌'],['light','有一盏小灯'],['green','有一抹植物绿'],['seat','有一个休息座位']],gift:'温暖小屋创作纪念',kind:'star'},
+ {id:'cozy',name:'第一间温暖小屋',icon:'☀',art:'original',description:'给伙伴留一个能阅读、休息的小角落。',goals:[['reading','有阅读桌或阅读书架'],['light','有一盏小灯'],['green','有一抹植物绿'],['seat','有一个休息座位']],gift:'温暖小屋创作纪念',kind:'star'},
  {id:'forest',name:'森林阅读角',icon:'♧',art:'forest',description:'让自然与书本一起住进房间。',goals:[['forest','使用森林主题'],['reading','准备阅读家具'],['green','摆放绿色植物'],['photo','保存一张房间作品']],gift:'森林阅读创作纪念',kind:'flower'},
  {id:'space',name:'我的星空基地',icon:'✦',art:'space',description:'亲手制作一件家具，搭起自己的探索基地。',goals:[['space','使用星空主题'],['light','摆放照明家具'],['crafted','亲手制作过家具'],['photo','保存一张房间作品']],gift:'星空探索创作纪念',kind:'lantern'},
- {id:'ocean',name:'海边小画室',icon:'≈',art:'ocean',description:'一面自己的画墙，让小屋有你的故事。',goals:[['ocean','使用海洋主题'],['drawing','保存自己的墙面涂鸦'],['reading','留一张创作小桌'],['photo','保存一张房间作品']],gift:'海边画室创作纪念',kind:'flower'},
+ {id:'ocean',name:'海边小画室',icon:'≈',art:'ocean',description:'一面自己的画墙，让小屋有你的故事。',goals:[['ocean','使用海洋主题'],['drawing','保存自己的墙面涂鸦'],['reading','摆放小桌或书架'],['photo','保存一张房间作品']],gift:'海边画室创作纪念',kind:'flower'},
  {id:'tea',name:'从花园到餐桌',icon:'♨',art:'forest',description:'自己种、自己做，再和唯一的小伙伴分享。',goals:[['harvest','亲手收获过作物'],['cooked','做好一份料理'],['shared','给伙伴分享一份料理'],['seat','摆好休息的座位']],gift:'花园茶会创作纪念',kind:'lantern'},
 ]);
 export const HOME_STAMPS=Object.freeze([

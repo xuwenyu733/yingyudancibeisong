@@ -83,7 +83,7 @@ export class ChildrenService {
     if (record.child.parentId !== parentId || (record.fingerprint !== fingerprint && (!legacy || record.fingerprint !== legacy))) {
       throw new ConflictException('同一次建档请求不能用于不同的档案信息');
     }
-    return { ...toPublicChild(record.child), replayed: true };
+    return { ...toPublicChild(record.child), replayed: true, ...(record.fingerprint!==fingerprint?{checkPacing:true}:{}) };
   }
 
   async select(parent: ParentUser, childId: string) {
@@ -111,7 +111,12 @@ export class ChildrenService {
     }
     const book = await this.store.findTextbook(currentCatalogId(textbookId) ?? textbookId);
     if (!book) throw new NotFoundException('教材不存在');
-    const { promoteFromGrade, expectedTextbookId } = options;
+    const { promoteFromGrade, expectedTextbookId,fromTextbookId,undoPromotion } = options;
+    if(undoPromotion) {
+      if (fromTextbookId===undefined || promoteFromGrade!==undefined || expectedTextbookId!==undefined)
+        throw new BadRequestException('请重新核对将要恢复的词书。');
+      return toPublicChild(await this.store.undoPromotion(parent.id,childId,book.id,fromTextbookId));
+    }
     if (promoteFromGrade !== undefined || expectedTextbookId !== undefined) {
       if (!Number.isInteger(promoteFromGrade) || promoteFromGrade === undefined || promoteFromGrade < 1 ||
           promoteFromGrade >= 9 || typeof expectedTextbookId !== 'string' ||
@@ -127,7 +132,7 @@ export class ChildrenService {
     if (book.grade !== child.grade) {
       throw new BadRequestException('教材年级与孩子档案不一致');
     }
-    const saved = await this.store.updateLearningPlan(parent.id, childId, { textbookId: book.id });
+    const saved = await this.store.updateLearningPlan(parent.id, childId, { textbookId: book.id, fromTextbookId });
     if (!saved) throw new NotFoundException('找不到这个孩子档案');
     return toPublicChild(saved);
   }

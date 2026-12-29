@@ -1,4 +1,4 @@
-export type AdminRole = 'ADMIN' | 'SUPER_ADMIN';
+export type AdminRole = 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT';
 
 export interface AdminUserRecord {
   id: string;
@@ -14,4 +14,5 @@ export interface AdminTokenPayload {
   role: AdminRole;
   exp: number;
   credentialTag: string;
+  sessionRevision?: number;
 }

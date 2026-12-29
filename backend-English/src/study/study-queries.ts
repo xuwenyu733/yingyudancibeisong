@@ -12,7 +12,7 @@ export class StudyQueries {
     if (take <= 0) return [];
     const rows = await this.db.reviewState.findMany({
       where: { childId, nextReviewAt: { lte: endOfShanghaiDay(day) }, word: { retired: false } },
-      orderBy: [{ nextReviewAt: 'asc' }, { box: 'asc' }, { wordId: 'asc' }],
+      orderBy: [{nextReviewAt:'asc'},{box:'asc'},{lapses:'desc'},{lastStudiedAt:'asc'},{wordId:'asc'}],
       select: { word: true, box: true, nextReviewAt: true }, take,
     });
     return rows.map(({ word, box, nextReviewAt }) => ({

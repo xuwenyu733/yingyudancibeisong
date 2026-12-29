@@ -32,6 +32,7 @@ export async function socialRoute({req,res,path,url,service,body,json,config,rep
  if(path==='/api/v1/social/visit'&&req.method==='GET'){json(res,200,await service.visit(me,url.searchParams.get('id')));return true;}
  isPost();const data=await input();let result;
  if(path==='/api/v1/social/request')result=await service.request(me,data.peerId);
+ else if(path==='/api/v1/social/withdraw')result=await service.withdraw(me,data.peerId);
  else if(path==='/api/v1/social/respond'){if(typeof data.accept!=='boolean')throw fail(400,'申请处理选项无效');result=await service.respond(me,data.peerId,data.accept);}
  else if(path==='/api/v1/social/remove')result=await service.remove(me,data.peerId);
  else if(path==='/api/v1/social/block'){if(typeof data.block!=='boolean')throw fail(400,'屏蔽选项无效');result=await service.block(me,data.peerId,data.block);}

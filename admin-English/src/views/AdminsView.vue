@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { beijingTime } from '../beijing-time'
 import { createAdmin, fetchAdmins, updateAdmin } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { AdminUser } from '../types'
@@ -11,10 +12,34 @@ const message = ref('')
 const form = ref({
   username: '',
   password: '',
-  role: 'ADMIN' as 'ADMIN' | 'SUPER_ADMIN',
+  role: 'ADMIN' as 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT',
 })
 
 const creating = ref(false)
+const busyId = ref('')
+const roles = { EDITOR: '教研校对', SUPPORT: '家长服务', ADMIN: '运营管理员', SUPER_ADMIN: '超级管理员' }
+async function changeRole(row: AdminUser, event: Event) {
+  const field = event.target as HTMLSelectElement
+  const role = field.value as AdminUser['role']
+  field.value = row.role
+  if (
+    row.id === meId.value ||
+    busyId.value ||
+    !confirm('将 ' + row.username + ' 的岗位改成' + roles[role] + '？原登录会失效。')
+  )
+    return
+  busyId.value = row.id
+  message.value = error.value = ''
+  try {
+    await updateAdmin(row.id, { role })
+    await load()
+    message.value = '岗位已更新'
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '未能更新岗位'
+  } finally {
+    busyId.value = ''
+  }
+}
 const meId = computed(() => session.user?.id)
 
 async function load() {
@@ -30,7 +55,13 @@ onMounted(async () => {
 })
 
 async function create() {
-  if (creating.value || form.value.username.trim().length < 3 || form.value.password.length < 6) return
+  if (creating.value) return
+  if (form.value.username.trim().length < 3) {
+    error.value = '去掉首尾空格后，用户名至少要有 3 个字符。'
+    document.querySelector<HTMLInputElement>('#admin-create input')?.focus()
+    return
+  }
+  if (form.value.password.length < 6) return
   creating.value = true
   message.value = ''
   error.value = ''
@@ -47,6 +78,7 @@ async function create() {
 }
 
 async function toggle(row: AdminUser) {
+  if (busyId.value) return
   if (row.id === meId.value) {
     error.value = '不能禁用自己的账号'
     return
@@ -54,11 +86,14 @@ async function toggle(row: AdminUser) {
   message.value = ''
   error.value = ''
   try {
+    busyId.value = row.id
     await updateAdmin(row.id, { enabled: !row.enabled })
     message.value = row.enabled ? '已禁用' : '已启用'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '操作失败'
+  } finally {
+    busyId.value = ''
   }
 }
 
@@ -93,15 +128,33 @@ async function resetPassword() {
 
 <template>
   <div>
-    <dialog ref="passwordDialog" class="password-dialog" aria-labelledby="password-heading"
-      @close="newPassword = ''" @cancel="updatingPassword && $event.preventDefault()">
+    <dialog
+      ref="passwordDialog"
+      class="password-dialog"
+      aria-labelledby="password-heading"
+      @close="newPassword = ''"
+      @cancel="updatingPassword && $event.preventDefault()"
+    >
       <form @submit.prevent="resetPassword">
         <h2 id="password-heading">修改 {{ selectedAdmin?.username }} 的密码</h2>
-        <label>新密码<input type="password" v-model="newPassword" required minlength="6" autocomplete="new-password" autofocus placeholder="至少 6 个字符" /></label>
+        <label
+          >新密码<input
+            type="password"
+            v-model="newPassword"
+            required
+            minlength="6"
+            autocomplete="new-password"
+            autofocus
+            placeholder="至少 6 个字符"
+        /></label>
         <p v-if="passwordError" class="err" role="alert">{{ passwordError }}</p>
         <div class="toolbar">
-          <button class="btn ghost" type="button" :disabled="updatingPassword" @click="passwordDialog?.close()">取消</button>
-          <button class="btn" type="submit" :disabled="updatingPassword">{{ updatingPassword ? '保存中…' : '保存密码' }}</button>
+          <button class="btn ghost" type="button" :disabled="updatingPassword" @click="passwordDialog?.close()">
+            取消
+          </button>
+          <button class="btn" type="submit" :disabled="updatingPassword">
+            {{ updatingPassword ? '保存中…' : '保存密码' }}
+          </button>
         </div>
       </form>
     </dialog>
@@ -116,11 +169,30 @@ async function resetPassword() {
 
     <div class="panel" style="margin-bottom: 14px">
       <form id="admin-create" class="form-grid" @submit.prevent="create">
-        <label>用户名<input :disabled="creating" v-model="form.username" required minlength="3" autocomplete="off" placeholder="至少 3 个字符" /></label>
-        <label>密码<input :disabled="creating" v-model="form.password" type="password" required minlength="6" autocomplete="new-password" placeholder="至少 6 个字符" /></label>
+        <label
+          >用户名<input
+            :disabled="creating"
+            v-model="form.username"
+            required
+            minlength="3"
+            autocomplete="off"
+            placeholder="至少 3 个字符"
+        /></label>
+        <label
+          >密码<input
+            :disabled="creating"
+            v-model="form.password"
+            type="password"
+            required
+            minlength="6"
+            autocomplete="new-password"
+            placeholder="至少 6 个字符"
+        /></label>
         <label>
           角色
           <select :disabled="creating" v-model="form.role">
+            <option value="EDITOR">教研校对（只看与预览）</option>
+            <option value="SUPPORT">家长服务（查档与订单）</option>
             <option value="ADMIN">运营管理员</option>
             <option value="SUPER_ADMIN">超级管理员</option>
           </select>
@@ -147,25 +219,32 @@ async function resetPassword() {
                 {{ row.username }}
                 <span v-if="row.id === meId" class="badge info">我</span>
               </td>
-              <td>{{ row.role === 'SUPER_ADMIN' ? '超级管理员' : '运营管理员' }}</td>
+              <td>
+                <select
+                  :aria-label="row.username + ' 的岗位'"
+                  :value="row.role"
+                  :disabled="!!busyId || row.id === meId"
+                  @change="changeRole(row, $event)"
+                >
+                  <option v-for="(label, role) in roles" :key="role" :value="role">{{ label }}</option>
+                </select>
+              </td>
               <td>
                 <span class="badge" :class="row.enabled ? 'on' : 'off'">
                   {{ row.enabled ? '启用' : '禁用' }}
                 </span>
               </td>
-              <td>{{ row.createdAt }}</td>
+              <td>{{ beijingTime(row.createdAt) }}</td>
               <td style="white-space: nowrap">
                 <button
                   class="btn ghost sm"
                   type="button"
-                  :disabled="row.id === meId"
+                  :disabled="!!busyId || row.id === meId"
                   @click="toggle(row)"
                 >
                   {{ row.enabled ? '禁用' : '启用' }}
                 </button>
-                <button class="btn ghost sm" type="button" @click="openPasswordDialog(row)">
-                  修改密码
-                </button>
+                <button class="btn ghost sm" type="button" @click="openPasswordDialog(row)">修改密码</button>
               </td>
             </tr>
           </tbody>

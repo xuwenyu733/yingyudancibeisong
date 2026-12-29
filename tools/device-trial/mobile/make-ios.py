@@ -7,7 +7,7 @@ out=Path('delivery/iPhone')
 out.mkdir(parents=True,exist_ok=True)
 (app/'WordQuest.xcodeproj').mkdir(parents=True,exist_ok=True)
 subprocess.run(['node','mobile/apple-icons.cjs'],check=True)
-plist=dict(CFBundleDisplayName="单词闯关",CFBundleName='WordQuest',CFBundleDevelopmentRegion="zh_CN",
+plist=dict(CFBundleDisplayName="单词闯关体验",CFBundleName='WordQuest',CFBundleDevelopmentRegion="zh_CN",
            CFBundleLocalizations=['zh_CN','en'],CFBundlePackageType="APPL",CFBundleExecutable="WordQuest",
            CFBundleInfoDictionaryVersion="6.0",CFBundleShortVersionString="1.0.0",CFBundleVersion="10013",
            CFBundleIdentifier="$(PRODUCT_BUNDLE_IDENTIFIER)",LSRequiresIPhoneOS=True,
@@ -24,10 +24,11 @@ def copyweb(z,prefix):
  with zipfile.ZipFile(out/'WordQuest-Web.zip') as web:
   files=web.infolist()
   assert len(files)==len(set(i.filename for i in files))
-  with zipfile.ZipFile(out.parent/'Android/WordQuest-Android.apk') as android:
-   expected={p[7:] for p in android.namelist() if p.startswith('assets/api/pronunciation/') and p.endswith('.mp3')}
+  media=Path(os.environ['WQ_PROJECT'])/'backend-English/src/pronunciation/media/index.json'
+  import json
+  expected={'api/pronunciation/'+key+'.mp3' for rows in json.loads(media.read_text('utf8')).values() for key,_,_ in rows}
   clips={i.filename for i in files if i.filename.startswith('api/pronunciation/')}
-  if not expected or clips!=expected: raise SystemExit('The web recording list differs from the APK')
+  if not expected or clips!=expected: raise SystemExit('The web recording list differs from the course catalogue')
   for name in clips:
    if hashlib.sha256(web.read(name)).hexdigest()[:24]!=Path(name).stem: raise SystemExit('Incorrect recording '+name)
   for i in files:z.writestr(prefix+'Web/'+i.filename,web.read(i),compress_type=i.compress_type)

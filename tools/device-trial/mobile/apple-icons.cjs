@@ -1,16 +1,23 @@
 // Export the project's existing square avatar at the icon display sizes required by Xcode.
-const fs=require('node:fs'),{PNG}=require('pngjs'),{local}=require('../base.cjs');
+const fs=require('node:fs'),{PNG}=require('pngjs'),{local,rooted}=require('../base.cjs');
 const folder=local('ios/Assets.xcassets/AppIcon.appiconset/');
 fs.mkdirSync(folder,{recursive:true});
-const src=PNG.sync.read(fs.readFileSync(local('build/Web/static/illustrations/xiaoyu-avatar-sq.png'))),images=[];
+const src=PNG.sync.read(fs.readFileSync(rooted('frontend-English/public/illustrations/xiaoyu-avatar.png'))),images=[];
+if(src.width!==src.height||src.width<1024)throw Error('A square source icon of 1024 pixels or more is required');
 function exportIcon(idiom,size,scale){
  const width=size*scale, icon=new PNG({width,height:width});
  const filename='Icon-'+width+'.png';
  for(let y=0;y<width;y++)for(let x=0;x<width;x++){
-  const off=4*(y*width+x),idx=4*(Math.floor((y+.5)*src.height/width)*src.width+Math.floor((x+.5)*src.width/width));
-  const a=src.data[idx+3]/255;
-  for (const c of [0,1,2])icon.data[off+c]=Math.round(src.data[idx+c]*a+[255,249,239][c]*(1-a));
-  icon.data[off+3]=255;
+      const fromX=x*src.width/width,toX=(x+1)*src.width/width;
+    const fromY=y*src.height/width,toY=(y+1)*src.height/width;
+    const off=4*(y*width+x),sum=[0,0,0];
+    for(let j=Math.floor(fromY);j<Math.ceil(toY);j++)for(let i=Math.floor(fromX);i<Math.ceil(toX);i++){
+      const w=(Math.min(i+1,toX)-Math.max(i,fromX))*(Math.min(j+1,toY)-Math.max(j,fromY));
+      const idx=4*(j*src.width+i),a=src.data[idx+3]/255;
+      for(let c=0;c<3;c++)sum[c]+=w*(src.data[idx+c]*a+[255,249,239][c]*(1-a));
+    }
+    for(let c=0;c<3;c++)icon.data[off+c]=Math.round(sum[c]/((toX-fromX)*(toY-fromY)));
+    icon.data[off+3]=255;
  }
  fs.writeFileSync(folder+filename,PNG.sync.write(icon,{colorType:2}));
  images.push({size:size+'x'+size,idiom,filename,scale:scale+'x'});

@@ -6,7 +6,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node build.cjs"
+    "build": "node build.cjs",
+    "build:web": "node build.cjs web",
+    "build:ios": "node build.cjs ios",
+    "build:android": "node build.cjs android"
   },
   "dependencies": {
     "@noble/hashes": "1.8.0",

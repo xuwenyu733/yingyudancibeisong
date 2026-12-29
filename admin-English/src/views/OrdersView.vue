@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { beijingTime as shortTime } from '../beijing-time'
+import { useSessionStore } from '../stores/session'
 import { statusLabel } from '../order-status'
 import { onMounted, ref } from 'vue'
 import { fetchOrders } from '../api'
 import type { OrderRow } from '../types'
 
+const session = useSessionStore()
 const rows = ref<OrderRow[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
-const q = ref('')
+const q = ref<string>(typeof history.state?.family === 'string' ? history.state.family : '')
 const status = ref('')
 const loading = ref(false)
 const error = ref('')
 
+let until: string | undefined
 let requestId = 0
 async function load(target = page.value) {
   const id = ++requestId
@@ -23,10 +26,12 @@ async function load(target = page.value) {
     const res = await fetchOrders({
       q: q.value.trim() || undefined,
       status: status.value || undefined,
+      until,
       page: target,
       pageSize,
     })
     if (id !== requestId) return
+    until = res.until
     page.value = target
     rows.value = res.items
     total.value = res.total
@@ -39,6 +44,7 @@ async function load(target = page.value) {
 }
 
 function search() {
+  until = undefined
   void load(1)
 }
 
@@ -60,8 +66,13 @@ onMounted(() => load())
     <p v-if="error" class="err" role="alert">{{ error }}</p>
     <div class="panel">
       <div class="toolbar">
-        <input v-model="q" placeholder="搜索家庭编号 / 家长 / 套餐 / 单号" @keyup.enter="search" />
-        <select v-model="status" @change="search">
+        <input
+          aria-label="查询订单"
+          v-model="q"
+          placeholder="搜索家庭编号 / 家长 / 套餐 / 单号"
+          @keyup.enter="search"
+        />
+        <select aria-label="按订单状态筛选" v-model="status" @change="search">
           <option value="">全部状态</option>
           <option value="paid">已支付</option>
           <option value="pending">待支付</option>
@@ -87,14 +98,24 @@ onMounted(() => load())
           </thead>
           <tbody>
             <tr v-for="o in rows" :key="o.id">
-              <td>{{ o.parentNickname }}</td>
+              <td>
+                {{ o.parentNickname }}
+                <details v-if="session.isSuper && o.outTradeNo">
+                  <summary>单号尾号 {{ o.outTradeNo.slice(-6) }}</summary>
+                  <code>{{ o.outTradeNo }}</code>
+                </details>
+              </td>
               <td>{{ o.planId }}</td>
               <td>¥{{ (o.amount / 100).toFixed(2) }}</td>
               <td>
                 <span
                   class="badge"
                   :class="
-                    o.status === 'paid' ? 'on' : o.status === 'pending' || o.status === 'created' ? 'warn' : 'off'
+                    o.status === 'paid'
+                      ? 'on'
+                      : o.status === 'pending' || o.status === 'created'
+                        ? 'warn'
+                        : 'off'
                   "
                 >
                   {{ statusLabel(o.status) }}
@@ -111,16 +132,9 @@ onMounted(() => load())
         </table>
       </div>
       <div class="pager">
-        <button class="btn ghost sm" type="button" :disabled="page <= 1" @click="changePage(-1)">
-          上一页
-        </button>
+        <button class="btn ghost sm" type="button" :disabled="page <= 1" @click="changePage(-1)">上一页</button>
         <span>第 {{ page }} 页</span>
-        <button
-          class="btn ghost sm"
-          type="button"
-          :disabled="page * pageSize >= total"
-          @click="changePage(1)"
-        >
+        <button class="btn ghost sm" type="button" :disabled="page * pageSize >= total" @click="changePage(1)">
           下一页
         </button>
       </div>

@@ -1,5 +1,7 @@
 import { sealArchive } from './protected-archive';
-import { ref } from 'vue';
+import { ref, onUnmounted } from 'vue';
+import { localWorkKinds } from './child-privacy';
+import { localPracticeChoices } from './practice-storage';
 import { request } from '../api/http';
 import type { useGuardianPage } from '../utils/use-guardian-page';
 
@@ -7,15 +9,15 @@ type Archive = { format: 'wordquest.review.v1'; count: number; nickname: string 
 
 // Pass the snapshot only to an explicit OS file-creation dialog or the
 // browser download action. Never send it to a remote service from this build.
-function saveFile(archive: Awaited<ReturnType<typeof sealArchive>>) {
+function saveFile(archive: Awaited<ReturnType<typeof sealArchive>>,name:string) {
   const json = JSON.stringify(archive);
-  const native = (window as Window & { DevicePhotos?: { saveStudy?: (s: string) => boolean } }).DevicePhotos;
+  const native = (window as Window & { DevicePhotos?: { saveStudy?: (s: string,name:string) => boolean } }).DevicePhotos;
   if (native?.saveStudy) {
-    if (!native.saveStudy(json)) throw Error();
+    if (!native.saveStudy(json,name)) throw Error();
     return '请在系统窗口中选择保存位置。取消后可重新导出。';
   }
   const link = document.createElement('a');
-  link.download = 'WordQuest-study.json';
+  link.download = name;
   link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
   document.body.appendChild(link);
   try { link.click(); }
@@ -23,47 +25,65 @@ function saveFile(archive: Awaited<ReturnType<typeof sealArchive>>) {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   }
-  return '请在下载或“文件”中查找 WordQuest-study.json。若未下载，可在此重试。';
+  return '请在下载或“文件”中查找 '+name+'。若未下载，可在此重试。';
 }
 
-export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage>) {
+export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage>, bookName:(id:string)=>string) {
   const passcode=ref(''),repeatPasscode=ref('');
   const exporting = ref(false);
   const exportMessage = ref('');
-  const clearExport = () => { passcode.value=repeatPasscode.value=''; exportMessage.value = ''; exporting.value = false; };
-  function exportStudy() {
-    const page = guardian();
-    const profile = page.start();
-    if (!profile?.childId || exporting.value) return;
-    if (passcode.value.trim().length < 10 || passcode.value !== repeatPasscode.value) {
+  const savedName=ref(''),unfinished=ref(0)
+  let retry:(()=>void)|undefined
+  const clearSaved=()=>{retry=undefined;savedName.value=''}
+  const clearExport = () => { clearSaved();unfinished.value=0; passcode.value=repeatPasscode.value=''; exportMessage.value = ''; exporting.value = false; };
+  function saveAgain(){if(!exporting.value)retry?.()}
+  const result=(event:Event)=>{
+    if(!retry || !guardian().start())return;
+    const status=(event as CustomEvent).detail;
+    if(status==='saved')clearSaved()
+    if(['saved','cancel','failed'].includes(status))exportMessage.value=status==='saved'?'本次系统导出已完成。':status==='cancel'?'已取消，原档案仍保留。':'导出未完成，请核对保存位置后重试。';
+  };
+  window.addEventListener('wq-export-result',result);
+  onUnmounted(()=>window.removeEventListener('wq-export-result',result));
+  async function exportStudy(){
+    const page=guardian(),profile=page.start();
+    if(!profile?.childId||exporting.value)return;
+    if(Array.from(passcode.value.trim()).length<10||passcode.value!==repeatPasscode.value){
       exportMessage.value='请设置至少 10 位独立迁移口令，并核对两次输入。';return;
     }
+    clearSaved();exportMessage.value='';exporting.value=true;
     const secret=passcode.value;
-    clearExport();
-    exporting.value = true;
-    uni.showModal({
-      title: '导出当前孩子的学习记录？',
-      content: '包含昵称、年级、教材、目标和复习进度。请将口令与文件分开保管，遗忘无法找回。核对迁入成功后及时删除副本。',
-      confirmText: '导出',
-      cancelText: '取消',
-      fail() { if (page.current(profile)) exporting.value = false; },
-      async success(answer) {
-        if (!page.current(profile)) return;
-        try {
-          if (!answer.confirm) return;
-          const data = await request<Archive>('/children/offline-export',{learningChildId:profile.childId});
-          if (!page.current(profile)) return;
-          if (!data || data.format !== 'wordquest.review.v1') throw Error();
-          const sealed=await sealArchive(data,secret);
-          if (!page.current(profile)) return;
-          exportMessage.value = data.nickname + ' · ' + data.count + ' 个学过的词。' + saveFile(sealed);
-        } catch {
-          if (page.current(profile)) exportMessage.value = '无法加密或导出文件。原档案还在，请使用新版应用或安全网页，并检查存储空间。';
-        } finally {
-          if (page.current(profile)) exporting.value = false;
-        }
-      },
-    });
+    let error='未读到学习记录，请核对当前孩子并重试。';
+    try{
+      const data=await request<Archive & {grade:number;textbookId:string}>('/children/offline-export',{learningChildId:profile.childId});
+      if(!page.current(profile)||data?.format!=='wordquest.review.v1')throw Error();
+      const pending=localWorkKinds(profile.childId);
+      unfinished.value=localPracticeChoices().filter(p=>!p.fresh||p.waiting).length;
+      if(unfinished.value)exportMessage.value='有 '+unfinished.value+' 组练习未完成或待提交。可先回首页继续。'
+      const approved=await new Promise<boolean>(done=>uni.showModal({
+        title:'导出已结算的学习记录？',
+        content:data.nickname+' · '+data.grade+' 年级 · '+bookName(data.textbookId)+' · 已学 '+data.count+' 词。'+
+          (unfinished.value?'未完成或待提交 '+unfinished.value+' 组。':'')+(pending.length?'当前还有'+pending.join('、')+'，不会随文件迁移。可先取消，完成或保存手头练习后再导出。':'')+
+          '请把迁移文件与口令分开保管。遗忘口令需回到本机重新导出。',
+        confirmText:'确认导出',cancelText:'取消',fail:()=>done(false),success:r=>done(r.confirm)
+      }));
+      if(!page.current(profile)||!approved)return;
+      passcode.value=repeatPasscode.value='';
+      error='本机加密失败，请确认正在使用安全网页或新版应用，原件未变。';
+      const sealed=await sealArchive(data,secret);
+      if(!page.current(profile))return;
+      error='系统没有打开保存位置，请检查手机存储后重试。';
+      const stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
+      const name='WordQuest-'+profile.childId.slice(-6)+'-'+stamp+'.json';
+      savedName.value=name
+      retry=()=>{
+        if(!page.current(profile)){clearExport();return}
+        try{exportMessage.value=data.nickname+' · '+name+'。'+saveFile(sealed,name)}
+        catch{exportMessage.value=error}
+      }
+      retry()
+    }catch{if(page.current(profile))exportMessage.value=error}
+    finally{if(page.current(profile))exporting.value=false}
   }
-  return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport };
+  return { passcode, repeatPasscode, exporting, exportMessage, exportStudy, clearExport, saveAgain, savedName, unfinished };
 }

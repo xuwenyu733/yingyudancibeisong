@@ -42,7 +42,7 @@ test('career help agrees with each task goal and shows each missing requirement 
 test('only intermediate chapters promise another story, and the final souvenir is not repeated',()=>{
  let s=newLifeState();
  s.quests.welcome={accepted:true,completed:true};
- Object.assign(s.stats,{harvested:3,delivered:1,crafted:1,sets:1});
+ Object.assign(s.stats,{harvested:3,delivered:1,crafted:1,sets:1,'harvest-berry':1,'delivery-juice':1});
  for(const [i,chapter]of C.chapters.entries()){
   let result;
   for(const step of chapter.steps){

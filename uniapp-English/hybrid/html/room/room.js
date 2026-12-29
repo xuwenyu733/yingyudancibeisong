@@ -1512,17 +1512,18 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     const awarded=evaluateBadges();
     const p=profile.getState(),today=localDate(),yesterday=previousDay(today);
     const todayChecked=p.lastCheckIn===today;
+    const activeStreak=todayChecked||p.lastCheckIn===yesterday?p.streakDays:0;
     // 「明天连续 N 天」= 明天（尚未签到今天时）再签会得到的连续天数。
     // 今天已签 → 明天续签 = streakDays+1；今天未签 → 明天才签时与昨天相隔两天，连签重置为 1。
     const tomorrowStreak=todayChecked?p.streakDays+1:1;
     // 下一枚可量化的未解锁勋章（用于「还差 X」提示），不可量化或已全解锁返回 null。
     let nextBadgeHint=null;
-    for(const item of BADGES){if(p.badges.includes(item.id))continue;const hint=badgeHint(item,p,economy.getState());if(hint){nextBadgeHint={id:item.id,name:item.name,hint};break;}}
+    for(const item of BADGES){if(p.badges.includes(item.id))continue;const hint=badgeHint(item,{...p,streakDays:activeStreak},economy.getState());if(hint){nextBadgeHint={id:item.id,name:item.name,hint};break;}}
     return {ok:true,profile:{
       gender:p.gender,name:p.name,avatar:p.avatar,xp:p.xp,level:p.level,levelName:levelName(p.level),
-      totalStudySeconds:p.totalStudySeconds,streakDays:p.streakDays,totalCheckIns:p.totalCheckIns,lastCheckIn:p.lastCheckIn,
+      totalStudySeconds:p.totalStudySeconds,streakDays:activeStreak,totalCheckIns:p.totalCheckIns,lastCheckIn:p.lastCheckIn,
       todayChecked,
-      todayReward:todayChecked?null:checkInReward(p.lastCheckIn===yesterday?p.streakDays+1:1),
+      todayReward:todayChecked?null:checkInReward(p.lastCheckIn===yesterday&&p.makeups?.lastDay!==yesterday?p.streakDays+1:1),
       tomorrowReward:checkInReward(tomorrowStreak),
       calendar:buildMonthCalendar(p.checkInDates,today),
       checkInDates:p.checkInDates,

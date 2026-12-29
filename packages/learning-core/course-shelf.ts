@@ -35,6 +35,9 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
   const checking = ref(false);
   const opening = ref(false);
   const message = ref('');
+  const messageFor = ref<string>('')
+  const blockedByPreparation=(pack:CoursePack)=>!!changing.value && (changing.value===pack.id||!ready.value.includes(pack.id))
+  function failed(pack:CoursePack,text:string){if(props.childId!==selectedPracticeChild())return;messageFor.value=pack.id;message.value=text}
   let refreshVersion = 0;
   let preparationVersion = 0;
   const packs = computed(() => all.value.filter(pack =>
@@ -77,6 +80,7 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
   function beginChallenge(pack: CoursePack) {
     const activity = offers.value[pack.id]?.activity;
     if (opening.value || changing.value || !activity || !props.childId) return false;
+    messageFor.value=pack.id
     if (!queueCourseActivity(activity, props.childId)) {
       message.value = '档案已切换，请重新打开任务列表。';
       return false;
@@ -110,7 +114,7 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
 
   async function load() {
     try { all.value = await loadCourseCatalog(); await refresh(); }
-    catch { /* Daily study remains available. */ }
+    catch { message.value='主题课暂时没有读到。请检查网络后重新打开任务列表，日常练习不受影响。'; }
   }
 
   function reset() {
@@ -125,6 +129,7 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
     const version = ++preparationVersion;
     const profile = capturePracticeProfile();
     changing.value = pack.id;
+    messageFor.value=pack.id
     message.value = '';
     try {
       await prepareCourse(pack);
@@ -140,5 +145,5 @@ export function useCourseShelf(props: { grade?: number; childId?: string; plan?:
       }
     }
   }
-  return { packs, covers, offers, challenges, beginChallenge, suggested, changing, prepared, ready, unfinished, checking, opening, message, load, refresh, reset, prepare };
+  return { packs, covers, offers, challenges, beginChallenge, suggested, changing, prepared, ready, unfinished, checking, opening, message, messageFor, blockedByPreparation,failed, load, refresh, reset, prepare };
 }

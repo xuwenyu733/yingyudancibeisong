@@ -14,9 +14,20 @@ interface ChildList {
 const familyChildren = () => request<ChildList>('/children', { learningChildId:'' });
 const matchingChild = (list: ChildList,id: string | null) => list.items.find(item => item.id === id);
 
+let pendingChildren:{owner:ReturnType<typeof capturePracticeProfile>; response:ReturnType<typeof familyChildren>}|undefined
+function readChildrenOnce(profile:ReturnType<typeof capturePracticeProfile>){
+ if(pendingChildren && practiceProfileIsCurrent(pendingChildren.owner))return pendingChildren.response
+ const response=familyChildren()
+ pendingChildren={owner:profile,response}
+ const done=()=>{if(pendingChildren?.response===response)pendingChildren=undefined}
+ void response.then(done,done)
+ return response
+}
+
 export async function fetchChildren() {
   const profile = capturePracticeProfile();
-  const list = await familyChildren();
+  const snapshot=await readChildrenOnce(profile);
+  const list={...snapshot,items:snapshot.items.map(item=>({...item}))};
   requireLearningSession(profile.session);
   const local = selectedPracticeChild();
   if (matchingChild(list,local)) return { ...list, currentChildId:local };
@@ -30,6 +41,7 @@ let selectionRequest = 0;
 
 export async function selectChild(id: string) {
   const profile = capturePracticeProfile();
+  pendingChildren=undefined;
   const requestId = ++selectionRequest;
   if (profile.childId !== id) checkSelectionStorage();
   const requireLatest = () => {

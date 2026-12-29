@@ -99,6 +99,7 @@ export function caseMismatch(answer: string, expected: string): boolean {
 export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false, contextPrompt?: string) {
   // 'practice' is also a US verb. 'practise' is never the noun.
   const typed = value.normalize('NFKC').trim();
+  if(/(?:\.{3,}|…)/.test(typed) && !/(?:\.{3,}|…)/.test(expected))return false;
   // Sentence-initial Who is a correct inflection of who. WHO is still
   // a different answer. Never apply this exception to a vocabulary card.
   const plain = contextPrompt && /^[\s"'“‘(]*_____/.test(contextPrompt) &&

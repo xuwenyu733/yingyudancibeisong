@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminRole, AdminUserRecord } from './admin.types';
 
@@ -21,6 +22,7 @@ export class AdminGuard implements CanActivate {
   constructor(
     private readonly auth: AdminAuthService,
     private readonly reflector: Reflector,
+    private readonly audit: AdminAuditInterceptor,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -33,6 +35,8 @@ export class AdminGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{
       headers: { authorization?: string };
       admin?: AdminUserRecord;
+      method: string;
+      url: string;
     }>();
     const header = request.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -43,7 +47,16 @@ export class AdminGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (roles?.length && !roles.includes(request.admin.role)) {
+    const name = context.getHandler().name;
+    const shared = ['me', 'dashboard', 'endSessions'];
+    const canUse =
+      request.admin.role === 'EDITOR'
+        ? [...shared, 'textbooks', 'units', 'words', 'previewImport', 'latestImport', 'snapshot']
+        : request.admin.role === 'SUPPORT'
+          ? [...shared, 'parents', 'children', 'orders']
+          : undefined;
+    if ((canUse && !canUse.includes(name)) || (roles?.length && !roles.includes(request.admin.role))) {
+      await this.audit.record(request, '拒绝 403');
       throw new ForbiddenException('权限不足');
     }
     return true;

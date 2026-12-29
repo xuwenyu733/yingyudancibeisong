@@ -185,8 +185,13 @@ function parseAccount(raw){
   // 保证“运行态 getState()”与“重新解析后的 getState()”形状一致（存档冲突比对依赖这一点）。
   if(account.layout!==null&&account.layout!==undefined&&(account.layouts[String(account.roomLevel)]===null||account.layouts[String(account.roomLevel)]===undefined))account.layouts[String(account.roomLevel)]=account.layout;
   const claims=account.claims;
-  onlyKeys(claims,['learning','requests','rewards','spends'],'INVALID_STATE');
+  onlyKeys(claims,['learning','learningArchive','requests','rewards','spends'],'INVALID_STATE');
   if(!Array.isArray(claims.learning)||claims.learning.length>MAX_CLAIMS||claims.learning.some(id=>!validId(id))||new Set(claims.learning).size!==claims.learning.length)fail('INVALID_STATE','学习事件记录无效');
+  if(claims.learningArchive!==undefined){
+    const archive=claims.learningArchive;
+    if(!Array.isArray(archive)||archive.length>MAX_CLAIMS||archive.some(id=>!validId(id))||
+      new Set([...archive,...claims.learning]).size!==archive.length+claims.learning.length)fail('INVALID_STATE','归档事件记录无效');
+  }
   // 交易请求（购买/扩建/收仓/取出）幂等去重记录。上限与写入端一致（MAX_CLAIMS），
   // 不能按“仅购买+扩建”估算：v2.8 仓库的 store/unstore 也带 requestId 入账。
   if(!Array.isArray(claims.requests)||claims.requests.length>MAX_CLAIMS)fail('INVALID_STATE','交易记录无效');
@@ -381,7 +386,10 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       if(!Number.isInteger(level)||level<0||!ROOM_TIERS[level])fail('INVALID_ROOM_LEVEL','目标房屋档位不存在');
       if(level>candidate.maxRoomLevel)fail('LOCKED_ROOM_LEVEL','尚未解锁这一档房屋，请先扩建');
       const input=optionsCopy(options);
-      if(replay(candidate,input.requestId,'set-room'))return {unchanged:true};
+      if(replay(candidate,input.requestId,'set-room')){
+      if(candidate.claims.requests.find(r=>r.id===input.requestId)?.level!==level)fail('REQUEST_ID_REUSED','这笔操作对应另一档房型，请重新选择');
+      return {unchanged:true};
+    }
       if(level===candidate.roomLevel)return {unchanged:true,code:'SAME_ROOM_LEVEL',message:'小屋已是这个大小'};
       const tier=ROOM_TIERS[level],previous=candidate.roomLevel;
       // v2.17：每种房型独立保存布局——先把当前房型的摆放存入对应槽位，
@@ -441,9 +449,15 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       const {eventId,learned=0,reviewed=0,checkIn=false}=copy;
       if(!validId(eventId))fail('INVALID_EVENT_ID','学习事件需要非空短编号');
       if(!natural(learned)||learned>100||!natural(reviewed)||reviewed>100||typeof checkIn!=='boolean')fail('INVALID_LEARNING','新词、复习各限 0–100 个整数，签到必须为布尔值');
-      if(candidate.claims.learning.includes(eventId))return {unchanged:true,code:'ALREADY_CLAIMED',message:'此学习事件已领取积分'};
+      if(candidate.claims.learning.includes(eventId)||candidate.claims.learningArchive?.includes(eventId))return {unchanged:true,code:'ALREADY_CLAIMED',message:'此学习事件已领取积分'};
       const earned=learned*10+reviewed*5+(checkIn?20:0);
       if(!earned)fail('EMPTY_LEARNING','此学习事件没有可领取的积分');
+      if(candidate.claims.learning.length===MAX_CLAIMS){
+        // Preserve the complete identifiers: no window or hash truncation may grant an old award twice.
+        if(candidate.claims.learningArchive?.length)fail('ACCOUNT_FULL','已有两万条本地学习记录，请先导出存档并联系家长。');
+        candidate.claims.learningArchive=candidate.claims.learning;
+        candidate.claims.learning=[];
+      }
       candidate.balance+=earned;candidate.claims.learning.push(eventId);return {message:`已获得${earned}小屋积分`};
     });
   }

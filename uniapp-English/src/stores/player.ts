@@ -54,6 +54,8 @@ function writePending(events: PendingLearning[]) {
  */
 export const usePlayerStore = defineStore("player", () => {
   const points = ref(0);
+  const walletStatus = ref<"checking" | "unconfirmed" | "ready">("unconfirmed");
+  const balanceCheckedAt = ref(0);
   const lastEarned = ref(0);
   const inventory = ref<ShopGoods[]>([]);
   const shopItems = ref<ShopGoods[]>([]);
@@ -82,6 +84,8 @@ export const usePlayerStore = defineStore("player", () => {
     if (hydrated === scope) return;
     hydrated = scope;
     profileGeneration++;
+    walletStatus.value = "unconfirmed";
+    balanceCheckedAt.value = 0;
     points.value = 0;
     lastEarned.value = 0;
     inventory.value = [];
@@ -93,6 +97,10 @@ export const usePlayerStore = defineStore("player", () => {
       if (!raw) return;
       const data = typeof raw === "string" ? JSON.parse(raw) : raw;
       points.value = Number(data.points) || 0;
+      if (Number.isSafeInteger(data.points) && data.points >= 0 &&
+          Number.isSafeInteger(data.checkedAt) && data.checkedAt > 0 && data.checkedAt <= Date.now()) {
+        balanceCheckedAt.value = data.checkedAt;
+      }
       lastEarned.value = Number(data.lastEarned) || 0;
     } catch {
       /* ignore */
@@ -110,16 +118,19 @@ export const usePlayerStore = defineStore("player", () => {
     if (!hydrated || !selectedPracticeChild()) return;
     try {
       uni.setStorageSync(MIRROR_KEY + hydrated, JSON.stringify({
-        points: points.value, lastEarned: lastEarned.value,
+        points: points.value, lastEarned: lastEarned.value, checkedAt: balanceCheckedAt.value,
       }));
     } catch { /* The confirmed API balance remains visible when local storage is full. */ }
   }
 
   function setBalance(balance: number, earned = 0) {
+    if (!Number.isSafeInteger(balance) || balance < 0) return;
     // A wallet read started before this receipt may still be in flight.
     ++walletRequest;
     hydrate();
-    points.value = Math.max(0, Math.floor(balance));
+    walletStatus.value = "ready";
+    balanceCheckedAt.value = Date.now();
+    points.value = balance;
     if (earned > 0) lastEarned.value = earned;
     persistMirror();
   }
@@ -127,7 +138,7 @@ export const usePlayerStore = defineStore("player", () => {
   /** 闯关 API 已发币后：同步余额 + 给房间排队同 eventId */
   function applySessionReward(payload: {
     earnedPoints: number;
-    balance: number;
+    balance?: number;
     eventId?: string;
     learned?: number;
     reviewed?: number;
@@ -135,8 +146,8 @@ export const usePlayerStore = defineStore("player", () => {
     childId?: string;
   }) {
     const earned = Math.max(0, Math.floor(payload.earnedPoints || 0));
-    if (!payload.childId || payload.childId === selectedPracticeChild()) {
-      setBalance(payload.balance ?? points.value + earned, earned);
+    if (payload.balance != null && (!payload.childId || payload.childId === selectedPracticeChild())) {
+      setBalance(payload.balance, earned);
     }
     if (earned <= 0 || !payload.eventId) return earned;
 
@@ -158,11 +169,20 @@ export const usePlayerStore = defineStore("player", () => {
   async function refreshWallet() {
     const serial = ++walletRequest;
     const current = profileRequest();
-    const wallet = await fetchWallet();
-    if (serial !== walletRequest || !current() || (selectedPracticeChild() && selectedPracticeChild() !== wallet.childId)) return wallet;
-    activeChild.value = wallet.childId;
-    setBalance(wallet.balance);
-    return wallet;
+    walletStatus.value = "checking";
+    try {
+      const wallet = await fetchWallet();
+      if (serial !== walletRequest || !current()) return wallet;
+      if (selectedPracticeChild() && selectedPracticeChild() !== wallet.childId) return wallet;
+      activeChild.value = wallet.childId;
+      setBalance(wallet.balance);
+      return wallet;
+    } finally {
+      // A newer task receipt or another profile may already own the visible balance.
+      if (serial === walletRequest && walletStatus.value === "checking") {
+        walletStatus.value = "unconfirmed";
+      }
+    }
   }
 
   async function refreshShop() {
@@ -251,6 +271,8 @@ export const usePlayerStore = defineStore("player", () => {
 
   return {
     points,
+    walletStatus,
+    balanceCheckedAt,
     lastEarned,
     inventory,
     shopItems,

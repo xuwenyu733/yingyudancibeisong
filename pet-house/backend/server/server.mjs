@@ -113,7 +113,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
         const me=await getIdentity();if(!me.accountKey.startsWith('learner-'))return json(res,403,{ok:false,message:'请从学习账号进入仓鼠屋'});
         guard('life:'+me.accountKey,{max:120,concurrency:2});
         if(path==='/api/v1/life/state'&&req.method==='GET')return json(res,200,await life.state(me.accountKey,{album:url.searchParams.get('album')==='1',receipt:url.searchParams.get('receipt')}));
-        if(path==='/api/v1/life/gallery'&&req.method==='GET')return json(res,200,await life.gallery(me.accountKey,{page:Number(url.searchParams.get('page')||0),favorites:url.searchParams.get('favorites')==='1'}));
+        if(path==='/api/v1/life/gallery'&&req.method==='GET')return json(res,200,await life.gallery(me.accountKey,{page:Number(url.searchParams.get('page')||0),favorites:url.searchParams.get('favorites')==='1',cursor:url.searchParams.get('cursor')}));
         if(path==='/api/v1/life/action'&&req.method==='POST'){
           if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
           return json(res,200,await life.act(me.accountKey,await body(req,220000)));

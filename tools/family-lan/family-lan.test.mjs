@@ -200,3 +200,14 @@ test('真实 HTTPS 配对、换地址、隔离家庭信息、流式音频与小�
   trusted=false;
   assert.equal((await get('/api/v1/status',{cookie})).status,503);
 });
+
+test('independent device list and removal survive pairing service restart',async t=>{
+  const state=await temp(t),file=join(state,'devices.json'),secret=randomBytes(32);
+  const p=pairing(secret,Date.now,file);
+  const register=id=>({headers:{cookie:p.exchange(p.fresh().code,id).cookie.split(';')[0]}});
+  const a=register('first'),b=register('second');
+  assert.equal(p.list().length,2);
+  p.forget(p.list()[0].id);
+  const second=pairing(secret,Date.now,file);
+  assert(!second.authorized(a));assert(second.authorized(b));assert.equal(second.list().length,1);
+});

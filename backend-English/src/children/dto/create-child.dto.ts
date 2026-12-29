@@ -9,7 +9,7 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateIf,
+  ValidateIf, Matches,
 } from 'class-validator';
 
 function trimString({ value }: { value: unknown }): unknown {
@@ -21,6 +21,7 @@ export class CreateChildDto {
   @IsString()
   @MinLength(1)
   @MaxLength(12)
+  @Matches(/^[^<>\u0000-\u001f\u007f]+$/, {message:'昵称请勿包含尖括号或换行。'})
   nickname!: string;
 
   @IsInt()

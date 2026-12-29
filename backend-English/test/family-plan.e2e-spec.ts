@@ -86,7 +86,7 @@ describe('Family plans, pacing and shared reminders', () => {
     await post(endpoint).send({...next,expectedTextbookId:'pep-g3b-v1'}).expect(409);
     await api().post('/api/'+endpoint).auth(token,{type:'bearer'}).send(next).expect(403);
     const saved = reply.child(await post(endpoint).send(next).expect(201));
-    expect(saved).toEqual({...original, grade:4,textbookId:next.textbookId});
+    expect(saved).toEqual({...original, grade:4,textbookId:next.textbookId,previousGrade:3,previousBook:original.textbookId});
     expect(reply.child(await post(endpoint).send(next).expect(201))).toEqual(saved);
     const back = reply.review(await get('study/review').expect(200));
     expect(back.words.map(w=>w.id)).toContain(word.id);
@@ -114,7 +114,7 @@ describe('Family plans, pacing and shared reminders', () => {
     await post('reminders/enabled').send({}).expect(400);
     const chosen = reply.reminder(await post('reminders/enabled').send({reminderTime:'19:30'}).expect(201));
     expect(chosen).toMatchObject({enabled:false,studiedToday:true,unstudiedCount:1,reminderTime:'19:30'});
-    await post('reminders/accept').send({}).expect(201);
+    await post('reminders/accept').send({expectedVersion:chosen.version}).expect(201);
     const secondDevice = reply.family(await api().post('/api/auth/family/login').send(auth).expect(201)).token;
     expect(reply.reminder(await get('reminders/status',secondDevice).expect(200)).reminderTime).toBe('19:30');
     const reminder = app.get(RemindersService);
@@ -150,8 +150,11 @@ describe('Family plans, pacing and shared reminders', () => {
       await db.parent.update({where:{id:parentId},data:{openid:'synthetic-'+randomUUID()}});
       Object.assign(process.env,{WECHAT_APPID:'synthetic',WECHAT_SECRET:'synthetic',WECHAT_DEV_LOGIN:'0',WECHAT_SUBSCRIBE_TEMPLATE_ID:'synthetic'});
       const run = () => app.get(RemindersService).runDailyCheck(() => new Date(shanghaiDate()+'T21:30:00+08:00'),true);
-      await post('reminders/enabled').send({enabled:false}).expect(201);
-      await post('reminders/accept').send({}).expect(201);
+      const beforeClosing=reply.reminder(await get('reminders/status').expect(200));
+      const disabled=reply.reminder(await post('reminders/enabled').send({enabled:false}).expect(201));
+      await post('reminders/accept').send({expectedVersion:beforeClosing.version}).expect(409);
+      expect(reply.reminder(await get('reminders/status').expect(200)).enabled).toBe(false);
+      await post('reminders/accept').send({expectedVersion:disabled.version}).expect(201);
       expect((await run()).failed).toBe(1);
       await post('reminders/accept').send({}).expect(201);
       expect((await run()).skipped).toBe(1);

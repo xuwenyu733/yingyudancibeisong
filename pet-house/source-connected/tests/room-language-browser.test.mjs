@@ -153,6 +153,8 @@ test('room English lesson plays recorded audio, accepts a real 3D click, survive
     await lesson.getByRole('button', { name: '看中文提示' }).click();
     await lesson.getByRole('button', { name: '收起中文提示' }).click();
     assert.equal(await lesson.locator('.room-language-cue').isVisible(), false);
+    assert.equal(await lesson.locator('.room-language-transcript').isVisible(), false);
+    await lesson.getByRole('button', { name: '显示英文字幕' }).click();
     assert.equal(await lesson.locator('.room-language-transcript').isVisible(), true);
     await lesson.getByRole('button', { name: '收起英文字幕' }).click();
     assert.equal(await lesson.locator('.room-language-transcript').isVisible(), false);

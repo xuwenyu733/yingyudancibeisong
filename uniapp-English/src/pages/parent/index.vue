@@ -1,10 +1,10 @@
 <template>
-  <view class="page">
+  <view ref="familyRoot" class="page">
 
     <view class="hero-row">
       <view class="hero-copy">
         <view class="title-wrap">
-          <text class="title">家长中心</text>
+          <text class="title" role="heading" aria-level="1">家长中心</text>
           <text class="spark a">✦</text>
           <text class="spark b">✧</text>
         </view>
@@ -13,9 +13,10 @@
       <button class="home-pill" @click="goHome">‹ 返回孩子的学习页</button>
     </view>
 
-    <view v-if="askingLeave" class="goal-shade">
+    <view v-if="askingLeave && !guardianOpen" class="goal-shade">
       <view class="goal-confirm" role="dialog" aria-modal="true" aria-label="目标尚未保存">
-        <text class="section-title">目标尚未保存</text>
+        <text v-if="goalMessage" role="status">{{goalMessage}}</text>
+        <text class="section-title" role="heading" aria-level="2">目标尚未保存</text>
         <text>当前选择每天 {{goal}} 个新词，{{ pacing ? '已开启' : '已关闭' }}复习预留。</text>
         <text v-if="goalConflict">目标已在别处更新，请继续编辑并核对。</text>
         <button class="btn" :disabled="goalSaving || goalConflict" @click="decideLeave('save')">保存后离开</button>
@@ -58,7 +59,7 @@
             :aria-expanded="childSheetOpen" @click="openChildSheet">切换孩子</button>
         </view>
 
-        <text class="muted hint">切换词书后，已学记录会保留</text>
+        <text class="muted hint">{{ gradeBooks.length ? "切换词书后，已学记录会保留" : "当前年级暂无可用词书，点刷新档案重试。" }}</text>
         <button class="action-chip add-chip" @click="goCreate">添加孩子</button>
       </view>
     </view>
@@ -70,12 +71,13 @@
       <button class="btn btn-line" v-if="nextBooks.length" :disabled="updating || promoting" :aria-expanded="!!promotion" @click="panels.togglePromotion()">
         {{promotion ? '取消升年级' : '升至' + gradeLabel(current.grade + 1)}}
       </button>
+      <button v-if="current.previousGrade && current.previousBook && !promotion" class="btn btn-line" :disabled="promoting || goalSaving" @click="askUndo">恢复上次年级</button>
       <template v-if="promotion">
-        <text>{{ subtitle(current) }} 将升至{{ gradeLabel(current.grade + 1) }}。原来的成绩、待复习词和积分都会保留。确认后不能在这里降级。</text>
+        <text>{{ subtitle(current) }} 将升至{{ gradeLabel(current.grade + 1) }}。原来的成绩、待复习词和积分都会保留。误操作可申请恢复上一次年级。</text>
         <OptionPicker label="下一年级教材" :range="promotionLabels" :value="promotionIndex" :disabled="promoting" @change="pickPromotion">
           <view class="select-field"><text class="select-text">{{promotionLabels[promotionIndex]}}</text><text class="chevron">▾</text></view>
         </OptionPicker>
-        <button class="btn" :disabled="updating || goalSaving || promoting" @click="panels.promote()">确认升年级</button>
+        <button class="btn" :disabled="updating || goalSaving || promoting || promotion==='select:'" @click="panels.promote()">确认升年级</button>
       </template>
       <text role="status" v-if="promotionNotice || planError">{{planError || promotionNotice}}</text>
     </view>
@@ -147,7 +149,7 @@
     <view v-else-if="!report" class="card" role="status">正在读取周报…</view>
     <template v-if="report">
     <view class="section-head">
-      <text class="section-title">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
+      <text class="section-title" role="heading" aria-level="2">近 7 天 · {{ report?.period?.start }} 至 {{ report?.period?.end }}</text>
     </view>
 
     <view class="card overview">
@@ -179,7 +181,7 @@
 
     <view class="card trail">
       <view class="row-between">
-        <text class="section-title">这一周的学习足迹</text>
+        <text class="section-title" role="heading" aria-level="2">这一周的学习足迹</text>
         <button class="link" @click="goReport">查看完整周报 ›</button>
       </view>
       <text v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</text>
@@ -201,17 +203,17 @@
     <LearningEvidence class="week-evidence" :report="report" />
     </template>
     <view class="card remind">
-      <text class="section-title">学习提醒</text>
+      <text class="section-title" role="heading" aria-level="2">学习提醒</text>
       <view v-if="reminderError" role="alert">提醒暂不可用。{{ reminderError }}<button class="btn btn-line" @click="panels.reloadReminder()">重试提醒</button></view>
       <view v-else-if="!reminder" role="status">正在读取提醒…</view>
       <template v-else>
       <view class="switch-row">
         <text class="switch-label">每日提醒</text>
-        <switch :key="reminderReset" color="#2eb086" :checked="reminder?.enabled" :disabled="updating || !reminder" @change="onToggle" />
+        <switch :key="reminderReset" color="#2eb086" :checked="reminder?.enabled" :disabled="promoting || updating || !reminder" @change="onToggle" />
       </view>
       <view class="time-row">
         <text class="switch-label">提醒时间（北京时间）</text>
-        <OptionPicker label="提醒时间" :disabled="updating || !reminder" :range="timeOptions" :value="timeIndex" @change="onTime">
+        <OptionPicker label="提醒时间" :disabled="promoting || updating || !reminder" :range="timeOptions" :value="timeIndex" @change="onTime">
           <view class="select-field time-select">
             <text class="select-text">{{ timeOptions[timeIndex] }}</text>
             <text class="chevron">▾</text>
@@ -219,17 +221,21 @@
         </OptionPicker>
       </view>
       <text v-if="legacyTime && !reminder?.reminderTime" class="muted tip-line">旧版曾在本机记录 {{ legacyTime }}，重新选择后保存到家庭。</text>
-      <text class="muted tip-line">全家共用。到点后还有孩子未练习，每天最多提醒一次。</text>
+      <text class="muted tip-line">全家共用。到点后还有孩子未练习，每天最多提醒一次。</text><text class="muted">{{!reminder.enabled ? "当前提醒关闭" : reminder.reminderTime ? "提醒按北京时间 "+reminder.reminderTime : "按服务器定时安排，具体时间由管理员设置"}}{{reminder.latestState ? "。"+reminder.latestState : ""}}{{reminder.nextGrantDay ? "。下个可用日期 "+reminder.nextGrantDay : ""}}</text><text v-if="reminder.refreshPending" role="status">设置已保存，状态需重读。请点刷新档案。</text>
       <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '当前仅支持预览，不会发送微信消息。' : '需在小程序授权并由服务端定时检查。' }}</text>
       <view class="auth-row">
-        <!-- #ifdef MP-WEIXIN -->
-        <button v-if="reminder?.mode === 'wechat'" class="auth-left" @click="subscribe">
+          <!-- #ifndef MP-WEIXIN -->
+          <text v-if="reminder?.mode==='wechat'" class="muted">微信通知{{reminder.accepted ? '已授权' : '待授权，去微信小程序的家长中心开启'}}</text>
+          <!-- #endif -->
+          <!-- #ifdef MP-WEIXIN -->
+          <text v-if="reminder?.mode==='wechat' && !canSubscribe" class="muted">当前版本未配置微信订阅</text>
+          <button v-if="reminder?.mode === 'wechat' && canSubscribe" :disabled="subscribing || promoting || updating" class="auth-left" @click="subscribe">
           <text class="wx">💬</text>
           <text class="muted">微信通知{{ reminder?.accepted ? "已授权" : "待授权" }}</text>
           <text class="info">›</text>
         </button>
         <!-- #endif -->
-        <button class="setup-chip" :disabled="testing || updating" @click="testSend">
+        <button class="setup-chip" :disabled="testing || updating || promoting" @click="testSend">
           {{ testing ? "正在预览…" : "测试提醒" }}
         </button>
       </view>
@@ -244,7 +250,7 @@
       />
       <view class="tip-copy">
         <text class="tip-title">陪伴小建议</text>
-        <text class="muted">先肯定坚持，再一起复习还没记牢的单词。</text>
+        <text class="muted">{{report?.wrongTop?.length ? '先肯定坚持，再一起复习还没记牢的单词。' : '今天找个刚学过的词，请孩子换一个场景说句话。'}}</text>
       </view>
     </view>
 
@@ -253,17 +259,24 @@
       <text class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</text>
       <button class="btn btn-line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
       <view v-for="device in devices" :key="device.id" class="device-row">
-        <text class="device-name">{{ device.name }}{{ device.current ? ' · 当前登录' : '' }}</text>
+        <text class="device-name">{{ device.alias || device.name }}{{ device.current ? ' · 当前登录' : '' }}</text>
         <text class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</text>
+        <button v-if="renaming!==device.id" class="btn btn-line" :disabled="loadingDevices" @click="editAlias(device)">设置设备别称</button>
+        <template v-if="renaming===device.id">
+          <input v-model.trim="aliasText" class="field" aria-label="家庭内设备别称" placeholder="例如学习平板，勿填真实姓名" maxlength="16" />
+          <button class="btn btn-line" :disabled="loadingDevices" @click="saveAlias">保存别称</button>
+          <button class="btn btn-line" :disabled="loadingDevices" @click="cancelRevoke">取消命名</button>
+        </template>
         <button v-if="!device.current && selectedDevice !== device.id" class="btn btn-line" :disabled="loadingDevices" @click="selectDevice(device.id)">让这次登录退出</button>
         <view v-if="selectedDevice === device.id" class="device-fields">
           <text>仅退出选中的登录。原设备上还没同步的内容不会传过来。</text>
-          <input v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
-          <input v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+          <input id="device-account" v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
+          <input id="device-password" v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
           <button class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>
           <button class="btn btn-line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
         </view>
       </view>
+      <button class="btn btn-line" v-if="deviceCursor" :disabled="loadingDevices" @click="listDevices(true)">更多登录记录（共 {{deviceCount}} 项）</button>
       <text v-if="deviceNotice" role="status">{{ deviceNotice }}</text>
     </view>
     <!-- #ifdef H5 -->
@@ -272,30 +285,32 @@
       <text class="muted">在旧离线版的家长中心导出学习文件，选择后先核对。会另建档案，保留旧档和当前账号的记录。</text>
       <button class="btn btn-line" :disabled="importing" @click="chooseArchive">选择离线学习文件</button>
       <view v-if="lockedFile" class="device-fields">
-        <input :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
+        <input id="transfer-code" :key="'archive-key-'+credentialRevision" :disabled="importing" v-model="filePassword" class="field" password aria-label="迁移口令" placeholder="请输入迁移口令" maxlength="128" />
         <button class="btn" :disabled="importing || filePassword.length < 10" @click="unlockArchive">在本机解锁</button>
         <button class="btn btn-line" @click="clearTransfer">取消</button>
       </view>
       <view v-if="transfer" class="device-fields">
         <text>{{ transfer.nickname }} · {{ transfer.grade }} 年级 · 已学 {{ transfer.count }} 词</text>
+        <text class="muted">{{transfer.summary}}</text>
         <text class="muted">迁入教材、目标、复习进度和错词。未完成的练习、成绩、积分和小屋相册仍留在旧版。请家长核对接收档案的家庭账号。</text>
-        <input v-model.trim="importAccount" class="field" aria-label="接收档案的家庭账号" placeholder="家庭账号" maxlength="32" />
-        <input :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" class="field" :password="true" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
-        <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在核对记录…' : '确认迁入新档案' }}</button>
+        <input id="transfer-account" v-model.trim="importAccount" class="field" aria-label="接收档案的家庭账号" placeholder="家庭账号" maxlength="32" />
+        <input id="transfer-password" :key="'archive-confirm-'+credentialRevision" :disabled="importing" v-model="importPassword" class="field" :password="true" aria-label="迁移确认密码" placeholder="输入家庭密码确认" maxlength="128" />
+        <button class="btn" :disabled="importing || !importAccount || importPassword.length < 10" @click="restoreArchive">{{ importing ? '正在核对记录…' : transfer.count ? '确认迁入新档案' : '只迁入档案设置' }}</button>
         <button class="btn btn-line" :disabled="importing" @click="clearTransfer">取消</button>
       </view>
       <text v-if="transferMessage" role="status">{{ transferMessage }}</text>
     </view>
     <!-- #endif -->
     <view class="card family-practice">
-      <button class="btn btn-line" @click="showBind = !showBind">{{ connected ? '家庭账号恢复与小屋权限' : '换设备时如何找回档案' }}</button>
+      <button class="btn btn-line" :aria-expanded="showBind" @click="toggleBind">{{ connected ? '家庭账号恢复与小屋权限' : '换设备时如何找回档案' }}</button>
       <view v-if="showBind" class="family-practice">
         <text v-if="connected" class="muted">换设备时用同一个家庭账号登录，选择同一个孩子。需要更新恢复码或调整权限时，请在下方验证身份。</text>
         <text v-else class="muted">给当前家庭绑定账号，之后可以在电脑和手机继续学习。</text>
-        <input v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" :placeholder="connected ? '家庭账号' : '设置家庭账号'" />
-        <input v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" :placeholder="connected ? '家庭密码' : '设置至少 10 个字符的密码'" />
+        <input id="permission-account" :disabled="binding" v-model.trim="loginName" class="field" maxlength="32" aria-label="家庭账号" :placeholder="connected ? '家庭账号' : '设置家庭账号'" />
+        <input id="permission-password" :key="privateEpoch" :disabled="binding" v-model="loginPassword" class="field" :password="true" maxlength="128" aria-label="密码" :placeholder="connected ? '家庭密码' : '设置至少 10 个字符的密码'" />
         <PrivacyNotice v-if="!connected" v-model="bindingConsent" />
         <button v-if="!connected" class="btn" :disabled="binding || !loginName || loginPassword.length < 10" @click="connectFamily">绑定当前家庭</button>
+        <text class="muted">生成新恢复码会使旧码失效。获取后请先私下保存，收起面板或离开页面会清除显示。</text>
         <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="getRecoveryCode">用已有密码生成恢复码</button>
         <view v-if="connected && currentId" class="family-practice">
           <text class="muted">家长验证后可修改小屋权限。好友分享最多 7 天，关闭即撤下。私聊最多 30 天，关闭后无法读写，清空记录请单独操作。</text>
@@ -309,6 +324,7 @@
           <button class="btn btn-line" :disabled="binding || !loginName || loginPassword.length < 10" @click="confirmRoomPrivacy(true)">清空孩子全部私聊</button>
         </view>
         <text v-if="bindingMessage" role="status" selectable>{{ bindingMessage }}</text>
+        <button class="btn" v-if="sensitiveResult" @click="clearCredentials">已保存，隐藏恢复码</button>
       </view>
     </view>
     <button class="btn btn-line logout" @click="logout">退出登录</button>
@@ -334,7 +350,12 @@ import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { changeRoomChat } from '../../utils/room-bridge';
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from "vue";
+// #ifdef H5
+import { useH5InputLabels } from '../../utils/h5-input-labels';
+const familyRoot = ref<unknown>();
+useH5InputLabels(familyRoot,['permission-account','permission-password','device-account','device-password','transfer-account','transfer-password','transfer-code','data-owner','data-password','confirm-deletion']);
+// #endif
 import { useFamilyPanels } from '../../utils/family-panels';
 import { onShow, onHide, onUnload, onBackPress } from "@dcloudio/uni-app";
 import {
@@ -377,10 +398,44 @@ const testing = ref(false);
 const childSheetOpen = ref(false);
 const session = useSessionStore();
 const showBind = ref(false);
+function toggleBind() {
+  if (showBind.value) clearCredentials()
+  showBind.value = !showBind.value
+}
 const loginName = ref("");
 const loginPassword = ref("");
 const binding = ref(false);
 const bindingMessage = ref("");
+
+const privateEpoch = ref(0)
+const sensitiveResult = ref(false)
+function clearCredentials() {
+  loginPassword.value = bindingMessage.value = ''
+  sensitiveResult.value = false
+  privateEpoch.value++
+}
+// #ifdef H5
+let privacyDelay: ReturnType<typeof setTimeout> | undefined
+function restoreFocus() { clearTimeout(privacyDelay) }
+function loseFocus() { restoreFocus(); privacyDelay = setTimeout(clearCredentials, 30000) }
+function hiddenCredentials() { if (document.hidden) clearCredentials() }
+onMounted(() => {
+  window.addEventListener('blur', loseFocus)
+  window.addEventListener('focus', restoreFocus)
+  document.addEventListener('visibilitychange', hiddenCredentials)
+})
+onUnmounted(() => {
+  restoreFocus()
+  window.removeEventListener('blur', loseFocus)
+  window.removeEventListener('focus', restoreFocus)
+  document.removeEventListener('visibilitychange', hiddenCredentials)
+})
+// #endif
+let previewTurn = 0
+function changedReminder() {
+  previewTurn++
+
+}
 async function setRoomChat(enabled?: boolean, visitsEnabled?: boolean, sharingEnabled?: boolean, clearChat?: boolean) {
   const profile = scope.start();
   if (!profile || binding.value || !currentId.value || !loginName.value || loginPassword.value.length < 10) return;
@@ -403,10 +458,17 @@ async function getRecoveryCode() {
   binding.value = true;
   bindingMessage.value = '';
   try {
+    const epoch=privateEpoch.value
     const result = await issueFamilyRecoveryCode(loginName.value.trim(), loginPassword.value);
-    if (scope.current(profile)) bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode;
+    if (scope.current(profile) && epoch===privateEpoch.value) {
+      sensitiveResult.value=true
+      bindingMessage.value = '请私下保存此一次性恢复码。重新生成会使旧码失效。' + result.recoveryCode
+    }
   } catch (error) {
-    if (scope.current(profile)) bindingMessage.value = errorMessage(error);
+    const status = (error as {status?:number}).status
+    if (scope.current(profile)) bindingMessage.value = (!status || status === 408 || status >= 500)
+      ? '没有收到更新结果。旧恢复码可能已失效，请先保持登录，联网后重新生成并保存新码。'
+      : errorMessage(error)
   } finally {
     if (scope.current(profile)) { loginPassword.value = ''; binding.value = false; }
   }
@@ -478,10 +540,12 @@ function barHeight(count: number) {
 
 const { choosingArchive, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
-  closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
+  closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
   closeDevices();
+  clearCredentials()
+  changedReminder()
   panels.reset();
   resetGoal();
   hideChildSheet(false);
@@ -504,11 +568,26 @@ const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSu
   goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, changedElsewhere, applyRemoteGoal, confirmLeave, askingLeave, decideLeave,
   watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
 const panels = useFamilyPanels(scope, children, () => current.value, books, reminder, report, applyRemoteGoal, () => updating.value || switching.value || goalSaving.value);
+import { syncGoalDialog } from '../../utils/dialog-focus';
+function askUndo() {
+ const name=current.value?.nickname
+ if(!name)return
+ const selected=current.value?.id
+ const message='恢复“'+name+'”上次升年级前的词书和年级？历史记录会保留。'
+ uni.showModal({title:"撤销升年级",content:message,success:r=>{if(r.confirm&&current.value?.id===selected)void panels.undoPromotion()}})
+}
+// #ifdef H5
+watch([askingLeave,guardianOpen],async ([open,verifying])=>{
+  await nextTick()
+  syncGoalDialog(open&&!verifying,()=>{void decideLeave('stay')})
+})
+onUnmounted(()=>syncGoalDialog(false,()=>{}))
+// #endif
 const { subtitle, hasDuplicate, bookError, reminderError, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels;
-const promotionLabels = computed(() => nextBooks.value.map(b=>bookLabel(b)));
-const promotionIndex = computed(() => Math.max(0,nextBooks.value.findIndex(b=>b.id===promotion.value)));
+const promotionLabels = computed(() => ['请选择下一年级教材',...nextBooks.value.map(b=>bookLabel(b))]);
+const promotionIndex = computed(() => Math.max(0,1+nextBooks.value.findIndex(b=>b.id===promotion.value)));
 function pickPromotion(e:{detail:{value:number|string}}) {
-  const book=nextBooks.value[Number(e.detail.value)];
+  const book=nextBooks.value[Number(e.detail.value)-1];
   if(book && !promoting.value) promotion.value=book.id;
 }
 const { loading, loadError, load } = scope;
@@ -593,7 +672,7 @@ async function onTextbook(event: { detail: { value: string | number } }) {
   panels.invalidate();
   updating.value = true;
   try {
-    const saved = await updateChildTextbook(child.id, book.id);
+    const saved = await updateChildTextbook(child.id, book.id,{fromTextbookId:child.textbookId||''});
     if (!scope.current(profile)) return;
     if (saved.id !== child.id || saved.textbookId !== book.id) throw new Error("未确认教材，请重新选择。");
     child.textbookId = saved.textbookId;
@@ -612,7 +691,8 @@ async function onToggle(event: Event | {detail:{value:boolean}}) {
   panels.invalidate(true);
   updating.value = true;
   try {
-    const result = await setReminderEnabled(detail.value);
+    changedReminder()
+    const result = await setReminderEnabled(detail.value, reminder.value?.version);
     if (scope.current(profile)) reminder.value = result;
   } catch (error) {
     if (!scope.current(profile)) return;
@@ -632,7 +712,8 @@ async function onTime(event: { detail: { value: string | number } }) {
   panels.invalidate(true);
   updating.value = true;
   try {
-    const saved = await setReminderTime(time);
+    changedReminder()
+    const saved = await setReminderTime(time, reminder.value?.version);
     if (!scope.current(profile)) return;
     if ((saved.reminderTime ?? '') !== time) throw new Error("提醒时间未确认，请稍后重试。");
     reminder.value = saved;
@@ -644,12 +725,15 @@ async function onTime(event: { detail: { value: string | number } }) {
   } finally { if (scope.current(profile)) updating.value = false; }
 }
 
+const subscribing = ref(false)
+const canSubscribe = !!import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID
 async function subscribe() {
   const templateId = import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID as string | undefined;
+  if (subscribing.value || promoting.value || updating.value) return;
   if (!templateId) {
     uni.showModal({
       title: "暂时无法订阅微信提醒",
-      content: "请稍后重试。孩子可以照常学习。",
+      content: "当前版本暂未配置微信提醒。孩子可以照常学习。",
       showCancel: false,
     });
     return;
@@ -657,6 +741,8 @@ async function subscribe() {
   const startedFor = scope.start();
   if (!startedFor) return;
   try {
+    const expectedVersion=reminder.value?.version
+    subscribing.value=true
     const result = await new Promise<Record<string, string>>((resolve, reject) => {
       uni.requestSubscribeMessage({
         tmplIds: [templateId],
@@ -669,22 +755,25 @@ async function subscribe() {
       uni.showToast({ title: "未授权订阅", icon: "none" });
       return;
     }
-    const updated = await acceptReminder();
+    const updated = await acceptReminder(expectedVersion);
     if (!scope.current(startedFor)) return;
     reminder.value = updated;
     uni.showToast({ title: "授权成功", icon: "success" });
   } catch (error) {
     if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
-  }
+  } finally { subscribing.value=false }
 }
 
 async function testSend() {
+  if (promoting.value) return
   if (testing.value) return;
   const startedFor = scope.start();
   if (!startedFor) return;
   testing.value = true;
   try {
-    const result = await previewReminder();
+    const turn = ++previewTurn
+    const result = await previewReminder()
+    if (turn !== previewTurn) return;
     if (!scope.current(startedFor)) return;
     uni.showModal({
       title: "提醒预览",
@@ -711,12 +800,25 @@ async function goHome() {
   uni.switchTab({ url: "/pages/home/index" });
 }
 async function logout() { if (await confirmLeave()) privacyPanel.value?.logout() }
-onBackPress(() => {
-  if (!goalChanged.value || !scope.start()) return false;
-  if (askingLeave.value) void decideLeave('stay');
-  else void goHome();
-  return true;
-});
+function handleParentBack() {
+  if(privacyPanel.value?.handleBack())return true
+  if(askingLeave.value){void decideLeave('stay');return true}
+  if(childSheetOpen.value){hideChildSheet(true);return true}
+  if(promotion.value){panels.togglePromotion();return true}
+  if(showBind.value){toggleBind();return true}
+  if(goalChanged.value){void goHome();return true}
+  return false
+}
+// #ifdef H5
+const onParentBack=()=>{if(!handleParentBack())void goHome();return true}
+type BackWindow=Window & {wordQuestParentBack?:()=>boolean}
+const registerBack=()=>{(window as BackWindow).wordQuestParentBack=onParentBack}
+function detachBack(){
+  const w=window as BackWindow
+  if(w.wordQuestParentBack===onParentBack)delete w.wordQuestParentBack
+}
+// #endif
+onBackPress(handleParentBack);
 // #ifdef H5
 function guardTab(event:MouseEvent) {
   const tab=(event.target as HTMLElement)?.closest<HTMLElement>('.uni-tabbar__item');
@@ -743,6 +845,7 @@ onShow(() => {
     if (scope.start()) return;
   }
   // #ifdef H5
+  registerBack();
   document.addEventListener('click',guardTab,true);
   window.addEventListener('beforeunload',protectDraft);
   // #endif
@@ -750,7 +853,9 @@ onShow(() => {
   watchGoal();
 });
 function leaveParent() {
+  clearCredentials()
   // #ifdef H5
+  detachBack();
   document.removeEventListener('click',guardTab,true);
   window.removeEventListener('beforeunload',protectDraft);
   // #endif

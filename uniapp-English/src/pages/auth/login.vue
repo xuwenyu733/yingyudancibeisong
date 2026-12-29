@@ -4,7 +4,7 @@
       <view class="brand-row">
         <image class="brand-logo" aria-hidden="true" src="/static/illustrations/fox.png?v=20261110w" mode="aspectFit" />
         <view>
-          <text class="brand-title">单词闯关</text>
+          <text class="brand-title" role="heading" aria-level="2">单词闯关</text>
           <text class="brand-sub">小学 · 初中</text>
         </view>
       </view>
@@ -28,7 +28,7 @@
 
       <view class="stages">
         <button
-          class="stage" :aria-pressed="stage === 'primary'"
+          :disabled="loading" class="stage" :aria-pressed="stage === 'primary'"
           :class="{ active: stage === 'primary' }"
           @click="chooseStage('primary')"
         >
@@ -38,7 +38,7 @@
           <text class="muted">1—6年级</text>
         </button>
         <button
-          class="stage" :aria-pressed="stage === 'junior'"
+          :disabled="loading" class="stage" :aria-pressed="stage === 'junior'"
           :class="{ active: stage === 'junior' }"
           @click="chooseStage('junior')"
         >
@@ -64,23 +64,25 @@
         <text v-if="recovering" class="muted full">{{ codeHint }}</text>
         <text v-if="pairedPreview" class="muted full">已连接家庭电脑。使用和电脑相同的家庭账号，选同一个孩子继续学习。</text>
         <label for="family-username" data-native-input-label="family-username">家庭账号</label>
-        <input id="family-username" v-model.trim="username" class="field" aria-label="家庭账号" aria-description="字母、数字或 . _ -" maxlength="32" placeholder="字母、数字或 . _ -" />
+        <input id="family-username" :disabled="loading" v-model.trim="username" class="field" aria-label="家庭账号" aria-description="字母、数字或 . _ -" maxlength="32" placeholder="字母、数字或 . _ -" />
         <label v-if="recovering" for="family-recovery" data-native-input-label="family-recovery">一次性恢复码</label>
-        <input v-if="recovering" id="family-recovery" class="field" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
+        <input v-if="recovering" id="family-recovery" class="field" :disabled="loading" v-model.trim="recoveryCode" maxlength="32" aria-label="一次性恢复码" />
         <label for="family-password" data-native-input-label="family-password">{{ recovering ? '新密码' : '密码' }}</label>
-        <input id="family-password" :key="passwordVersion" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="true" maxlength="128" placeholder="至少 10 个字符" confirm-type="done" @confirm="onConfirm" />
+        <input id="family-password" :key="passwordVersion" :disabled="loading" v-model="password" class="field" :aria-label="recovering ? '新密码' : '密码'" aria-description="至少 10 个字符" :password="!visiblePassword" autocomplete="current-password" maxlength="128" placeholder="至少 10 个字符" confirm-type="done" @confirm="onConfirm" />
         <!-- #ifndef MP-WEIXIN -->
         <PrivacyNotice v-if="creating || needsConsent" v-model="consent" />
         <!-- #endif -->
-        <button class="btn" :class="{ full: creating || recovering || !!uncertain }" :disabled="loading || ((creating || needsConsent) && !consent) || !username || password.length < 10 || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : uncertain === 'reset' ? '用新密码登录核对' : uncertain ? '用刚设置的密码登录核对' : "进入学习" }}</button>
-        <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || password.length < 10" @click="login(true)">进入家长中心</button>
-        <button v-if="!recovering" class="account-link" :disabled="loading" @click="dismissAttempt(); creating = !creating; consent = false">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
-        <button v-if="!creating" class="account-link" :disabled="loading" @click="dismissAttempt(); recovering = !recovering; password = ''; recoveryCode = ''">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
+        <button class="show-password" :disabled="loading" :aria-pressed="visiblePassword" @blur="visiblePassword=false" @click="visiblePassword=!visiblePassword">{{ visiblePassword ? "隐藏密码" : "查看密码" }}</button>
+        <button class="btn" :class="{ full: creating || recovering || !!uncertain }" :disabled="loading || ((creating || needsConsent) && !consent) || !username || !enough || (recovering && recoveryCode.length !== 32)" @click="login(false)">{{ recovering ? "重置密码并登录" : creating ? "创建家庭并开始" : uncertain === 'reset' ? '用新密码登录核对' : uncertain ? '用刚设置的密码登录核对' : "进入学习" }}</button>
+        <button v-if="!creating && !recovering" class="btn btn-line" :disabled="loading || !username || !enough" @click="login(true)">进入家长中心</button>
+        <button v-if="!recovering" class="account-link" :disabled="loading" @click="changeMode(); creating = !creating">{{ creating ? "使用已有家庭账号" : "创建家庭账号" }}</button>
+        <button v-if="!creating" class="account-link" :disabled="loading" @click="changeMode(); recovering = !recovering">{{ recovering ? '返回登录' : '用恢复码找回账号' }}</button>
         <button v-if="browserEnabled && !recovering" class="btn btn-line trial" :disabled="loading" @click="login(false, true)">{{ boundDevice ? '开始新的独立体验' : '本机体验' }}</button>
       </view>
       </template>
+      <button v-if="optionError && !recovering" :disabled="optionBusy" class="show-password" @click="reloadOptions">其他登录方式暂时没读到，点此重试</button>
       <view v-if="errorText" class="login-error" role="alert">{{ errorText }}</view>
-      <text class="muted tip">请用昵称。本机体验仅限个人设备和虚构资料。</text>
+      <text v-if="browserEnabled" class="muted tip">请用昵称。本机体验仅限个人设备和虚构资料。</text>
 
     </view>
   </view>
@@ -88,7 +90,7 @@
 
 <script setup lang="ts">
 import PrivacyNotice from '../../components/PrivacyNotice.vue'
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch, computed } from "vue";
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
 import { captureLearningSession, learningSessionIsCurrent, requireLearningSession } from '../../utils/learning-session'
@@ -131,6 +133,33 @@ const creating = ref(false);
 const recovering = ref(false);
 const recoveryCode = ref("");
 const passwordVersion = ref(0);
+const optionBusy=ref(false), optionError=ref(false)
+import {onHide} from '@dcloudio/uni-app'
+const visiblePassword=ref(false)
+function conceal(){visiblePassword.value=false}
+onHide(conceal)
+// #ifdef H5
+onMounted(()=>{window.addEventListener('blur',conceal);document.addEventListener('visibilitychange',conceal)})
+onUnmounted(()=>{window.removeEventListener('blur',conceal);document.removeEventListener('visibilitychange',conceal)})
+// #endif
+const enough=computed(()=> Array.from(password.value).length>=10)
+const accountPending=ref('')
+function changeMode() {
+  entry.clear()
+  password.value=recoveryCode.value=errorText.value=''
+  visiblePassword.value=false
+  passwordVersion.value++
+  consent.value=false
+}
+async function reloadOptions(){
+ if(optionBusy.value)return
+ optionBusy.value=true
+ try{browserEnabled.value=(await fetchLoginOptions()).browserEnabled;optionError.value=false}
+ catch{optionError.value=true}
+ finally{optionBusy.value=false}
+}
+watch(username,next=>{ if(uncertain.value && accountPending.value && next.trim()!==accountPending.value)entry.clear() })
+
 const entry = useFamilyEntry()
 const { uncertain } = entry
 function dismissAttempt() { entry.clear(); errorText.value=''; }
@@ -151,12 +180,18 @@ onMounted(async () => {
     if(typeof tip==='string' && tip) { errorText.value=tip; uni.removeStorageSync("wq_exit_message") }
   } catch { /* storage may be unavailable */ }
   // #ifndef MP-WEIXIN
-  try { browserEnabled.value = (await fetchLoginOptions()).browserEnabled; } catch { /* family form still allows retry */ }
+  await reloadOptions()
+  // #ifdef H5
+  window.addEventListener('online',reloadOptions)
+  // #endif
   // #endif
 });
 
 const errorText = ref('')
 const boundDevice = ref('')
+// #ifdef H5
+onUnmounted(()=>window.removeEventListener('online',reloadOptions))
+// #endif
 let active = true
 onUnmounted(() => { active = false })
 
@@ -255,6 +290,8 @@ async function login(parent = false, preview = false, wechat = false) {
         session.setToken(result.token);
       } else {
         if (recovering.value || creating.value) attempt = entry.begin(recovering.value ? 'reset' : 'create')
+      accountPending.value=username.value.trim()
+      visiblePassword.value=false
         const result = recovering.value
           ? await resetFamilyPassword(username.value.trim(), recoveryCode.value.trim(), password.value, consent.value)
           : await familyLogin(username.value.trim(), password.value, creating.value, consent.value);
@@ -325,4 +362,6 @@ async function login(parent = false, preview = false, wechat = false) {
 @media(max-height:710px){.intro {min-height:74px;margin:4px 0 10px;} .box-head .muted,.head-img{display:none;} .box-head{justify-content:flex-end;} .headline{font-size:20px;} .tip{margin-top:5px;}}
 @media(max-width:355px){.account-link {font-size:12px;} .stage-icon{display:none;} .stage{grid-template-columns:1fr;} .hero-art{width:49%;} .head-img{width:46px;}}
 .hero-art {border-radius:45%;mask-image:radial-gradient(ellipse at center,black 58%, transparent 75%);}
+.show-password {grid-column:1/-1;justify-self:end;align-self:end;min-height:40px;background:transparent;border:none;color:#126253;font-weight:600;padding:4px 10px;cursor:pointer;margin:0}
+.show-password::after{border:0}
 </style>

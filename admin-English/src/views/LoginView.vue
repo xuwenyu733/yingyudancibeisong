@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
 const session = useSessionStore()
 const router = useRouter()
 const username = ref('')
 const password = ref('')
-const error = ref('')
+const route = useRoute()
+const temporary = ref(true)
+const error = ref(
+  route.query.clear
+    ? '浏览器未确认清理，请关闭全部标签并检查站点数据。'
+    : route.query.expired
+      ? '长时间未操作，请重新登录。'
+      : '',
+)
 const loading = ref(false)
 
 async function submit() {
@@ -15,11 +23,17 @@ async function submit() {
   error.value = ''
   loading.value = true
   try {
-    await session.login(username.value.trim(), password.value)
-    await router.push('/dashboard')
+    await session.login(username.value.trim(), password.value, temporary.value)
+    const next = String(route.query.next || '')
+    await router.replace(
+      ['/dashboard', '/catalog', '/shop', '/tasks', '/users', '/orders', '/admins', '/audits'].includes(next)
+        ? next
+        : '/dashboard',
+    )
   } catch (e) {
     error.value = e instanceof Error ? e.message : '登录失败'
   } finally {
+    password.value = ''
     loading.value = false
   }
 }
@@ -41,6 +55,7 @@ async function submit() {
         <label>
           用户名
           <input
+            :disabled="loading"
             v-model="username"
             autocomplete="username"
             placeholder="请输入用户名"
@@ -50,6 +65,7 @@ async function submit() {
         <label>
           密码
           <input
+            :disabled="loading"
             v-model="password"
             type="password"
             autocomplete="current-password"
@@ -57,6 +73,10 @@ async function submit() {
             required
           />
         </label>
+        <label
+          ><input type="checkbox" style="width: auto" v-model="temporary" :disabled="loading" />仅本标签登录 ·
+          共用设备建议开启</label
+        >
         <p v-if="error" class="err" role="alert">{{ error }}</p>
         <button class="btn" type="submit" :disabled="loading" style="width: 100%">
           {{ loading ? '登录中…' : '进入后台' }}

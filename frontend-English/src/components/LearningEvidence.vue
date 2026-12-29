@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onUnmounted } from 'vue';
+import { useReplyAudio } from '../utils/revisit';
 import { useFamilyPractice, checkDetails, trainingPlan } from '../utils/family-practice';
 import type { SkillFocus, WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
 const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
+const {pronounce,cancel,hint:audioNotice}=useReplyAudio()
+watch(()=>current.value?.id,cancel)
+onUnmounted(cancel)
 watch(() => props.report?.child?.id, reset);
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
 const timeWindows = computed(() => (props.report?.recallWindows || []).filter(item => item.assigned > 0 || item.tested > 0 || (item.late ?? 0) > 0 || !!item.lateSyncPending));
@@ -40,6 +44,8 @@ function train(focus: SkillFocus) {
         <span v-for="row in rows" :key="row.label" class="attempt-count">{{ row.label }} {{ row.count }} 次</span>
       </div>
       <span class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</span>
+      <span v-if="report.assessmentOnlyDays" class="muted">本周另有 {{report.assessmentOnlyDays}} 天只做记忆小测，这些天算入连续天数，不增加练习词次。</span>
+      <span v-if="report.historicalRecall && report.historicalRecall.activeSubmitted" class="muted">在用词的七天测验累计交卷 {{report.historicalRecall.activeSubmitted}} 词，其中按时 {{ report.historicalRecall.activeTimely }} 词。下方按本周开放窗口统计。</span>
     </div>
     <div v-if="timeWindows.length" class="evidence-grid">
       <article v-for="window in timeWindows" :key="window.days" class="recall-window" :class="{ 'recall-month': window.days === 30 }">
@@ -83,8 +89,8 @@ function train(focus: SkillFocus) {
       </div>
       <span class="practice-intro">{{ plan.forecast }}这里只列已安排的词，之后的练习会改变排期。</span>
     </div>
-    <div v-if="!plan && practicedSkills.length" class="skill-line">
-      <span>记得较稳的词 / 累计练过的词</span>
+    <div v-if="practicedSkills.length" class="skill-line">
+      <span>多日稳定表现 / 累计练过的词（词义与听辨含选择题）</span>
       <span v-for="skill in practicedSkills" :key="skill.skill">{{ labels[skill.skill] }} {{ skill.secure }} / {{ skill.attempted }} 词</span>
     </div>
     <div v-if="report.contextEvidence?.length">
@@ -109,7 +115,7 @@ function train(focus: SkillFocus) {
           </template>
         </div>
         <div class="parent-actions">
-          <button type="button" class="family-flip" @click="next">{{ nextLabel }}</button>
+          <button type="button" class="family-flip" @click="next">{{ nextLabel }}</button><button type="button" class="family-flip" v-if="current && revealed && current.audioUrl" @click="pronounce(current)">听这个词</button><span v-if="audioNotice" role="status">{{audioNotice}}</span>
           <button v-if="current && (!revealed || position + 1 < cards.length)" type="button" class="family-close" @click="reset">收起</button>
           <span class="muted">口头练习，不计分</span>
         </div>

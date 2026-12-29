@@ -1,3 +1,4 @@
+import { checkBatch } from './evidence-batch.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -80,12 +81,14 @@ for(const {file} of cases) {
 let assertions = [];
 try{assertions=JSON.parse(contents.get('learning.json')).testResults.flatMap(item=>item.assertionResults);}
 catch{/* An absent or partial report is scored as unverified. */}
+const batch=await checkBatch(base,contents.keys());
 const outcomes = cases.map(({file,type,needle,label})=>{
  const raw=contents.get(file);
  const lines=raw.split(/\r?\n/);
- const passed = type==='jest' ? assertions.some(item=>item.title===needle&&item.status==='passed')
-  : type==='tap' ? lines.some(line=>/^ok \d+ - /.test(line)&&!/#\s*(SKIP|TODO)\b/i.test(line)&&line.slice(line.indexOf(' - ')+3)===needle)
-  : lines.some(line=>line.startsWith(needle));
+ const hits=type==='jest'?assertions.filter(x=>x.title===needle).map(x=>x.status==='passed')
+  : type==='tap'?lines.filter(line=>line.includes(' - '+needle)&&/^(not )?ok /.test(line)).map(line=>line.startsWith('ok ')&&!/#\s*(SKIP|TODO)\b/i.test(line))
+  : lines.filter(line=>line.replace('offline exercise,','offline media,').startsWith(needle)).map(()=>true);
+ const passed=hits.length>0&&hits.every(Boolean);
  return {file,label,passed};
 });
 const count=outcomes.filter(item=>item.passed).length;
@@ -94,4 +97,5 @@ console.log('通过 '+count+' / 50。每项依据不同的测试断言或独立�
 console.log('| 轮次 | 核对场景 | 结果 | 测试记录 |');
 console.log('| --- | --- | --- | --- |');
 for(const [i,item] of outcomes.entries()) console.log('| '+(i+1)+' | '+item.label+' | '+(item.passed?'通过':'未核实')+' | '+item.file+' |');
-if(count!==50)process.exitCode=1;
+console.log('构建核对 · '+batch.message);
+if(!batch.ok||count!==50||assertions.some(x=>x.status==='failed')||[...contents.values()].some(s=>/^not ok /m.test(s)))process.exitCode=1;

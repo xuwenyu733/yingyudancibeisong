@@ -54,7 +54,7 @@ export class AdminAuthService {
     }
     clearLoginFailures(name);
     return {
-      token: this.sign(user.id, user.role as AdminRole, user.passwordHash),
+      token: this.sign(user.id, user.role as AdminRole, user.passwordHash, user.sessionRevision),
       user: this.toPublic(user),
     };
   }
@@ -64,7 +64,7 @@ export class AdminAuthService {
     const user = await this.prisma.adminUser.findUnique({
       where: { id: payload.sub },
     });
-    if (!user || !user.enabled || user.role !== payload.role ||
+    if (!user || !user.enabled || user.role !== payload.role || (user.sessionRevision??0)!==(payload.sessionRevision??0) ||
         !matchesSignature(payload.credentialTag, this.credentialTag(user.id, user.passwordHash))) {
       throw new UnauthorizedException('登录已失效');
     }
@@ -78,10 +78,16 @@ export class AdminAuthService {
       .digest('base64url');
   }
 
-  private sign(userId: string, role: AdminRole, passwordHash: string): string {
+  async endSessions(actor:AdminUserRecord){
+    await this.prisma.adminUser.update({where:{id:actor.id},data:{sessionRevision:{increment:1}}});
+    return {ended:true};
+  }
+
+  private sign(userId: string, role: AdminRole, passwordHash: string, sessionRevision:number): string {
     const payload: AdminTokenPayload = {
       sub: userId,
       typ: 'admin',
+      sessionRevision,
       role,
       credentialTag: this.credentialTag(userId, passwordHash),
       exp: Date.now() + 7 * 24 * 60 * 60 * 1000,

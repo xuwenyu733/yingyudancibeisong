@@ -20,7 +20,7 @@ export function createPetSettings({container,api,perform,requestId}){
  function updateConfirmation(){
   const item=current.pets?.catalog?.find(x=>x.sku===selected);confirmation.hidden=!item;
   if(!item)return;const price=Number(item.price)||0,balance=Number(current.balance)||0,short=balance<price;
-  confirmationText.textContent=`将当前宠物更换为${item.name}，需要 ${price} 积分。当前有 ${balance} 积分。${short?'还差 '+(price-balance)+' 积分。':'确认后只保留这一只宠物。'}`;
+  confirmationText.textContent=`将当前宠物更换为${item.name}，需要 ${price} 积分。当前有 ${balance} 积分。${short?'还差 '+(price-balance)+' 积分。':'只保留一只。以后换回原伙伴仍按当时价格扣积分。'}`;
   confirm.textContent=`确认更换 · ${price}积分`;confirm.disabled=blocked||short||item.sku===current.pets.active;
  }
  function renderChoices(){

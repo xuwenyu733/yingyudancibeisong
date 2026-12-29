@@ -96,6 +96,7 @@ export function caseMismatch(answer: string, expected: string): boolean {
 export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false, contextPrompt?: string) {
   // 'practice' is also a US verb. 'practise' is never the noun.
   const typed = value.normalize('NFKC').trim();
+  if(/(?:\.{3,}|…)/.test(typed) && !/(?:\.{3,}|…)/.test(expected))return false;
   // Sentence-initial Who is a correct inflection of who. WHO is still
   // a different answer. Never apply this exception to a vocabulary card.
   const plain = contextPrompt && /^[\s"'“‘(]*_____/.test(contextPrompt) &&
@@ -172,21 +173,28 @@ export function practiceProgress(state?: Pick<PracticeDraft, 'words' | 'steps' |
   const completed = Math.min(total, before + (state?.picked && !step?.retry ? 1 : 0));
   const position = Math.min(total, before + (step?.retry ? 0 : 1));
   const label = (step?.retry ? '已答 ' : '第 ') + position + ' / ' + total + ' 题';
-  return { label, position, total, retry: !!step?.retry, percent: total ? Math.round(completed * 100 / total) : 0 };
+  const remaining=state?.steps.slice(state.cursor+(state.picked?1:0)).filter(item=>item.retry).length??0;
+  const caption=completed===total&&remaining>0 ? '首答已完成 · 待加练 '+remaining+' 题' : label;
+  return { label:caption, position, total, retry: !!step?.retry, percent: total ? Math.round(completed * 100 / total) : 0 };
 }
 
 // Rebuild the prompt from the persisted step. A missed sound-to-meaning
 // question should not simply show the same four choices again.
-function nextPrompt(state: PracticeDraft): PracticeExercise {
+function nextPrompt(state: PracticeDraft,correct:boolean): PracticeExercise {
   const step = state.steps[state.cursor];
   const word = state.words[step.word];
   const format = step.exercise ?? word.exercise;
   const junior = state.grade <= 2;
   if (word.exercise === 'dictation' || word.exercise === 'tiles') {
-    return state.readingFallbackNow || format === 'write' ? 'write' : word.exercise;
+    if (state.readingFallbackNow) return 'write';
+    if(step.retry&&state.picked==='—')return 'spell';
+    if(step.retry&&(step.round??1)%2===1&&!correct)return format==='dictation'?'tiles':'write';
+    return word.exercise;
   }
   // Preserve an opportunity to repair a typed error (e.g. waetr → water).
   // Show a scaffold for a blank or a second miss, not immediately on a typo.
+  if (word.exercise==='context' && step.retry && format==='write' && correct)return 'context';
+  if (format==='write'&&step.retry&&correct)return 'write';
   if (format === 'write' || format === 'context') return !step.retry && state.picked !== '—' ? 'write' : 'spell';
   if (format === 'spell') return 'write';
   return junior && !step.retry ? 'spell' : 'write';
@@ -201,11 +209,20 @@ export function scheduleRecheck(state: PracticeDraft, correct: boolean, helped: 
   const old = state.words[step.word].queueKind === 'review';
   const need = old ? 2 : 1;
   const round = step.round ?? (step.retry ? 1 : 0);
-  const streak = correct && !helped ? (step.streak ?? 0) + 1 : 0;
-  if ((!step.retry && correct && !helped) || streak >= need || round >= 4) return;
+  const format=step.exercise??state.words[step.word].exercise;
+  const independent=['dictation','write','context'].includes(format);
+  const streak = correct && !helped && independent ? (step.streak ?? 0) + 1 : 0;
+  const contextPending=state.words[step.word].exercise==='context' && format!=='context';
+  if ((!step.retry && correct && !helped) || (streak >= need&&!contextPending) || round >= 4) return;
   // A silent device shouldn't leave a child repeating the same audio fallback.
-  if (step.retry && correct && helped) return;
+  if (step.retry && correct && helped && state.readingFallbackNow) return;
+  // A guided first success is a bridge, not an independent correction.
+  // A beginner can finish a new recognition card by recognising it on
+  // retry. The recap still records a choice, never an independent repair.
+  if(step.retry && correct && !helped && !old &&
+      (format==='tiles'||(state.grade<=2&&format==='spell'&&
+        !['context','write','dictation'].includes(state.words[step.word].exercise))))return;
   state.steps.splice(Math.min(state.cursor + 3, state.steps.length), 0, {
-    word: step.word, retry: true, round: round + 1, streak, exercise: nextPrompt(state),
+    word: step.word, retry: true, round: round + 1, streak, exercise: nextPrompt(state,correct),
   });
 }

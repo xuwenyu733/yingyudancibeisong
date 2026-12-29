@@ -137,10 +137,10 @@ export function listPendingPractice() {
           draft.words.length !== draft.answers.length) continue;
         if (draft.settlementUnconfirmed && !readChildPracticeRecap(draft.childId, draft.sessionId)) continue;
         pending.push({ key, draft });
-        if (pending.length === 100) break;
+        // Sort the full queue below so device storage order never decides credit.
       } catch { /* One damaged entry must not block other lessons. */ }
     }
-    return pending;
+    return pending.sort((a,b)=>(a.draft.finishedAt||a.draft.writtenAt)-(b.draft.finishedAt||b.draft.writtenAt));
   } catch { return []; }
 }
 
@@ -268,18 +268,18 @@ export function rememberPracticeRecap(recap: PracticeRecap) {
     // Only the coverage can advance independently. The original grade,
     // timestamp, wallet and answer evidence must remain immutable.
     if (prior && (!coverage || (prior.result.coverage &&
-      prior.result.coverage.extra >= coverage.extra && prior.result.coverage.total === coverage.total))) return true;
+      prior.result.coverage.extra >= coverage.extra && prior.result.coverage.total === coverage.total && prior.result.coverage.tested===coverage.tested && !recap.result.unitTest))) return true;
     const mergeCoverage = (item: PracticeRecap) => {
       const known = item.result?.coverage;
       if (!coverage || (known?.unitId ?? item.result?.unitTest?.unitId) !== coverage.unitId ||
-          (known && known.extra > coverage.extra)) return item;
+          (known && !recap.result.unitTest && known.total===coverage.total && known.extra > coverage.extra)) return item;
       return { ...item, result: { ...item.result, coverage } };
     };
     // A delayed offline receipt may be older than all eight recent scores.
     // Reserve its slot before sorting so the result we are about to open exists.
     const recent = recapHistory(key).filter(item => item?.childId === recap.childId &&
       validPracticeReceipt(item.sessionId) && item.sessionId !== recap.sessionId);
-    const entries = [prior ? mergeCoverage(prior) : recap, ...recent.slice(0, 7).map(mergeCoverage)];
+    const entries = [prior && !recap.result.unitTest ? mergeCoverage(prior) : recap, ...recent.slice(0, 7).map(mergeCoverage)];
     entries.sort((a,b) => b.completedAt - a.completedAt);
     write(key, JSON.stringify(entries));
     return !!readChildPracticeRecap(recap.childId, recap.sessionId);
@@ -353,6 +353,34 @@ export function readPractice(track: string, includeSettled = false): PracticeDra
 // Keep retests resumable when the score they started from leaves the
 // eight-item history. Only opaque identifiers travel through the URL.
 // A draft identifier is never a score or a reason to start a new drill.
+// A short-lived, device-local selection belongs to a single child.
+function selectionPrefix() {
+  const owner=capturePracticeProfile();
+  return owner.account && owner.childId ? 'wq-recall-pick:'+owner.account+':'+owner.childId+':' : '';
+}
+export function rememberWordSelection(ids:string[]) {
+  const prefix=selectionPrefix();
+  const words=[...new Set(ids)];
+  if(!prefix || !retestWordIds(words) || words.length>20)throw Error('请在当前档案选择 1–20 个词。');
+  const id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+  for(const key of keys().filter(k=>k.startsWith(prefix))) {
+    const at=Number.parseInt(key.slice(prefix.length).split('-')[0],36);
+    if(!Number.isFinite(at)||Date.now()-at>3600000)remove(key);
+  }
+  write(prefix+id,JSON.stringify(words));
+  return id;
+}
+export function readWordSelection(id:unknown):string[]|undefined {
+  const prefix=selectionPrefix();
+  if(!prefix || typeof id!=='string' || !/^[a-z0-9]+-[a-z0-9]+$/.test(id))return;
+  const age=Date.now()-Number.parseInt(id.split('-')[0],36);
+  if(!Number.isFinite(age)||age<0||age>3600000)return;
+  try {
+    const ids=JSON.parse(read(prefix+id)||'null');
+    return Array.isArray(ids)&&ids.length<=20&&retestWordIds(ids)?ids:undefined;
+  }catch{return;}
+}
+
 function retestWordIds(value: unknown[]): value is string[] {
   return value.length > 0 && value.length <= 40 &&
     value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128 && !/[|,:]/.test(id));
@@ -368,7 +396,7 @@ export function resolveRetest(receipt: unknown, draftId: unknown, focus: unknown
   if (!validPracticeReceipt(id)) return null;
   const mode = 'review' as const;
   if (!fromDraft) {
-    const wordIds = readPracticeRecap(id)?.wrongs.map(word => word?.wordId);
+    const wordIds = readPracticeRecap(id)?.wrongs.filter(word=>!word.unavailable).map(word => word?.wordId);
     if (wordIds && retestWordIds(wordIds)) return { mode, focus, wordIds, sourceReceipt:id };
   }
   try {
@@ -393,7 +421,7 @@ export type PracticeReturn = {
   position: number;
   total: number;
   retry: boolean;
-  query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestDraft?: string };
+  query: { mode: 'normal' | 'review'; unitId?: string; group?: string; focus?: PracticeFocus; course?: CourseId; retestDraft?: string; alternate?: string };
   isDaily: boolean;
   waiting: boolean;
   sessionId: string;
@@ -414,7 +442,9 @@ export function localPracticeChoices(): PracticeReturn[] {
     for (const key of keys()) {
       if (!key.startsWith(prefix)) continue;
       const track = key.slice(prefix.length);
-      const [section, course] = track.split(':sample:');
+      const [canonical,alternate] = track.split(':session:');
+    if(alternate&&!validPracticeReceipt(alternate))continue;
+    const [section, course] = canonical.split(':sample:');
       const [signature, group] = section.split(':group:');
       const [mode, unitId, focus, words, extra] = signature.split('|');
       if (extra !== undefined || words === undefined || (mode !== 'review' && mode !== 'normal') ||
@@ -422,7 +452,7 @@ export function localPracticeChoices(): PracticeReturn[] {
       const draft = readPractice(track);
       if (!draft || !draft.steps[draft.cursor]) continue;
       const typed = typeof draft.typed === 'string' && draft.typed.trim();
-      const fresh = !draft.waitingForSync && !draft.picked && !draft.answers.length && !typed;
+      const fresh = !draft.waitingForSync && !draft.picked && !draft.answers.length && !typed && !draft.assisted && !draft.previewOpen && !draft.readingFallbackNow;
       // A prepared theme already has its own offline entry on the course shelf.
       if (fresh && draft.courseId && readPreparedLesson(draft.courseId)) continue;
       if (words && (mode !== 'review' || unitId || group || course || (focus && focus !== 'rewrite') ||
@@ -433,8 +463,8 @@ export function localPracticeChoices(): PracticeReturn[] {
       const { position, total, retry } = practiceProgress(draft);
       entries.push({ at, practice: {
         sessionId: draft.sessionId, fresh,
-        title: draft.title || '上次练习', position, total, retry,
-        query: { mode, unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestDraft: words ? draft.sessionId : undefined },
+        title:(draft.title || '上次练习')+(alternate?' · 另一份进度':''), position, total, retry,
+        query: { mode, ...(alternate?{alternate}:{}), unitId: unitId || undefined, group: practiceGroup(group) ? group : undefined, focus: practiceFocus(focus), course: savedCourse, retestDraft: words ? draft.sessionId : undefined },
         isDaily: track === 'normal||today|', waiting: !!draft.waitingForSync,
       } });
     }

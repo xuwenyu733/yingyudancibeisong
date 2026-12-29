@@ -2,7 +2,7 @@
   <view class="page task-page">
     <view class="task-head">
       <button class="btn btn-line" @click="back">‹ 返回</button>
-      <text class="heading">任务列表</text>
+      <text class="heading" role="heading" aria-level="1">任务列表</text>
     </view>
     <TaskBoard ref="board" full />
   </view>

@@ -803,3 +803,10 @@ test('offline fallback does not read a rejected Blob twice or call a local helpe
     for(const [k,v] of Object.entries(original))if(v===undefined)delete globalThis[k];else globalThis[k]=v;
   }
 });
+
+test('a beginner can finish a new recognition card without choice crediting a review streak',()=>{
+ const practice=queueKind=>({words:[{exercise:'listen',queueKind}],steps:[{word:0,retry:true,exercise:'spell',round:1}],cursor:0,grade:1,picked:'tree'});
+ const fresh=practice('new');scheduleRecheck(fresh,true,false);assert.equal(fresh.steps.length,1);
+ const review=practice('review');scheduleRecheck(review,true,false);assert.equal(review.steps.length,2);
+ assert.equal(review.steps[1].streak,0);assert.equal(review.steps[1].exercise,'write')
+})

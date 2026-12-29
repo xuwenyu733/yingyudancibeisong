@@ -7,8 +7,9 @@ import CoursePacks from './CoursePacks.vue';
 
 const props = defineProps<{ full?: boolean }>();
 const router = useRouter();
+function createProfile(){void router.push('/child')}
 const origin = props.full ? 'tasks' : 'partner';
-const { missions, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
+const { missions, stale, needsProfile, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
   loadMissions, dismiss, watchBrowser, doCheckIn, claim, jump } = useHouseTasks(!!props.full,
   target => router.push({ path: '/study', query: { ...target, from: origin } }),
   () => {},
@@ -29,12 +30,14 @@ defineExpose({ reload: loadMissions, dismiss });
 
 <template>
   <div class="house-board">
+    <div v-if="needsProfile" class="card">请先为孩子建好学习档案。<button class="btn" @click="createProfile">创建学习档案</button></div>
+    <div v-if="stale" class="board-message" role="status">任务未能刷新，当前为上次进度。<button class="btn" :disabled="busy" @click="loadMissions">刷新进度</button></div>
     <div v-if="full && planUnavailable" class="board-message" role="status">
       暂时无法更新课包，已准备好的离线课可以继续学。
       <button class="btn line" :disabled="busy" @click="loadMissions">重新加载课包</button>
     </div>
     <CoursePacks v-if="full" :locked="!!pending" :child-id="childId" :grade="plan?.child?.grade" :plan="plan" @review="jump()" />
-    <div v-else class="card checkin-card">
+    <div class="card checkin-card">
       <div class="task checkin-row">
         <div class="task-main">
           <span class="task-title">每日签到</span>
@@ -62,7 +65,7 @@ defineExpose({ reload: loadMissions, dismiss });
         <button v-if="offerFirstLesson" class="btn" :disabled="busy" @click="jump(undefined, true)">先学一组新词</button>
       </div>
       <div v-for="task in missions?.tasks || []" :key="task.id" class="task task-row" :data-mission="task.key">
-        <button type="button" class="task-link" :disabled="busy" @click="jump(task)">
+        <button type="button" class="task-link" :disabled="busy" @click="task.claimable ? claim(task) : jump(task)">
           <span class="task-main">
             <span class="task-title">{{ task.title }}</span>
             <span class="task-copy">{{ task.desc }}</span>
@@ -75,7 +78,7 @@ defineExpose({ reload: loadMissions, dismiss });
             <span>{{ pending === 'start:' + task.id ? '打开中…' : taskAction(task) + ' ›' }}</span>
             <span class="reward">{{ task.claimed ? '已领取' : '+' + task.reward + ' 分' }}</span>
           </span>
-          <span v-else class="again">{{ taskAction(task) }} ›</span>
+          <span v-else class="again">{{ pending==="claim:"+task.id ? "领取中…" : "点此领取" }}</span>
         </button>
         <button type="button" v-if="task.claimable" class="btn mini claim-task" :disabled="busy" @click="claim(task)">
           {{ pending === 'claim:' + task.id ? '领取中…' : '领 ' + task.reward + ' 分' }}

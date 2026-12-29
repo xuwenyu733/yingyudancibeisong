@@ -14,12 +14,14 @@ export class EconomyService {
     private readonly missions: MissionService,
   ) {}
 
-  async getWallet(parent: ParentUser) {
+  async getWallet(parent: ParentUser,cursor?:string) {
     const child = await this.requireChild(parent);
+    const rows=await this.wallets.listLedger(child.id,31,cursor);
     return {
       childId: child.id,
       balance: await this.wallets.getBalance(child.id),
-      ledger: await this.wallets.listLedger(child.id),
+      ledger: rows.slice(0,30),
+      nextLedgerCursor: rows.length>30?rows[29].id:undefined,
       roomStyle: await this.shop.roomStyle(child.id),
     };
   }
@@ -62,9 +64,9 @@ export class EconomyService {
     return this.missions.checkIn(child.id);
   }
 
-  async claimTask(parent: ParentUser, taskId: string) {
+  async claimTask(parent: ParentUser, taskId: string,day?:string) {
     const child = await this.requireChild(parent);
-    return this.missions.claimTask(child.id, taskId);
+    return this.missions.claimTask(child.id, taskId,day);
   }
 
   private async requireChild(parent: ParentUser) {
