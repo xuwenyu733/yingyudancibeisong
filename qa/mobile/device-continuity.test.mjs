@@ -6,6 +6,17 @@ import {upgradeSnapshot, needsSnapshotUpgrade} from '../../tools/device-trial/mo
 
 const root=new URL('../../',import.meta.url);
 const read=f=>readFileSync(new URL(f,root),'utf8');
+test('the Android trial filters avatar files before selection and validates the returning request',()=>{
+  const entry=read('tools/device-trial/android/Entry.java');
+  const picker=entry.slice(entry.indexOf('private boolean chooseAvatar'),entry.indexOf('public final class PhotoExport'));
+  assert.match(entry,/AVATAR_TYPES=\{"image\/jpeg","image\/png","image\/webp"\}/);
+  assert.match(picker,/Intent\.ACTION_OPEN_DOCUMENT/);
+  assert.match(picker,/putExtra\(Intent\.EXTRA_MIME_TYPES,AVATAR_TYPES\)/);
+  assert.doesNotMatch(picker,/ACTION_PICK_IMAGES/);
+  assert.match(picker,/AVATAR_TYPES\)\.contains\(getContentResolver\(\)\.getType\(selected\)\)/);
+  assert.match(entry,/if\(request==avatarRequest\)receiveAvatar\(result,data\)/);
+  assert.doesNotMatch(read('tools/device-trial/android/AndroidManifest.xml'),/READ_(EXTERNAL_STORAGE|MEDIA_IMAGES)/);
+});
 const sqlRoot='backend-English/prisma/migrations/';
 const steps=readdirSync(new URL(sqlRoot,root)).filter(s=>/^\d{12}_/.test(s)).sort();
 const plan={migrations:steps.filter(k=>k>='202612150001').map(version=>({version,statements:read(sqlRoot+version+'/migration.sql').replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)})),catalog:'fixture-v1'};

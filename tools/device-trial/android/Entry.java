@@ -25,9 +25,9 @@ public final class Entry extends Activity {
   private static final String ORIGIN="https://appassets.androidplatform.net";
   private static final String LAUNCH=ORIGIN+"/index.html";
   private static final int PHOTO=241;
-  private static final int AVATAR=242;
   private static final int STUDY=243;
   private static final String[] AVATAR_TYPES={"image/jpeg","image/png","image/webp"};
+  private int avatarRequest=STUDY;
   private ValueCallback<Uri[]> avatarPicker;
   private static final int CREAM=0xfffff9ef;
   private static final Pattern RANGE=Pattern.compile("bytes=(\\d*)-(\\d*)");
@@ -259,20 +259,19 @@ public final class Entry extends Activity {
     }
     avatarPicker=callback;
     Toast.makeText(this,"请选 JPG、PNG 或 WebP 格式的图片。",Toast.LENGTH_SHORT).show();
-    if(Build.VERSION.SDK_INT>=33){
-      try {
-        startActivityForResult(new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"),AVATAR);
-        return true;
-      } catch(android.content.ActivityNotFoundException|SecurityException unavailable){ /* Use the system document picker below. */ }
-    }
-    try {
-      Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+    // The generic photo picker also offers GIFs. Ask for just the formats we
+    // can use, then verify the returned URI even if a provider ignored the filter.
+    avatarRequest=avatarRequest==65535?STUDY+1:avatarRequest+1;
+    for(String action:new String[]{Intent.ACTION_OPEN_DOCUMENT,Intent.ACTION_GET_CONTENT}){
+      Intent open=new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
           .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,AVATAR_TYPES);
-      startActivityForResult(open,AVATAR);
-    }catch(android.content.ActivityNotFoundException|SecurityException unavailable){
-      finishAvatar(null);
-      Toast.makeText(this,"无法打开相册，请启用手机的照片或文件选择器后再试。",Toast.LENGTH_LONG).show();
+      try {
+        startActivityForResult(open,avatarRequest);
+        return true;
+      }catch(android.content.ActivityNotFoundException|SecurityException unavailable){ /* Try the other provider. */ }
     }
+    finishAvatar(null);
+    Toast.makeText(this,"无法打开相册，请启用手机的照片或文件选择器后再试。",Toast.LENGTH_LONG).show();
     return true;
   }
   private void receiveAvatar(int result,Intent data){
@@ -332,7 +331,10 @@ public final class Entry extends Activity {
   }
   @Override protected void onActivityResult(int request,int result,Intent data) {
     super.onActivityResult(request,result,data);
-    if(request==AVATAR){receiveAvatar(result,data);return;}
+    if(request>STUDY){
+      if(request==avatarRequest)receiveAvatar(result,data);
+      return;
+    }
     if(request!=PHOTO&&request!=STUDY)return;
     byte[] bytes=pending;pending=null;
     if(result==RESULT_OK&&bytes==null)Toast.makeText(this,"手机已重开，请回到原作品或学习档案重新导出。",Toast.LENGTH_LONG).show();
