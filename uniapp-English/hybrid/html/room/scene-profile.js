@@ -20,7 +20,9 @@ const hoursText = seconds => {
 export async function prepareAvatar(file, win = globalThis, { signal } = {}) {
   const checkCanceled = () => { if (signal?.aborted) throw new Error('头像上传已取消'); };
   checkCanceled();
-  if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('请选择 JPG、PNG 或 WebP 图片');
+  const mime=typeof file?.type==='string'?file.type.split(';',1)[0].trim().toLowerCase():'';
+  const type=mime==='image/jpg'?'image/jpeg':mime;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('请选择 JPG、PNG 或 WebP 图片');
   if (file.size===0) throw new Error('这张图片是空文件。请确认图片已保存完整，再重新选择。');
   if (!Number.isSafeInteger(file.size) || file.size < 0) throw new Error('无法读取图片大小，请先把图片保存到本机。');
   if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10MB，请选择小一些的图片。');
@@ -31,8 +33,8 @@ export async function prepareAvatar(file, win = globalThis, { signal } = {}) {
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value);
   const webp = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
-  if (!(file.type === 'image/jpeg' && jpeg || file.type === 'image/png' && png || file.type === 'image/webp' && webp)) throw new Error('图片内容与格式不符，请重新选择');
-  const url = win.URL.createObjectURL(file);
+  if (!(type === 'image/jpeg' && jpeg || type === 'image/png' && png || type === 'image/webp' && webp)) throw new Error('图片内容与格式不符，请重新选择');
+  const url = win.URL.createObjectURL(file.type===type?file:file.slice(0,file.size,type));
   try {
     const image = await new Promise((resolve, reject) => {
       const image = new win.Image();

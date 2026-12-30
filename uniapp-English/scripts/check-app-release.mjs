@@ -30,6 +30,13 @@ function isReleaseEndpoint(raw, pathPattern) {
 export function clientReleaseProblems(target, env, manifest = {}) {
   if (!['pc','h5','app','mp-weixin'].includes(target)) return ['未识别的客户端'];
   const problems = [];
+  // Only the public application/template IDs belong in a client build.
+  // Never print values supplied by the release operator.
+  if (Object.keys(env).some(key=>
+    /^VITE_(?:AUTH_SECRET|ADMIN_AUTH_SECRET|WECHAT_SECRET|WECHAT_APP_SECRET|WECHAT_APPSECRET|WECHAT_PAY_(?:API_V3_KEY|APIV3_KEY|PRIVATE_KEY)|DATABASE_URL)$/i.test(key)
+    && String(env[key]??'').trim())) {
+    problems.push('客户端环境中包含仅限服务器的配置，请移除后再发布');
+  }
   if (env.VITE_PAIRED_LAN === '1') problems.push('家庭局域网联调配置不能用于正式发布');
   if (!isReleaseEndpoint(env.VITE_API_BASE, /^\/(?:[A-Za-z0-9_.~-]+\/)*api$/)) {
     problems.push('VITE_API_BASE 需要配置可供手机访问、以 /api 结尾的正式 HTTPS 接口地址');
@@ -58,6 +65,17 @@ export function clientReleaseProblems(target, env, manifest = {}) {
   if (target === 'mp-weixin') {
     const id = manifest['mp-weixin']?.appid;
     if (typeof id !== 'string' || !/^wx[a-f0-9]{16}$/i.test(id)) problems.push('manifest.json 需要微信小程序的正式应用 ID');
+    if (env.WECHAT_APPID && env.WECHAT_APPID.trim() !== id) {
+      problems.push('小程序应用 ID 与服务端微信登录配置不一致');
+    }
+    const template=env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID;
+    if (template && !/^[A-Za-z0-9_-]{1,128}$/.test(template)) {
+      problems.push('微信订阅模板 ID 含有空白或无效字符');
+    }
+    if (env.WECHAT_SUBSCRIBE_TEMPLATE_ID && env.WECHAT_SUBSCRIBE_TEMPLATE_ID.trim() !== template) {
+      problems.push('小程序订阅模板与已提供的服务端模板配置不一致');
+    }
+    if (env.WECHAT_DEV_LOGIN === '1') problems.push('正式微信发布不能使用开发登录选项');
     for (const key of ['VITE_ROOM_URL','VITE_ROOM_API_BASE']) {
       if (isReleaseEndpoint(env[key], /^\//) && new URL(env[key]).port) {
         problems.push(key + ' 需要使用小程序小屋支持的 HTTPS 端口 443');
@@ -76,7 +94,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const targets = target === 'all' ? ['pc','h5','app','mp-weixin'] : [target];
   for (const client of targets) {
     const base = client === 'pc' ? '../../frontend-English/' : '../';
-    const env = loadEnv('production', fileURLToPath(new URL(base, import.meta.url)), ['VITE_', 'WQ_LOCAL_VOICE_PORT','WQ_PREVIOUS_VERSION_CODE']);
+    const env = loadEnv('production', fileURLToPath(new URL(base, import.meta.url)), ['VITE_', 'WQ_LOCAL_VOICE_PORT','WQ_PREVIOUS_VERSION_CODE','WECHAT_APPID','WECHAT_SUBSCRIBE_TEMPLATE_ID','WECHAT_DEV_LOGIN']);
     const manifest = client === 'pc' || client === 'h5' ? {} :
       uniCli.parseJson(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'), true);
     const problems = clientReleaseProblems(client, env, manifest);

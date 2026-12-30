@@ -17,7 +17,7 @@ if not 1024 < port < 65536:
     raise ValueError('Invalid local port')
 out = Path(os.environ['WQ_PAIRED_OUTPUT']).resolve()
 out.mkdir(parents=True, exist_ok=True)
-apk = out/'WordQuest-family-lan-4.apk'
+apk = out/'WordQuest-family-lan-5.apk'
 if apk.exists():
     raise SystemExit('Choose a fresh output directory to preserve the previous APK.')
 if not ca.read_text('ascii').startswith('-----BEGIN CERTIFICATE-----') or 'PRIVATE' in ca.read_text('ascii'):
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(dir=out) as work:
     (base/'Host.java').write_text('package cn.wordquest.trial.connected; final class Host { static final String DEFAULT_IP="'+str(ip)+'"; static final int PORT='+str(port)+'; }\n','ascii')
     run(tools/'aapt2.exe','compile','--dir',base/'res','-o',base/'resources.zip')
     run(tools/'aapt2.exe','link','-I',platform,'--manifest',here/'AndroidManifest.xml','--java',base/'generated','-o',base/'unsigned.apk',base/'resources.zip')
-    run('javac','-source','11','-target','11','-encoding','UTF-8','-cp',platform,'-d',base/'classes',here/'Entry.java',base/'Host.java',*list((base/'generated').rglob('*.java')))
+    run('javac','-source','11','-target','11','-encoding','UTF-8','-cp',platform,'-d',base/'classes',here/'Entry.java',root/'tools/device-trial/android/ExportCopy.java',base/'Host.java',*list((base/'generated').rglob('*.java')))
     run('java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--release','--min-api','26','--lib',platform,'--output',base/'dex',*list((base/'classes').rglob('*.class')))
     with zipfile.ZipFile(base/'unsigned.apk','a') as z:
         z.write(base/'dex/classes.dex','classes.dex')

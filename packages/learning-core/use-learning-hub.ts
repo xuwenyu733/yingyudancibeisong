@@ -32,6 +32,12 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const cover = ref(false);
   const reverse = ref(false);
   const voice = ref('');
+  const slowCards = ref(false);
+  const cardAudioAvailable = computed(() => batch.value.some(item => item.audioUrl || item.exampleAudioUrl));
+  function toggleCardSpeed() {
+    stopCardVoice();
+    slowCards.value = !slowCards.value;
+  }
   const feedback = ref('');
   const feedbackFor = ref('');
   const exampleId = ref('');
@@ -70,14 +76,17 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     const run = audioSequence;
     voice.value = example ? 'example:' + item.id : item.id;
     const clip = example ? { ...item, spelling:item.example, audioUrl, phonetic:'' } : item;
-    silence = playWordAudio(clip, () => {
+    const notice = (message: string) => {
       if (run !== audioSequence || !valid()) return;
       voice.value = '';
       feedbackFor.value = item.id;
-      feedback.value = example ? '例句暂时播不了，可以先看文字。' : '暂时播不了，稍后可以再听。';
-    }, () => {
+      feedback.value = message;
+    };
+    silence = playWordAudio(clip, () => notice(example ? '例句暂时播不了，可以先看文字。' : '暂时播不了，稍后可以再听。'), () => {
       if (run === audioSequence && valid()) voice.value = '';
-    });
+    }, slowCards.value && !trail.value.length ? 0.8 : 1,
+      () => notice('设备暂不支持慢速，正在用原速播放。'),
+      () => notice(example ? '例句播放被打断，请再点一次「听例句」。' : '播放被打断，可以再听一次。'));
   }
   function cardDue(item: Word) {
     if (!item.nextReviewAt) return '';
@@ -421,6 +430,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     dueDraft, wrongDraft, unitDraft, drillLabel,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
     flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+    slowCards, cardAudioAvailable, toggleCardSpeed,
     exampleId, exampleParts, toggleExample, feedbackFor,
     eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure };
 }

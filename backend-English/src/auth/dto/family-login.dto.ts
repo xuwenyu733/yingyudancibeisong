@@ -17,6 +17,12 @@ export class FamilyLoginDto {
   password!: string;
 }
 
+export class RevokeOtherDevicesDto extends FamilyLoginDto {
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/, { message: '登录记录已变化，请先刷新列表。' })
+  selection!: string;
+}
+
 export class FamilyResetDto extends FamilyLoginDto {
   @IsString()
   @Matches(/^[0-9a-f]{32}$/i, { message: '恢复码为 32 位，只含数字和字母 A–F，不分大小写。' })

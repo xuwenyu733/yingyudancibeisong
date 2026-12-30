@@ -8,16 +8,28 @@ export function createVisitorPanel({client,getApi,doc=document}){
  box.className='room-visitors';box.hidden=true;box.setAttribute('aria-label','正在来访的朋友');notice.setAttribute('role','status');box.append(title,list,notice);doc.body.append(box);
  let disposed=false,away=false,guests=[],lastGood=0,lastView='',latestPoll=-Infinity,pending=null,acting=null,epoch=0,sequence=0,requestSequence=0,snapshot=null,joined=false;
  const sessionId=createRequestId(win.crypto).replaceAll('-',''),gate=createVisitSnapshotGate(),known=new Set(),ending=new Set(),ended=new Set();
- const floorId=()=>getApi()?.getEstate?.()?.estate?.activeRoomId||'room-1';
+ let surface=null,lastFloor='',lastScene='',lastSnapshot=null;
+ const floorId=(api=getApi(),view=api?.getVisitSurface?.())=>view?.roomId||api?.getEstate?.()?.estate?.activeRoomId||'room-1';
  const hasPresence=()=>typeof getApi()?.getVisitActorState==='function';
  const current=serial=>!disposed&&!away&&!doc.hidden&&epoch===serial;
+ let announced=false;
  function hostPresence(active,action,options={}){
+  if(!active&&!announced)return Promise.resolve();
+  announced=active;
   const state=getApi()?.getVisitActorState?.()||{},data={sessionId,sequence:++sequence,active};
   if(active)Object.assign(data,{roomId:floorId(),busy:!!state.busy,position:state.position||{x:0,z:0},seatId:state.seatId||null,...(!joined?{join:true}:{}),...(action?{action,requestId:createRequestId(win.crypto)}:{})});
   return postVisit(client,'host-presence',data,options);
  }
  function cancelPending(){if(pending){win.clearTimeout(pending.timeout);pending.controller.abort();pending=null;}acting?.controller.abort();acting=null;}
- function inactive(){cancelPending();getApi()?.setVisitInteractionTransport?.(null);getApi()?.setRoomVisitors?.([]);if(hasPresence())void hostPresence(false,undefined,{keepalive:true}).catch(()=>{});}
+ function inactive(){
+  cancelPending();
+  // A friend may leave or lose access while this tab is hidden. Never replay
+  // the previous roster while waiting for the first foreground confirmation.
+  guests=[];snapshot=lastSnapshot=surface=null;lastView=lastFloor=lastScene='';
+  box.hidden=true;list.replaceChildren();notice.textContent='';
+  getApi()?.setVisitInteractionTransport?.(null);getApi()?.setRoomVisitors?.([]);
+  if(hasPresence())void hostPresence(false,undefined,{keepalive:true}).catch(()=>{});
+ }
  function receive(value,request){
   if(!gate.accept(value,request))return false;snapshot=value;if(value.generation!==undefined)joined=true;
   const next=(Array.isArray(value.visitors)?value.visitors:[]).filter(g=>!ended.has(g.id)).sort((a,b)=>a.publicId.localeCompare(b.publicId)),entered=next.filter(g=>!known.has(g.publicId));
@@ -26,11 +38,28 @@ export function createVisitorPanel({client,getApi,doc=document}){
   paint();return true;
  }
  function paint(){
-  if(disposed)return;if(Date.now()-lastGood>16000){guests=[];snapshot=null;}const api=getApi(),floor=floorId();box.hidden=away||!guests.length;
-  if(api?.getState?.().ready){
-   if(away||doc.hidden)api.setRoomVisitors?.([]);
-   else{if(snapshot)applyVisitSnapshot(api,snapshot,{roomId:floor,exclude:ended});else api.setRoomVisitors?.([]);if(hasPresence())api.setVisitInteractionTransport?.(interact,{role:'host',selfPublicId:client.identity?.publicId});}
-  }
+  if(disposed||away||doc.hidden)return;
+  if(snapshot&&Date.now()-lastGood>16000){guests=[];snapshot=null;notice.textContent='';}
+  const api=getApi(),viewState=api?.getVisitSurface?.(),floor=floorId(api,viewState);
+  if(box.hidden!==!guests.length)box.hidden=!guests.length;
+  if(viewState?.ready??api?.getState?.()?.ready){
+   const mounted=viewState||api;
+   if(surface!==mounted||lastFloor!==floor){
+    surface=mounted;lastFloor=floor;lastSnapshot=null;lastScene='';
+    if(hasPresence())api.setVisitInteractionTransport?.(interact,{role:'host',selfPublicId:client.identity?.publicId});
+   }
+   if(lastSnapshot!==snapshot||!lastScene){
+    lastSnapshot=snapshot;
+    // Revision and server time change even on silent leases. Keep the live
+    // response for ordering but do not rebuild the same avatars every second.
+    const projected=snapshot&&projectVisitSnapshot(snapshot,{roomId:floor,exclude:ended});
+    const scene=projected?JSON.stringify([projected.owner,projected.visitors,projected.homeRevision]):'empty';
+    if(scene!==lastScene){
+     if(projected)applyVisitSnapshot(api,projected);else api.setRoomVisitors?.([]);
+     lastScene=scene;
+    }
+   }
+  }else surface=null;
   // Position and action heartbeats must not replace focused roster controls.
   const view=JSON.stringify([guests.map(g=>[g.id,g.publicId,g.name,g.roomId,g.floor]),floor,away,[...ending]]);if(view===lastView)return;lastView=view;list.replaceChildren();title.textContent='朋友来访 · '+guests.length+' 人';
   for(const guest of guests){
@@ -38,7 +67,7 @@ export function createVisitorPanel({client,getApi,doc=document}){
    go.textContent=(guest.floor+1)+' 楼'+(guest.roomId===floor?' · 在这里':' · 去看看');go.disabled=guest.roomId===floor;
    go.onclick=async()=>{go.disabled=true;try{const result=await getApi()?.selectEstateRoom?.(guest.roomId);if(!disposed&&result?.ok===false)notice.textContent=result.message||'请先完成当前装修，再去这一层';latestPoll=-Infinity;}catch(error){if(!disposed)notice.textContent=error.message||'这层房间暂时无法打开，请重试';}finally{lastView='';paint();}};
    end.textContent=ending.has(guest.id)?'结束中…':'结束';end.disabled=ending.has(guest.id);end.setAttribute('aria-label','结束'+guest.name+'的参观');
-   end.onclick=async()=>{if(ending.has(guest.id)||disposed)return;ending.add(guest.id);paint();try{await client.post('invitation',{id:guest.id,action:'revoke'});if(disposed)return;ended.add(guest.id);guests=guests.filter(g=>g.id!==guest.id);notice.textContent='这次参观已结束';latestPoll=-Infinity;}catch(error){if(!disposed)notice.textContent=error.message;}finally{ending.delete(guest.id);paint();}};
+   end.onclick=async()=>{if(ending.has(guest.id)||disposed)return;ending.add(guest.id);paint();try{await client.post('invitation',{id:guest.id,action:'revoke'});if(disposed)return;ended.add(guest.id);lastScene='';guests=guests.filter(g=>g.id!==guest.id);notice.textContent='这次参观已结束';latestPoll=-Infinity;}catch(error){if(!disposed)notice.textContent=error.message;}finally{ending.delete(guest.id);paint();}};
    row.append(name,go,end);list.append(row);
   }
  }

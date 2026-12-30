@@ -26,10 +26,17 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  const endInteraction=iconButton('结束互动','M7 7h10v10H7Z');
  const hostCard=doc.createElement('div'),hostMessage=doc.createElement('span'),follow=doc.createElement('button');
  hostCard.className='social-visit-host-floor';hostCard.hidden=true;hostMessage.setAttribute('role','status');follow.type='button';follow.textContent='去主人所在楼层';hostCard.append(hostMessage,follow);
+ const retry=doc.createElement('button');retry.type='button';retry.textContent='重新打开这一层';retry.hidden=true;hostCard.append(retry);
+ let failedFloor=null,retryMessage='';
  title.className='social-visit-title';title.textContent=data.host.name+' 的家 · 好友参观';status.className='social-visit-status';status.setAttribute('role','status');stage.className='social-visit-stage';controls.className='social-visit-controls';controls.setAttribute('aria-label','参观控制');floors.className='social-visit-floors';floors.setAttribute('aria-label','参观楼层');floors.hidden=true;floorToggle.setAttribute('aria-expanded','false');endInteraction.hidden=true;overlay.append(title,stage,status,hostCard,floors,controls);doc.body.append(overlay);back.focus({preventScroll:true});
  let noticeUntil=0;
  let lastShownGreeting;
- function announce(text,notice=false){if(!notice&&Date.now()<noticeUntil)return;noticeUntil=notice?Date.now()+6000:0;status.textContent=text;status.dataset.notice=String(notice);}
+ function announce(text,notice=false){
+  if(!notice&&Date.now()<noticeUntil)return;
+  noticeUntil=notice?Date.now()+6000:0;
+  if(status.textContent!==text)status.textContent=text;
+  if(status.dataset.notice!==String(notice))status.dataset.notice=String(notice);
+ }
  function toggleFloors(show){
   const restoreFocus=!show&&floors.contains(doc.activeElement);
   floors.hidden=!show;floorToggle.setAttribute('aria-expanded',String(show));refreshControls();
@@ -37,7 +44,14 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  }
  let mounted=null,closed=false,connected=false,renderGeneration=0,checking=null,acting=null,refreshing=null,following=null,activeFloor=null,sequence=0,requestSequence=0,lastGood=Date.now(),sessionGeneration=null,snapshot=null,homeRevision=data.homeRevision;
  const sessionId=createRequestId(win.crypto).replaceAll('-',''),gate=createVisitSnapshotGate();
- const presence=(active,options={},followHost=false)=>postVisit(client,'visit-presence',{id,sessionId,sequence:++sequence,active,...(activeFloor?{roomId:activeFloor.id}:{}),...(active&&sessionGeneration===null?{join:true}:{}),...(followHost?{followHost:true,generation:sessionGeneration}:{})},options);
+ let announced=false;
+ function presence(active,options={},followHost=false){
+  if(!active&&!announced)return Promise.resolve();
+  // A hidden page may emit visibilitychange, pagehide and disposal together.
+  // Mark the join before awaiting it so an interrupted first join still leaves.
+  announced=active;
+  return postVisit(client,'visit-presence',{id,sessionId,sequence:++sequence,active,...(activeFloor?{roomId:activeFloor.id}:{}),...(active&&sessionGeneration===null?{join:true}:{}),...(followHost?{followHost:true,generation:sessionGeneration}:{})},options);
+ }
  const cancelCheck=()=>{if(checking){win.clearTimeout(checking.timeout);checking.controller.abort();checking=null;}};
  const cancelAction=()=>{acting?.controller.abort();acting=null;};
  const cancelRefresh=()=>{if(refreshing){win.clearTimeout(refreshing.timeout);refreshing.controller.abort();refreshing=null;}};
@@ -46,11 +60,19 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  const hostHere=()=>!!snapshot?.owner&&(!snapshot.owner.roomId||snapshot.owner.roomId===activeFloor?.id);
  const hostBusy=()=>hostHere()&&!!snapshot.owner.busy;
  const hostDestination=()=>connected&&snapshot?.hostFloor&&data.floors.find(floor=>floor.id===snapshot.hostFloor.roomId&&floor.id!==activeFloor?.id);
+ function setFlag(node,key,value){if(node[key]!==value)node[key]=value;}
  function refreshControls(){
   const destination=hostDestination(),away=connected&&snapshot?.hostFloor===null,busy=hostBusy();
-  endInteraction.hidden=!selfAction();endInteraction.disabled=!selfAction()||!!acting||!!following;
-  greet.setAttribute('aria-disabled',String(!connected||!hostHere()||busy||!!acting||!!following));
-  hostCard.hidden=!floors.hidden||(!destination&&!away&&!busy);follow.hidden=!destination;follow.disabled=!!following||!!acting;
+  const ended=!selfAction(),unavailable=String(!connected||!hostHere()||busy||!!acting||!!following);
+  setFlag(endInteraction,'hidden',ended);setFlag(endInteraction,'disabled',ended||!!acting||!!following);
+  if(greet.getAttribute('aria-disabled')!==unavailable)greet.setAttribute('aria-disabled',unavailable);
+  setFlag(retry,'hidden',!failedFloor);setFlag(retry,'disabled',!!refreshing);
+  setFlag(hostCard,'hidden',!floors.hidden||(!failedFloor&&!destination&&!away&&!busy));setFlag(follow,'hidden',!destination);setFlag(follow,'disabled',!!following||!!acting);
+  if(failedFloor){
+   const message=refreshing?'正在确认参观邀请…':retryMessage;
+   if(hostMessage.textContent!==message)hostMessage.textContent=message;
+   return;
+  }
   const message=following?'正在确认主人所在楼层…':destination?'主人在 '+(destination.floor+1)+' 楼。':busy?'主人正在忙，可以先逛逛，等会儿再打招呼。':'暂时找不到主人，可以先逛逛。';
   if(hostMessage.textContent!==message)hostMessage.textContent=message;
  }
@@ -75,6 +97,7 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
  back.onclick=()=>void close();floorToggle.onclick=()=>toggleFloors(floors.hidden);endInteraction.onclick=()=>void interact({type:'cancel'}).catch(()=>{});
  greet.onclick=()=>{if(connected&&hostHere()&&!hostBusy()&&!acting&&!following&&!closed&&!doc.hidden)void mounted?.api?.greetOwnerPet?.();};
  follow.onclick=()=>void followHostFloor();
+ retry.onclick=()=>void retryFloor();
  overlay.addEventListener('pointerdown',event=>{if(!floors.contains(event.target)&&!controls.contains(event.target))toggleFloors(false);});
  function visitKeydown(event){
   if(event.key==='Escape'){
@@ -85,15 +108,18 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
   const focusable=[...overlay.querySelectorAll('button:not(:disabled), [tabindex="0"]')].filter(node=>!node.closest('[hidden], [inert]')&&node.getClientRects().length);
   const first=focusable[0],last=focusable.at(-1);
   const active=doc.activeElement;
-  if(!overlay.contains(active)||(event.shiftKey?active===first:active===last)){
+  if(!focusable.includes(active)||(event.shiftKey?active===first:active===last)){
    event.preventDefault();
    (event.shiftKey?last:first)?.focus({preventScroll:true});
   }
  }
  doc.addEventListener('keydown',visitKeydown);
  async function render(floor,{joined=false}={}){
+  if(closed||signal?.aborted||!isActive())return;
+  failedFloor=null;
   const serial=++renderGeneration;cancelCheck();cancelAction();cancelRefresh();cancelFollow();clearActors();activeFloor=null;if(!joined)void presence(false).catch(()=>{});mounted?.dispose();mounted=null;stage.replaceChildren();toggleFloors(false);announce('正在打开 '+floor.name+'…',true);
   for(const button of floors.children)button.setAttribute('aria-pressed',String(button.dataset.roomId===floor.id));
+  try{
   const key='friend-visit',baseline=createEconomy({storageAdapter:null}).getState(),account=JSON.parse(JSON.stringify(baseline));
   for(const name of ['valid','writable','error','catalog','tiers','nextTier','pets'])delete account[name];
   const layout=floor.scene.layout,placed=[...new Set([...Object.keys(layout?.furniture||{}).filter(name=>name.startsWith('shop-')).map(name=>name.slice(5)),...(Array.isArray(floor.scene.displayedItems)?floor.scene.displayedItems:[])])];
@@ -108,12 +134,45 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
    lastShownGreeting=detail.actionId;
    announce('主人向你点点头，打招呼成功啦。',true);
   }
-  try{
-   const next=mountPetHouse({container:stage,storageKey:key,storageAdapter:adapter,quality:'balanced',panels:false,controls:false,styles:true,demo:false,bridge:false,onEvent:onRoomEvent,visitMode:{role:'guest',roomId:floor.id,selfPublicId:client.identity?.publicId,ownerPublicId:data.host.publicId}});
+   const next=mountPetHouse({container:stage,storageKey:key,storageAdapter:adapter,quality:'auto',panels:false,controls:false,styles:true,demo:false,bridge:false,onEvent:onRoomEvent,visitMode:{role:'guest',roomId:floor.id,selfPublicId:client.identity?.publicId,ownerPublicId:data.host.publicId}});
    stage.querySelector('canvas[data-room-control="room"]')?.setAttribute('aria-label','好友房间。双指缩放视野。点家具可以互动，也可以用下方的打招呼按钮向主人问好。');
    mounted=next;await next.ready;if(serial!==renderGeneration||closed){next.dispose();return;}activeFloor=floor;applyVisitSnapshot(next.api,{owner:null,visitors:[]});noticeUntil=0;announce('正在参观 '+floor.name+' · 点击宠物或家具可以互动');await check();
   }
-  catch(error){if(serial===renderGeneration&&!closed)announce('这间房暂时没打开：'+error.message,true);}
+  catch{
+   if(serial!==renderGeneration||closed)return;
+   mounted?.dispose();mounted=null;stage.replaceChildren();activeFloor=null;
+   void presence(false).catch(()=>{});
+   failedFloor=floor;retryMessage='这一层暂时没打开，可以重试或先回家。';
+   noticeUntil=0;announce('');refreshControls();
+  }
+ }
+ async function retryFloor(){
+  if(!failedFloor||refreshing||closed||doc.hidden||signal?.aborted||!isActive())return;
+  const attempt={controller:new win.AbortController(),serial:renderGeneration,floor:failedFloor};
+  const valid=()=>!closed&&!doc.hidden&&!signal?.aborted&&isActive()&&refreshing===attempt&&
+    attempt.serial===renderGeneration&&failedFloor===attempt.floor;
+  attempt.timeout=win.setTimeout(()=>attempt.controller.abort(),10000);
+  refreshing=attempt;refreshControls();
+  try{
+   // The owner may have ended the visit or changed the floor during a failed mount.
+   const latest=await client.visit(id,{signal:attempt.controller.signal});
+   if(!valid())return;
+   if(attempt.controller.signal.aborted)throw Error('timeout');
+   if(!Array.isArray(latest?.floors)||!latest.floors.length||!latest.host)return void closeUnavailable();
+   const floor=latest.floors.find(f=>f.id===attempt.floor.id)||latest.floors[0];
+   data=latest;homeRevision=latest.homeRevision;paintFloors();
+   title.textContent=data.host.name+' 的家 · 好友参观';
+   win.clearTimeout(attempt.timeout);refreshing=null;
+   if(doc.activeElement===retry||doc.activeElement===doc.body)back.focus({preventScroll:true});
+   await render(floor);
+  }catch(error){
+   if(!valid())return;
+   if([401,403,404,410].includes(error?.status))return void closeUnavailable();
+   retryMessage='暂时没连上朋友的小屋，请稍后重试。';
+  }finally{
+   win.clearTimeout(attempt.timeout);
+   if(refreshing===attempt){refreshing=null;refreshControls();}
+  }
  }
  async function followHostFloor(){
   if(!hostDestination()||following||acting||closed||doc.hidden||sessionGeneration===null)return;
@@ -183,6 +242,9 @@ export async function openFriendVisit({client,id,doc=document,onClose=()=>{},isA
   finally{win.clearTimeout(attempt.timeout);if(checking===attempt)checking=null;}
  }
  const unsubscribe=client.subscribe?.(doc,()=>void check());
- const ticker=createVisibleTicker({doc,interval:3000,onTick:()=>void check(),onHidden:hide,onVisible:()=>void check()});
+ const ticker=createVisibleTicker({doc,interval:3000,onTick:()=>void check(),onHidden:hide,onVisible:()=>{
+  // Background time is not a failed connection attempt.
+  lastGood=Date.now();void check();
+ }});
  await render(data.floors[0]);return {close};
 }

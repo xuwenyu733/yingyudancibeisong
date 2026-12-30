@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { addDays, shanghaiDate } from '../common/day';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
@@ -46,8 +46,7 @@ export class RemindersService {
       lastSentAt: setting?.lastSentAt ?? null,
       lastSentDay: setting?.lastSentDay ?? null,
       childName: child?.parentId === parent.id ? child.nickname : null,
-      templateConfigured: Boolean(process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID),
-      mode: this.sendMode(parent),
+      ...this.subscriptionInfo(parent),
     };
   }
 
@@ -57,7 +56,7 @@ export class RemindersService {
     catch {
       return { version:saved.version,enabled:saved.enabled,accepted:saved.accepted,
         reminderTime:saved.reminderTime,lastSentDay:saved.lastSentDay,lastSentAt:saved.lastSentAt?.toISOString()??null,
-        mode:this.sendMode(parent),refreshPending:true,childName:null,templateConfigured:!!process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID };
+        ...this.subscriptionInfo(parent),refreshPending:true,childName:null };
     }
   }
 
@@ -68,7 +67,27 @@ export class RemindersService {
     },version);
   }
 
-  async markAccepted(parent: ParentUser,version?:number) {
+  private subscriptionInfo(parent: ParentUser) {
+    const mode=this.sendMode(parent);
+    const template=process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID?.trim();
+    // The public mini-program template is needed for a same-template receipt.
+    // Never expose app credentials or the family WeChat identity.
+    return {
+      mode, templateConfigured:!!template,
+      ...(mode==='wechat' ? {subscriptionTemplate:template} : {}),
+    };
+  }
+
+  async markAccepted(parent: ParentUser,version?:number,templateId?:string) {
+    if (version!==undefined && (!Number.isSafeInteger(version) || version<0))
+      throw new BadRequestException('提醒版本无效，请重新读取。');
+    if (process.env.NODE_ENV==='production' || templateId!==undefined) {
+      const info=this.subscriptionInfo(parent);
+      if (info.mode!=='wechat' || !info.subscriptionTemplate)
+        throw new ServiceUnavailableException('当前账号或服务暂时无法订阅微信提醒，请稍后核对。');
+      if (version===undefined || templateId!==info.subscriptionTemplate)
+        throw new ConflictException('订阅配置已变化，请刷新并在新版小程序中重新确认。');
+    }
     return this.saveSetting(parent,{enabled:true,accepted:true,acceptedAt:new Date()},version);
   }
 

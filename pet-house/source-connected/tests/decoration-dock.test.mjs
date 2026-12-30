@@ -14,7 +14,7 @@ body{margin:24px} #host{width:900px;height:640px}
 import {createRoomView} from '/view.js';
 import {createDecoration} from '/decoration.js';
 import * as THREE from '/vendor/three/three.module.js';
-window.makeFixture=async ({width=900,height=640,count=18,pending=false}={})=>{
+window.makeFixture=async ({width=900,height=640,count=18,pending=false,nested=false}={})=>{
  const host=document.querySelector('#host');host.style.width=width+'px';host.style.height=height+'px';
  const view=createRoomView(host);view.root.querySelector('[data-room-control="loading"]').hidden=true;
  const furniture=new Map(),scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-5,5,5,-5,.1,50);
@@ -24,7 +24,12 @@ window.makeFixture=async ({width=900,height=640,count=18,pending=false}={})=>{
  function add(key,point){const root=new THREE.Group();root.userData.furnitureId=key;root.position.set(point?.x||0,0,point?.z||0);root.add(new THREE.Mesh(new THREE.BoxGeometry(.6,.6,.6),new THREE.MeshBasicMaterial()));scene.add(root);furniture.set(key,root);definitions[key]={label:entries.find(e=>e.sku===key)?.name||key,draggable:true,boxes:[{size:[.6,.6,.6],center:[0,.3,0]}],blocksNavigation:true,blocksPlacement:true};return root;}
  add('sofa');
  const manager={definitions,snapshot:()=>Object.fromEntries([...furniture].map(([key,root])=>[key,{position:root.position.toArray(),rotation:root.rotation.toArray().slice(0,3)}])),restore(value){for(const [key,item]of Object.entries(value)){const root=furniture.get(key);if(root){root.position.fromArray(item.position);root.rotation.set(...item.rotation);}}return true;},beginEdit:()=>true,finishEdit(options){calls.finish.push(options);return true;},validate:()=>({valid:allow,reason:'位置被占用'}),previewTransform(key,patch){const root=furniture.get(key);if(patch.position)root.position.fromArray(patch.position);if(patch.rotation)root.rotation.set(...patch.rotation);return true;},commit(before){calls.commit++;if(!allow)this.restore(before);return allow;},updateCollider:()=>true};
- const decoration=createDecoration({canvas:view.canvas,scene,camera,furniture,manager,prepare:async()=>true,uiRoot:view.root,persistLayout:false,getStorage:()=>entries,onUnstoreItem:async(key,point)=>{calls.place.push({key,point});if(pending)await new Promise(resolve=>{resolvePlace=resolve;});add(key,point);entries.find(e=>e.sku===key).stored=false;return {ok:true};},onStoreItem:async key=>{calls.store.push(key);furniture.get(key)?.removeFromParent();furniture.delete(key);delete definitions[key];entries.find(e=>e.sku===key).stored=true;return {ok:true};}});
+ manager.refresh=()=>{};
+ const nestedActions=nested?{
+   onCollectAll:()=>{throw Error('unexpected collection')},onResetLayout:()=>{throw Error('unexpected reset')},
+   groups:{list:()=>[{id:'reading',name:'阅读角',items:[{id:'sofa',position:[1,0,1]}]}]},
+ }:{};
+ const decoration=createDecoration({canvas:view.canvas,scene,camera,furniture,manager,...nestedActions,prepare:async()=>true,uiRoot:view.root,persistLayout:false,getStorage:()=>entries,onUnstoreItem:async(key,point)=>{calls.place.push({key,point});if(pending)await new Promise(resolve=>{resolvePlace=resolve;});add(key,point);entries.find(e=>e.sku===key).stored=false;return {ok:true};},onStoreItem:async key=>{calls.store.push(key);furniture.get(key)?.removeFromParent();furniture.delete(key);delete definitions[key];entries.find(e=>e.sku===key).stored=true;return {ok:true};}});
  window.fixture={view,decoration,furniture,manager,calls,entries,setValid:value=>{allow=value;},resolvePlace:()=>resolvePlace?.()};
  await decoration.enter();return true;
 };window.fixtureReady=true;
@@ -242,6 +247,39 @@ test('decoration bottom dock and collapse interactions in Chromium', { skip: !pl
       assert.equal(await page.locator(control('storage-empty')).isVisible(), true);
       assert.equal(await page.locator(card('sofa')).count(), 0);
     }, { count: 0 }));
+
+    for(const nested of ['collect-all-furniture','reset-room-layout','group-preview']){
+      await t.test('Escape dismisses only '+nested+' and preserves movement, undo and focus',()=>pageFor(async page=>{
+        page.setDefaultTimeout(3000);
+        const position=()=>page.evaluate(()=>fixture.furniture.get('sofa').position.toArray());
+        const before=await position(),box=await page.locator(control('room')).boundingBox();
+        await dragTo(page,'sofa',{x:box.x+box.width*.8,y:box.y+box.height*.45});
+        const moved=await position();
+        assert.notDeepEqual(moved,before);
+        const group=nested==='group-preview';
+        const details=page.locator(group?'.studio-group-library':control('decoration-organizer'));
+        await details.locator('summary').click();
+        const button=group?details.locator('[data-group-list] button').first():page.locator(control(nested));
+        const panel=group?details.locator('[data-group-preview]'):page.locator(control('organizer-confirm'));
+        await button.focus();await page.keyboard.press('Enter');
+        await panel.waitFor({state:'visible'});
+        if(group)assert.deepEqual(await position(),[1,0,1]);
+        await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,code:'Escape',isComposing:true})));
+        assert.ok(await panel.isVisible());
+        await page.keyboard.press('Escape');
+        await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,code:'Escape',repeat:true})));
+        assert.equal(await page.evaluate(()=>fixture.decoration.active),true);
+        assert.deepEqual(await page.evaluate(()=>fixture.calls.finish),[]);
+        assert.ok(await panel.isHidden());
+        assert.equal(await button.evaluate(el=>document.activeElement===el),true);
+        assert.deepEqual(await position(),moved);
+        await page.keyboard.press('Control+z');assert.deepEqual(await position(),before);
+        await page.keyboard.press('Control+Shift+z');assert.deepEqual(await position(),moved);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(()=>fixture.decoration.active),false);
+        assert.deepEqual(await page.evaluate(()=>fixture.calls.finish.map(item=>item.save)),[false]);
+      },{nested:true}));
+    }
 
     await t.test('leaving decoration clears undo history so a later session cannot replay it', () => pageFor(async page => {
       // 选中沙发并旋转一次，写入撤销栈

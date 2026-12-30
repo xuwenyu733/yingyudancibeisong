@@ -135,8 +135,8 @@ export function paintWeeklyPoster(pen: PosterCanvas, { title, report, familyOnly
   const words = report.wrongTop.slice(0, 3);
   if (!words.length) {
     box(54, 647, 492, 150, '#EFF8F3', 18);
-    label(report.studiedCount ? '近 7 天没有答错的词' : '近 7 天还没有练习记录', 300, 715, 24, green, 466, 'center', true);
-    label(report.studiedCount ? '挑一个喜欢的词，试着造个句吧' : '完成第一组练习后就能看到正确率', 300, 755, 20, muted, 466, 'center');
+    label(report.studiedCount ? '近 7 天没有答错的词' : '近 7 天还没有普通练习词次', 300, 715, 24, green, 466, 'center', true);
+    label(report.studiedCount ? '挑一个喜欢的词，试着造个句吧' : '记忆小测和小屋任务单独统计', 300, 755, 20, muted, 466, 'center');
   } else {
     words.forEach((word, i) => {
       const y = 656 + i * 63;

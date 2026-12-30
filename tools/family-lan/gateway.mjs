@@ -12,7 +12,7 @@ import { pairPage } from './pages.mjs';
 // These are application routes, never a general-purpose forwarder. In
 // particular a LAN request must not be treated like a local database admin.
 const learning = [
-  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|review|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/[a-f0-9-]{36}\/(?:revoke|alias))?|logout)$/,
+  /^\/api\/auth\/(?:guardian\/(?:unlock|lock|privacy|review|erase|room)|family\/(?:login|register|confirm|recovery-code|reset)|devices(?:\/revoke-others|\/[a-f0-9-]{36}\/(?:revoke|alias))?|logout)$/,
   /^\/api\/children\/offline-import$/,
   /^\/api\/children(?:\/[A-Za-z0-9_-]+\/(?:current|daily-goal|textbook))?$/,
   /^\/api\/(?:textbooks|units\/[\w.-]+\/words|wrong-words|reports\/weekly|reminders\/(?:status|enabled|accept|preview))$/,

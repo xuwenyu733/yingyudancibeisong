@@ -4,6 +4,11 @@ const nonce=()=>randomBytes(12).toString('hex');
 /** Process-local visual actions. Nothing in this store changes an estate or a bank. */
 export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxActors=10000,onChange=()=>{}}={}){
  const guests=new Map(),hosts=new Map(),retired=new Map(),receipts=new Map(),runtimeId=nonce();let revision=0;
+ // Leave can arrive before the first (slower) join. Keep only its sequence
+ // watermark; an unopened tab must not consume a live actor slot.
+ const departures=new Map();
+ let nextExpiry=Infinity;
+ const due=at=>{nextExpiry=Math.min(nextExpiry,at);};
  const touch=()=>++revision;
  function changed(row){
   if(!row?.hostKey)return;
@@ -12,20 +17,54 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
  }
  const differentPet=(a,b)=>a&&b&&JSON.stringify(a)!==JSON.stringify(b);
  function cancel(row){if(!row)return;const id=row.action?.id;if(id){changed(row);delete row.action;touch();for(const owner of hosts.values())if(owner.action?.id===id){delete owner.action;touch();}for(const guest of guests.values())if(guest.action?.id===id){delete guest.action;touch();}}row.seatId=null;}
- function prune(){const at=now();for(const map of [guests,hosts])for(const [key,row]of map){if(at-row.at>=ttl&&row.active){row.active=false;cancel(row);touch();}if(at-row.at>retention)map.delete(key);if(row.action&&row.action.expiresAt<=at)cancel(row);}for(const [key,until]of retired)if(until<=at)retired.delete(key);for(const [key,row]of receipts)if(row.until<=at)receipts.delete(key);}
+ function trackExpiry(row){
+  due(row.at+retention+1);
+  if(row.active)due(row.at+ttl);
+  if(row.action)due(row.action.expiresAt);
+ }
+ function prune(){
+  // A single request may inspect the roster several times. Re-scan only
+  // when a lease, action or short-lived receipt can actually have expired.
+  const at=now();if(at<nextExpiry)return;
+  nextExpiry=Infinity;
+  for(const map of [guests,hosts])for(const [key,row]of map){
+   if(row.active&&at-row.at>=ttl){row.active=false;cancel(row);touch();}
+   if(at-row.at>retention){map.delete(key);continue;}
+   if(row.action&&row.action.expiresAt<=at)cancel(row);
+   trackExpiry(row);
+  }
+  for(const [key,until]of retired)if(until<=at)retired.delete(key);else due(until);
+  for(const map of [receipts,departures])for(const [key,row]of map)if(row.until<=at)map.delete(key);else due(row.until);
+ }
  function update(map,key,input){
   prune();let old=map.get(key);const retiredKey=key+':'+input.sessionId;
   if(retired.has(retiredKey))throw fail('VISIT_SESSION_REPLACED','这个参观窗口已被新窗口替代，请重新进入');
-  if(old&&old.sessionId!==input.sessionId){if(!input.active)return old;if(!input.join)throw fail('VISIT_SESSION_REPLACED','请从参观入口重新进入');if(retired.size>=maxActors)throw fail('VISIT_BUSY','来访连接繁忙，请稍后再试');retired.set(key+':'+old.sessionId,now()+retention);cancel(old);old=null;}
-  if(old&&input.sequence<=old.sequence)return old;
-  if(old&&input.petRevision<old.petRevision)input={...input,pet:old.pet,petRevision:old.petRevision};
-  if(!old&&!input.active)return null;
+  const marker=retiredKey+(map===hosts?':host':':guest'),left=departures.get(marker);
+  if(left&&input.sequence<=left.sequence)return null;
+  if(!input.active&&old?.sessionId!==input.sessionId){
+   if(!left&&departures.size>=maxActors)departures.delete(departures.keys().next().value);
+   const until=now()+retention;
+   departures.set(marker,{sequence:input.sequence,until});due(until);
+   return null;
+  }
+  const replacing=old&&old.sessionId!==input.sessionId;
+  if(replacing&&!input.join)throw fail('VISIT_SESSION_REPLACED','请从参观入口重新进入');
+  if(!replacing&&old&&input.sequence<=old.sequence)return old;
+  // Reject capacity failures before ending the original visit. Replacing
+  // one window of the same actor does not require a second slot.
   if(map===guests&&input.active&&(!old?.active||old.hostKey!==input.hostKey)&&[...guests.values()].filter(row=>row.active&&row.hostKey===input.hostKey&&row.guestKey!==key).length>=12)throw fail('VISIT_ROOM_FULL','小屋已有12位来访伙伴，请稍后再来');
   if(!old&&map.size>=maxActors)throw fail('VISIT_BUSY','来访连接繁忙，请稍后再试');
+  if(old&&input.petRevision<old.petRevision)input={...input,pet:old.pet,petRevision:old.petRevision};
+  if(replacing){
+   if(retired.size>=maxActors)throw fail('VISIT_BUSY','来访连接繁忙，请稍后再试');
+   const until=now()+retention;retired.set(key+':'+old.sessionId,until);due(until);
+   if(old.hostKey!==input.hostKey)changed(old);
+   cancel(old);old=null;
+  }
   const changedPlace=old&&(old.roomId!==input.roomId||old.hostKey!==input.hostKey||old.id!==input.id);
   if(changedPlace||!input.active||differentPet(old?.pet,input.pet))cancel(old);
-  const row={...old,...input,generation:!old||changedPlace?nonce():old.generation,at:now()};
-  delete row.join;map.set(key,row);touch();
+  const row={...old,...input,generation:!old||changedPlace||(!old.active&&input.active)?nonce():old.generation,at:now()};
+  delete row.join;map.set(key,row);departures.delete(marker);trackExpiry(row);touch();
   // Sequence numbers and lease extensions are silent to prevent a refresh loop.
   if(!old||changedPlace||row.active!==old.active||row.busy!==old.busy||differentPet(old.pet,row.pet)){
     if(old&&changedPlace)changed(old);
@@ -60,9 +99,9 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
     if(seatId&&occupied(row.hostKey,row.roomId,seatId,row))throw fail('VISIT_SEAT_OCCUPIED','这个座位已经有伙伴啦');
     action={id:nonce(),kind:target.kind,targetId:target.id,slotId:target.kind==='seat'?'main':undefined,variant:target.variant,startedAt:now(),expiresAt:now()+(target.kind==='seat'?60000:30000),targetFingerprint:target.fingerprint,...(seatId?{seatId,seatFingerprint:target.seatFingerprint||target.fingerprint}:{})};
    }
-   row.action=action;row.seatId=action.seatId||null;row.seatConfirmed=false;touch();changed(row);
+   row.action=action;due(action.expiresAt);row.seatId=action.seatId||null;row.seatConfirmed=false;touch();changed(row);
   }
-  if(receiptKey){if(receipts.size>=maxActors)receipts.delete(receipts.keys().next().value);receipts.set(receiptKey,{signature,until:now()+60000});}
+  if(receiptKey){if(receipts.size>=maxActors)receipts.delete(receipts.keys().next().value);const until=now()+60000;receipts.set(receiptKey,{signature,until});due(until);}
  }
  function reconcile(hostKey,home){prune();for(const row of [...guests.values(),...hosts.values()])if(row.hostKey===hostKey&&row.active){const floor=home.floors.find(f=>f.id===row.roomId);if(!floor){row.active=false;cancel(row);touch();continue;}if(row.action?.targetFingerprint&&floor.targets.get(row.action.targetId)?.fingerprint!==row.action.targetFingerprint||row.action?.seatFingerprint&&floor.targets.get(row.action.seatId)?.fingerprint!==row.action.seatFingerprint)cancel(row);if(row.action?.kind==='greet'){const owner=hosts.get(hostKey);if(!owner?.active||owner.roomId!==row.roomId||owner.busy||Math.hypot(owner.position.x-row.action.facing.x,owner.position.z-row.action.facing.z)>.8)cancel(row);}}}
  const publicRow=row=>{const {id,publicId,name,roomId,floor,roomName,pet,action}=row;return {id,publicId,name,roomId,floor,roomName,pet,action:action?{...action}:null};};
@@ -84,7 +123,7 @@ export function createVisitRuntime({now=Date.now,ttl=15000,retention=60000,maxAc
     if(row.hostKey!==key&&row.guestKey!==key&&row.actorKey!==key)continue;
     cancel(row);map.delete(id);touch();changed(row);
    }
-   for(const map of [retired,receipts])for(const id of map.keys())if(id.startsWith(key+':'))map.delete(id);
+   for(const map of [retired,receipts,departures])for(const id of map.keys())if(id.startsWith(key+':'))map.delete(id);
   },
   removeInvitation(id){for(const row of guests.values())if(row.id===id&&row.active){onChange(row.guestKey);row.active=false;cancel(row);touch();changed(row);}},
   snapshot(hostKey,homeRevision){prune();const owner=hosts.get(hostKey);return {ok:true,runtimeId,revision,serverNow:now(),homeRevision,owner:owner?.active?{...publicRow(owner),position:owner.position,seatId:owner.seatId||null,busy:owner.busy||false}:null,visitors:this.list(hostKey).slice(0,12).map(publicRow)};},

@@ -8,7 +8,7 @@ import { recentPace } from '../study/recall-pace';
 import { weeklyTraining } from '../study/skill-training';
 import { dailyRecommendation } from '../study/review-pace';
 import { recentUnitTest, unitExposures } from '../study/unit-exposure';
-import { ASSESSMENT_DAYS, ASSESSMENT_WINDOW_MS, DAY_MS, LEARNING_SKILLS } from '../study/learning-evidence';
+import { ASSESSMENT_DAYS, ASSESSMENT_WINDOW_MS, DAY_MS, LEARNING_SKILLS, matchesRecallContent } from '../study/learning-evidence';
 
 const emptyWindow = (days: (typeof ASSESSMENT_DAYS)[number]) => ({
   days, assigned: 0, tested: 0, independentCorrect: 0, recentExposure: 0,
@@ -53,6 +53,7 @@ export class ReportsService {
         accuracy: 0,
         activeDays: 0,
         streak: 0,
+        wrongWordCount: 0,
         wrongTop: [],
         daily: days.map((date) => ({ date, count: 0 })),
       };
@@ -150,7 +151,12 @@ export class ReportsService {
       const timely = shots.filter(sample => !sample.outsideWindow);
       const clean = timely.filter(sample => !sample.assisted && !sample.recentExposure &&
         sample.answerSupport === 'independent' && (sample.exposureGapSeconds ?? 0) >= 86400);
-      const isolated = days === 30 ? clean.filter(s => !byId.get(s.wordId)?.recallAssessedAt) : [];
+      // A seven-day paper can arrive long after the thirty-day probe. A
+      // later upload is not evidence of an earlier sitting at that point.
+      const isolated = days === 30 ? clean.filter(sample => {
+        const earlier = byId.get(sample.wordId)?.recallAssessedAt;
+        return !earlier || earlier > sample.createdAt;
+      }) : [];
       const remaining = cohort.filter(row => !(days === 7 ? row.recallAssessedAt : row.recall30AssessedAt));
       const closes = remaining.map(row => row.createdAt.getTime() + days * DAY_MS + ASSESSMENT_WINDOW_MS)
         .filter(stamp => stamp > now.getTime());
@@ -237,12 +243,12 @@ export class ReportsService {
     const names = new Set<string>();
     const missedAssessment=[...practiceList].flatMap(id=>{
       const q=wordById.get(id), attempt=assessmentErrors.find(a=>a.wordId===id);
-      if(!q||q.retired||attempt?.meaningSnapshot && attempt.meaningSnapshot!==q.meaning)return [];
+      if(!q||q.retired||!attempt||!matchesRecallContent(attempt,q))return [];
       return [{id:q.id,spelling:q.spelling,meaning:q.meaning,audioUrl:toPublicWord(q).audioUrl,reason:'小测后再练，不改原分'}];
     });
     const familyPractice = candidates.flatMap(item => {
       const word = wordById.get(item.wordId);
-      if (!word || word.retired || (item.meaningSnapshot && item.meaningSnapshot!==word.meaning)) return [];
+      if (!word || word.retired || !matchesRecallContent(item,word)) return [];
       const key = JSON.stringify([word.spelling.trim(),word.meaning.trim()]);
       if (names.has(key)) return [];
       names.add(key);
@@ -266,7 +272,7 @@ export class ReportsService {
       practiceSuggestion: !inRange.length && missedAssessment.length
         ? '小测已完成，今晚可以陪孩子再写一次 '+missedAssessment[0].spelling+'，不改正式成绩。'
         : !inRange.length && assessmentOnlyDays ? '已完成记忆小测，可以挑一个词放进新句子里。'
-        : latestMiss?.errorKind && suggestionWord && !suggestionWord.retired && (!latestMiss.meaningSnapshot || latestMiss.meaningSnapshot===suggestionWord.meaning)
+        : latestMiss?.errorKind && suggestionWord && !suggestionWord.retired && matchesRecallContent(latestMiss,suggestionWord)
         ? '今晚练 ' + suggestionWord.spelling + '。' + support[latestMiss.errorKind]
         : familyPractice.length
         ? '先读中文，让孩子说出英文，再一起翻卡核对。'
@@ -276,6 +282,8 @@ export class ReportsService {
         inRange.length === 0 ? 0 : Math.round((correct / inRange.length) * 100),
       activeDays,
       streak: await this.store.streak(child.id),
+      // One entry per word ID in the reporting period, before the top-five cut.
+      wrongWordCount: errorCounts.size,
       wrongTop,
       daily: days.map((date) => ({ date, count: counts.get(date) ?? 0 })),
     };

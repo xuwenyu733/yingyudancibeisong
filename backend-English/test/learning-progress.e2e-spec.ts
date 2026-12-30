@@ -17,7 +17,7 @@ import { DAY_MS } from '../src/study/learning-evidence';
 import { recentUnitTest } from '../src/study/unit-exposure';
 import { judgeZhToEn } from '../src/study/answer-judge';
 import { applyRating } from '../src/study/srs';
-import { forgettingRisk } from '../src/study/forgetting-risk';
+import { forgettingRisk, loadRecallProbes } from '../src/study/forgetting-risk';
 import { makeContextPrompt } from '../src/study/learning-evidence';
 import { toPublicWord } from '../src/common/word';
 import * as calendar from '../src/common/day';
@@ -61,6 +61,49 @@ describe('child learning evidence across an isolated SQLite store', () => {
     }))});
     return parent;
   }
+  it('does not rewrite the thirty-day prior-test subgroup when a late seven-day probe arrives afterwards',async()=>{
+    const p=await learner(7.5);
+    const early=await study.start(p,{mode:'review',focus:'recall'});
+    const answer=(sessionId:string)=>({sessionId,answers:early.words.map(q=>({
+      wordId:q.id,answer:words.find(w=>w.id===q.id)!.spelling,
+    }))});
+    const at=new Date(Date.now()-30.5*DAY_MS);
+    await db.reviewState.updateMany({where:{childId:p.id},data:{createdAt:at,lastStudiedAt:at}});
+    await db.practiceSession.update({where:{id:early.sessionId},data:{createdAt:new Date(+at+7*DAY_MS)}});
+    const later=await study.start(p,{mode:'review',focus:'recall30'});
+    await study.submit(p,answer(later.sessionId));
+    const before=await reports.weekly(p);
+    expect(before.recallWindows[1]).toMatchObject({tested:3,cleanSample:3,withoutEarlierTest:3,withoutEarlierCorrect:3});
+    const late=await study.submit(p,answer(early.sessionId));
+    expect(late).toMatchObject({outsideWindow:3,earnedPoints:0});
+    expect(await study.submit(p,answer(early.sessionId))).toEqual(late);
+    expect((await reports.weekly(p)).recallWindows[1]).toEqual(before.recallWindows[1]);
+    // A documented earlier sitting still excludes the affected word.
+    await db.reviewState.updateMany({where:{childId:p.id,wordId:words[0].id},
+      data:{recallAssessedAt:new Date(+at+7*DAY_MS)}});
+    expect((await reports.weekly(p)).recallWindows[1]).toMatchObject({tested:3,cleanSample:3,withoutEarlierTest:2,withoutEarlierCorrect:2});
+  });
+
+  it.each([7,30])('keeps the original %i-day score but never uses a superseded meaning to adapt a word',async days=>{
+    const p=await learner(days);
+    const packet=await study.start(p,{mode:'review',focus:days===7?'recall':'recall30'});
+    await study.submit(p,{sessionId:packet.sessionId,answers:packet.words.map(w=>({wordId:w.id,answer:'—'}))});
+    const probeIds=async()=>[...(await loadRecallProbes(db,p.id,words.map(w=>w.id),new Date())).keys()].sort();
+    const report=await reports.weekly(p);
+    expect(report.recallPace).toMatchObject({tested:3,correct:0});
+    expect(await probeIds()).toHaveLength(3);
+    const change=(meaning:string)=>db.word.update({where:{id:words[0].id},data:{meaning}});
+    try{
+      await change('修订过的词义');
+      const current=await reports.weekly(p);
+      expect(current.recallWindows).toEqual(report.recallWindows);
+      expect(current.recallPace).toMatchObject({tested:2,correct:0});
+      expect(await probeIds()).toEqual(words.slice(1).map(w=>w.id).sort());
+      expect(current.missedAssessment?.map(w=>w.id)).not.toContain(words[0].id);
+    }finally{await change(words[0].meaning)}
+    expect((await reports.weekly(p)).recallPace).toMatchObject({tested:3,correct:0});
+  });
+
   it('observes unsubmitted study exposure but never grants study points before completion',async()=>{
     const p=await learner(7.5);
     await study.start(p,{mode:'review',focus:'readSkill'});
@@ -69,7 +112,7 @@ describe('child learning evidence across an isolated SQLite store', () => {
     expect(test.sessionId).toBe(twin.sessionId);
     await study.submit(p,{sessionId:test.sessionId,answers:test.words.map(w=>({wordId:w.id,answer:'—'}))});
     const report=await reports.weekly(p);
-    expect(report).toMatchObject({studiedCount:0,activeDays:0,assessmentOnlyDays:1});
+    expect(report).toMatchObject({studiedCount:0,activeDays:0,assessmentOnlyDays:1,wrongWordCount:0,wrongTop:[]});
     expect(report.recallWindows[0]).toMatchObject({tested:3,recentExposure:3,cleanSample:0});
     expect(report.familyPractice).toHaveLength(3);
     expect(report.practiceSuggestion).toContain('小测');
@@ -453,6 +496,22 @@ describe('child learning evidence across an isolated SQLite store', () => {
     await db.reviewState.createMany({data:batch.map(row=>({wordId:row.id,childId:p.id,nextReviewAt:new Date(0)}))});
     const eligible=await study.start(p,{mode:'review',focus:'useSkill'});
     expect(eligible.words.map(x=>x.id)).toContain(wordId);
+  });
+  it('reports distinct weekly wrong entries before ranking, without enlarging the five-card list',async()=>{
+    const p=await learner(4),unitId='rank-'+randomUUID();
+    await db.unit.create({data:{id:unitId,title:'Ranking',order:10,textbookId:book.id,free:true}});
+    const items=pepWords.slice(0,10).map((w,i)=>({...w,id:unitId+i,unitId,retired:i===0}));
+    await db.word.createMany({data:items});
+    const day=calendar.shanghaiDate();
+    const miss=(i:number)=>({id:randomUUID(),wordId:items[i].id,childId:p.id,day,rating:1,correct:false});
+    await db.studyAttempt.createMany({data:[...items.slice(0,7).map((_,i)=>miss(i)),miss(0),
+      {...miss(7),recallAssessment:true},{...miss(8),diagnosticOnly:true},{...miss(9),day:calendar.addDays(day,-7)}]});
+    const report=await reports.weekly(p);
+    expect(report).toMatchObject({studiedCount:8,wrongWordCount:7});
+    if (!report.child) throw new Error('Expected a weekly report for the selected child');
+    expect(report.wrongTop).toHaveLength(5);
+    expect(report.wrongTop[0]).toMatchObject({id:items[0].id,wrongCount:2,retired:true});
+    expect(report.wrongTop.filter(item=>!('retired' in item && item.retired))).toHaveLength(4);
   });
   it('retains retired history and separates different case-sensitive meanings in family flashcards',async()=>{
     const p=await learner(4);

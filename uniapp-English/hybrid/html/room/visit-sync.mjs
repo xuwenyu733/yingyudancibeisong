@@ -16,7 +16,11 @@ export function createVisitSnapshotGate(){
  return {
   accept(snapshot,request=0){
    if(!snapshot||typeof snapshot!=='object')return false;
-   if(typeof snapshot.runtimeId==='string'&&snapshot.runtimeId!==runtimeId){if(retired.has(snapshot.runtimeId))return false;if(runtimeId)retired.add(runtimeId);runtimeId=snapshot.runtimeId;lastRevision=lastTime=lastRequest=-Infinity;}
+   if(typeof snapshot.runtimeId==='string'&&snapshot.runtimeId!==runtimeId){
+    if(retired.has(snapshot.runtimeId)||request<lastRequest)return false;
+    if(runtimeId)retired.add(runtimeId);
+    runtimeId=snapshot.runtimeId;lastRevision=lastTime=lastRequest=-Infinity;
+   }
    const revision=Number(snapshot.revision),time=typeof snapshot.serverNow==='number'?snapshot.serverNow:Date.parse(snapshot.serverNow);
    const hasRevision=snapshot.revision!==undefined&&Number.isFinite(revision),hasTime=Number.isFinite(time);
    if(hasRevision&&revision<lastRevision||hasTime&&time<lastTime)return false;
@@ -29,7 +33,8 @@ export function createVisitSnapshotGate(){
 
 export function projectVisitSnapshot(snapshot,{roomId,exclude=new Set()}={}){
  const visitors=(Array.isArray(snapshot.visitors)?snapshot.visitors:[]).filter(row=>!exclude.has(row.id)&&(!roomId||row.roomId===roomId));
- return {...snapshot,visitors};
+ const owner=roomId&&snapshot.owner?.roomId&&snapshot.owner.roomId!==roomId?null:snapshot.owner;
+ return {...snapshot,visitors,owner};
 }
 
 export function applyVisitSnapshot(api,snapshot,options){

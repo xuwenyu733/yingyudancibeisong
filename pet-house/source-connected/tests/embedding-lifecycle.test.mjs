@@ -29,6 +29,36 @@ test('embedded room style roots, focus and failed resource lifecycle',{skip:!pla
     b.room.dispose();const retained=b.tree.querySelectorAll('[data-pet-house-style]').length;third.dispose();a.room.dispose();return {before,retained,docAfter:document.head.querySelectorAll('[data-pet-house-style]').length,shadowAfter:b.tree.querySelectorAll('[data-pet-house-style]').length};
    });assert.deepEqual(result,{before:{doc:1,shadow:1,position:'relative'},retained:1,docAfter:0,shadowAfter:0});
   }));
+  await t.test('explicit low quality reuses stationary shadows and restores the editing pass',()=>pageFor(async page=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(async()=>{
+      const host=document.createElement('div');
+      host.style.cssText='width:390px;height:844px';
+      document.body.style.margin='0';document.body.append(host);
+      window.budgetRoom=mountPetHouse({container:host,storageAdapter:null,quality:'low'});
+      await budgetRoom.ready;
+    });
+    async function sample(){
+      const start=await page.evaluate(()=>budgetRoom.api.getState().metrics.renderCount);
+      await page.waitForFunction(n=>budgetRoom.api.getState().metrics.renderCount>=n+3,start,{timeout:20000});
+      return page.evaluate(()=>{
+        const {drawCalls,triangles,maxPixelRatio}=budgetRoom.api.getState().metrics;
+        const {width,height}=budgetRoom.view.canvas;
+        return {drawCalls,triangles,maxPixelRatio,width,height};
+      });
+    }
+    const idle=await sample();
+    await page.evaluate(()=>budgetRoom.api.setDecorationMode(true));
+    const editing=await sample();
+    await page.evaluate(()=>budgetRoom.api.setDecorationMode(false));
+    const resumed=await sample();
+    await page.evaluate(()=>budgetRoom.dispose());
+    t.diagnostic(JSON.stringify({idle,editing,resumed}));
+    assert.ok(idle.drawCalls>0 && idle.drawCalls<editing.drawCalls*0.8);
+    assert.ok(resumed.triangles>0 && resumed.triangles<editing.triangles*0.8);
+    assert.equal(idle.width,resumed.width);assert.equal(idle.height,resumed.height);
+    assert.equal(idle.maxPixelRatio,1.25);
+  }));
   await t.test('a preflight WebGL canvas is mounted with its original context and foreign canvases are rejected',()=>pageFor(async page=>{
    const result=await page.evaluate(async()=>{
     const container=document.createElement('div');container.className='host';document.body.append(container);

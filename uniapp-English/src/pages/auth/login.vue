@@ -90,6 +90,9 @@
 
 <script setup lang="ts">
 import PrivacyNotice from '../../components/PrivacyNotice.vue'
+// #ifdef MP-WEIXIN
+import { wechatLoginCode } from '../../utils/wechat-entry';
+// #endif
 import { onMounted, onUnmounted, ref, watch, computed } from "vue";
 import { browserLogin, familyLogin, fetchChildren, fetchLoginOptions, resetFamilyPassword, wechatLogin } from "../../api";
 import { useSessionStore } from "../../stores/session";
@@ -269,16 +272,9 @@ async function login(parent = false, preview = false, wechat = false) {
       // #ifdef MP-WEIXIN
       if (wechat) {
       if (!consent.value) throw new Error("请监护人确认儿童个人信息保护规则。");
-      const loginResult = await new Promise<UniApp.LoginRes>((resolve, reject) => {
-        uni.login({
-          provider: "weixin",
-          success: resolve,
-          fail: reject,
-        });
-      });
-      if (!loginResult.code) throw new Error("获取微信登录码失败");
+      const code = await wechatLoginCode();
       check();
-      const response = await wechatLogin(loginResult.code,consent.value);
+      const response = await wechatLogin(code,consent.value);
       check();
       session.setToken(response.token);
       } else

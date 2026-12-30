@@ -223,7 +223,7 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
    floor=destination;
   }
   const current=presence.updateGuest({id,guestKey:me.accountKey,hostKey:row.host_key,sessionId,sequence,active,join,publicId:me.publicId,name:me.name,roomId:floor.id,floor:floor.floor,roomName:floor.name,pet:guestHome.pet,petRevision:guestHome.revision});
-  if(!current.active)return {...inactive(),generation:current.generation};
+  if(!current?.active)return {...inactive(),generation:current?.generation};
   // Follow already refreshed consent and the roster, so keep floor selection and its reply in the same runtime turn.
   const snapshot=followHost?presence.snapshot(row.host_key,home.revision):await visitSnapshot(row.host_key,home);
   if(!snapshot.visitors.some(guest=>guest.id===id&&guest.publicId===me.publicId))throw fail(403,'NOT_INVITED','参观邀请已经失效');

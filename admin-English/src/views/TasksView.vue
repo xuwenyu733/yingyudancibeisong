@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { deleteTask, fetchTasks, upsertTask } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { TaskDef } from '../types'
@@ -21,6 +21,8 @@ const empty = (): TaskDef => ({
 })
 
 const form = ref(empty())
+const targetLimit = computed(() => form.value.metric === 'review_correct' ? 40 : 70)
+const unreachable = computed(() => form.value.active && form.value.target > targetLimit.value)
 const editing = ref(false)
 const stale = ref(false)
 const loading = ref(false)
@@ -57,7 +59,7 @@ function edit(row: TaskDef) {
 const savePending = ref(false)
 
 async function save() {
-  if (savePending.value || stale.value || loading.value) return
+  if (savePending.value || stale.value || loading.value || unreachable.value) return
   if (!session.isSuper) return
   message.value = ''
   savePending.value = true
@@ -132,8 +134,11 @@ async function remove(id: string) {
                   ' 题'
             }}。
           </p>
-          <p role="alert" class="err" v-if="form.target > (form.metric === 'review_correct' ? 40 : 70)">
-            目标超过常规单日上限，请降低。
+          <p role="alert" class="err" v-if="unreachable">
+            该指标每天最多计入 {{ targetLimit }} 题。请降低目标，或将「启用」改为「否」保存草稿。
+          </p>
+          <p v-else-if="form.target > targetLimit" class="hint">
+            可保存停用草稿，启用前请将目标降到 {{ targetLimit }} 题以内。
           </p>
         </div>
         <label
@@ -154,7 +159,7 @@ async function remove(id: string) {
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
       </form>
-      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale">
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale || unreachable">
         保存
       </button>
       <button v-if="editing" type="button" class="btn ghost" :disabled="savePending" @click="clear">

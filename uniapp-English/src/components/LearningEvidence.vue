@@ -37,13 +37,13 @@ function train(focus: SkillFocus) {
 <template>
   <view v-if="report?.child" class="card evidence">
     <text class="heading">单词记得怎么样</text>
-    <view v-if="rows.length" class="attempt-summary">
-      <text class="attempt-title">近 7 天 · 首答记录</text>
-      <view class="attempt-items">
+    <view v-if="rows.length || report.assessmentOnlyDays || report.historicalRecall?.activeSubmitted" class="attempt-summary">
+      <text class="attempt-title">{{ rows.length ? '近 7 天 · 首答记录' : '记忆小测记录' }}</text>
+      <view v-if="rows.length" class="attempt-items">
         <text v-for="row in rows" :key="row.label" class="attempt-count">{{ row.label }} {{ row.count }} 次</text>
       </view>
-      <text class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</text>
-      <text v-if="report.assessmentOnlyDays" class="muted">本周另有 {{report.assessmentOnlyDays}} 天只做记忆小测，这些天算入连续天数，不增加练习词次。</text>
+      <text v-if="rows.length" class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</text>
+      <text v-if="report.assessmentOnlyDays" class="muted">近 7 天有 {{ report.assessmentOnlyDays }} 天做了记忆小测、没做普通练习。这些天算入连续天数，不增加练习词次。</text>
       <text v-if="report.historicalRecall && report.historicalRecall.activeSubmitted" class="muted">在用词的七天测验累计交卷 {{report.historicalRecall.activeSubmitted}} 词，其中按时 {{ report.historicalRecall.activeTimely }} 词。下方按本周开放窗口统计。</text>
     </view>
     <view v-if="timeWindows.length" class="evidence-grid">

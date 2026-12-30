@@ -488,7 +488,9 @@ function followPet(){
 }
 function renderScene(){
   if(!renderer||disposed||lifecycle==='context-lost'||renderer.getContext().isContextLost())return false;
-  const cache=(options.quality||'auto')==='auto'&&(quality.profile==='low'||quality.autoDowngraded)
+  // Manual low needs the same static shadow budget as automatic low.
+  // Editing, trials, ceremonies and photos still request a fresh shadow pass.
+  const cache=(quality.profile==='low'||quality.autoDowngraded)
     &&lifecycle==='ready'&&!decoration?.active&&!decoration?.pending&&!studio.getTrial()&&!ceremony?.active;
   drawScene(renderer,camera,cache);
   updatePetLabel();
@@ -1615,12 +1617,16 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     get decoration(){return decoration;},get commerceBusy(){return commerceBusy;},
   });
   function changeProfile(operation){return disposed||lifecycle!=='ready'?tradeFailure('NOT_READY','房间尚未就绪或已释放'):operation();}
+  // A stable lightweight identity for presence ticks. A floor remount gets a
+  // new object even when the player reopens the same floor after reconnecting.
+  const visitSurface=Object.freeze({roomId:options.estateRoomId||'room-1',get ready(){return !disposed&&lifecycle==='ready';}});
   const api={
     setRoomVisitors:guests=>{if(disposed)return false;liveVisitors=Array.isArray(guests)?guests.slice(0,12).map(g=>({...g})):[];visitorActors.set(liveVisitors);schedule();return true;},
     getRoomVisitors:()=>liveVisitors.map(g=>({...g})),
     applyRoomVisitState:state=>{if(disposed)return false;liveVisitors=Array.isArray(state?.visitors)?state.visitors.slice(0,12):[];return visitInteractions.apply({...state,visitors:liveVisitors});},
     setVisitInteractionTransport:(fn,settings)=>visitInteractions.setTransport(fn,settings),
     getVisitActorState:()=>visitInteractions.ownerState(),
+    getVisitSurface:()=>visitSurface,
     getVisitSceneState:()=>({visitors:visitorActors.getState?.()||[],owner:visitInteractions.ownerState()}),
     releaseVisitSeat:()=>{visitInteractions.cancel();if(actor?.desiredSeated){actor.desiredSeated=false;actor.pendingSeatId=null;actor.standUp();}return true;},
     greetOwnerPet:()=>options.visitMode?.role==='guest'?visitInteractions.request({type:'greet'}):Promise.resolve(false),

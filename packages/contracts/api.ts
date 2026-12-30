@@ -219,6 +219,8 @@ export interface ReviewLoad {
 }
 
 export interface WeeklyReport {
+  /** Distinct mistaken word IDs before limiting wrongTop. Older servers omit this count. */
+  wrongWordCount?: number;
   assessmentOnlyDays?: number;
   historicalRecall?:{label:string;timely:number;activeSubmitted:number;activeTimely:number};
   missedAssessment?:Array<{id:string;spelling:string;meaning:string}>;
@@ -262,6 +264,7 @@ export interface ReminderStatus {
   lastSentDay: string | null;
   childName: string | null;
   templateConfigured: boolean;
+  subscriptionTemplate?: string;
   mode: "wechat" | "mock";
 }
 

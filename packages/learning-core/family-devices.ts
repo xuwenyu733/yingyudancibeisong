@@ -195,6 +195,8 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
   const devicePassword = ref('');
   const deviceNotice = ref('');
   const loadingDevices = ref(false);
+  const selection = ref(''), passwordVersion=ref(0);
+  let generation=0;
   const opened = ref(false);
   const cursor=ref(''), renaming=ref(''), aliasText=ref(''), deviceCount=ref(0);
   function editAlias(device:Device) {
@@ -203,16 +205,17 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
   async function saveAlias() {
     const id=renaming.value, p=guardian().start();
     if(!p||!id||loadingDevices.value)return;
+    const turn=++generation;
     loadingDevices.value=true;
     try{
       const value=await request<{alias:string}>('/auth/devices/'+encodeURIComponent(id)+'/alias',{method:'POST',data:{alias:aliasText.value}});
-      if(guardian().current(p)){
+      if(turn===generation && guardian().current(p)){
         const row=devices.value.find(d=>d.id===id);
         if(row)row.alias=value.alias;
         renaming.value='';deviceNotice.value='设备别称已保存。';
       }
-    }catch(e){if(guardian().current(p))deviceNotice.value=errorMessage(e)}
-    finally{if(guardian().current(p))loadingDevices.value=false}
+    }catch(e){if(turn===generation && guardian().current(p))deviceNotice.value=errorMessage(e)}
+    finally{if(turn===generation && guardian().current(p))loadingDevices.value=false}
   }
   const files = useArchiveTransfer(guardian);
   function cancelRevoke() {
@@ -220,6 +223,8 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
     deviceAccount.value = devicePassword.value = selectedDevice.value = '';
   }
   function closeDevices() {
+    generation++;
+    selection.value='';
     files.clearTransfer();
     cancelRevoke();
     devices.value = [];cursor.value='';deviceCount.value=0;
@@ -232,58 +237,123 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
     const n = (num:number) => String(num).padStart(2,'0');
     return d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+n(d.getUTCHours())+':'+n(d.getUTCMinutes())+' 北京时间';
   }
+  type Listing = { items:Device[];nextCursor?:string;total?:number;selection?:string };
+  const firstPage = () => request<Listing>('/auth/devices');
+  function showListing(result: Listing, append = false) {
+    const items = append ? [...devices.value,...result.items] : result.items;
+    const total = result.total ?? items.length;
+    if (!items.length || items.filter(d=>d.current).length!==1 ||
+        !Number.isSafeInteger(total) || total<items.length ||
+        new Set(items.map(d=>d.id)).size!==items.length) throw Error('登录记录已变化，请刷新后核对。');
+    devices.value=items;
+    cursor.value=result.nextCursor||'';
+    selection.value=/^[a-f0-9]{64}$/.test(result.selection||'') ? result.selection! : '';
+    deviceCount.value=total;
+  }
   async function listDevices(more?:unknown) {
     const p = guardian().start();
     if (!p || !familyDeviceSession(p.session.token) || loadingDevices.value) return;
+    const turn=++generation;
+    const current=()=>turn===generation && guardian().current(p);
     opened.value = loadingDevices.value = true;
     cancelRevoke();
     deviceNotice.value = '';
+    const after=more===true?cursor.value:'';
     try {
-      const after=more===true?cursor.value:'';
-      const result = await request<{ items:Device[];nextCursor?:string;total?:number }>('/auth/devices'+(after?'?cursor='+encodeURIComponent(after):''));
-      if (guardian().current(p)){
-        devices.value=after?[...devices.value,...result.items]:result.items;
-        cursor.value=result.nextCursor||'';
-        deviceCount.value=result.total??devices.value.length;
+      if (after) {
+        let next:Listing|undefined;
+        try {
+          next=await request<Listing>('/auth/devices?cursor='+encodeURIComponent(after));
+        }catch(e) {
+          if ((e as {status?:number})?.status!==409) throw e;
+        }
+        if (!current()) return;
+        if (next && (!selection.value || next.selection===selection.value)) {
+          showListing(next,true);
+          return;
+        }
       }
+      const result=await firstPage();
+      if (!current()) return;
+      showListing(result);
+      if (after) deviceNotice.value='登录记录已变化，已从头刷新，请重新核对。';
     } catch (e) {
-      if (guardian().current(p)){devices.value=[];cursor.value='';deviceNotice.value = errorMessage(e);}
+      if (current()) {
+        if(!after){devices.value=[];cursor.value='';deviceCount.value=0;}
+        selection.value='';
+        deviceNotice.value = errorMessage(e);
+      }
     } finally {
-      if (guardian().current(p)) loadingDevices.value = false;
+      if (current()) loadingDevices.value = false;
     }
   }
   function selectDevice(id:string) {
+    if (loadingDevices.value) return;
     cancelRevoke();
-    if (devices.value.some(d => d.id === id && !d.current)) selectedDevice.value = id;
-    deviceNotice.value = '';
+    if ((id==='others' && selection.value && deviceCount.value>1) ||
+        devices.value.some(d => d.id===id && !d.current)) selectedDevice.value=id;
+    deviceNotice.value='';
   }
   async function revokeDevice() {
     const p = guardian().start();
     const id = selectedDevice.value;
-    if (!p || !id || loadingDevices.value || !devices.value.some(d => d.id === id && !d.current)) return;
-    loadingDevices.value = true;
-    deviceNotice.value = '';
-    const data = { username:deviceAccount.value.trim(), password:devicePassword.value };
-    devicePassword.value = '';
+    const all = id==='others';
+    if (!p || !id || loadingDevices.value || !deviceAccount.value.trim() || devicePassword.value.length<10) return;
+    if (all ? !selection.value || deviceCount.value<=1 : !devices.value.some(d=>d.id===id && !d.current)) return;
+    const turn=++generation;
+    const current=()=>turn===generation && guardian().current(p);
+    loadingDevices.value=true;
+    deviceNotice.value='';
+    const data={ username:deviceAccount.value.trim(), password:devicePassword.value,
+      ...(all?{selection:selection.value}:{}) };
+    devicePassword.value='';
+    passwordVersion.value++;
+    const revokePath=all?'/auth/devices/revoke-others':'/auth/devices/'+encodeURIComponent(id)+'/revoke';
     try {
-      await request('/auth/devices/' + encodeURIComponent(id) + '/revoke',{ method:'POST', data });
-      if (!guardian().current(p)) return;
-      devices.value = devices.value.filter(d => d.id !== id);deviceCount.value=Math.max(0,deviceCount.value-1);
-      cancelRevoke();
-      deviceNotice.value = '已退出这次登录。该设备下次连接时需要重新登录。';
-    } catch (e) {
-      if(guardian().current(p)){
-        const check=await request<{items:Device[];nextCursor?:string}>('/auth/devices').catch(()=>null);
-        if(!guardian().current(p))return;
-        if(check&&!check.nextCursor&&!check.items.some(i=>i.id===id)){
-          devices.value=check.items;deviceCount.value=check.items.length;cursor.value='';cancelRevoke();
-          deviceNotice.value='已核对，这次登录已经退出。';
-        } else deviceNotice.value=errorMessage(e)+' 请刷新设备列表核对。';
+      let response:{revoked:boolean|number};
+      try {
+        response=await request<{revoked:boolean|number}>(revokePath,{method:'POST',data});
+        if (all ? typeof response.revoked!=='number' || !Number.isSafeInteger(response.revoked) || response.revoked<0 :
+            response.revoked!==true) throw Error('未收到完整回执。');
+      } catch(e) {
+        if(!current())return;
+        if((e as {status?:number})?.status===403){
+          deviceNotice.value=errorMessage(e);
+          return;
+        }
+        // Losing a response does not authorize a second write. A read-back may
+        // confirm completion, never infer absence from one page of many.
+        const check=await firstPage().catch(()=>null);
+        if(!current())return;
+        cancelRevoke();
+        if(check)showListing(check);
+        else selection.value='';
+        const confirmed=check && !check.nextCursor && (all ? check.items.every(d=>d.current) : !check.items.some(d=>d.id===id));
+        deviceNotice.value=confirmed ? (all?'已核对，只保留当前登录。':'已核对，这次登录已经退出。') :
+          errorMessage(e)+(check?' 请核对最新列表。':' 请刷新设备列表核对。');
+        return;
       }
+      if(!current())return;
+      cancelRevoke();
+      devices.value=devices.value.filter(d=>all?d.current:d.id!==id);
+      deviceCount.value=all?1:Math.max(1,deviceCount.value-1);
+      selection.value='';
+      cursor.value='';
+      deviceNotice.value=all ? '已退出其他登录，当前设备可继续使用。' : '已退出这次登录。该设备下次连接时需要重新登录。';
+      // The removed login may have been the pagination cursor. Rebuild both
+      // the next cursor and the authorization scope from one current list.
+      if(!all && deviceCount.value>1){
+        const check=await firstPage().catch(()=>null);
+        if(!current())return;
+        if(check)showListing(check);
+        else deviceNotice.value+=' 列表暂未刷新，请稍后重新读取。';
+      }
+    } catch(e) {
+      if(current())deviceNotice.value=errorMessage(e);
     } finally {
-      if (guardian().current(p)) loadingDevices.value = false;
+      if(current())loadingDevices.value=false;
     }
   }
-  return { ...files, deviceCursor:cursor, deviceCount, renaming, aliasText, editAlias, saveAlias, connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
+  return { ...files, deviceSelection:selection, devicePasswordVersion:passwordVersion, deviceCursor:cursor, deviceCount, renaming, aliasText, editAlias, saveAlias, connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
     closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice };
 }

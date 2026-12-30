@@ -184,7 +184,7 @@
         <text class="section-title" role="heading" aria-level="2">这一周的学习足迹</text>
         <button class="link" @click="goReport">查看完整周报 ›</button>
       </view>
-      <text v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</text>
+      <text v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有普通练习词次。记忆小测和小屋任务单独统计。</text>
       <view v-else class="trail-body">
         <view class="chart">
           <view v-for="item in dailyRows" :key="item.date" class="chart-col">
@@ -228,8 +228,8 @@
           <text v-if="reminder?.mode==='wechat'" class="muted">微信通知{{reminder.accepted ? '已授权' : '待授权，去微信小程序的家长中心开启'}}</text>
           <!-- #endif -->
           <!-- #ifdef MP-WEIXIN -->
-          <text v-if="reminder?.mode==='wechat' && !canSubscribe" class="muted">当前版本未配置微信订阅</text>
-          <button v-if="reminder?.mode === 'wechat' && canSubscribe" :disabled="subscribing || promoting || updating" class="auth-left" @click="subscribe">
+          <text v-if="reminder?.mode==='wechat' && subscriptionWarning" class="muted" role="status">{{ subscriptionWarning }}</text>
+          <button v-if="reminder?.mode === 'wechat' && !subscriptionWarning" :disabled="subscribing || promoting || updating" class="auth-left" @click="subscribe">
           <text class="wx">💬</text>
           <text class="muted">微信通知{{ reminder?.accepted ? "已授权" : "待授权" }}</text>
           <text class="info">›</text>
@@ -258,6 +258,15 @@
       <text class="device-heading">家庭账号 · 登录设备</text>
       <text class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</text>
       <button class="btn btn-line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
+      <text class="muted" v-if="opened">退出登录不会远程删除已下载的内容。设备丢失时，请同时在家庭电脑解除配对。</text>
+      <button v-if="deviceSelection && deviceCount > 1 && selectedDevice !== 'others'" class="btn btn-line" :disabled="loadingDevices" @click="selectDevice('others')">退出其他所有登录（{{ deviceCount - 1 }}）</button>
+      <view v-if="selectedDevice === 'others'" class="device-fields">
+        <text>保留当前登录，退出本家庭其他 {{ deviceCount - 1 }} 次登录（包括未展开的记录）。这些设备重新连接时需要登录，未同步练习仍留在原设备。</text>
+        <input id="device-account" v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
+        <input :key="devicePasswordVersion" id="device-password" v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+        <button class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认只保留当前登录</button>
+        <button class="btn btn-line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
+      </view>
       <view v-for="device in devices" :key="device.id" class="device-row">
         <text class="device-name">{{ device.alias || device.name }}{{ device.current ? ' · 当前登录' : '' }}</text>
         <text class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</text>
@@ -271,7 +280,7 @@
         <view v-if="selectedDevice === device.id" class="device-fields">
           <text>仅退出选中的登录。原设备上还没同步的内容不会传过来。</text>
           <input id="device-account" v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
-          <input id="device-password" v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+          <input :key="devicePasswordVersion" id="device-password" v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
           <button class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>
           <button class="btn btn-line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
         </view>
@@ -346,6 +355,10 @@ function confirmRoomPrivacy(chat:boolean) {
 }
 
 import OptionPicker from "../../components/OptionPicker.vue";
+// #ifdef MP-WEIXIN
+import { acceptReminder } from '../../api';
+import { subscriptionIssue, wechatSubscription, confirmedSubscription } from '../../utils/wechat-entry';
+// #endif
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { weeklyAccuracy } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
@@ -359,7 +372,6 @@ useH5InputLabels(familyRoot,['permission-account','permission-password','device-
 import { useFamilyPanels } from '../../utils/family-panels';
 import { onShow, onHide, onUnload, onBackPress } from "@dcloudio/uni-app";
 import {
-  acceptReminder,
   bindFamily,
   issueFamilyRecoveryCode,
   fetchReminder,
@@ -539,7 +551,7 @@ function barHeight(count: number) {
 }
 
 const { choosingArchive, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
-  connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
+  connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened, deviceSelection, devicePasswordVersion,
   closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
@@ -726,44 +738,44 @@ async function onTime(event: { detail: { value: string | number } }) {
   } finally { if (scope.current(profile)) updating.value = false; }
 }
 
+// #ifdef MP-WEIXIN
 const subscribing = ref(false)
-const canSubscribe = !!import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID
+const templateId = String(import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID || '').trim();
+const subscriptionWarning = computed(()=>subscriptionIssue(templateId,reminder.value));
 async function subscribe() {
-  const templateId = import.meta.env.VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID as string | undefined;
-  if (subscribing.value || promoting.value || updating.value) return;
-  if (!templateId) {
-    uni.showModal({
-      title: "暂时无法订阅微信提醒",
-      content: "当前版本暂未配置微信提醒。孩子可以照常学习。",
-      showCancel: false,
-    });
-    return;
-  }
-  const startedFor = scope.start();
-  if (!startedFor) return;
+  if (subscribing.value || promoting.value || updating.value || subscriptionWarning.value) return;
+  const startedFor=scope.start();
+  const expectedVersion=reminder.value?.version;
+  if (!startedFor || expectedVersion===undefined) return;
+  let allowed=false;
   try {
-    const expectedVersion=reminder.value?.version
-    subscribing.value=true
-    const result = await new Promise<Record<string, string>>((resolve, reject) => {
-      uni.requestSubscribeMessage({
-        tmplIds: [templateId],
-        success: (res) => resolve(res as unknown as Record<string, string>),
-        fail: reject,
-      });
+    subscribing.value=true;
+    await wechatSubscription(templateId);
+    if(!scope.current(startedFor))return;
+    allowed=true;
+    if(reminder.value?.version!==expectedVersion || subscriptionWarning.value)
+      throw Error('提醒设置已变化，请重新核对。');
+    changedReminder();
+    panels.invalidate(true);
+    const updated=await acceptReminder(expectedVersion,templateId);
+    if(!scope.current(startedFor))return;
+    if(!confirmedSubscription(updated,templateId,expectedVersion))
+      throw Error('提醒设置未确认，请核对最新状态。');
+    reminder.value=updated;
+    uni.showToast({title:'授权成功',icon:'success'});
+  } catch(error) {
+    if(!scope.current(startedFor))return;
+    // If the write reached the service but its response was lost, only
+    // re-read. Never ask for a second authorization automatically.
+    if(allowed)await panels.reloadReminder();
+    if(scope.current(startedFor))uni.showModal({
+      title:allowed?'请核对微信提醒':'未新增微信授权',
+      content:allowed?'请核对最新提醒状态。若显示已授权，不用重复操作。':errorMessage(error),
+      showCancel:false,
     });
-    if (!scope.current(startedFor)) return;
-    if (result[templateId] !== "accept") {
-      uni.showToast({ title: "未授权订阅", icon: "none" });
-      return;
-    }
-    const updated = await acceptReminder(expectedVersion);
-    if (!scope.current(startedFor)) return;
-    reminder.value = updated;
-    uni.showToast({ title: "授权成功", icon: "success" });
-  } catch (error) {
-    if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
-  } finally { subscribing.value=false }
+  } finally {subscribing.value=false}
 }
+// #endif
 
 async function testSend() {
   if (promoting.value) return

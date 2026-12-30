@@ -139,6 +139,25 @@ test('a missing school response can be prepared from the installed library after
   assert.ok(store.has(clip));
 });
 
+test('a paused local voice reports interruption once and never stops a replacement utterance',async t=>{
+  player(t);
+  const engine=new EventTarget(), voices=[], events=[];
+  globalThis.SpeechSynthesisUtterance=window.SpeechSynthesisUtterance=class {};
+  window.speechSynthesis=engine;
+  engine.getVoices=()=>[{lang:'en',localService:true}];
+  engine.speak=voice=>{voices.push(voice);voice.onstart()};
+  engine.cancel=()=>{};
+  const start=()=>playBrowserAudio({spelling:'seed',audioUrl:'/none.mp3'},
+    ()=>events.push('failed'),()=>events.push('ready'),1,source,undefined,()=>events.push('interrupted'));
+  start();await sleep(20);
+  voices[0].onpause();
+  voices[0].onerror();
+  assert.deepEqual(events,['ready','interrupted']);
+  start();await sleep(20);
+  voices[0].onpause();voices[1].onend();voices[1].onpause();
+  assert.deepEqual(events,['ready','interrupted','ready']);
+});
+
 test('delayed local English voices wait for the list, respect cancellation and never use an online voice', async t => {
   const {hear} = player(t);
   const engine = new EventTarget(), spoken = [];

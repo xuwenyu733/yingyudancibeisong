@@ -154,8 +154,8 @@ export function setReminderTime(reminderTime: string,expectedVersion?:number) {
   return request<ReminderStatus>("/reminders/enabled", { method: "POST", data: { reminderTime,expectedVersion } });
 }
 
-export function acceptReminder(expectedVersion?:number) {
-  return request<ReminderStatus>("/reminders/accept", { method: "POST",data:{expectedVersion} });
+export function acceptReminder(expectedVersion:number,templateId:string) {
+  return request<ReminderStatus>("/reminders/accept", { method: "POST",data:{expectedVersion,templateId} });
 }
 
 export function previewReminder() {

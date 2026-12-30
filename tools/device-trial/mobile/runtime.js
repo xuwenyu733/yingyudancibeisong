@@ -16,6 +16,7 @@ export class BadRequestException extends Error {status=400}
 export class NotFoundException extends Error {status=404}
 export class ConflictException extends Error {status=409}
 export class ForbiddenException extends Error {status=403}
+export class ServiceUnavailableException extends Error {status=503}
 export const DEV_ADMIN_CREDENTIALS=[];
 export const verifyPassword=()=>false;
 export const hashPassword=()=>{throw Error("Unavailable")}, isPublishedAdminPassword=()=>false;

@@ -55,6 +55,7 @@ function loadPlayer() {
     createInnerAudioContext() {
       const player = {onPlay(f){this.started=f}, onError(f){this.failed=f}, onEnded(f){this.ended=f},
         onPause(f){this.paused=f},onStop(f){this.stopped=f},
+        currentTime:0,onTimeUpdate(f){this.progress=f},onWaiting(f){this.waiting=f},
         play(){if(!controls.defer)this.started()},stop(){this.stopped?.()},destroy(){this.disposed=true}};
       players.push(player);
       return player;
@@ -100,6 +101,32 @@ test('mini program checks recordings, asks on mobile data and plays the saved by
   assert.equal(await prepare(),'full');
   controls.full=false;
   assert.equal(await prepare(),'ready');
+});
+
+test('buffering after playback starts has a bounded wait, while progress, replay and leaving cancel stale events',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {player,word,players}=loadPlayer();
+  let interrupted=0,started=0;
+  const start=()=>player.playWordAudio(word,assert.fail,()=>started++,1,undefined,()=>interrupted++);
+  start();
+  players[0].waiting();
+  t.mock.timers.tick(3200);
+  players[0].waiting();players[0].progress();
+  t.mock.timers.tick(800);
+  assert.equal(interrupted,1);
+  assert.equal(players[0].disposed,true);
+  start();
+  players[1].waiting();players[1].currentTime=0.8;players[1].progress();
+  t.mock.timers.tick(5000);
+  assert.equal(interrupted,1);
+  assert.ok(!players[1].disposed);
+  players[1].waiting();
+  const cancel=start();
+  players[1].waiting();players[1].progress();players[1].stopped();
+  t.mock.timers.tick(4800);
+  players[2].waiting();cancel();
+  t.mock.timers.tick(4200);
+  assert.deepEqual([started,interrupted,players.length],[3,1,3]);
 });
 
 test('OS interruptions stop exactly one player and never auto-start a network fallback',async()=>{

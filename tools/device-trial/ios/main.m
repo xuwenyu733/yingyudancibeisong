@@ -202,6 +202,22 @@
 @end
 @implementation QuestApp
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    // A terminated share sheet never fires its completion callback. Remove
+    // only our temporary export files, never a user's selected destination.
+    NSFileManager *manager=NSFileManager.defaultManager;
+    NSURL *tmp=[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+    for (NSURL *file in [manager contentsOfDirectoryAtURL:tmp includingPropertiesForKeys:@[NSURLIsRegularFileKey,NSURLIsSymbolicLinkKey] options:0 error:nil]) {
+        NSString *name=file.lastPathComponent;
+        NSString *prefix=[name hasPrefix:@"WordQuest-room-"]?@"WordQuest-room-":@"WordQuest-study-";
+        if(![name hasPrefix:prefix]||![name hasSuffix:@".json"]||name.length!=prefix.length+36+5)continue;
+        NSString *suffix=[name substringWithRange:NSMakeRange(prefix.length,36)];
+        NSUUID *identifier=[[NSUUID alloc] initWithUUIDString:suffix];
+        if(!identifier||![identifier.UUIDString isEqualToString:suffix])continue;
+        NSNumber *regular=nil,*link=nil;
+        if([file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] && regular.boolValue &&
+           [file getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil] && !link.boolValue)
+            [manager removeItemAtURL:file error:nil];
+    }
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController=[[QuestScreen alloc] init];
     [self.window makeKeyAndVisible];

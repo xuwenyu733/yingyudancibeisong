@@ -96,8 +96,28 @@ export function playWordAudio(input: Word, unavailable?: () => void, ready?: () 
       const audio = uni.createInnerAudioContext();
       player = current = audio;
       let ordinary=false;
+      let buffering=false, lastPosition=0;
+      const advance = () => {
+        if (!active || player !== audio || !buffering || !(audio.currentTime > lastPosition)) return;
+        buffering=false;
+        clearTimeout(timer);
+      };
+      audio.onTimeUpdate?.(advance);
+      audio.onWaiting?.(() => {
+        // Before the first play, the existing start deadline owns the retry.
+        // Repeated waiting/time events without progress cannot extend it.
+        if (!active || player !== audio || !started || buffering) return;
+        buffering=true;
+        lastPosition=audio.currentTime || 0;
+        timer=setTimeout(() => {
+          if (!active || player !== audio || !buffering) return;
+          buffering=false;
+          if (!(audio.currentTime > lastPosition)) pausedByDevice();
+        },4000);
+      });
       audio.onPlay(() => {
-        if (!active || started || player !== audio) return;
+        if (!active || player !== audio) return;
+        if (started) { advance(); return; }
         started = true;
         clearTimeout(timer);
         ready?.();

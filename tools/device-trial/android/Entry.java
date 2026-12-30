@@ -19,6 +19,7 @@ import android.util.Base64;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import cn.wordquest.transfer.ExportCopy;
 
 public final class Entry extends Activity {
   private static final String ORIGIN="https://appassets.androidplatform.net";
@@ -27,6 +28,7 @@ public final class Entry extends Activity {
   private static final int STUDY=243;
   private static final String[] AVATAR_TYPES={"image/jpeg","image/png","image/webp"};
   private int avatarRequest=STUDY;
+  private int interruptedImport;
   private ValueCallback<Uri[]> avatarPicker;
   private boolean choosingRoomFile;
   private static final String[] ARCHIVE_TYPES={"application/json","text/json","text/plain","application/octet-stream"};
@@ -35,9 +37,15 @@ public final class Entry extends Activity {
   private FrameLayout surface;
   private final AtomicBoolean saving=new AtomicBoolean();
   private volatile byte[] pending;
+  private String exportPage;
+  private int exportType;
   private final PageCycle cycle=new PageCycle();
   @Override public void onCreate(Bundle savedState) {
     super.onCreate(savedState);
+    if(savedState!=null){
+      avatarRequest=savedState.getInt("avatarCursor",STUDY);
+      interruptedImport=savedState.getInt("avatarPending",0);
+    }
     surface=new FrameLayout(this);
     surface.setBackgroundColor(CREAM);
     if(Build.VERSION.SDK_INT>=30){
@@ -106,11 +114,12 @@ public final class Entry extends Activity {
       }
       @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){if(v==browser){
           if(avatarPicker!=null&&!roomPage(url))finishAvatar(null);
+          if(pending!=null&&!java.util.Objects.equals(exportPage,url))pending=null;
           orientation(url);
         }}
       private boolean failed;
       @Override public void onPageStarted(WebView v,String url,Bitmap icon){
-        if(browser==v){failed=false;finishAvatar(null);}
+        if(browser==v){failed=false;finishAvatar(null);pending=null;}
       }
       @Override public void onPageFinished(WebView v,String url){
         if(browser!=v||failed||isDestroyed())return;
@@ -121,14 +130,14 @@ public final class Entry extends Activity {
         if(v==browser&&r.isForMainFrame()){failed=true;unavailable("本机页面没有打开，请重试。你的学习档案仍保存在手机上。");}
       }
       @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
-        if(browser==v){finishAvatar(null);browser=null;surface.removeView(v);v.destroy();
+        if(browser==v){finishAvatar(null);pending=null;browser=null;surface.removeView(v);v.destroy();
         if(cycle.lost(generation))surface.post(()->{if(browser==null&&!isDestroyed()&&!isFinishing())open();});
         else unavailable("页面连续中断，请重新打开。若仍无法使用，请检查系统 WebView 和剩余内存。");}
         return true;
       }
     });
     web.addJavascriptInterface(new Vault(getNoBackupFilesDir()),"QuestVault");
-    web.addJavascriptInterface(new PhotoExport(),"DevicePhotos");
+    web.addJavascriptInterface(new PhotoExport(web),"DevicePhotos");
     surface.addView(web,new FrameLayout.LayoutParams(-1,-1));
     web.loadUrl(LAUNCH);
   }
@@ -308,13 +317,15 @@ public final class Entry extends Activity {
       try {
         if(selected!=null&&"content".equals(selected.getScheme())&&
             (choosingRoomFile?validArchive(selected,getContentResolver().getType(selected)):
-            Arrays.asList(AVATAR_TYPES).contains(getContentResolver().getType(selected))))image=selected;
+            Arrays.asList(AVATAR_TYPES).contains(ExportCopy.imageType(getContentResolver().getType(selected)))))image=selected;
       } catch(RuntimeException unavailable){ /* Expired or unsupported provider. */ }
       if(image==null)Toast.makeText(this,choosingRoomFile?"请选择不超过 8 MB 的小屋 JSON 存档。":"请选择一张能打开的 JPG、PNG 或 WebP 图片。",Toast.LENGTH_LONG).show();
     }
     finishAvatar(image);
   }
   public final class PhotoExport {
+    private final WebView owner;
+    PhotoExport(WebView owner){this.owner=owner;}
     @JavascriptInterface public boolean saveStudy(String json,String requestedName){
       if(json==null||json.length()>136000||!json.startsWith("{\"format\":\"wordquest.secure.v2\","))return false;
       String name=requestedName!=null && requestedName.matches("WordQuest-[a-zA-Z0-9_-]{1,6}-[0-9]{14}[.]json")?requestedName:"WordQuest-study.json";
@@ -353,8 +364,9 @@ public final class Entry extends Activity {
           Uri u=url==null?null:Uri.parse(url);
           String page=u==null?null:u.getFragment();
           String path=type==STUDY?"/pages/parent/index":type==POSTER?"/pages/report/index":"/pages/room/index";
-          if(isDestroyed()||isFinishing()||!local(u)||page==null||!path.equals(page.split("\\?",2)[0])||avatarPicker!=null)
+          if(owner!=browser||isDestroyed()||isFinishing()||!local(u)||page==null||!path.equals(page.split("\\?",2)[0])||avatarPicker!=null)
             throw new IllegalStateException();
+          exportPage=url;exportType=type;
           pending=bytes;
           Intent request=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
               .setType(mime).putExtra(Intent.EXTRA_TITLE,name);
@@ -367,14 +379,27 @@ public final class Entry extends Activity {
       return true;
     }
   }
+  @Override protected void onSaveInstanceState(Bundle state){
+    // Only save request numbers, never an image, filename or provider URI.
+    state.putInt("avatarCursor",avatarRequest);
+    state.putInt("avatarPending",avatarPicker!=null?avatarRequest:interruptedImport);
+    super.onSaveInstanceState(state);
+  }
   @Override protected void onActivityResult(int request,int result,Intent data) {
     super.onActivityResult(request,result,data);
     if(request>STUDY){
+      if(request==interruptedImport){
+        interruptedImport=0;
+        if(result==RESULT_OK)Toast.makeText(this,"应用已重开，尚未导入文件。请核对孩子档案后重新选择。",Toast.LENGTH_LONG).show();
+        return;
+      }
       if(request==avatarRequest)receiveAvatar(result,data);
       return;
     }
     if(request!=PHOTO&&request!=POSTER&&request!=ROOM&&request!=STUDY)return;
-    byte[] bytes=pending;pending=null;
+    if(exportType!=0&&request!=exportType)return;
+    byte[] bytes=browser!=null&&exportPage!=null&&exportPage.equals(browser.getUrl())?pending:null;
+    pending=null;exportPage=null;exportType=0;
     if(result==RESULT_OK&&bytes==null){
       final String where=request==STUDY?"家长中心的本机档案":request==ROOM?"小屋个人主页的备份与恢复":
           request==POSTER?"家长中心的学习周报":"小屋摄影室";
@@ -383,15 +408,18 @@ public final class Entry extends Activity {
       surface.post(()->{
         if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this)
           .setTitle("导出未完成")
-          .setMessage("应用已重新打开，刚才没有写入内容。若保存位置出现空文件，请不要把它当作备份。请回到"+where+"重新导出。")
+          .setMessage("应用已重开或页面已切换，刚才没有写入内容。若出现空文件，请不要把它当作备份。请回到"+where+"重新导出。")
           .setPositiveButton("知道了",null).setCancelable(false).show();
       });
     }
-    if(result!=RESULT_OK||data==null||data.getData()==null||bytes==null){
+    Uri selected=result==RESULT_OK&&data!=null?data.getData():null;
+    if(selected==null&&result==RESULT_OK&&data!=null&&data.getClipData()!=null&&data.getClipData().getItemCount()==1)
+      selected=data.getClipData().getItemAt(0).getUri();
+    if(selected==null||bytes==null){
       if(bytes!=null)Toast.makeText(this,result==RESULT_CANCELED?"已取消保存，原内容还在。":"没有选到保存位置，请重试。",Toast.LENGTH_SHORT).show();
       saving.set(false);return;
     }
-    Uri target=data.getData();
+    final Uri target=selected;
     if(!"content".equals(target.getScheme())){
       saving.set(false);
       Toast.makeText(this,"请选择系统文件夹保存。",Toast.LENGTH_LONG).show();return;
@@ -399,17 +427,14 @@ public final class Entry extends Activity {
     Toast.makeText(this,"正在保存…",Toast.LENGTH_SHORT).show();
     Context application=getApplicationContext();
     new Thread(()->{
-      String message;
+      final String title=request==STUDY?"学习文件":request==ROOM?"小屋备份":request==POSTER?"周报":"照片";
+      final String notice;
       try{
-        try(OutputStream out=application.getContentResolver().openOutputStream(target)){
-          if(out==null)throw new IOException();
-          out.write(bytes);
-        }
-        message=request==STUDY?"学习文件已保存":request==ROOM?"小屋备份已保存":request==POSTER?"周报已保存":"照片已保存";
-      }catch(IOException|RuntimeException e){
-        message="导出未完成，请检查保存位置和剩余空间。原内容未删除。";
+        ExportCopy.Status status=ExportCopy.save(bytes,
+          ()->application.getContentResolver().openOutputStream(target),
+          ()->application.getContentResolver().openInputStream(target));
+        notice=ExportCopy.message(status,title);
       }finally{saving.set(false);}
-      final String notice=message;
       runOnUiThread(()->Toast.makeText(application,notice,Toast.LENGTH_LONG).show());
     },"wordquest-export").start();
   }

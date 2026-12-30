@@ -192,7 +192,9 @@ jobs:
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
       - run: npx playwright install --with-deps chromium webkit
       - run: node --test qa/admin-journeys.test.mjs
-      - run: node --test qa/family-privacy.mjs qa/family-review.mjs
+      - run: node --test qa/teacher-records.test.mjs
+      - run: node --test qa/family-privacy.mjs qa/family-review.mjs qa/family-devices.mjs
+      - run: node --test qa/mobile/wechat-entry.test.mjs
       - run: node --test qa/mobile/offline-shell-cases.mjs
       - run: node --test tools/family-lan/*.test.mjs
       - name: Check recall activities against the published catalog
@@ -201,7 +203,8 @@ jobs:
           node qa/build-recall-review.mjs --check
       - name: WebKit mobile gestures and recovery
         run: |
-          node --test qa/family-privacy.mjs qa/family-review.mjs
+          node --test qa/family-privacy.mjs qa/family-review.mjs qa/family-devices.mjs
+          node --test qa/teacher-records.test.mjs
           node --test --test-name-pattern="optional recall" qa/mobile/profile-continuity.test.mjs
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-webkit-swipe.json"
           node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-webkit-closeout.json"

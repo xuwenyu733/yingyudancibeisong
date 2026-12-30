@@ -68,6 +68,83 @@ describe('Family plans, pacing and shared reminders', () => {
     expect(await plan()).toEqual({ textbookId: 'pep-g3b-v1', newWordsPerDay: 1, paceWithReviews: true });
   });
 
+  it('preserves this login when a guardian removes the other sessions with an exact list confirmation', async () => {
+    const credentials={...auth,username:'lost-'+randomUUID().slice(0,10)};
+    const signed=reply.family(await api().post('/api/auth/family/register').send(credentials).expect(201));
+    const parentId=signed.user.id;
+    const db=app.get(PrismaService);
+    const active=await db.familyDevice.findFirstOrThrow({where:{parentId}});
+    const second=reply.family(await api().post('/api/auth/family/login').send(credentials).expect(201));
+    const list=async()=>{
+      const response=await get('auth/devices',signed.token).expect(200);
+      const state=response.body as {selection:string;total:number;nextCursor?:string};
+      expect(state.selection).toMatch(/^[a-f0-9]{64}$/);
+      return state;
+    };
+    const revoke=(selection:string,password=credentials.password)=>api().post('/api/auth/devices/revoke-others')
+      .auth(signed.token,{type:'bearer'}).send({selection,username:credentials.username,password});
+    const first=await list();
+    expect(first.total).toBe(2);
+    await revoke(first.selection,randomUUID()).expect(403);
+    await revoke('missing').expect(400);
+    await get('auth/devices',second.token).expect(200);
+    const rows=Array.from({length:52},()=>({id:randomUUID(),parentId,revision:active.revision,name:'旧平板',
+      expiresAt:new Date(Date.now()+600_000)}));
+    await db.familyDevice.createMany({data:rows});
+    // A new login between the display and confirmation must not be signed out.
+    await revoke(first.selection).expect(409);
+    const changed=await list();
+    expect(changed.total).toBe(54);
+    expect(changed.nextCursor).toBeTruthy();
+    await revoke(changed.selection).expect(201,{revoked:53});
+    await revoke(changed.selection).expect(201,{revoked:0});
+    await get('auth/devices',second.token).expect(401);
+    expect((await list()).total).toBe(1);
+    await get('auth/devices',token).expect(200);
+    const replacement=reply.family(await api().post('/api/auth/family/login').send(credentials).expect(201));
+    await revoke(changed.selection).expect(409);
+    await get('auth/devices',replacement.token).expect(200);
+  });
+
+  it('blocks stale, mismatched and unavailable subscription confirmations without consuming the family consent',async()=>{
+    const saved=process.env;
+    const db=app.get(PrismaService),getSetting=async()=>reply.reminder(await get('reminders/status').expect(200));
+    const current=reply.family(await api().post('/api/auth/family/login').send(auth).expect(201));
+    const where={id:current.user.id};
+    const before=await db.parent.findUniqueOrThrow({where});
+    const previously=await db.reminderSetting.findUnique({where:{parentId:where.id}});
+    try{
+      process.env={...saved,NODE_ENV:'production',WECHAT_SECRET:'',WECHAT_APPID:'',WECHAT_SUBSCRIBE_TEMPLATE_ID:' ',WECHAT_DEV_LOGIN:'0'};
+      await db.parent.update({where,data:{openid:'qa-wechat-'+randomUUID()}});
+      const first=await getSetting();
+      expect(first.templateConfigured).toBe(false);
+      const accept=(data:Record<string,unknown>)=>post('reminders/accept').send(data);
+      await accept({templateId:'fixture',expectedVersion:first.version}).expect(503);
+      await api().post('/api/auth/wechat').send({code:'simulated',guardianConsent:'children-v1'}).expect(503);
+      expect((await getSetting()).version).toBe(first.version);
+      // Simulated credentials only. No external request occurs during the confirmation.
+      process.env.WECHAT_APPID='test-app';
+      process.env.WECHAT_SECRET='synthetic-only';
+      process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID='fixture';
+      expect(await getSetting()).toMatchObject({mode:'wechat',subscriptionTemplate:'fixture'});
+      await accept({expectedVersion:first.version}).expect(409);
+      await accept({templateId:'old-template',expectedVersion:first.version}).expect(409);
+      await accept({templateId:'fixture',expectedVersion:-1}).expect(400);
+      await accept({templateId:'fixture'}).expect(409);
+      expect((await getSetting()).version).toBe(first.version);
+      const ok=reply.reminder(await accept({templateId:'fixture',expectedVersion:first.version}).expect(201));
+      expect(ok).toMatchObject({enabled:true,accepted:true});
+      await accept({templateId:'fixture',expectedVersion:first.version}).expect(409);
+      expect((await getSetting()).version).toBe(ok.version);
+    }finally{
+      process.env=saved;
+      await db.parent.update({where,data:{openid:before.openid}});
+      const reminder={parentId:where.id};
+      if(previously)await db.reminderSetting.update({where:reminder,data:previously});
+      else await db.reminderSetting.deleteMany({where:reminder});
+    }
+  });
+
   it('promotes one grade without resetting old activity or duplicating the child on retry', async () => {
     const original = reply.child(await post('children').send({
       nickname:'小乔',grade:3,textbookId:'pep-g3a-v1',paceWithReviews:true,newWordsPerDay:12,

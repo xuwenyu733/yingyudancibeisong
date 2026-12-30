@@ -17,12 +17,73 @@ test('out-of-order heartbeat cannot revive a departed guest, room changes cancel
  f.guest('guest',{sequence:3,active:false});f.guest('guest',{sequence:2});assert.equal(f.snapshot().visitors.length,0);
  f.guest('guest',{sequence:4});f.guest('guest',{sequence:5,roomId:'room-2'});assert.equal(f.snapshot().visitors[0].action,null);
 });
+test('an inactive beacon arriving before the first slow join prevents a ghost visitor or owner',()=>{
+ const f=fixture();
+ f.guest('a',{sequence:2,active:false});
+ f.host({sequence:2,active:false});
+ f.guest('a',{sequence:1,join:true});
+ f.host({sequence:1,join:true});
+ assert.equal(f.snapshot().visitors.length,0);
+ assert.equal(f.snapshot().owner,null);
+ f.guest('a',{sequence:3,join:true});
+ f.host({sequence:3,join:true});
+ assert.equal(f.snapshot().visitors.length,1);
+ assert.equal(f.snapshot().owner.name,'主人');
+ f.guest('a',{sessionId:'new',sequence:1,join:true});
+ assert.throws(()=>f.guest('a',{sequence:4,join:true}),{code:'VISIT_SESSION_REPLACED'});
+ assert.equal(f.snapshot().visitors.length,1);
+});
+test('a stale first join from another tab cannot evict the live guest',()=>{
+ const f=fixture(),live=f.guest('a');
+ f.guest('a',{sessionId:'other',sequence:2,active:false});
+ f.guest('a',{sessionId:'other',sequence:1,active:true,join:true});
+ assert.equal(f.runtime.currentGuest('a','session-a',live.generation),live);
+});
+test('a delayed action from before a lost lease cannot reoccupy the sofa on reconnect',()=>{
+ const f=fixture(),a=f.guest('a'),b=f.guest('b');
+ f.runtime.perform(a,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target});
+ f.advance(14000);f.guest('b',{sequence:2});
+ f.advance(1000);
+ const resumed=f.guest('a',{sequence:2});
+ assert.notEqual(resumed.generation,a.generation);
+ assert.throws(()=>f.runtime.currentGuest('a','session-a',a.generation),{code:'VISIT_SESSION_REPLACED'});
+ const other=f.runtime.currentGuest('b','session-b',b.generation);
+ f.runtime.perform(other,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target});
+ assert.equal(f.snapshot().visitors.find(v=>v.name==='a').action,null);
+ assert.equal(f.snapshot().visitors.find(v=>v.name==='b').action.targetId,'sofa');
+});
 test('one physical seat cannot be reserved concurrently by host and two guests; busy heartbeat preserves lease',()=>{
  const f=fixture(),owner=f.host(),a=f.guest('a'),b=f.guest('b');f.runtime.perform(owner,{type:'furniture',targetId:'sofa'},{host:true,floor:f.floor,target:f.target});
  f.host({sequence:2,busy:true});assert.equal(f.snapshot().owner.action.kind,'seat');
  for(const row of [a,b])assert.throws(()=>f.runtime.perform(row,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target}),e=>e.code==='VISIT_SEAT_OCCUPIED');
  f.runtime.perform(f.runtime.currentHost('host','session-host',owner.generation),{type:'cancel'},{host:true});f.runtime.perform(a,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target});
  assert.throws(()=>f.runtime.perform(b,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target}),e=>e.code==='VISIT_SEAT_OCCUPIED');
+});
+test('a rejected move to a full home preserves the original visitor, seat and window',()=>{
+ const f=fixture(),a=f.guest('a');
+ f.runtime.perform(a,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target});
+ for(let i=0;i<12;i++)f.guest('other'+i,{hostKey:'busy-house'});
+ assert.throws(()=>f.guest('a',{hostKey:'busy-house',sessionId:'second-window',join:true}),{code:'VISIT_ROOM_FULL'});
+ assert.equal(f.snapshot().visitors[0].action?.targetId,'sofa');
+ assert.equal(f.guest('a',{sequence:2}).generation,a.generation);
+});
+test('replacing a single session at capacity does not require an extra actor slot',()=>{
+ const runtime=createVisitRuntime({maxActors:1});
+ const input={guestKey:'a',hostKey:'h',sessionId:'a',sequence:1,active:true,join:true};
+ runtime.updateGuest(input);
+ assert.equal(runtime.updateGuest({...input,sessionId:'b'}).sessionId,'b');
+ assert.equal(runtime.snapshot('h',1).visitors.length,1);
+});
+test('a sustained heartbeat preserves presence but does not prevent an early interaction deadline',()=>{
+ const f=fixture(),g=f.guest(),h=f.host();
+ f.runtime.perform(g,{type:'greet'},{floor:f.floor});
+ f.advance(8000);f.guest('guest',{sequence:2});f.host({sequence:2});
+ f.advance(5999);
+ assert.equal(f.snapshot().owner.action.kind,'greet');
+ f.advance(1);
+ assert.equal(f.snapshot().owner.action,null);
+ assert.equal(f.snapshot().visitors[0].action,null);
+ assert.equal(f.runtime.currentHost('host','session-host',h.generation).active,true);
 });
 test('floor-local seats are independent; expiry, revoke and furniture mutation release reservations',()=>{
  const f=fixture(),a=f.guest('a'),b=f.guest('b',{roomId:'room-2'});for(const g of [a,b])f.runtime.perform(g,{type:'furniture',targetId:'sofa'},{floor:f.floor,target:f.target});

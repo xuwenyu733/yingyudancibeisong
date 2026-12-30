@@ -10,7 +10,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual, randomUUID } from
 import { Prisma } from '@prisma/client';
 import { hashPassword, verifyPassword } from '../admin/password';
 import { PrismaService } from '../prisma/prisma.service';
-import { CONSENT_VERSION, FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
+import { CONSENT_VERSION, FamilyLoginDto, FamilyResetDto, RevokeOtherDevicesDto } from './dto/family-login.dto';
 import { FamilyLoginLimit } from './family-login-limit';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
@@ -209,22 +209,31 @@ export class AuthService {
     return { token: this.sign(parent.id, parent.authRevision, sid), mode: 'family', user: this.toPublicUser(parent) };
   }
 
-  async devices(parent: ParentUser, cursor?:string):Promise<{total?:number;nextCursor?:string;items:{id:string;name:string;current:boolean;alias?:string|null;createdAt:Date;lastSeenAt:Date}[]}> {
+  // Bind a confirmation to the exact other sessions displayed at that time.
+  // A login added while a dialog was open must never be revoked by a replay.
+  private selection(current: string, sessions: { id: string }[]) {
+    const others = sessions.map(row => row.id).filter(id => id !== current).sort();
+    return createHash('sha256').update(JSON.stringify([current, ...others])).digest('hex');
+  }
+
+  async devices(parent: ParentUser, cursor?:string):Promise<{total?:number;selection?:string;nextCursor?:string;items:{id:string;name:string;current:boolean;alias?:string|null;createdAt:Date;lastSeenAt:Date}[]}> {
     if (!parent.deviceId) return { items:[] };
     const where={parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:new Date()}};
     const select={id:true,name:true,alias:true,createdAt:true,lastSeenAt:true};
     if(cursor && (typeof cursor!=='string' || !await this.prisma.familyDevice.findFirst({where:{...where,id:cursor},select:{id:true}})))
       throw new ConflictException('设备列表已变化，请重新读取。');
-    const [total,current,others]=await Promise.all([
-      this.prisma.familyDevice.count({where}),
-      cursor?null:this.prisma.familyDevice.findFirst({where:{...where,id:parent.deviceId},select}),
+    const [ids,current,others]=await this.prisma.$transaction([
+      this.prisma.familyDevice.findMany({where,select:{id:true}}),
+      this.prisma.familyDevice.findFirst({where:{...where,id:parent.deviceId},select}),
       this.prisma.familyDevice.findMany({
         where:{...where,NOT:{id:parent.deviceId}},orderBy:[{createdAt:'desc'},{id:'asc'}],
         take:50,...(cursor?{cursor:{id:cursor},skip:1}:{}), select
       }),
     ]);
-    const list=current?[current,...others.slice(0,49)]:others.slice(0,49);
-    return {total, nextCursor:others.length>49?others[48].id:undefined,
+    if(!current)throw new UnauthorizedException('该设备已退出，请重新登录。');
+    if(cursor && !ids.some(row=>row.id===cursor))throw new ConflictException('设备列表已变化，请重新读取。');
+    const list=!cursor?[current,...others.slice(0,49)]:others.slice(0,49);
+    return {total:ids.length, selection:this.selection(parent.deviceId,ids), nextCursor:others.length>49?others[48].id:undefined,
       items:list.map(d=>({...d,current:d.id===parent.deviceId}))};
   }
 
@@ -249,6 +258,27 @@ export class AuthService {
       return {revoked:true,alreadyInactive:true};
     }
     return { revoked:true };
+  }
+
+  async revokeOthers(parent: ParentUser, dto: RevokeOtherDevicesDto, address: string) {
+    const deviceId = parent.deviceId;
+    if (!deviceId) throw new ForbiddenException('请先登录家庭账号。');
+    await this.verifyFamilyCredentials(parent, dto, address);
+    return this.prisma.$transaction(async db => {
+      const now = new Date();
+      const where = { parentId:parent.id, revision:parent.authRevision, revokedAt:null, expiresAt:{gt:now} };
+      const sessions = await db.familyDevice.findMany({where,select:{id:true}});
+      if (!sessions.some(row=>row.id===deviceId)) throw new UnauthorizedException('该设备已退出，请重新登录。');
+      if (sessions.length === 1) return {revoked:0};
+      if (this.selection(deviceId, sessions)!==dto.selection) {
+        throw new ConflictException('登录记录已变化，请重新核对其他登录。');
+      }
+      const result = await db.familyDevice.updateMany({
+        where:{...where,NOT:{id:deviceId}},
+        data:{revokedAt:now},
+      });
+      return {revoked:result.count};
+    });
   }
 
   async cleanupPending(parent:ParentUser) {

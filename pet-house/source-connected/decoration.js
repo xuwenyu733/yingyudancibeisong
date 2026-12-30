@@ -2,7 +2,7 @@ import {findPlacementSuggestion,createPlacementMarkers} from './placement-assist
 import {groupTransforms} from './studio-art.mjs';
 import * as THREE from './vendor/three/three.module.js';
 import {WALL_PAINTS} from './surface-catalog.mjs';
-import {activeElementFor,elementAtPointFor} from './dom.mjs';
+import {activeElementFor,elementAtPointFor,typingCandidate} from './dom.mjs';
 import {createEditHistory,cloneForHistory} from './edit-history.mjs';
 import {stripPreviewSource,stripFilterMatch} from './strip-thumb.mjs';
 import {createTouchHold} from './touch-hold.mjs';
@@ -67,19 +67,61 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   const groupList=collection.querySelector('[data-group-list]'),groupPreview=collection.querySelector('[data-group-preview]');
   function cancelBlueprint(){if(blueprint){manager.restore(blueprint.before);blueprint=null;}groupPreview.hidden=true;}
   function refreshGroups(){if(!groups)return;groupList.replaceChildren();try{for(const group of groups.list()){const row=doc.createElement('div'),use=doc.createElement('button'),remove=doc.createElement('button');use.type=remove.type='button';use.disabled=remove.disabled=trading||Boolean(blueprint);use.textContent=group.name+' · '+group.items.length+'件';remove.textContent='删除';remove.setAttribute('aria-label','删除组合'+group.name);row.append(use,remove);groupList.append(row);
-   use.addEventListener('click',()=>{if(previewBlocked()||!active||trading||drag||gestureSession||dockDrag)return;clearSuggestion();if(group.items.some(item=>!furniture.has(item.id))){say('先从仓库取出组合需要的家具，再点这个组合预览。',true);return;}if(group.items.some(item=>locked(item.id))){say('组合中有家具已固定，请先解除固定。',true);return;}const before=manager.snapshot();let ok=true;for(const item of group.items){const {id,...patch}=item;if(!manager.previewTransform(id,patch)){ok=false;break;}}if(ok)ok=manager.validate().valid;if(!ok){manager.restore(before);say('组合位置与当前家具重叠或挡路，先腾出原来的位置再试。',true);return;}blueprint={before};groupPreview.hidden=false;fillInspector();say('这是组合预览，确认后才保存。');},options);
+   use.addEventListener('click',()=>{if(previewBlocked()||!active||trading||drag||gestureSession||dockDrag)return;clearSuggestion();if(group.items.some(item=>!furniture.has(item.id))){say('先从仓库取出组合需要的家具，再点这个组合预览。',true);return;}if(group.items.some(item=>locked(item.id))){say('组合中有家具已固定，请先解除固定。',true);return;}const before=manager.snapshot();let ok=true;for(const item of group.items){const {id,...patch}=item;if(!manager.previewTransform(id,patch)){ok=false;break;}}if(ok)ok=manager.validate().valid;if(!ok){manager.restore(before);say('组合位置与当前家具重叠或挡路，先腾出原来的位置再试。',true);return;}blueprint={before,trigger:use};groupPreview.hidden=false;fillInspector();groupPreview.querySelector('[data-group-cancel]').focus();say('这是组合预览，确认后才保存。');},options);
    remove.addEventListener('click',()=>{if(previewBlocked()||trading)return;try{groups.remove(group.id);refreshGroups();say('已删除组合收藏，房间里的家具保留。');}catch(error){say(error.message,true);}},options);
   }}catch(error){say(error.message,true);}}
   collection.querySelector('[data-group-save]').addEventListener('click',()=>{if(!active||trading||drag||gestureSession)return;try{if(blueprint)throw new Error('请先确认或取消组合预览');if(!selection.size)throw new Error('先在“组合与精确摆放”中勾选家具');groups.save(collection.querySelector('input').value,manager.snapshot(),[...selection]);refreshGroups();say('组合已收藏，两层楼都可以使用。');}catch(error){say(error.message,true);}},options);
-  collection.querySelector('[data-group-apply]').addEventListener('click',()=>{if(!blueprint||trading)return;const before=blueprint.before;blueprint=null;groupPreview.hidden=true;const ok=manager.commit(before);if(ok)history.push(cloneForHistory(before));else manager.restore(before);fillInspector();say(ok?'组合已摆好，可以撤销。':'当前位置不可用，已恢复原样。',!ok);},options);
-  collection.querySelector('[data-group-cancel]').addEventListener('click',()=>{cancelBlueprint();fillInspector();say('已取消组合预览。');},options);
+  function returnToAction(section,trigger){
+    const control=section?.open&&trigger?.isConnected&&!trigger.disabled?trigger:section?.querySelector('summary');
+    control?.focus({preventScroll:true});
+    if(activeElementFor(uiRoot)!==control)canvas.focus({preventScroll:true});
+  }
+  function dismissPreview(){
+    if(!blueprint||trading)return;
+    const {trigger}=blueprint;
+    cancelBlueprint();fillInspector();returnToAction(collection,trigger);say('已取消组合预览。');
+  }
+  collection.querySelector('[data-group-apply]').addEventListener('click',()=>{if(!blueprint||trading)return;const {before,trigger}=blueprint;blueprint=null;groupPreview.hidden=true;const ok=manager.commit(before);if(ok)history.push(cloneForHistory(before));else manager.restore(before);fillInspector();returnToAction(collection,trigger);say(ok?'组合已摆好，可以撤销。':'当前位置不可用，已恢复原样。',!ok);},options);
+  collection.querySelector('[data-group-cancel]').addEventListener('click',dismissPreview,options);
   collection.addEventListener('toggle',()=>{if(collection.open)refreshGroups();},options);
   const markers=createPlacementMarkers(scene,furniture);let suggestion=null,assistEpoch=0;
   const assist=doc.createElement('div');assist.className='placement-assist';const findSpot=doc.createElement('button'),applySpot=doc.createElement('button'),discardSpot=doc.createElement('button');findSpot.type=applySpot.type=discardSpot.type='button';findSpot.textContent='帮我找个空位';applySpot.textContent='放到绿色位置';discardSpot.textContent='取消建议';applySpot.hidden=discardSpot.hidden=true;assist.append(findSpot,applySpot,discardSpot);(panelBody||panel).append(assist);
   function clearSuggestion(){cancelBlueprint();++assistEpoch;suggestion=null;markers.clear();applySpot.hidden=discardSpot.hidden=true;}
-  findSpot.addEventListener('click',async()=>{if(previewBlocked()||!active||trading||drag||gestureSession||!selected||locked(selected))return;if(furniture.get(selected)?.userData.wallHanging){say('墙上挂件请沿墙拖动，空位助手用于地面家具');return;}clearSuggestion();const id=selected,epoch=assistEpoch;trading=true;findSpot.disabled=true;say('正在检查空位和伙伴的通道…');try{const patch=await findPlacementSuggestion({manager,id,...getRoomSize(),cancelled:()=>disposed||!active||assistEpoch!==epoch});if(disposed||!active||assistEpoch!==epoch)return;if(patch){suggestion={id,patch};markers.suggest(id,patch);applySpot.hidden=discardSpot.hidden=false;say('绿色区域是建议空位，确认后才会移动，也可以取消。');}else say('还没找到可走通的空位，先收起一件家具再试试。',true);}catch(error){say(error.message,true);}finally{trading=false;if(!disposed){findSpot.disabled=false;updateHistoryButtons();}}},options);
-  applySpot.addEventListener('click',()=>{if(trading||!active||!suggestion||locked(suggestion.id))return;const {id,patch}=suggestion,before=manager.snapshot();const ok=manager.previewTransform(id,patch)&&manager.commit(before);if(ok){history.push(cloneForHistory(before));onEvent('furniture-landed',{id,source:'suggestion'});}else manager.restore(before);clearSuggestion();fillInspector();say(ok?'已放到建议位置，可以撤销。':'位置发生变化，请重新寻找空位。',!ok);},options);
-  discardSpot.addEventListener('click',()=>{clearSuggestion();say('保留原来的位置。');},options);
+  findSpot.addEventListener('click',async()=>{
+    if(previewBlocked()||!active||trading||drag||gestureSession||!selected||locked(selected))return;
+    if(furniture.get(selected)?.userData.wallHanging){say('墙上挂件请沿墙拖动，空位助手用于地面家具');return;}
+    clearSuggestion();
+    const id=selected,epoch=assistEpoch,fromKeyboard=keyboardControl();
+    trading=true;findSpot.disabled=true;say('正在检查空位和伙伴的通道…');
+    try{
+      const patch=await findPlacementSuggestion({manager,id,...getRoomSize(),cancelled:()=>disposed||!active||assistEpoch!==epoch});
+      if(disposed||!active||assistEpoch!==epoch)return;
+      if(patch){
+        suggestion={id,patch};markers.suggest(id,patch);applySpot.hidden=discardSpot.hidden=false;
+        say('绿色区域是建议空位，确认后才会移动，也可以取消。');
+      }else say('还没找到可走通的空位，先收起一件家具再试试。',true);
+    }catch(error){say(error.message,true);}
+    finally{
+      trading=false;
+      if(!disposed){
+        findSpot.disabled=false;updateHistoryButtons();
+        if(active&&epoch===assistEpoch)restoreKeyFocus(fromKeyboard,suggestion?discardSpot:findSpot);
+      }
+    }
+  },options);
+  applySpot.addEventListener('click',()=>{
+    if(trading||!active||!suggestion||locked(suggestion.id))return;
+    const {id,patch}=suggestion,before=manager.snapshot();
+    const ok=manager.previewTransform(id,patch)&&manager.commit(before);
+    if(ok){history.push(cloneForHistory(before));onEvent('furniture-landed',{id,source:'suggestion'});}
+    else manager.restore(before);
+    clearSuggestion();fillInspector();findSpot.focus({preventScroll:true});
+    say(ok?'已放到建议位置，可以撤销。':'位置发生变化，请重新寻找空位。',!ok);
+  },options);
+  discardSpot.addEventListener('click',()=>{
+    if(!suggestion||trading)return;
+    clearSuggestion();findSpot.focus({preventScroll:true});say('保留原来的位置。');
+  },options);
   const hitPoint=new THREE.Vector3(),scale=new THREE.Vector3();
   let active=false,pending=false,selected=null,drag=null,session=null,invalid=false,feedbackTimer=0,generation=0,cancelPending=null,disposed=false,trading=false;
   const stripCards=new Map();let storageMeta=new Map(); // v2.8.2 装修仓库条卡片缓存
@@ -564,7 +606,13 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   if(organizer)organizer.hidden=typeof onCollectAll!=='function'&&typeof onResetLayout!=='function';
   collectAll?.addEventListener('click',()=>requestOrganizer('collect'),options);resetLayout?.addEventListener('click',()=>requestOrganizer('reset'),options);
   $('organizer-confirm-yes')?.addEventListener('click',confirmOrganizer,options);
-  $('organizer-confirm-cancel')?.addEventListener('click',()=>{organizerAction=null;organizerConfirm.hidden=true;say('好呀，先保留现在的布置～');},options);
+  function dismissOrganizer(){
+    if(!organizerAction||trading)return;
+    const trigger=organizerAction==='collect'?collectAll:resetLayout;
+    organizerAction=null;organizerConfirm.hidden=true;
+    returnToAction(organizer,trigger);say('好呀，先保留现在的布置～');
+  }
+  $('organizer-confirm-cancel')?.addEventListener('click',dismissOrganizer,options);
   entry.disabled=false;entry.addEventListener('click',enter,options);
   async function changeFinish(operation){
     if(previewBlocked())return;
@@ -607,9 +655,20 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   win.addEventListener('blur',()=>{cancelGestures();cancelDrag();cancelDockDrag();},options);
   win.addEventListener('keydown',e=>{
     const focused=activeElementFor(uiRoot);
-    if(!(active||pending)||!(focused===canvas||uiRoot.contains(focused)))return;
+    if(!(active||pending)||!(focused===canvas||uiRoot.contains(focused))||typingCandidate(e)||e.defaultPrevented)return;
     const typing=['INPUT','TEXTAREA','SELECT'].includes(focused?.tagName)||focused?.isContentEditable;
-    if(e.code==='Escape'){e.preventDefault();if(gestureSession)cancelGestures();else if(dockDrag)cancelDockDrag();else if(drag)cancelDrag();else exit(false);}
+    if(e.code==='Escape'){
+      e.preventDefault();
+      if(e.repeat)return;
+      if(gestureSession)cancelGestures();
+      else if(dockDrag)cancelDockDrag();
+      else if(drag)cancelDrag();
+      else if(blueprint)dismissPreview();
+      else if(organizerAction)dismissOrganizer();
+      else if(suggestion)discardSpot.click();
+      else exit(false);
+      return;
+    }
     // v2.17/F2：Ctrl/⌘+Z 撤销，Ctrl/⌘+Shift+Z 或 Ctrl/⌘+Y 重做（输入框内让浏览器处理）。
     if(active&&(e.code==='KeyZ'||e.code==='KeyY')&&(e.ctrlKey||e.metaKey)&&!e.altKey){
       if(typing)return;

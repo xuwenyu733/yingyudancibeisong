@@ -27,8 +27,9 @@ export class RemindersController {
 
   @Post('accept')
   @UseGuards(GuardianGuard)
-  accept(@CurrentUser() parent: ParentUser, @Body('expectedVersion') expectedVersion?:number) {
-    return this.remindersService.markAccepted(parent, expectedVersion);
+  accept(@CurrentUser() parent: ParentUser, @Body('expectedVersion') expectedVersion?:number,
+    @Body('templateId') templateId?:string) {
+    return this.remindersService.markAccepted(parent, expectedVersion, templateId);
   }
 
   // The old client calls mock-send. Both paths must remain read-only previews.

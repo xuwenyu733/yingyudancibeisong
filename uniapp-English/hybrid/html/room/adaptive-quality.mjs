@@ -52,7 +52,7 @@ export function createAdaptiveQuality({enabled=true,pixelRatio=1.5,devicePixelRa
 }
 
 /**
- * Reuse the furniture shadow pass in automatic low-power mode. The pet and
+ * Reuse the furniture shadow pass in low-power mode. The pet and
  * ball have independent moving contact shadows. Never bake a live character
  * into a static texture, even on the first frame following a layout change.
  */

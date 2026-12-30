@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as XML
 import zipfile
 
@@ -154,6 +155,22 @@ def available_devices():
         yield kind,selected,runtime['identifier']
 
 
+def interrupted_share(device):
+    # Only run on the newly-created simulator after installing the local app.
+    bundle='cn.wordquest.trial.offline'
+    home=Path(run('xcrun','simctl','get_app_container',device,bundle,'data',output=True)).resolve()
+    require(home.is_dir() and device.lower() in str(home).lower(),'Unexpected simulator data directory')
+    tmp=home/'tmp'
+    tmp.mkdir(exist_ok=True)
+    require(tmp.resolve().parent==home,'Unexpected temporary directory')
+    marker=str(uuid.uuid4()).upper()
+    stale=[tmp/f'WordQuest-{name}-{marker}.json' for name in ('room','study')]
+    keep=tmp/f'WordQuest-notes-{marker}.json'
+    for f in [*stale,keep]:
+        with f.open('xb') as handle:handle.write(b'fixture-only')
+    return stale,keep
+
+
 def check_simulators(stage,offline,paired):
     require(platform.system()=='Darwin','Simulator checks need macOS and Xcode.')
     run('xcodebuild','-version')
@@ -171,10 +188,14 @@ def check_simulators(stage,offline,paired):
         try:
             run('xcrun','simctl','bootstatus',device,'-b')
             run('xcrun','simctl','install',device,out/'WordQuest.app')
+            stale,keep=interrupted_share(device)
             run('xcodebuild','-quiet','-project',paired/'WordQuest.xcodeproj','-scheme','RoomQA',
                 '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',stage/'DerivedData',
                 '-parallel-testing-enabled','NO','-configuration','Debug','-resultBundlePath',stage/(kind+'.xcresult'),
                 'CODE_SIGN_IDENTITY=-','test')
+            require(all(not f.exists() for f in stale),'Interrupted share left a temporary copy')
+            require(keep.read_bytes()==b'fixture-only','An unrelated document was removed')
+            print('PASS '+kind+': interrupted share cleanup and unrelated file retention',flush=True)
             print('PASS '+kind+': offline entry, creation form, family address, dynamic type and return',flush=True)
         finally:
             # Expose only test failures, never upload the staging folder or

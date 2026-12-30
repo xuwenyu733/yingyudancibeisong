@@ -50,7 +50,7 @@ function normalizeQuery(value){
 const searchIndex=new Map(rows.map(row=>[row.id,[row.spelling,row.meaning,row.example||"",row.exampleZh||"",row.exampleForm?.note,row.usageCue,row.phonetic,row.extra].map(normalizeQuery)]));
 const $=id=>document.getElementById(id);
 const key='wq-teacher-v3:',notes=new Map(),perPage=8,queue=new Map(),changes=new Map();
-let page=0,sound,playingLabel,volatile=false,filtered=[],lastId='',timer;
+let page=0,sound,playingLabel,volatile=false,lastId='',timer;
 const storageKey=id=>key+id;
 const fileRevision=id=>byId.get(id).revision;
 function node(type,text,cls){
@@ -71,32 +71,53 @@ function download(data,name){
 }
 function normalized(item){
  const changed=item.revision!==fileRevision(item.id);
- return {status:changed?'draft':item.status,note:item.note,editor:String(item.editor||'').slice(0,24),
-   reason:changed?'旧版本待复核':String(item.reason||'').slice(0,40),time:String(item.time||'').slice(0,32),extraOk:!changed&&!!item.extraOk};
+ const extraOk=!changed&&item.extraOk===true;
+ const needsExtra=byId.get(item.id).extra && item.status==='ok' && !extraOk;
+ const state=['ok','issue'].includes(item.status)?item.status:'draft';
+ return {status:changed||needsExtra?'draft':state,note:item.note,editor:String(item.editor||'').slice(0,24),
+   reason:changed?'旧版本待复核':needsExtra?'迁移题待复核':String(item.reason||'').slice(0,40),time:String(item.time||'').slice(0,32),extraOk};
 }
-function conflict(id,a,b){
+function nameControls(container,row){
+ const ref=row.spelling+' · '+row.book+' · '+row.unit+' · 第 '+row.position+' 词';
+ container.setAttribute('aria-label',ref);
+ for(const el of container.querySelectorAll('button,textarea,select,input')){
+   const action=el.getAttribute('aria-label')||el.closest('label')?.textContent||el.textContent;
+   el.setAttribute('aria-label',action+' · '+ref);
+ }
+}
+function conflict(id,a,b,expected=changes.get(id)??null){
+ const displayed=notes.get(id);
  const text=x=>x?[x.status,x.reason,x.note,x.editor,x.time].filter(Boolean).join(' · '):'空记录';
  const row=node('article');
  row.append(node('strong',byId.get(id).spelling+' · 意见有差异'),node('p','当前　'+text(a)),node('p','另一份　'+text(b)));
  function resolve(x){
+   // A resolution is only valid for the versions that the editor saw.
+   // Another tab (or a newer edit on this page) may have already changed it.
+   if(notes.get(id)!==displayed){
+     row.remove();
+     conflict(id,notes.get(id),x);
+     note('这条意见又有更新，请与最新内容重新核对。本次没有覆盖。');
+     return;
+   }
    if(x)notes.set(id,x);else notes.delete(id);
-   write(id,true); row.remove();render();
+   write(id,expected); row.remove();render();
  }
  row.append(button('使用当前',()=>resolve(a)),button('使用另一份',()=>resolve(b)),button('合为待确认',()=>{
    const memo=[a?.note,b?.note].filter(Boolean).join('\n');
    if(memo.length>500){note('两条合并超出 500 字，请先导出并分别核对。');return;}
    resolve({status:'draft',note:memo,reason:'合并待确认',time:stamp()});
  }));
+ nameControls(row,byId.get(id));
  $('conflicts').prepend(row);
 }
-function write(id,force=false){
+function write(id,expected=changes.get(id)??null){
  clearTimeout(queue.get(id));queue.delete(id);
  const current=notes.get(id);
  try {
    const last=localStorage.getItem(storageKey(id));
-   if(!force && last!==(changes.get(id)??null)){
+   if(last!==expected){
      const prior=last?JSON.parse(last):null;
-     conflict(id,current,prior&&!prior.clear?normalized(prior):null);
+     conflict(id,current,prior&&!prior.clear?normalized(prior):null,last);
      note('另一页修改过该词，本次没有覆盖。请核对。');return;
    }
    const text=JSON.stringify(current?entry(id,current):{id,clear:true});
@@ -155,7 +176,9 @@ try {
 }catch{note('无法读取本机记录，可导入之前导出的文件。')}
 function save(scope){
  flush();
- const items=(scope?filtered:rows).filter(r=>notes.has(r.id)).map(r=>entry(r.id,notes.get(r.id)));
+ // A textarea edit changes the status before the page is redrawn. Export
+ // the scope as of this click, not the list captured before typing.
+ const items=(scope?matchingRows():rows).filter(r=>notes.has(r.id)).map(r=>entry(r.id,notes.get(r.id)));
  if(!items.length){note('该范围还没有意见。');return}
  if(!confirm('导出 '+new Set(items.map(x=>x.book)).size+' 册中的 '+items.length+' 条记录？'))return;
  download({version:1,items},'教材校对-'+items.length+'条');
@@ -242,13 +265,12 @@ function card(row){
  memo.onblur=()=>{if(queue.has(row.id)){write(row.id);update();remember()}};
  const buttons=node('div',null,'flex');
  buttons.append(button('核对无误',()=>set('ok'),'primary'),button('需要修改',()=>set('issue'),'mark'),button('清除标记',()=>set('todo')));
- item.append(reason,label,buttons);refresh();return item;
+ item.append(reason,label,buttons);nameControls(item,row);refresh();return item;
 }
 function remember(){
  try{sessionStorage.setItem('wq-review-position',JSON.stringify({book:$('book').value,unit:$('unit').value,q:$('q').value,filter:$('filter').value,editor:$('editor').value,page,lastId}))}catch{}
 }
-function render(){
- stop();flush();update();
+function matchingRows(){
  const q=normalizeQuery($('q').value),book=$('book').value,unit=$('unit').value,filter=$('filter').value;
  const list=rows.filter(x=>{
   const status=notes.get(x.id)?.status||'todo';
@@ -264,7 +286,11 @@ function render(){
   }
   list.sort((a,b)=>rank(a)-rank(b));
  }
- filtered=list;
+ return list;
+}
+function render(){
+ stop();flush();update();
+ const list=matchingRows();
  const pages=Math.ceil(list.length/perPage);page=Math.max(0,Math.min(page,pages-1));
  $('summary').textContent=list.length?'找到 '+list.length+' 条 · 第 '+(page+1)+' / '+pages+' 页':'没有匹配内容，请调整筛选';
  $('prev').disabled=!page;$('next').disabled=page+1>=pages;

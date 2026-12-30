@@ -18,7 +18,7 @@ import {
 import { hashPassword, isPublishedAdminPassword, validNewAdminPassword } from './password';
 import { createHash } from 'crypto';
 import { Prisma as Db } from '@prisma/client';
-import { DAILY_TASKS, SHOP_CATALOG, TEXTBOOKS, UNITS } from '../data/seed';
+import { DAILY_TASKS, LIMITS, SHOP_CATALOG, TEXTBOOKS, UNITS } from '../data/seed';
 import {
   checkVersion,
   digest,
@@ -955,18 +955,28 @@ export class AdminService {
   async upsertTask(dto: UpsertTaskDto) {
     const { id, key, title, desc, metric, target, reward, sort } = dto;
     const fields = { key, title, desc, metric, target, reward, sort };
+    // The daily counter only includes settled, non-diagnostic answers.
+    // At most 40 review slots are available, regardless of a child's new-word goal.
+    const limit = 40 + (metric === 'review_correct' ? 0 : LIMITS.maxDaily);
+    const checkTarget = (active: boolean) => {
+      if (active && target > limit)
+        throw new BadRequestException(`该指标每天最多计入 ${limit} 题。请降低目标或保存为停用草稿。`);
+    };
     try {
       if (dto.mode === 'edit')
         return await this.prisma.$transaction(async (tx) => {
           const row = await tx.dailyTaskDef.findUnique({ where: { id } });
           if (!row) throw new BadRequestException('任务已移除。');
           checkVersion(row, dto.expectedVersion);
+          checkTarget(dto.active ?? row.active);
           return withVersion(
             await tx.dailyTaskDef.update({ where: { id }, data: { ...fields, active: dto.active } }),
           );
         });
-      if (dto.mode === 'create')
+      if (dto.mode === 'create') {
+        checkTarget(dto.active ?? true);
         return await this.prisma.dailyTaskDef.create({ data: { id, ...fields, active: dto.active } });
+      }
       throw new BadRequestException('请指定新增或编辑。');
     } catch (error) {
       if (error instanceof Db.PrismaClientKnownRequestError && error.code === 'P2002') {

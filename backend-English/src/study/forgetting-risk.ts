@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { shanghaiDate } from '../common/day';
-import { DAY_MS } from './learning-evidence';
+import { DAY_MS, matchesRecallContent } from './learning-evidence';
 import { endOfShanghaiDay } from './srs';
 import { recentUnitTest, unitExposures } from './unit-exposure';
 
@@ -50,12 +50,13 @@ export async function loadRecallProbes(db: Prisma.TransactionClient, childId: st
       recentExposure: false, outsideWindow: false, assisted: false, readingFallback: false,
       answerSupport: 'independent', exposureGapSeconds: { gte: 86400 },
     },
-    select: { wordId: true, word: { select: { unitId: true } }, createdAt: true, correct: true, exposureGapSeconds: true },
+    select: { wordId: true, word: { select: { unitId: true, spelling: true, meaning: true } },
+      spellingSnapshot: true, meaningSnapshot: true, createdAt: true, correct: true, exposureGapSeconds: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
   });
   const exams = await unitExposures(db, childId, rows.map(r => r.word.unitId));
   for (const row of rows) {
-    if (latest.has(row.wordId) || row.exposureGapSeconds === null ||
+    if (latest.has(row.wordId) || row.exposureGapSeconds === null || !matchesRecallContent(row,row.word) ||
         recentUnitTest(exams.get(row.wordId), row.createdAt)) continue;
     latest.set(row.wordId, { at: row.createdAt, correct: row.correct, gapSeconds: row.exposureGapSeconds });
   }

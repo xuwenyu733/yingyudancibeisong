@@ -26,7 +26,9 @@ try{
   writeFileSync(voice,recording);
   run('javac','--release','11','-encoding','UTF-8','-d',dir,
     'tools/device-trial/android/MediaRange.java','tools/device-trial/android/PageCycle.java',
+    'tools/device-trial/android/ExportCopy.java','qa/native/ExportCopyTest.java',
     'qa/native/MediaRangeTest.java','qa/native/PageCycleTest.java');
+  run('java','-cp',dir,'cn.wordquest.transfer.ExportCopyTest');
   run('java','-cp',dir,'cn.wordquest.trial.offline.MediaRangeTest',voice);
   run('java','-cp',dir,'cn.wordquest.trial.offline.PageCycleTest');
   if(process.platform!=='win32'){

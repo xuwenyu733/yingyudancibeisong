@@ -78,3 +78,20 @@ test('native builds need a readable version and monotonic release code',()=>{
   assert.match(appReleaseProblems({...env,WQ_PREVIOUS_VERSION_CODE:'100'},manifest)[0],/上个/);
   assert.deepEqual(appReleaseProblems({...env,WQ_PREVIOUS_VERSION_CODE:'99'},manifest),[]);
 });
+
+test('release checks public WeChat settings when present and never echoes private server values',()=>{
+  const app={...manifest,'mp-weixin':{appid:'wxabcdef0123456789'}};
+  const config={...env,VITE_ROOM_URL:'https://room.qa-wordquest.net/',WECHAT_APPID:app['mp-weixin'].appid,
+    WECHAT_SUBSCRIBE_TEMPLATE_ID:'qa-template',VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID:'qa-template'};
+  assert.deepEqual(clientReleaseProblems('mp-weixin',config,app),[]);
+  for(const edit of [{WECHAT_DEV_LOGIN:'1'},{WECHAT_APPID:'wx0000000000000000'},
+    {VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID:'other'},{VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID:' '},
+    {VITE_WECHAT_SUBSCRIBE_TEMPLATE_ID:undefined}]){
+    assert.ok(clientReleaseProblems('mp-weixin',{...config,...edit},app).length);
+  }
+  for(const client of ['app','mp-weixin','h5','pc']){
+    const changes=clientReleaseProblems(client,{...config,VITE_WECHAT_SECRET:'private-qa-value'},app);
+    assert.ok(changes.some(msg=>msg.includes('仅限服务器')));
+    assert.ok(!changes.join('').includes('private-qa-value'));
+  }
+});

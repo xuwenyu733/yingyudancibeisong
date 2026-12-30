@@ -36,6 +36,9 @@
 .card-audio-status { display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; }
 .card-audio-status.ready { color:#156149; }
 .card-audio-status .hub-link { background:#ebf9f2; border-radius:12px; padding:0 12px; }
+.card-audio-status .card-speed { border:1px solid #addaca; min-width:106px; min-height:44px; }
+.card-audio-status .card-speed[aria-pressed="true"] { background:#0b6653; color:white; border-color:#0b6653; }
+.card-speed:focus-visible,.select-word:focus-visible { outline:3px solid #96520c; outline-offset:2px; }
 .focus-panel { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .focus-panel .hub-search { flex-basis:100%; }
 .focus-panel .hub-link { max-width:100%; background:#edf7f3; border-radius:12px; padding:6px 12px; white-space:normal; }

@@ -173,7 +173,7 @@ function barHeight(count: number) {
 }
 
 const { lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
-  connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
+  connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened, deviceSelection, devicePasswordVersion,
   closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
@@ -504,7 +504,7 @@ function finishLogout() {
             查看完整周报
           </button>
         </div>
-        <p v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</p>
+        <p v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有普通练习词次。记忆小测和小屋任务单独统计。</p>
         <div v-else class="bars">
           <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
             <strong>{{ item.count }}</strong>
@@ -557,6 +557,15 @@ function finishLogout() {
       <strong class="device-heading">家庭账号 · 登录设备</strong>
       <span class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</span>
       <button type="button" class="btn line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
+      <span class="muted" v-if="opened">退出登录不会远程删除已下载的内容。设备丢失时，请同时在家庭电脑解除配对。</span>
+      <button type="button" v-if="deviceSelection && deviceCount > 1 && selectedDevice !== 'others'" class="btn line" :disabled="loadingDevices" @click="selectDevice('others')">退出其他所有登录（{{ deviceCount - 1 }}）</button>
+      <div v-if="selectedDevice === 'others'" class="device-fields">
+        <span>保留当前登录，退出本家庭其他 {{ deviceCount - 1 }} 次登录（包括未展开的记录）。这些设备重新连接时需要登录，未同步练习仍留在原设备。</span>
+        <input v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
+        <input :key="devicePasswordVersion" v-model="devicePassword" class="field" type="password" autocomplete="current-password" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+        <button type="button" class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认只保留当前登录</button>
+        <button type="button" class="btn line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
+      </div>
       <div v-for="device in devices" :key="device.id" class="device-row">
         <strong class="device-name">{{ device.alias || device.name }}{{ device.current ? ' · 当前登录' : '' }}</strong>
         <span class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</span>
@@ -570,7 +579,7 @@ function finishLogout() {
         <div v-if="selectedDevice === device.id" class="device-fields">
           <span>仅退出选中的登录。原设备上还没同步的内容不会传过来。</span>
           <input v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
-          <input v-model="devicePassword" class="field" type="password" autocomplete="current-password" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
+          <input :key="devicePasswordVersion" v-model="devicePassword" class="field" type="password" autocomplete="current-password" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
           <button type="button" class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>
           <button type="button" class="btn line" :disabled="loadingDevices" @click="cancelRevoke">取消</button>
         </div>

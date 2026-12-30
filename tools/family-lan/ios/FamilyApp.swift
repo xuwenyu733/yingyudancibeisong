@@ -10,6 +10,19 @@ final class FamilyApp: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Only the previous process can have left a pending share at launch.
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        let items = try? manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: Array(keys))
+        for file in items ?? [] {
+            let name = file.lastPathComponent
+            guard name.hasPrefix("WordQuest-"), name.hasSuffix(".json"),
+                  let id = UUID(uuidString: String(name.dropFirst("WordQuest-".count).dropLast(5))),
+                  name == "WordQuest-" + id.uuidString + ".json",
+                  let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink == false else {continue}
+            try? manager.removeItem(at: file)
+        }
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = FamilyView()
         window.makeKeyAndVisible()
@@ -342,7 +355,7 @@ final class FamilyView: UIViewController, WKNavigationDelegate, WKUIDelegate {
         let share:UIActivityViewController
         var temporary:URL?
         if archive {
-            guard source.path.hasPrefix("/room/"),
+            guard bytes.count <= 8 * 1024 * 1024, source.path.hasPrefix("/room/"),
                   let root=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
                   root["format"] as? String=="pet-estate-save", root["profile"] is [String:Any], root["estate"] is [String:Any] else {
                 exportFeedback("小屋备份格式不完整，请重新导出。");return

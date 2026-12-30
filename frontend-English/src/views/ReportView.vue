@@ -103,7 +103,10 @@ onUnmounted(scope.hide)
         <div><div class="num">{{ weeklyAccuracy(report) }}</div><div class="muted">正确率</div></div>
         <div><div class="num">{{ report?.streak || 0 }}</div><div class="muted">连续天数</div></div>
       </div>
-      <div v-if="report && !report.studiedCount" class="empty-week">近 7 天还没有练习记录。完成一组练习后，就能看到每天的学习足迹。</div>
+      <div v-if="report && !report.studiedCount" class="empty-week">
+        {{ report.assessmentOnlyDays ? '已完成记忆小测，普通练习为 0 词次。' : report.contextEvidence?.length ? '已参加小屋英语任务，普通练习为 0 词次。' : '近 7 天暂无普通练习词次。' }}
+        记忆小测和小屋任务单独统计。
+      </div>
       <div v-else class="bars" aria-label="每天的练习词次">
         <div v-for="item in report?.daily || []" :key="item.date" class="bar-col">
           <strong>{{ item.count }}</strong>
@@ -130,12 +133,17 @@ onUnmounted(scope.hide)
     <LearningEvidence :report="report" />
     <div v-if="report" class="card">
       <h2>近 7 天答错的词</h2>
-      <p v-if="!report?.wrongTop.length" class="muted">{{ report.studiedCount ? '近 7 天没有答错的词。' : '近 7 天还没有练习记录。' }}</p>
+      <p v-if="!report.wrongTop.length" class="muted">{{ report.wrongWordCount ? '本期有错词，暂时无法展示词条。' : report.studiedCount ? '近 7 天的普通练习没有答错的词。' : '暂无普通练习错词。' }}</p>
+      <p v-else class="muted">
+        {{ report.wrongWordCount != null && report.wrongWordCount >= report.wrongTop.length ? '普通练习共答错 ' + report.wrongWordCount + ' 个词条。' : '' }}
+        按答错次数列出{{ report.wrongWordCount != null && report.wrongWordCount > report.wrongTop.length ? '前' : '以下' }} {{ report.wrongTop.length }} 个，本页可直接练 {{ wrongSelection.length }} 个。
+      </p>
       <div v-for="(word, index) in report.wrongTop" :key="index" class="row weak">
         <span>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</span>
         <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
-      <p class="muted">在「今日冒险」里点「复习学过的单词」，可以再练仍在词库中的错词。</p><button v-if="wrongSelection.length" class="btn" :disabled="stale || checking" @click="reviewWeekly">练本周错词 · {{wrongSelection.length}} 词</button><p class="muted" v-if="wrongSelection.length">只练现在能用的词。</p>
+      <p class="muted">在「今日冒险」里点「复习学过的单词」，还可以查看当前错词本。</p>
+      <button v-if="wrongSelection.length" class="btn" :disabled="stale || checking" @click="reviewWeekly">先练这 {{ wrongSelection.length }} 个错词</button>
     </div>
   </section>
 </template>

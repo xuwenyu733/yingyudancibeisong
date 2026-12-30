@@ -404,6 +404,120 @@ test('shop edit save after deletion', async t=>{
  assert.equal(await p.locator('#editor-form').evaluate(f=>f.checkValidity()),false);
  assert.equal(posts,0);
 });
+test('a slow admin list refresh cannot resurrect a just-disabled account',async t=>{
+  const gate=Promise.withResolvers(),started=Promise.withResolvers();
+  t.after(gate.resolve);
+  let reads=0,enabled=true;
+  const {p}=await fixture(t,async({path,request,send})=>{
+    if(path==='admins/other'&&request.method()==='PATCH'){
+      enabled=request.postDataJSON().enabled;
+      await send({...who('other'),enabled});
+      return true;
+    }
+    if(path!=='admins')return false;
+    if(request.method()==='POST')await send(who('newfixture'),201);
+    else {
+      const snapshot=[who('qa-owner'),{...who('other'),enabled}];
+      if(++reads>1)snapshot.push(who('newfixture'));
+      if(reads===2){started.resolve();await gate.promise}
+      await send(snapshot);
+    }
+    return true;
+  });
+  await go(p,'admins');
+  const other=p.getByRole('row').filter({hasText:'other'});
+  await other.waitFor();
+  const form=p.locator('#admin-create input');
+  await form.first().fill('newfixture');await form.last().fill('fixture-admin-password');
+  await click(p,'创建管理员');
+  await started.promise;
+  await other.getByRole('button',{name:'禁用',exact:true}).click();
+  await other.getByRole('button',{name:'启用',exact:true}).waitFor();
+  const delayed=p.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith('/api/admin/admins'));
+  gate.resolve();
+  await (await delayed).finished();
+  await p.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+  assert.equal(enabled,false);
+  assert.equal(reads,3);
+  assert.equal(await other.locator('.badge').innerText(),'禁用');
+});
+
+test('a successful role change survives a list refresh failure without resending',async t=>{
+  let reads=0,writes=0;
+  const {p}=await fixture(t,async({path,request,send})=>{
+    if(path==='admins/other'&&request.method()==='PATCH'){
+      writes++;
+      await send({...who('other'),role:request.postDataJSON().role});
+    }else if(path==='admins'){
+      if(++reads===2)await send({message:'模拟读取失败'},503);
+      else await send([who('qa-owner'),{...who('other'),role:writes?'EDITOR':'ADMIN'}]);
+    }else return false;
+    return true;
+  });
+  await go(p,'admins');
+  const role=p.getByLabel('other 的岗位');
+  p.once('dialog',dialog=>dialog.accept());
+  await role.selectOption('EDITOR');
+  await p.getByText('岗位已更新',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'重新读取列表'}).waitFor();
+  assert.equal(await role.count(),0);
+  assert.equal(await p.getByRole('button',{name:'创建管理员'}).isDisabled(),true);
+  await click(p,'重新读取列表');
+  assert.equal(await role.inputValue(),'EDITOR');
+  assert.equal(writes,1);
+});
+
+test('an impossible task cannot be enabled but an inactive draft may keep its target',async t=>{
+  const posted=[];
+  const {p}=await fixture(t,async({path,request,send})=>{
+    if(path!=='tasks')return false;
+    if(request.method()==='POST'){posted.push(request.postDataJSON());await send(posted.at(-1),201)}
+    else await send(posted);
+    return true;
+  });
+  await go(p,'tasks');
+  const form=p.locator('#editor-form'),save=p.getByRole('button',{name:'保存',exact:true});
+  await form.getByLabel('ID',{exact:true}).fill('demo-task');
+  await form.getByLabel('任务标识').fill('demo-task');
+  await form.getByLabel('标题').fill('测试');
+  const target=form.locator('input[type=number]').first();
+  for(const [metric,max] of [['attempts',70],['correct',70],['review_correct',40]]){
+    await form.locator('select').first().selectOption(metric);
+    await target.fill(String(max));assert.equal(await save.isEnabled(),true);
+    await target.fill(String(max+1));assert.equal(await save.isDisabled(),true);
+    assert.match(await form.getByRole('alert').innerText(),new RegExp('最多计入 '+max));
+    await form.evaluate(node=>node.requestSubmit());
+  }
+  assert.equal(posted.length,0);
+  await form.locator('select').last().selectOption('false');
+  await save.click();await p.getByText('任务已保存').waitFor();
+  assert.equal(posted.length,1);
+  assert.equal(posted[0].active,false);
+  assert.equal(posted[0].target,41);
+});
+
+test('an active shop item cannot be submitted with an unsupported category without explicit unlisting',async t=>{
+  const posted=[];
+  const {p}=await fixture(t,async({path,request,send})=>{
+    if(path!=='shop')return false;
+    if(request.method()==='POST'){posted.push(request.postDataJSON());await send(posted.at(-1))}
+    else await send([{id:'demo-item',category:'furniture',name:'测试椅',price:10,desc:'',roomAction:'{}',supported:true,active:true}]);
+    return true;
+  });
+  await go(p,'shop');await click(p,'编辑');
+  const form=p.locator('#editor-form'),save=p.getByRole('button',{name:'保存',exact:true});
+  await form.getByLabel('分类').selectOption('decor');
+  assert.equal(await save.isDisabled(),true);
+  await form.evaluate(node=>node.requestSubmit());
+  assert.match(await form.getByRole('alert').innerText(),/未绑定/);
+  await form.getByLabel('分类').selectOption('furniture');
+  assert.equal(await save.isEnabled(),true);
+  await form.getByLabel('分类').selectOption('decor');
+  await form.getByLabel('上架').selectOption('false');
+  await save.click();await p.getByText('商品已保存').waitFor();
+  assert.equal(posted.length,1);
+  assert.equal(posted[0].active,false);
+});
 test('slow creation locks only the submitted admin form',async t=>{
  const gate=Promise.withResolvers();const {p}=await fixture(t,async({path,request,send})=>{
  if(path!=='admins')return false;if(request.method()==='POST'){await gate.promise;await send({id:'opA',username:'alpha'},201)}else await send([who('qa-owner')]);return true});

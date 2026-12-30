@@ -3,7 +3,7 @@ import { EraseDto, GuardianRoomDto, RoomApprovalDto, GuardianService } from './g
 import { AuthGuard } from './auth.guard';
 import { CurrentUser } from '../common/current-user.decorator';
 import { ParentUser } from '../domain/types';
-import { FamilyLoginDto, FamilyResetDto } from './dto/family-login.dto';
+import { FamilyLoginDto, FamilyResetDto, RevokeOtherDevicesDto } from './dto/family-login.dto';
 import { AuthService } from './auth.service';
 import { BrowserLoginDto } from './dto/browser-login.dto';
 import { WechatLoginDto } from './dto/wechat-login.dto';
@@ -108,6 +108,12 @@ export class AuthController {
   revoke(@CurrentUser() parent: ParentUser, @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: FamilyLoginDto, @Ip() address: string) {
     return this.authService.revokeDevice(parent, id, dto, address);
+  }
+
+  @Post('devices/revoke-others')
+  @UseGuards(AuthGuard)
+  revokeOthers(@CurrentUser() parent: ParentUser, @Body() dto: RevokeOtherDevicesDto, @Ip() address: string) {
+    return this.authService.revokeOthers(parent, dto, address);
   }
 
   @Post('logout')

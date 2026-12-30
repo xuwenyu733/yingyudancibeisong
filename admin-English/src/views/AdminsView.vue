@@ -14,6 +14,9 @@ function validPassword(value: string) {
 }
 const requirements = '新密码应为 15 至 128 个字符，不能只包含空白。'
 const rows = ref<AdminUser[]>([])
+const listError = ref('')
+const reading = ref(false)
+let listVersion = 0
 const error = ref('')
 const message = ref('')
 const form = ref({
@@ -39,8 +42,8 @@ async function changeRole(row: AdminUser, event: Event) {
   message.value = error.value = ''
   try {
     await updateAdmin(row.id, { role })
-    await load()
     message.value = '岗位已更新'
+    await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '未能更新岗位'
   } finally {
@@ -50,19 +53,26 @@ async function changeRole(row: AdminUser, event: Event) {
 const meId = computed(() => session.user?.id)
 
 async function load() {
-  rows.value = await fetchAdmins()
+  const version = ++listVersion
+  reading.value = true
+  try {
+    const latest = await fetchAdmins()
+    if (version !== listVersion) return
+    rows.value = latest
+    listError.value = ''
+  } catch {
+    if (version !== listVersion) return
+    rows.value = []
+    listError.value = '管理员列表暂时无法读取。请先重新读取列表，避免重复操作。'
+  } finally {
+    if (version === listVersion) reading.value = false
+  }
 }
 
-onMounted(async () => {
-  try {
-    await load()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
-  }
-})
+onMounted(load)
 
 async function create() {
-  if (creating.value) return
+  if (creating.value || listError.value) return
   if (form.value.username.trim().length < 3) {
     error.value = '去掉首尾空格后，用户名至少要有 3 个字符。'
     document.querySelector<HTMLInputElement>('#admin-create input')?.focus()
@@ -125,6 +135,7 @@ onMounted(() => {
   window.addEventListener('pagehide', concealPasswords)
 })
 onUnmounted(() => {
+  listVersion++
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('pagehide', concealPasswords)
 })
@@ -204,6 +215,10 @@ async function resetPassword() {
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
     <p v-if="message" class="ok" role="status">{{ message }}</p>
+    <p v-if="listError" class="err" role="alert">
+      {{ listError }}
+      <button type="button" class="btn ghost sm" :disabled="reading" @click="load">重新读取列表</button>
+    </p>
 
     <div class="panel" style="margin-bottom: 14px">
       <form id="admin-create" class="form-grid" @submit.prevent="create">
@@ -236,11 +251,11 @@ async function resetPassword() {
           </select>
         </label>
       </form>
-      <button class="btn" form="admin-create" type="submit" :disabled="creating">创建管理员</button>
+      <button class="btn" form="admin-create" type="submit" :disabled="creating || !!listError">创建管理员</button>
     </div>
 
     <div class="panel">
-      <div class="table-wrap" tabindex="0">
+      <div class="table-wrap" tabindex="0" :aria-busy="reading">
         <table>
           <thead>
             <tr>

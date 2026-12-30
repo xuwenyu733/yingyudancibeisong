@@ -713,6 +713,12 @@ export function playBrowserAudio(
         if (voiceStarted) cancel();
         else fail();
       };
+      utterance.onpause = () => {
+        if (!active || speech !== engine) return;
+        if (!voiceStarted) { fail(); return; }
+        cancel();
+        (interrupted ?? unavailable)?.();
+      };
       utterance.onerror = fail;
       speech = engine;
       timer = window.setTimeout(fail, 2000);

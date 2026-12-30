@@ -907,14 +907,14 @@ async function changeWordPage(delta: number) {
                   :src="clipUrl(row.media.audio)"
                   controls
                   preload="none"
-                  aria-label="试听词音"
+                  :aria-label="`试听词音 · ${row.after.spelling} · ${wordPreview.title} · 第 ${row.number} 行`"
                 />
                 <audio
                   v-if="row.media.exampleAudio"
                   :src="clipUrl(row.media.exampleAudio)"
                   controls
                   preload="none"
-                  aria-label="试听例句"
+                  :aria-label="`试听例句 · ${row.after.spelling} · ${wordPreview.title} · 第 ${row.number} 行`"
                 />
               </div>
               <strong>{{ row.before ? '更正' : '新增' }} · {{ row.after.spelling }}</strong>

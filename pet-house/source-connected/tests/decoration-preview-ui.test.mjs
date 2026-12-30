@@ -20,6 +20,15 @@ test('unconfirmed furniture combinations are isolated from editing and commerce,
  const bought=await state(),key='shop-mushroom-stool';
  assert(await page.evaluate(()=>HamsterRoom.setDecorationMode(true)));
  assert(await page.evaluate(()=>HamsterRoom.selectDecorationFurniture('shop-mushroom-stool')));
+ const locate=page.getByRole('button',{name:'帮我找个空位',exact:true});
+ await locate.focus();await page.keyboard.press('Enter');
+ const cancelSpot=page.getByRole('button',{name:'取消建议',exact:true});
+ await cancelSpot.waitFor({state:'visible',timeout:5000});
+ assert.ok(await cancelSpot.evaluate(el=>document.activeElement===el));
+ await page.keyboard.press('Escape');
+ assert.ok(await cancelSpot.isHidden());
+ assert.ok(await locate.evaluate(el=>document.activeElement===el));
+ assert.deepEqual((await state()).layout,bought.layout);
  await page.locator('.studio-group-library summary').click();
  await page.getByLabel('家具组合名字',{exact:true}).fill('预览隔离检查');
  await page.getByRole('button',{name:'收藏选中家具',exact:true}).click();

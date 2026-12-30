@@ -15,6 +15,7 @@ import android.webkit.*;
 import android.widget.*;
 import java.io.*;
 import java.util.Arrays;
+import cn.wordquest.transfer.ExportCopy;
 
 /** Network trial only. No native credentials, key-value bridge or filesystem access from JavaScript. */
 public final class Entry extends Activity {
@@ -24,6 +25,7 @@ public final class Entry extends Activity {
   private WebView browser;
   private ValueCallback<Uri[]> selector;
   private byte[] pending;
+  private String exportPage;
   private String authority;
   private boolean exiting, reporting, writingFile;
   private int interruptedPicker;
@@ -208,12 +210,16 @@ public final class Entry extends Activity {
         }
         if(image==json||(json&&!mayImport(v)&&!inRoom(v))||(image&&!inRoom(v)))return false;
         selector=c;selectedRoute=route(v);
-        Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-        if(json)open.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/json","text/plain","application/octet-stream"});
-        else open.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,IMAGES);
         pendingPicker=nextRequest();pickerKind=json?(inRoom(v)?ROOM:STUDY):AVATAR;
-        try {startActivityForResult(open,pendingPicker);}
-        catch(RuntimeException e){finishSelection(null);toast("请启用系统的文件选择器后再试。");}
+        for(String action:new String[]{Intent.ACTION_OPEN_DOCUMENT,Intent.ACTION_GET_CONTENT}){
+          Intent open=new Intent(action).addCategory(Intent.CATEGORY_OPENABLE);
+          if(json)open.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/json","text/plain","application/octet-stream"});
+          else open.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,IMAGES);
+          try {startActivityForResult(open,pendingPicker);return true;}
+          catch(android.content.ActivityNotFoundException|SecurityException unavailable){/* Try the other provider. */}
+          catch(RuntimeException unavailable){break;}
+        }
+        finishSelection(null);toast("请启用系统的文件选择器后再试。");
         return true;
       }
     });
@@ -229,6 +235,7 @@ public final class Entry extends Activity {
       @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
         if(v!=browser)return;
         if(selector!=null && !java.util.Objects.equals(selectedRoute,route(v)))finishSelection(null);
+        if(pending!=null&&!java.util.Objects.equals(exportPage,url))pending=null;
         orient(url);
       }
       private boolean failed;
@@ -237,6 +244,7 @@ public final class Entry extends Activity {
         if(v!=browser)return;
         generation++;
         if(selector!=null)finishSelection(null);
+        pending=null;
         failed=url==null||!local(Uri.parse(url));
       }
       @Override public void onPageFinished(WebView v,String url){
@@ -289,6 +297,7 @@ public final class Entry extends Activity {
           org.json.JSONObject v=new org.json.JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
           if(v.optJSONObject("profile")==null||v.optJSONObject("estate")==null||!"pet-estate-save".equals(v.optString("format")))return;
         }else if(data.length<128|| (png ? data[0]!=(byte)0x89||data[1]!=0x50||data[2]!=0x4e||data[3]!=0x47 : data[0]!=(byte)0xff||data[1]!=(byte)0xd8))return;
+        exportPage=page.getUrl();
         pending=data;
         pendingPicker=nextRequest();pickerKind=PHOTO;
         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -351,6 +360,8 @@ public final class Entry extends Activity {
     if(request!=pendingPicker||pendingPicker==0)return;
     pendingPicker=0;request=pickerKind;
     Uri u=(result==RESULT_OK&&data!=null)?data.getData():null;
+    if(u==null&&result==RESULT_OK&&data!=null&&data.getClipData()!=null&&data.getClipData().getItemCount()==1)
+      u=data.getClipData().getItemAt(0).getUri();
     if(u!=null&&!"content".equals(u.getScheme()))u=null;
     if(request==AVATAR||request==STUDY||request==ROOM){
       if(selector==null||!java.util.Objects.equals(selectedRoute,route(browser))){finishSelection(null);return;}
@@ -358,18 +369,20 @@ public final class Entry extends Activity {
         if(u!=null){
           String mime=getContentResolver().getType(u);
           boolean valid=request==STUDY?mayImport(browser)&&isArchive(u,mime,true):
-              request==ROOM?inRoom(browser)&&isArchive(u,mime,false):inRoom(browser)&&Arrays.asList(IMAGES).contains(mime);
+              request==ROOM?inRoom(browser)&&isArchive(u,mime,false):inRoom(browser)&&Arrays.asList(IMAGES).contains(ExportCopy.imageType(mime));
           if(!valid){
             u=null;toast(request==ROOM?"请选择不超过 8 MB 的小屋 JSON 存档。":request==STUDY?
               "请选择离线版导出的 .json 文件。若文件呈灰色，请先保存到“下载”文件夹。":"请选择 JPG、PNG 或 WebP 图片。");
           }
         }
       }
-      catch(RuntimeException e){u=null;}
+      catch(RuntimeException e){u=null;toast("无法读取文件，请先保存到本机下载文件夹再试。");}
       finishSelection(u);
     }
     if(request==PHOTO){
-      byte[] bytes=pending;pending=null;
+      byte[] bytes=browser!=null&&exportPage!=null&&exportPage.equals(browser.getUrl())?pending:null;
+      pending=null;exportPage=null;
+      if(result==RESULT_OK&&bytes==null){toast("页面已切换，未写入文件。请检查档案后重新导出。");return;}
       if(bytes==null||u==null){
         toast(result==RESULT_CANCELED?"已取消保存。":"未能保存，请重新选择位置。");
         return;
@@ -377,17 +390,12 @@ public final class Entry extends Activity {
       writingFile=true;
       final Uri destination=u;
       toast("正在写入文件…");
+      final android.content.ContentResolver resolver=getApplicationContext().getContentResolver();
       new Thread(()->{
-        boolean ok=false;
-        try{
-          try(OutputStream out=getContentResolver().openOutputStream(destination)){
-            if(out==null)throw new IOException();
-            out.write(bytes);
-          }
-          ok=true;
-        }catch(Exception ignored){ }
-        final boolean success=ok;
-        runOnUiThread(()->{writingFile=false;if(!isFinishing()&&!isDestroyed())toast(success?"文件已保存":"未能导出，请检查剩余空间。");});
+        ExportCopy.Status status=ExportCopy.save(bytes,
+          ()->resolver.openOutputStream(destination),()->resolver.openInputStream(destination));
+        final String message=ExportCopy.message(status,"文件");
+        runOnUiThread(()->{writingFile=false;if(!isFinishing()&&!isDestroyed())toast(message);});
       },"WordQuest-export").start();
     }
   }

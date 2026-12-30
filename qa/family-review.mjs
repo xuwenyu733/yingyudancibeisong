@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { test } from 'node:test';
-import { chromium, webkit } from 'playwright';
+import { startBrowser } from './review-browser.mjs';
 import { StudyService } from '../backend-English/dist/study/study.service.js';
 
 const account='synthetic-review';
@@ -49,7 +49,7 @@ test('review counts at grade boundaries, short queues, and the separate daily sh
 
 const origin='http://127.0.0.1:49291';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
-async function enter(browser,mobile,grade,due,wrong,interrupt=false) {
+async function enter(browser,mobile,grade,due,wrong,interrupt=false,weekly=null) {
   const base=resolve(mobile?process.env.QA_H5_DIST||'uniapp-English/dist/build/h5':process.env.QA_PC_DIST||'frontend-English/dist');
   const {child,book,plan,misses,start}=family(grade,due,wrong);
   const context=await browser.newContext({serviceWorkers:'block',hasTouch:mobile,isMobile:mobile,
@@ -81,16 +81,20 @@ async function enter(browser,mobile,grade,due,wrong,interrupt=false) {
       }
       const fixtures={
         '/children':{currentChildId:child.id,items:[child]},'/textbooks':{items:[book]},
-        '/study/today':plan,'/wrong-words':{items:misses},'/reports/weekly':{child,studiedCount:3,daily:[],wrongTop:[]},
+        '/study/today':plan,'/wrong-words':{items:misses},'/reports/weekly':{child,studiedCount:3,daily:[],wrongTop:[],...weekly},
       };
       return route.fulfill({headers,json:fixtures[path]??{}});
     }
     if(url.origin!==origin)return route.abort();
-    const path=['/','/home','/study'].includes(url.pathname)?'index.html':url.pathname.slice(1);
+    const path=['/','/home','/study','/report'].includes(url.pathname)?'index.html':url.pathname.slice(1);
     const file=resolve(base,path);
     if(!file.startsWith(base+sep)||!existsSync(file))return route.fulfill({status:404});
     return route.fulfill({path:file});
   });
+  if(weekly){
+    await page.goto(origin+(mobile?'/#/pages/report/index':'/report'));
+    return {page,context,errors};
+  }
   await page.goto(origin+(mobile?'/#/pages/home/index':'/home'));
   const hub=page.locator('.learning-hub:visible');
   await hub.locator('.hub-card.learned').click();
@@ -107,42 +111,72 @@ async function enter(browser,mobile,grade,due,wrong,interrupt=false) {
   return {page,hub,cards,press,check,requests,plan,misses,context};
 }
 
-// Windows WebKit can retain the audio network process when many intercepted
-// contexts share one browser. Keep the groups small and unload before closing.
-async function startBrowser(t) {
-  const engine=process.env.QA_H5_ENGINE==='webkit'?webkit:chromium;
-  if (engine===webkit && process.platform==='win32') {
-    // Detached WebKit network helpers can retain a copy of an exited worker's
-    // pipes. Release only this runner's inherited pipes after a clean OS exit.
-    const server=await webkit.launchServer({host:'127.0.0.1'});
-    const worker=server.process();
-    let browser;
-    t.after(async()=>{
-      try { await browser?.close(); }
-      finally {
-        let done=false;
-        const releasePipes=code=>{
-          if(code!==0)return;
-          setTimeout(()=>{
-            if(!done)for(const pipe of worker.stdio)pipe?.destroy?.();
-          },1200).unref();
-        };
-        if(worker.exitCode!==null)releasePipes(worker.exitCode);
-        else worker.once('exit',releasePipes);
-        try { await server.close(); } finally { done=true; }
-        assert.equal(worker.exitCode,0,'WebKit worker did not exit successfully');
-      }
-    });
-    browser=await webkit.connect(server.wsEndpoint());
-    return browser;
-  }
-  const browser=await engine.launch(engine===chromium?{executablePath:process.env.QA_CHROMIUM_EXECUTABLE||undefined}:{});
-  t.after(()=>browser.close());
-  return browser;
-}
-
 for(const mobile of [false,true]) {
 const label = mobile ? 'H5' : 'PC';
+test(label+' weekly report separates assessments, displayed mistakes and actionable words',async t=>{
+  const browser=await startBrowser(t);
+  const wrongTop=words.slice(0,5).map((w,i)=>({...w,wrongCount:1,retired:i===0}));
+  for(const weekly of [{studiedCount:0,assessmentOnlyDays:1},{wrongWordCount:7,wrongTop},{wrongTop}]){
+    const {page,context,errors}=await enter(browser,mobile,3,0,0,false,{
+      period:{start:'2026-12-23',end:'2026-12-29'},streak:1,activeDays:1,accuracy:0,studiedCount:8,...weekly,
+    });
+    try {
+      if(weekly.assessmentOnlyDays){
+        await page.getByText(/这些天算入连续天数/).first().waitFor();
+        await page.getByText(/已完成记忆小测/).first().waitFor();
+      }else{
+        await page.getByText(/先练这\s*4\s*个错词/).first().waitFor();
+        const text=await page.locator('body').innerText();
+        assert.match(text,/本页可直接练\s*4\s*个/);
+        if(weekly.wrongWordCount)assert.match(text,/共答错\s*7\s*个词条/);
+        else assert.doesNotMatch(text,/共答错/);
+      }
+      assert.deepEqual(errors,[]);
+    }finally{await page.goto('about:blank');await context.close()}
+  }
+});
+
+test(label+' card audio and examples respect speed, privacy mask and interrupted replay',async t=>{
+  const browser=await startBrowser(t);
+  const {page,hub,cards,press,context}=await enter(browser,mobile,3,2,1);
+  try{
+    const first=cards.first(), speed=hub.locator('.card-speed');
+    await first.waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(window,'caches',{value:undefined,configurable:true});
+      window.testRecordings=[];
+      window.Audio=class {
+        constructor(src){this.src=src;this.preservesPitch=true;this.paused=false;this.playbackRate=1}
+        play(){window.testRecordings.push(this);return Promise.resolve()}
+        pause(){this.paused=true}
+        stopByDevice(){this.paused=true;this.onpause?.()}
+      };
+    });
+    await speed.click();
+    assert.equal(await speed.getAttribute('aria-pressed'),'true');
+    const voice=first.locator('.recall-voice').first();
+    await voice.click();
+    await page.waitForFunction(()=>window.testRecordings.length===1);
+    assert.equal(await page.evaluate(()=>window.testRecordings[0].playbackRate),0.8);
+    await first.locator('.example-toggle').click();
+    await first.locator('.example-play').click();
+    await page.waitForFunction(()=>window.testRecordings.length===2);
+    assert.equal(await page.evaluate(()=>window.testRecordings[1].playbackRate),0.8);
+    await page.evaluate(()=>window.testRecordings[1].stopByDevice());
+    await first.getByText(/例句播放被打断/).waitFor();
+    await speed.click();
+    await voice.click();
+    await page.waitForFunction(()=>window.testRecordings.length===3);
+    assert.equal(await page.evaluate(()=>window.testRecordings[2].playbackRate),1);
+    await press('遮住英文');
+    assert.equal(await first.locator('.recall-voice').count(),0);
+    assert.equal(await page.evaluate(()=>window.testRecordings[2].paused),true);
+    const labels=await cards.locator('.select-word').evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label')));
+    assert.equal(new Set(labels).size,20);
+    assert.equal(labels.some(s=>!s || /[a-z]/i.test(s)),false);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  }finally{await page.goto('about:blank');await context.close()}
+});
 test(label+' restores pending review counts without mixing new queue sizes',async t=>{
   const browser=await startBrowser(t);
   // A saved packet wins over a changed queue, including an empty queue.

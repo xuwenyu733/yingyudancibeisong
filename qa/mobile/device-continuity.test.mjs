@@ -41,7 +41,9 @@ test('the Android trial filters avatar files before selection and validates the 
   assert.match(picker,/Intent\.ACTION_OPEN_DOCUMENT/);
   assert.match(picker,/putExtra\(Intent\.EXTRA_MIME_TYPES,AVATAR_TYPES\)/);
   assert.doesNotMatch(picker,/ACTION_PICK_IMAGES/);
-  assert.match(picker,/AVATAR_TYPES\)\.contains\(getContentResolver\(\)\.getType\(selected\)\)/);
+  assert.match(picker,/AVATAR_TYPES\)\.contains\(ExportCopy\.imageType\(getContentResolver\(\)\.getType\(selected\)\)\)/);
+  assert.match(entry,/request==interruptedImport/);
+  assert.match(entry,/avatarPicker!=null\?avatarRequest:interruptedImport/);
   assert.match(entry,/if\(request==avatarRequest\)receiveAvatar\(result,data\)/);
   assert.doesNotMatch(read('tools/device-trial/android/AndroidManifest.xml'),/READ_(EXTERNAL_STORAGE|MEDIA_IMAGES)/);
 });

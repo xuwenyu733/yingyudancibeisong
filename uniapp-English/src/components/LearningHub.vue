@@ -12,6 +12,7 @@ const {lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice
   dueDraft, wrongDraft, unitDraft, drillLabel,
   reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
   flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
+  slowCards, cardAudioAvailable, toggleCardSpeed,
   exampleId, exampleParts, toggleExample, feedbackFor,
   eligible, trail, target, choices, collected, missed, found, clue, startTrail, endTrail, chooseMeaning, nextTreasure } = useLearningHub(props, query => emit('start', query), draft => emit('resume', draft));
 // #ifdef H5
@@ -198,7 +199,8 @@ defineExpose({ show });
               <button v-if="active === 'learned'" class="hub-link" :aria-pressed="reverse" @click="toggleCover(true)">{{ reverse ? '显示全部英文' : '遮住英文' }}</button>
               <button v-if="active === 'learned' && eligible.length > 1" class="hub-link trail-open" @click="startTrail()">词义寻宝</button>
             </view>
-            <view v-if="active === 'learned' && packLabel" class="hub-tip card-audio-status" :class="{ ready: cardPack?.state === 'ready' }">
+            <view v-if="active === 'learned' && (packLabel || cardAudioAvailable)" class="hub-tip card-audio-status" :class="{ ready: cardPack?.state === 'ready' }">
+              <button v-if="cardAudioAvailable" class="hub-link card-speed" :aria-pressed="slowCards" aria-label="词卡和例句慢速播放" @click="toggleCardSpeed">{{ slowCards ? '慢速听 · 0.8×' : '慢速听' }}</button>
               <text role="status">{{ packLabel }}</text><text v-if="absent.length">还需补齐 {{absent.join("、")}}</text>
                 <!-- #ifdef H5 -->
                 <button class="hub-link" @click="showStorage">查看录音占用</button><text v-if="cacheNote" role="status">{{cacheNote}}</text>
@@ -230,7 +232,7 @@ defineExpose({ show });
                   <text :class="{ 'recall-peek': !reverse && hidden(item.id) }">{{ !reverse && hidden(item.id) ? '点一下看中文' : item.meaning }}</text>
                 </button>
                 <text v-if="item.phonetic && !hidden(item.id) && exampleId!==item.id" class="example-note">{{ item.phonetic }}</text>
-                <button class="hub-link select-word" :aria-pressed="chosen.includes(item)" @click="selectWord(item.id)">
+                <button class="hub-link select-word" :aria-label="(chosen.includes(item) ? '已选，取消选择' : '选这个词') + '，第 ' + (group*20+i+1) + ' 个词'" :aria-pressed="chosen.includes(item)" @click="selectWord(item.id)">
                   {{ chosen.includes(item) ? "已选" : "选这个词" }}
                 </button>
                 <text v-if="item.nextReviewAt" class="recall-due">{{ cardDue(item) }}</text>

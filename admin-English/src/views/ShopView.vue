@@ -35,6 +35,7 @@ const empty = (): ShopItem => ({
 })
 
 const form = ref(empty())
+const mustUnlist = computed(() => form.value.active && !bound.value)
 const editing = ref(false)
 const stale = ref(false)
 const loading = ref(false)
@@ -71,7 +72,7 @@ function edit(row: ShopItem) {
 const savePending = ref(false)
 
 async function save() {
-  if (savePending.value || stale.value || loading.value) return
+  if (savePending.value || stale.value || loading.value || mustUnlist.value) return
   if (!session.isSuper) return
   message.value = ''
   error.value = ''
@@ -133,7 +134,10 @@ async function remove(id: string) {
             <option value="outfit">伙伴外观</option>
           </select>
         </label>
-        <p class="hint full">{{ bound ? '已绑定小屋动作' : '未绑定该编号与分类，只能保存为下架草稿。' }}</p>
+        <p v-if="mustUnlist" class="err full" role="alert">
+          该分类未绑定当前商品。请将「上架」改为「否」后保存，或恢复原分类。
+        </p>
+        <p v-else class="hint full">{{ bound ? '已绑定小屋动作' : '未绑定该编号与分类，只能保存为下架草稿。' }}</p>
         <label
           >价格<input v-model.number="form.price" required min="0" max="2147483647" step="1" type="number"
         /></label>
@@ -147,7 +151,7 @@ async function remove(id: string) {
         </label>
         <label class="full">描述<input v-model="form.desc" /></label>
       </form>
-      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale">
+      <button class="btn" type="submit" form="editor-form" :disabled="savePending || loading || stale || mustUnlist">
         保存
       </button>
       <button v-if="editing" type="button" class="btn ghost" :disabled="savePending" @click="clear">

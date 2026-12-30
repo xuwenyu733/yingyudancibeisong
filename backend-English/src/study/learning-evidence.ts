@@ -65,6 +65,17 @@ export function dueAssessmentCohort(now: Date, days: AssessmentDays) {
   return { gt: new Date(newest - ASSESSMENT_WINDOW_MS), lte: new Date(newest) };
 }
 
+// Preserve the score as taken. A known change to the answer or the meaning
+// rules the old result out of scheduling and practice for the new content.
+// Legacy records without snapshots retain their previous treatment.
+export function matchesRecallContent(
+  attempt: { spellingSnapshot: string | null; meaningSnapshot: string | null },
+  word: { spelling: string; meaning: string },
+) {
+  return (attempt.spellingSnapshot == null || attempt.spellingSnapshot === word.spelling) &&
+    (attempt.meaningSnapshot == null || attempt.meaningSnapshot === word.meaning);
+}
+
 export function exposureGapSeconds(now: Date, ...exposures: (Date | null | undefined)[]) {
   const last = Math.max(0, ...exposures.map(date => date?.getTime() ?? 0));
   return last > 0 ? Math.max(0, Math.floor((now.getTime() - last) / 1000)) : undefined;
