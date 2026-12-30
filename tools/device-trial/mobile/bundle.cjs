@@ -23,6 +23,7 @@ let dto=fs.readFileSync(server('study/dto/context-evidence.dto.ts'),'utf-8');
 fs.writeFileSync(local('build/lesson-constants.ts'),dto.slice(dto.indexOf('export const ROOM_LESSON_STEPS'),dto.indexOf('class ContextStepDto')));
 const serviceModules={'@nestjs/common':'runtime.js','crypto':'runtime.js','better-sqlite3':'driver.js','@prisma/client':'../build/pclient/local.js','../admin/password':'runtime.js','./dto/context-evidence.dto':'../build/lesson-constants.ts'};
 const plug={name:'phone',setup(build){
+  build.onResolve({filter:/^\.\/ledger-read$/},()=>({path:local('mobile/driver.js')}));
   build.onResolve({filter:/^svc\//},a=>({path:server(a.path.slice(4)+'.ts')}));
   build.onResolve({filter:/.*/},a=>{
     if(Object.hasOwn(serviceModules,a.path))return {path:path.resolve(__dirname,serviceModules[a.path])};

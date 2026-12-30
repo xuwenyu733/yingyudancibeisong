@@ -14,6 +14,15 @@ type Progress = {
   known: number;
   distinct: number;
   knownAtRepeats: number[];
+  reviewed: number;
+  credited: Set<string>;
+};
+
+// A plan only explains the remaining opportunities. A parent may adjust
+// tomorrow's or today's plan, but that must never erase earned progress.
+type DayPlan = {
+  reviewLimit: number;
+  newRemaining(day: string): Promise<number>;
 };
 
 function isRecord(value:unknown): value is Record<string,unknown> {
@@ -42,7 +51,7 @@ export class MissionService {
     private readonly wallet: WalletService,
   ) {}
 
-  async status(childId: string) {
+  async status(childId: string, plan?: DayPlan) {
     const day = shanghaiDate();
     const checkIn = await this.prisma.dailyCheckIn.findUnique({
       where: { childId_day: { childId, day } },
@@ -60,7 +69,17 @@ export class MissionService {
       include:{claims:{where:receiptScope, select:{snapshot:true,reward:true}}},
       orderBy: { sort: 'asc' },
     });
-    const progressMap = await this.prisma.$transaction(db=>this.computeProgress(childId, day, db));
+    const {progressMap, remainingReviews, picks} = await this.prisma.$transaction(async db=>{
+      const progressMap=await this.computeProgress(childId,day,db);
+      const remainingReviews=plan ? Math.max(0,plan.reviewLimit-progressMap.reviewed) : undefined;
+      const needChoices=remainingReviews && progressMap.known && defs.some(def=>
+        !def.claims.length && def.metric==='review_correct' &&
+        this.readProgress(progressMap,def.metric,def.target)<def.target);
+      const picks=needChoices ? await this.reviewChoices(db,childId,progressMap.credited) : [];
+      return {progressMap,remainingReviews,picks};
+    });
+    const remainingNew=plan && defs.some(def=>!def.claims.length && def.metric!=='review_correct')
+      ? await plan.newRemaining(day) : 0;
 
     return {
       childId,
@@ -84,6 +103,9 @@ export class MissionService {
           else if(progress>progressMap.distinct) desc=complete?'之前答对的次数也算，已完成。':'之前的进度已保留，接下来请复习不同的词。';
           else desc='每个复习词今天只记一次。';
         }
+        const reviewOnly=def.metric==='review_correct';
+        const remainingCapacity=remainingReviews===undefined||complete ? undefined :
+          remainingReviews+(reviewOnly ? 0 : remainingNew);
         return {
           id: def.id,
           key: def.key,
@@ -96,6 +118,10 @@ export class MissionService {
           complete,
           claimed: done,
           claimable: complete && !done,
+          ...(remainingCapacity===undefined ? {} : {remainingCapacity}),
+          ...(remainingCapacity && reviewOnly && picks.length ? {
+            suggestedReviewIds:picks.slice(0,Math.min(remainingCapacity,def.target-progress)),
+          } : {}),
         };
       }),
     };
@@ -120,7 +146,7 @@ export class MissionService {
     });
   }
 
-  async claimTask(childId: string, taskId: string,originalDay?:string) {
+  async claimTask(childId: string, taskId: string,originalDay?:string,plan?:DayPlan) {
     const today=shanghaiDate();
     const day=originalDay??today;
     if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw new BadRequestException('请重新读取任务日期。');
@@ -146,7 +172,7 @@ export class MissionService {
       }, db);
       return { already:false, reward:payout.delta, balance:payout.balance };
     });
-    const status=await this.status(childId).catch(()=>null);
+    const status=await this.status(childId,plan).catch(()=>null);
     return { ...receipt, day, status, ...(status?{}:{refreshPending:true}) };
   }
 
@@ -174,6 +200,20 @@ export class MissionService {
       return map[metric];
     }
     return 0;
+  }
+
+  private async reviewChoices(db:Prisma.TransactionClient, childId:string, credited:Set<string>) {
+    // At most three suggestions. Keep the same due-word order as Home and
+    // skip today's successes, even if they fill the first learned unit.
+    // When a beginner has tried every known word, repetitions still count.
+    const candidates=await db.reviewState.findMany({
+      where:{childId,word:{retired:false}},
+      select:{wordId:true},
+      orderBy:[{nextReviewAt:'asc'},{box:'asc'},{lapses:'desc'},{lastStudiedAt:'asc'},{wordId:'asc'}],
+      take:credited.size+3,
+    });
+    const available=candidates.filter(row=>!credited.has(row.wordId));
+    return (available.length?available:candidates).slice(0,3).map(row=>row.wordId);
   }
 
   private async computeProgress(childId: string, day: string, db: Prisma.TransactionClient): Promise<Progress> {
@@ -209,6 +249,7 @@ export class MissionService {
       while (introduced<later.length && later[introduced].createdAt<=time) introduced++;
       return Math.max(0,known-(later.length-introduced));
     });
-    return {attempts:rows.length,correct,known,distinct:seen.size,knownAtRepeats};
+    return {attempts:rows.length,correct,known,distinct:seen.size,knownAtRepeats,
+      reviewed:rows.filter(row=>row.review).length,credited:seen};
   }
 }

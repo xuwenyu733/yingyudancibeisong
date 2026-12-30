@@ -4,7 +4,7 @@ export type TaskStudy = {
   mode: 'normal' | 'review';
   focus: 'today' | 'learned';
   unitId?: string; group?:string;
-};
+} | { mode:'review'; selection:string };
 
 export function reviewMission(task: Pick<MissionTask, 'key' | 'metric'>) {
   // Clients may reach an earlier server while a local installation upgrades.
@@ -13,7 +13,16 @@ export function reviewMission(task: Pick<MissionTask, 'key' | 'metric'>) {
 
 export function taskAction(task: MissionTask) {
   if (task.complete || task.claimed) return reviewMission(task) ? '再复习' : '再练习';
+  if (task.remainingCapacity===0) return '自由巩固';
   return reviewMission(task) ? '去复习' : '去练习';
+}
+
+export function taskGuidance(task: MissionTask) {
+  if(task.complete || task.claimed || task.remainingCapacity==null) return '';
+  const left=task.target-task.progress;
+  if(task.remainingCapacity===0) return '今天可以继续巩固，本次不计任务进度。';
+  if(task.remainingCapacity<left) return '还差 '+left+' 题，今天最多再计 '+task.remainingCapacity+' 题。';
+  return '';
 }
 
 // Only the server owns progress and reward decisions. Pick the normal study

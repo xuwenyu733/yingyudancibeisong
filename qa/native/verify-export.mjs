@@ -53,6 +53,17 @@ async function check(engine) {
     await action('开始本机体验').click();
     await page.locator('#child-nickname input, input#child-nickname').fill('导出练习');
     await action('创建档案，开始冒险').click();
+    // Exercise the actual bundled SQLite worker outside cross-origin isolation.
+    // A working home screen does not prove that the ledger can be read.
+    await page.locator('uni-tabbar').getByText('我的伙伴').click();
+    await action('商城积分明细').click();
+    await action('暂时没有积分变动。').waitFor();
+    await page.locator('.checkin-row .btn').filter({hasText:/^\s*签到\s*$/}).click();
+    await action('已签到').waitFor();
+    await page.locator('.ledger-line').filter({hasText:'每日签到'}).waitFor();
+    assert.equal(await page.locator('.ledger-line').count(),1);
+    await page.locator('.ledger-content').filter({hasText:/余额\s*10\s*分/}).waitFor();
+    console.log(engine.name(),'PASS empty and credited wallets using the installed worker');
     await page.locator('uni-tabbar').getByText('家长中心').click();
     const fields = page.locator('.family-practice:visible input[type=password]');
     for (const i of [0,1]) await fields.nth(i).fill('sample-only-12345');

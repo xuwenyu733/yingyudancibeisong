@@ -7,6 +7,7 @@ import {
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { ledgerReader } from './ledger-read';
 
 @Injectable()
 export class WalletService {
@@ -156,15 +157,41 @@ export class WalletService {
     return { ledger, nextCursor: ledger.at(-1)?.sequence ?? after, hasMore: page.length > ledger.length };
   }
 
-  async listLedger(childId: string, take = 30,before?:string) {
-    if(before!==undefined && (typeof before!=='string'||!before||before.length>160||
-      !await this.prisma.walletLedger.findFirst({where:{childId,id:before},select:{id:true}})))
-      throw new BadRequestException('积分记录已变化，请重新读取。');
-    const rows = await this.prisma.walletLedger.findMany({
-      where: { childId },
-      orderBy: [{ createdAt:'desc' },{id:'desc'}],
-      ...(before?{cursor:{id:before},skip:1}:{}), take,
+  async balanceAndLedger(childId:string,before?:string) {
+    return this.prisma.$transaction(async db=>{
+      const wallet=await db.wallet.findUnique({where:{childId},select:{balance:true}});
+      const rows=await this.listLedger(childId,31,before,db);
+      return {balance:wallet?.balance??0,rows};
     });
+  }
+
+  async listLedger(childId: string, take = 30,before?:string,db:Prisma.TransactionClient=this.prisma) {
+    if(before!==undefined && (typeof before!=='string'||!before||before.length>160))
+      throw new BadRequestException('积分记录已变化，请重新读取。');
+    // Both the installed and server stores use SQLite. Random IDs do not
+    // preserve the ledger's insertion order when several events share a
+    // timestamp. Resolve the public cursor inside the same child and use
+    // the append order only as a local tiebreaker. Never export rowid.
+    const readIds=ledgerReader(db);
+    const ids=before===undefined
+      ? await readIds`
+        SELECT id FROM WalletLedger WHERE childId=${childId}
+        ORDER BY createdAt DESC, rowid DESC LIMIT ${take}`
+      : await readIds`
+        SELECT entry.id FROM WalletLedger AS entry
+        JOIN WalletLedger AS anchor ON anchor.id=${before} AND anchor.childId=entry.childId
+        WHERE entry.childId=${childId}
+          AND (entry.createdAt, entry.rowid) <= (anchor.createdAt, anchor.rowid)
+        ORDER BY entry.createdAt DESC, entry.rowid DESC LIMIT ${take+1}`;
+    if(before!==undefined && ids.shift()?.id!==before)
+      throw new BadRequestException('积分记录已变化，请重新读取。');
+    if(!ids.length)return [];
+    // Let Prisma read dates in its platform-specific format.
+    const rows = await db.walletLedger.findMany({
+      where:{childId,id:{in:ids.map(row=>row.id)}},
+    });
+    const position=new Map(ids.map((row,i)=>[row.id,i]));
+    rows.sort((a,b)=>position.get(a.id)!-position.get(b.id)!);
     return rows.map((row) => ({
       id: row.id,
       eventId: row.eventId,

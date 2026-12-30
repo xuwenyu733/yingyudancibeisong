@@ -2,16 +2,27 @@ import { computed, ref } from '@client/utils/reactivity';
 import { claimDailyTask, fetchMissions, fetchTextbooks, fetchToday, postCheckIn } from '@client/api';
 import { errorMessage } from '@client/utils/format';
 import type { MissionStatus, MissionTask, TodayTask } from '../contracts/api';
-import { capturePracticeProfile, practiceProfileIsCurrent } from './practice-storage';
+import { capturePracticeProfile, practiceProfileIsCurrent, readPractice, rememberWordSelection, type PracticeDraft } from './practice-storage';
 import { reviewMission, taskStudy, type TaskStudy } from './mission-target';
 import { studyDay, untilNextStudyDay } from './study-day';
 
-export { taskAction } from './mission-target';
+export { taskAction, taskGuidance } from './mission-target';
+
+function resumeDailyReview(ids:string[]){
+  const daily=readPractice('review||today|');
+  if(!daily || daily.words.length!==ids.length || !daily.words.every(w=>ids.includes(w.id)))return false;
+  // A fresh alternate copy must not eclipse an actual answer. If the child
+  // already edited both copies, keep both and return to the most recent one.
+  const touched=(draft:PracticeDraft)=>Boolean(draft.answers.length || draft.typed?.trim() ||
+    draft.tileIds?.length || draft.waitingForSync || draft.picked || draft.readingFallbackNow || draft.assisted);
+  const picked=readPractice('review|||'+ids.join(','));
+  return !picked || !touched(picked) || (touched(daily) && daily.writtenAt>=picked.writtenAt);
+}
 
 export function useHouseTasks(
   full: boolean,
   open: (target: TaskStudy) => Promise<unknown>,
-  balance: (amount: number, earned?: number) => void,
+  balance: (amount: number, earned?: number, changed?: boolean) => void,
   resetWallet?: () => void,
 ) {
   let shown = capturePracticeProfile();
@@ -45,10 +56,11 @@ export function useHouseTasks(
 
   function applyStatus(status: MissionStatus, earned = 0) {
     if (status.childId && status.childId !== childId.value) throw new Error('档案已切换，请重新打开任务。');
+    const changed=missions.value!==null && missions.value.balance!==status.balance
     stale.value=false
     missions.value = status;
     missionError.value = false;
-    balance(status.balance, earned);
+    balance(status.balance, earned, changed);
   }
 
   function refreshPlan(id: number) {
@@ -199,12 +211,59 @@ export function useHouseTasks(
   function jump(task?: MissionTask, learnFirst = false) {
     return perform('start:' + (task?.id || 'review'), async id => {
       ++planRevision;
-      const data = await fetchToday();
+      const recheck=task && !task.complete && !task.claimed && task.remainingCapacity!=null;
+      const [data,status]=await Promise.all([fetchToday(),recheck ? fetchMissions() : null]);
       if (!current(id)) return;
+      if(data.child && data.child.id!==shown.childId){
+        notice.value='正在使用另一个孩子的档案，请刷新后再练习。';
+        return;
+      }
       plan.value = data;
       planUnavailable.value = false;
       if (!data.child) { notice.value = '请先为孩子建好学习档案。'; return; }
       const review = !learnFirst && (!task || reviewMission(task));
+      // A different device may just have completed this task. Confirm the
+      // current plan before opening another review or a no-credit round.
+      if(task && status){
+        if(status.childId!==data.child.id || (data.day && data.day!==status.day)){
+          notice.value='任务或档案已变化，请刷新后再练习。';
+          return;
+        }
+        applyStatus(status);
+        const fresh=status.tasks.find(t=>t.id===task.id);
+        if(!fresh || fresh.metric!==task.metric || fresh.target!==task.target || fresh.reward!==task.reward){
+          notice.value='任务已更新，请重新选一项。';
+          return;
+        }
+        if(fresh.claimed || fresh.complete || fresh.claimable){
+          notice.value=fresh.claimed?'这项奖励已经领过啦。':'这项任务已完成，可以领取奖励啦。';
+          return;
+        }
+        if(fresh.remainingCapacity===0){
+          if(task.remainingCapacity!==0){
+            notice.value='今天可计入的题量已用完。还想练习的话，可以点「自由巩固」。';
+            return;
+          }
+          const books=await fetchTextbooks();
+          if(!current(id))return;
+          const target=taskStudy({...data,reviewDue:0},true,books.items);
+          if(!target){notice.value='还没有能巩固的词，先到今日冒险看看新词吧。';return;}
+          await open(target);
+          return;
+        }
+        if(review && fresh.suggestedReviewIds?.length && data.reviewRemaining!==0){
+          const ids=fresh.suggestedReviewIds.slice(0,Math.min(data.reviewRemaining??3,3));
+          if(resumeDailyReview(ids)){
+            await open({mode:'review',focus:'today'});
+            return;
+          }
+          let selection;
+          try{selection=rememberWordSelection(ids)}
+          catch{notice.value='这些词暂时存不下来，请检查设备空间，保留未同步的练习。';return;}
+          await open({mode:'review',selection});
+          return;
+        }
+      }
       if(data.reviewRemaining===0 && (review || !data.newBatchSize)){
         notice.value='今天可计入的复习已完成。明天可再做任务，今天仍可从首页自由巩固。';
         return;

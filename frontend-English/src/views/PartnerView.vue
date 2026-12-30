@@ -11,6 +11,8 @@ const router = useRouter()
 const sharedDesign = computed(() => typeof route.query.design === 'string' &&
   /^(?:\d{4}|s[0-9a-f]{24})$/.test(route.query.design) ? route.query.design : '')
 const loading = ref(false)
+const catalog = ref<InstanceType<typeof LearningShop>>()
+const dashboard = ref<InstanceType<typeof TaskBoard>>()
 const errorText = ref('')
 const roomUrl = ref('')
 const frame = ref<HTMLIFrameElement>()
@@ -221,8 +223,8 @@ onUnmounted(() => {
       <article><img alt="" src="/illustrations/story-book.svg" /><div><h3>陪伴伙伴</h3><p class="muted">点「找互动」，看看这层楼有哪些家具能用。</p></div></article>
       <article><img alt="" src="/illustrations/trail.svg" /><div><h3>邀请朋友</h3><p class="muted">点「邀好友」，邀请已经添加的朋友来参观。</p></div></article>
     </div>
-    <LearningShop />
-    <TaskBoard v-if="!loading" />
+    <LearningShop ref="catalog" @purchase="dashboard?.reload()" />
+    <TaskBoard ref="dashboard" v-if="!loading" @balance-change="catalog?.onBalanceChange($event)" />
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">
     <header>

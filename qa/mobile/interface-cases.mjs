@@ -216,7 +216,205 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
     if (key === '/study/practice') issued++;
   }});
 
-  if (desktop) return;
+  let picked;
+  const review={...mission,id:'review',key:'custom-review',metric:'review_correct',title:'答对 3 道复习题',desc:'每个复习词今天只记一次。',
+    progress:1,remainingCapacity:1,suggestedReviewIds:[words[1].id]};
+  await check('task-card-chooses-a-creditable-review-and-explains-the-limit', async(page,go)=>{
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const link=page.locator('.task-link');
+    await link.waitFor();
+    assert.match(await link.innerText(),/今天最多再计\s*1\s*题/);
+    await activate(link);
+    await page.locator('.choice:visible').first().waitFor();
+    assert.deepEqual(picked?.wordIds,[words[1].id]);
+    assert.equal(picked.mode,'review');
+    assert(!decodeURIComponent(page.url()).includes(words[1].id));
+  },{...size,intercept:(key,current,request)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,tasks:[review]}};
+    if(key==='/study/today')return {json:{...api[key],reviewRemaining:1}};
+    if(key==='/study/practice')picked=request.postDataJSON();
+  }});
+  let starts=0;
+  const ordered=words.slice(0,3).map(word=>({...word,exercise:'write',queueKind:'review'}));
+  await check('review-task-resumes-typed-daily-draft-for-the-same-words',async(page,go)=>{
+    await go((desktop?'study':'study/play')+'?mode=review&focus=today');
+    const input=page.locator(desktop?'input.write-input':'#study-spelling input');
+    await input.fill('wa');
+    await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.endsWith('review||today|')&&localStorage[k].includes('"typed":"wa"')));
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const card=page.locator('[data-mission="custom-review"] .task-link');
+    await card.waitFor();
+    await activate(card);
+    await input.waitFor();
+    assert.equal(await input.inputValue(),'wa');
+    assert.equal(starts,1);
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,tasks:[
+      {...review,progress:0,remainingCapacity:5,suggestedReviewIds:ordered.map(w=>w.id)}
+    ]}};
+    if(key==='/study/today')return {json:{...api[key],words:ordered,reviewDue:ordered.length,reviewRemaining:5}};
+    if(key==='/study/practice'){
+      ++starts;
+      return {json:{...api[key],mode:'review',words:ordered}};
+    }
+  }});
+  let rewards=0;
+  await check('one-accessible-target-for-claim-and-a-limit-without-a-reward-promise',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    const row=page.locator('[data-mission="custom-review"]');
+    await row.waitFor();
+    assert.equal(await row.getByRole('button').count(),1);
+    assert.match(await row.innerText(),/本次不计任务进度/);
+    const claim=page.locator('[data-mission="study"]');
+    assert.equal(await claim.getByRole('button').count(),1);
+    await activate(claim.getByRole('button'));
+    await claim.getByText('已领取',{exact:true}).waitFor();
+    assert.equal(rewards,1);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  },{...size,intercept:(key,current)=>{
+    const status={...api['/economy/missions'],childId:current.id,tasks:[
+      {...review,remainingCapacity:0,suggestedReviewIds:[]},
+      {...mission,progress:3,complete:true,claimable:rewards===0,claimed:rewards>0}]};
+    if(key==='/economy/missions')return {json:status};
+    if(key==='/economy/tasks/study/claim'){
+      rewards++;
+      status.tasks[1].claimed=true;status.tasks[1].claimable=false;
+      return {json:{day:status.day,status,reward:15,balance:51,already:false}};
+    }
+  }});
+
+  let completed=false, issuedAfterFinish=0;
+  await check('finished-elsewhere-does-not-open-another-round',async(page,go)=>{
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const card=page.locator('[data-mission="custom-review"] .task-link');
+    await card.waitFor();
+    completed=true;
+    await activate(card);
+    await page.getByText('这项任务已完成，可以领取奖励啦。',{exact:true}).waitFor();
+    assert.match(await card.innerText(),/领\s*15\s*分/);
+    assert.equal(issuedAfterFinish,0);
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,tasks:[completed?
+      {...review,progress:3,complete:true,claimable:true}:review]}};
+    if(key==='/study/practice')issuedAfterFinish++;
+  }});
+  let freeRequest;
+  await check('completed-daily-allowance-can-still-open-free-practice-without-a-points-promise',async(page,go)=>{
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const card=page.locator('[data-mission="custom-review"] .task-link');
+    await card.waitFor();
+    assert.match(await card.innerText(),/自由巩固/);
+    assert.doesNotMatch(await card.innerText(),/\+\s*15\s*分/);
+    await activate(card);
+    await page.locator('.choice:visible').first().waitFor();
+    assert.equal(freeRequest?.mode,'review');
+    assert.equal(freeRequest?.focus,'learned');
+    assert.equal(freeRequest?.unitId,unit.id);
+  },{...size,intercept:(key,current,request)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,tasks:[{...review,remainingCapacity:0,suggestedReviewIds:[]}]}};
+    if(key==='/study/today')return {json:{...api[key],reviewRemaining:0,reviewDue:0}};
+    if(key==='/study/practice')freeRequest=request.postDataJSON();
+  }});
+
+  let signed=false;
+  await check('open-ledger-and-task-board-show-same-post-checkin-balance',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    await activate(page.getByText('商城积分明细',{exact:true}));
+    await page.locator('.ledger-content').filter({hasText:'余额 36 分'}).waitFor();
+    await activate(page.locator('.checkin-row .btn'));
+    await page.getByText('已签到',{exact:true}).waitFor();
+    await page.locator('.ledger-content').filter({hasText:'余额 46 分'}).waitFor({timeout:3200});
+    assert.equal(await page.locator('.ledger-line').count(),1);
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/check-in'){
+      signed=true;
+      return {json:{already:false,day:api['/economy/missions'].day,balance:46,reward:10,streak:2}};
+    }
+    if(key==='/economy/wallet')return {json:{childId:current.id,balance:signed?46:36,ledger:signed?
+      [{id:'just-claimed',reason:'每日签到',delta:10,balanceAfter:46,createdAt:'2026-12-11T00:00:00Z'}]:[]}};
+  }});
+
+  let pageAttempts=0,firstPageReads=0;
+  await check('a-failed-older-wallet-page-retries-without-losing-newer-entries',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    await activate(page.getByText('商城积分明细',{exact:true}));
+    const panel=page.locator('.ledger-content');
+    const earlier=panel.getByText('较早记录',{exact:true});
+    await earlier.waitFor();
+    await activate(earlier);
+    const retry=panel.getByText('重试较早记录',{exact:true});
+    await retry.waitFor({timeout:3000});
+    assert.equal(await panel.locator('.ledger-line').count(),1);
+    await activate(retry);
+    await panel.locator('.ledger-line').nth(1).waitFor();
+    assert.equal(await panel.locator('.ledger-line').count(),2);
+    assert.equal(firstPageReads,desktop?1:2);
+    assert.equal(pageAttempts,2);
+  },{...size,intercept:(key,current,request)=>{
+    if(key!=='/economy/wallet')return;
+    const earlier=new URL(request.url()).searchParams.has('cursor');
+    if(!earlier)firstPageReads++;
+    if(earlier && ++pageAttempts===1)return {status:503,json:{message:'网络中断'}};
+    const latest={id:'newer',reason:'练习',delta:10,balanceAfter:36,createdAt:'2026-12-11T00:00:00Z'};
+    return {json:{balance:36,childId:current.id,ledger:earlier?[latest,{...latest,id:'older',balanceAfter:26}]:[latest],
+      nextLedgerCursor:earlier?undefined:'newer'}};
+  }});
+
+  if(desktop){
+    let redeemed=false;
+    const chairs={id:'sofa-left',name:'靠墙沙发',desc:'摆放方案',price:10,category:'furniture',owned:false};
+    await check('pc-confirmation-keyboard-cancel-purchase-and-wallet',async(page,go)=>{
+      await go('partner');
+      await activate(page.getByText('积分商城',{exact:true}));
+      const card=page.locator('#catalog-item-sofa-left');
+      const buy=card.getByRole('button',{name:/兑换/});
+      await buy.waitFor();
+      await activate(buy);
+      const cancel=card.getByText('再想想',{exact:true});
+      await cancel.waitFor();
+      assert.ok(await cancel.evaluate(el=>document.activeElement===el),'safe option should receive focus');
+      await page.keyboard.press('Escape');
+      assert.ok(await buy.evaluate(el=>document.activeElement===el));
+      assert.equal(redeemed,false);
+      await activate(buy);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await card.getByText('应用到小屋',{exact:true}).waitFor();
+      assert.equal(redeemed,true);
+      assert.ok(await card.evaluate(el=>document.activeElement===el));
+      assert.equal(await page.getByText(/暂时没在背包里找到/).count(),0);
+      await page.locator('.house-board .balance').filter({hasText:'26 商城积分'}).waitFor({timeout:3000});
+      assert.equal(await card.locator('img').evaluate(img=>img.complete && img.naturalWidth>0),true);
+    },{...size,intercept:(key,current,request)=>{
+      if(key==='/economy/missions')return {json:{...api[key],balance:redeemed?26:36}};
+      if(key==='/economy/shop')return {json:{balance:36,items:[chairs]}};
+      if(key==='/economy/shop/sofa-left/buy'){
+        assert.equal(request.postDataJSON().expectedPrice,10);redeemed=true;
+        return {json:{balance:26,alreadyOwned:false,item:{...chairs,owned:true}}};
+      }
+      if(key==='/economy/inventory')return {json:{balance:26,items:[{...chairs,owned:true}]}};
+    }});
+    return;
+  }
+  const equipCalls=[];
+  await check('owned-original-coat-equips-instead-of-buying-it-again',async(page,go)=>{
+    await go('shop/index');
+    await activate(page.getByText('衣服/外观',{exact:true}));
+    await activate(page.getByText('装备原色',{exact:true}));
+    await page.waitForLoadState();
+    await page.locator('#buy-outfit-default').filter({hasText:'已装备'}).waitFor({timeout:3000});
+    assert.deepEqual(equipCalls,['/economy/inventory/outfit-default/equip']);
+    assert.ok(await page.locator('#buy-outfit-default').isDisabled());
+    assert.equal(await page.locator('#buy-outfit-mint').isDisabled(),false);
+  },{...size,intercept:(key,current,request)=>{
+    if(request.method()==='POST')equipCalls.push(key);
+    const restored=equipCalls.includes('/economy/inventory/outfit-default/equip');
+    const items=['default','mint'].map((shade,i)=>({
+      id:'outfit-'+shade,name:i?'薄荷绿':'原色',category:'outfit',price:0,owned:true,equipped:i?!restored:restored,
+    }));
+    if(key==='/economy/shop/outfit-default/buy')return {json:{alreadyOwned:true,balance:36,item:items[0]}};
+    if(['/economy/shop','/economy/inventory','/economy/inventory/outfit-default/equip'].includes(key))return {json:{balance:36,items}};
+  }});
   await check('matching-local-shop-illustrations', async(page,go)=>{
     await go('shop/index');
     const images = page.locator('.item .product-image');

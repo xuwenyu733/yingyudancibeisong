@@ -2,7 +2,7 @@
 // disposable browser context. No family credentials or live services are used.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium, webkit } from 'playwright';
+import { startBrowser } from './review-browser.mjs';
 import { resolve, sep } from 'node:path';
 import { existsSync } from 'node:fs';
 
@@ -20,9 +20,7 @@ for(const [client,folder,url] of [
   ['H5',process.env.QA_H5_DIST||'uniapp-English/dist/build/h5','/#/pages/parent/index'],
 ])test(client+' privacy dialog isolates child changes, background confirmation and repeat sign-in',async t=>{
   const root=resolve(folder);
-  const engine=process.env.QA_H5_ENGINE==='webkit'?webkit:chromium;
-  const browser=await engine.launch(engine===chromium?{executablePath:process.env.QA_CHROMIUM_EXECUTABLE||undefined}:{});
-  t.after(()=>browser.close());
+  const browser=await startBrowser(t);
   const context=await browser.newContext({serviceWorkers:'block',viewport:client==='PC'?{width:1350,height:850}:{width:390,height:844}});
   const gate=Promise.withResolvers();
   let current=childA;

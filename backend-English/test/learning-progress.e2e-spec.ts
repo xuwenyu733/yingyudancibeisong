@@ -9,6 +9,7 @@ import { ReportsService } from '../src/reports/reports.service';
 import { StudyService } from '../src/study/study.service';
 import { StudyQueries } from '../src/study/study-queries';
 import { MissionService } from '../src/economy/mission.service';
+import { EconomyService } from '../src/economy/economy.service';
 import { ShopService } from '../src/economy/shop.service';
 import { ContinuityService } from '../src/study/continuity.service';
 import { WalletService } from '../src/economy/wallet.service';
@@ -158,6 +159,70 @@ describe('child learning evidence across an isolated SQLite store', () => {
     const changes=await wallet.listLedger(p.id,2);
     const lower=await wallet.listLedger(p.id,2,changes[1].id);
     expect(new Set([...changes,...lower].map(r=>r.id)).size).toBe(4);
+  });
+
+  it('shows the latest wallet movement first even with identical timestamps and new entries between pages',async()=>{
+    const p=await learner(3),wallet=new WalletService(db);
+    const other=await learner(3),moment=new Date('2026-12-10T00:00:00.001Z');
+    const insert=(childId:string,letter:string,amount:number)=>db.walletLedger.create({data:{
+      id:letter+'-'+randomUUID(),eventId:randomUUID(),childId,delta:10,balanceAfter:amount,reason:'同步',createdAt:moment,
+    }});
+    await insert(p.id,'z',10);
+    const foreign=await insert(other.id,'y',99);
+    await insert(p.id,'b',20);
+    await insert(p.id,'a',30);
+    const first=await wallet.listLedger(p.id,2);
+    expect(first.map(row=>row.balanceAfter)).toEqual([30,20]);
+    await insert(p.id,'c',40);
+    const older=await wallet.listLedger(p.id,2,first[1].id);
+    expect(older.map(row=>row.balanceAfter)).toEqual([10]);
+    expect((await wallet.listLedger(p.id)).map(row=>row.balanceAfter)).toEqual([40,30,20,10]);
+    await expect(wallet.listLedger(p.id,2,foreign.id)).rejects.toThrow('积分记录已变化');
+    const fresh=await learner(3);
+    expect(await wallet.balanceAndLedger(fresh.id)).toEqual({balance:0,rows:[]});
+    await wallet.credit({childId:fresh.id,eventId:randomUUID(),amount:12,reason:'首次入账'});
+    expect(await wallet.balanceAndLedger(fresh.id)).toMatchObject({balance:12,rows:[{balanceAfter:12,delta:12}]});
+  });
+
+  it('picks creditable review words and shows the actual remaining allowance for this child',async()=>{
+    const p=await learner(4,4),wallet=new WalletService(db);
+    const missions=new MissionService(db,wallet);
+    const economy=new EconomyService(store,wallet,new ShopService(db,wallet),missions);
+    const review=randomUUID(),both=randomUUID();
+    await db.dailyTaskDef.createMany({data:[
+      {id:review,key:review,metric:'review_correct',title:'复习三个词',desc:'模拟',target:3,reward:20,sort:200},
+      {id:both,key:both,metric:'correct',title:'答对五道题',desc:'模拟',target:5,reward:25,sort:201},
+    ]});
+    await db.child.update({where:{id:p.id},data:{reviewLimitPerDay:2,newWordsPerDay:1}});
+    const answer=async (id:string)=>{
+      const pack=await study.start(p,{mode:'review',wordIds:[id]});
+      const q=pack.words[0];
+      const target=q.exercise==='read'||q.exercise==='listen' ? q.meaning :
+        'contextAnswer' in q && typeof q.contextAnswer==='string' ? q.contextAnswer : q.spelling;
+      const result=await study.submit(p,{sessionId:pack.sessionId,answers:[{wordId:id,answer:target}]});
+      expect(result.correct).toBe(1);
+    };
+    const status=async()=> (await economy.missionStatus(p)).tasks;
+    const credited=words[0].id;
+    await answer(credited);
+    const tasks=await status();
+    const picked=tasks.find(t=>t.id===review);
+    expect(picked).toMatchObject({progress:1,remainingCapacity:1});
+    expect(tasks.find(t=>t.id===both)).toMatchObject({progress:1,remainingCapacity:2});
+    const ids=picked?.suggestedReviewIds;
+    expect(ids).toHaveLength(1);
+    expect(ids).not.toContain(credited);
+    expect(words.slice(1,4).map(w=>w.id)).toContain(ids?.[0]);
+    await answer(ids![0]);
+    expect((await status()).find(t=>t.id===review)).toMatchObject({progress:2,remainingCapacity:0,claimable:false});
+    await db.child.update({where:{id:p.id},data:{reviewLimitPerDay:3}});
+    const next=(await status()).find(t=>t.id===review)?.suggestedReviewIds;
+    expect(next).toHaveLength(1);
+    expect([credited,ids![0]]).not.toContain(next![0]);
+    await answer(next![0]);
+    const claimed=await economy.claimTask(p,review);
+    expect(claimed.status?.tasks.find(t=>t.id===review)).toMatchObject({progress:3,claimed:true});
+    expect((await economy.claimTask(p,review)).already).toBe(true);
   });
 
   async function beginnerMission() {

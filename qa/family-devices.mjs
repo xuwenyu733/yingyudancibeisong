@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {resolve,sep} from 'node:path';
 import {existsSync} from 'node:fs';
-import {webkit,chromium} from 'playwright';
+import { startBrowser } from './review-browser.mjs';
 
 const origin='http://127.0.0.1:49287', family='device-review', key='wq-practice-child:'+family;
 const token=Buffer.from(JSON.stringify({sub:family,sid:'198fda50-42f9-49ba-a3ae-ea491d8e7a3d'})).toString('base64url')+'.fixture';
@@ -15,9 +15,7 @@ const child={id:'first',grade:3,nickname:'家庭演练',textbookId:'test-book',n
 
 for(const mobile of [false,true])test((mobile?'H5':'PC')+' other logins: cursor, cancel, new device and lost reply',async t=>{
   const root=resolve(mobile?process.env.QA_H5_DIST||'uniapp-English/dist/build/h5':process.env.QA_PC_DIST||'frontend-English/dist');
-  const engine=process.env.QA_H5_ENGINE==='webkit'?webkit:chromium;
-  const browser=await engine.launch(engine===chromium?{executablePath:process.env.QA_CHROMIUM_EXECUTABLE||undefined}:{});
-  t.after(()=>browser.close());
+  const browser=await startBrowser(t);
   const context=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:360,height:750}:{width:1370,height:860},
     hasTouch:mobile,isMobile:mobile,storageState:{cookies:[],origins:[{origin,localStorage:[
       {name:'wq_token',value:token},{name:key,value:child.id}

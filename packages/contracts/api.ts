@@ -88,7 +88,10 @@ export interface ReviewPreview { day: string; count: number }
 export interface MissionTask {
   id: string;
   key: string;
-  metric?: 'attempts' | 'correct' | 'review_correct';
+  metric?: 'attempts' | 'study_count' | 'correct' | 'review_correct';
+  /** Upper bound for this child's remaining eligible attempts, never a reward promise. */
+  remainingCapacity?: number;
+  suggestedReviewIds?: string[];
   title: string;
   desc: string;
   target: number;

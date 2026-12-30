@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted} from 'vue'
 import {usePointLedger} from '../utils/point-ledger'
-const {rows,more,message,loading,balance,opened,inspect,close,check,localDate}=usePointLedger()
+const {rows,more,message,loading,balance,opened,inspect,close,check,localDate,refreshOpened}=usePointLedger()
+defineExpose({refreshOpened})
 
 // #ifdef H5
 onMounted(()=>{window.addEventListener('storage',check);window.addEventListener('focus',check)})
@@ -13,14 +14,15 @@ onUnmounted(()=>{window.removeEventListener('storage',check);window.removeEventL
     <button class="ledger-button" :aria-expanded="opened" @click="opened ? close() : inspect()">{{opened?'收起明细':'商城积分明细'}}</button>
     <div v-if="opened" class="ledger-content">
       <div v-if="balance!=null">余额 {{balance}} 分 · 北京时间</div>
-      <div v-if="message" role="status">{{message}}<button class="ledger-button" @click="inspect()">重新读取</button></div>
+      <div v-if="message && !more" role="status">{{message}}<button class="ledger-button" @click="inspect()">重新读取</button></div>
       <div v-if="loading" role="status">正在核对积分…</div>
       <div v-else-if="!message && !rows.length">暂时没有积分变动。</div>
       <div class="ledger-line" v-for="row in rows" :key="row.id">
         <div>{{row.reason}} · {{row.delta>0?'+':''}}{{row.delta}} 分</div>
         <div>{{localDate(row.createdAt)}} · 余额 {{row.balanceAfter}}</div>
       </div>
-      <button class="ledger-button" v-if="more" :disabled="loading" @click="inspect(true)">较早记录</button>
+      <div v-if="message && more" role="status">{{message}}</div>
+      <button class="ledger-button" v-if="more" :disabled="loading" @click="inspect(true)">{{ message ? '重试较早记录' : '较早记录' }}</button>
     </div>
   </div>
 </template>

@@ -166,6 +166,7 @@ jobs:
             admin-English/package-lock.json
             uniapp-English/package-lock.json
             pet-house/backend/package-lock.json
+            tools/device-trial/package-lock.json
       - run: |
           npm ci
           npm ci --prefix backend-English
@@ -173,6 +174,7 @@ jobs:
           npm ci --prefix admin-English
           npm ci --prefix uniapp-English
           npm ci --prefix pet-house/backend
+          npm ci --ignore-scripts --prefix tools/device-trial
       - run: node qa/check-client-scripts.mjs
       - run: |
           npm run prisma:generate --prefix backend-English
@@ -191,6 +193,12 @@ jobs:
           echo "PET_ROOM_MYSQL_CONFIG=$PET_ROOM_QA_CONFIG" >> "$GITHUB_ENV"
       - run: node --test --test-concurrency=1 pet-house/backend/server/*.test.mjs
       - run: npx playwright install --with-deps chromium webkit
+      - name: Exercise the packaged offline wallet and protected exports
+        run: |
+          node tools/device-trial/build.cjs web
+          trials=(tools/device-trial/output/trial-*)
+          test "${#trials[@]}" -eq 1
+          node qa/native/verify-export.mjs "$(basename "${trials[0]}")"
       - run: node --test qa/admin-journeys.test.mjs
       - run: node --test qa/teacher-records.test.mjs
       - run: node --test qa/family-privacy.mjs qa/family-review.mjs qa/family-devices.mjs
@@ -215,6 +223,8 @@ jobs:
       - run: node qa/mobile/session-selection-race.mjs "$RUNNER_TEMP/mobile-session-races.json"
       - run: node --test --test-concurrency=1 qa/mobile/room-handoff-scope.test.mjs qa/mobile/room-live-profile.test.mjs qa/mobile/room-after-ticket.test.mjs qa/mobile/commerce-live-profile.test.mjs qa/mobile/profile-continuity.test.mjs
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --swipe > "$RUNNER_TEMP/h5-swipe.json"
+      - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --interface > "$RUNNER_TEMP/h5-interface.json"
+      - run: node qa/mobile/h5-viewport.mjs frontend-English/dist --interface --desktop > "$RUNNER_TEMP/h5-desktop-interface.json"
       - run: node qa/mobile/h5-viewport.mjs uniapp-English/dist/build/h5 --learning-closeout > "$RUNNER_TEMP/h5-learning-closeout.json"
       - run: node --test --test-concurrency=2 pet-house/source-connected/tests/room-language-browser.test.mjs
       - run: node qa/check-browser-journeys.mjs

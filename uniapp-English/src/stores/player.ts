@@ -243,6 +243,9 @@ export const usePlayerStore = defineStore("player", () => {
       const result = await equipInventoryItem(itemId);
       if (!current()) return { ok:true, message:"原档案的穿戴已完成" };
       inventory.value = result.items;
+      const equipment=new Map(result.items.map(row=>[row.id,row.equipped]));
+      shopItems.value=shopItems.value.map(row=>row.category==='outfit'
+        ? {...row,equipped:equipment.get(row.id)??false} : row);
       setBalance(result.balance);
       return { ok: true, message: "穿戴成功" };
     } catch (error) {

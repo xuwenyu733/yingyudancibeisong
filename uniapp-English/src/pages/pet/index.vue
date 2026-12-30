@@ -28,8 +28,8 @@
       <button class="btn btn-line" @click="goStudy">📚 去背单词赚积分</button>
     </view>
 
-    <PointLedger />
-    <TaskBoard ref="board" />
+    <PointLedger ref="ledger" />
+    <TaskBoard ref="board" @balance-change="ledger?.refreshOpened()" />
     <BrandBar />
   </view>
 </template>
@@ -56,6 +56,7 @@ function updateBalance() {
   });
 }
 const board = ref<InstanceType<typeof TaskBoard> | null>(null);
+const ledger = ref<InstanceType<typeof PointLedger> | null>(null);
 onHide(() => board.value?.dismiss());
 onShow(() => {
   if (!ensureLogin()) return;

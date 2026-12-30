@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { ParentUser } from '../domain/types';
+import { ChildProfile, ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
 import { MissionService } from './mission.service';
 import { ShopService } from './shop.service';
@@ -16,10 +16,10 @@ export class EconomyService {
 
   async getWallet(parent: ParentUser,cursor?:string) {
     const child = await this.requireChild(parent);
-    const rows=await this.wallets.listLedger(child.id,31,cursor);
+    const {balance,rows}=await this.wallets.balanceAndLedger(child.id,cursor);
     return {
       childId: child.id,
-      balance: await this.wallets.getBalance(child.id),
+      balance,
       ledger: rows.slice(0,30),
       nextLedgerCursor: rows.length>30?rows[29].id:undefined,
       roomStyle: await this.shop.roomStyle(child.id),
@@ -54,9 +54,17 @@ export class EconomyService {
     return this.shop.equip(child.id, itemId, enabled);
   }
 
+  private taskPlan(child:ChildProfile) {
+    return {
+      reviewLimit:this.store.resolveDailyReviewLimit(child),
+      newRemaining:async (day:string)=>Math.max(0,this.store.resolveDailyNewLimit(child)-
+        await this.store.countNewIntroducedToday(child.id,day)),
+    };
+  }
+
   async missionStatus(parent: ParentUser) {
     const child = await this.requireChild(parent);
-    return this.missions.status(child.id);
+    return this.missions.status(child.id,this.taskPlan(child));
   }
 
   async checkIn(parent: ParentUser) {
@@ -66,7 +74,7 @@ export class EconomyService {
 
   async claimTask(parent: ParentUser, taskId: string,day?:string) {
     const child = await this.requireChild(parent);
-    return this.missions.claimTask(child.id, taskId,day);
+    return this.missions.claimTask(child.id, taskId,day,this.taskPlan(child));
   }
 
   private async requireChild(parent: ParentUser) {

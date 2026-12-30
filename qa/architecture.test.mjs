@@ -127,6 +127,20 @@ test('highlighted examples retain the full text and only highlight whole words o
   }
 });
 
+test('learning shop uses the matching illustrated preset on desktop and mobile',async()=>{
+  const {shopArt,offerDetail}=await import('../packages/learning-core/shop-art.ts');
+  const files=new Set();
+  for(const sku of ['sofa-left','table-center','lamp-night','outfit-default','outfit-pink','outfit-mint']){
+    const mobile=shopArt(sku),desktop=shopArt(sku,'/illustrations/');
+    const bytes=readFileSync('uniapp-English/src'+mobile);
+    assert.deepEqual(bytes,readFileSync('frontend-English/public'+desktop));
+    assert.ok(!files.has(desktop));files.add(desktop);
+  }
+  assert.match(offerDetail({id:'sofa-left',category:'furniture'}),/沙发/);
+  assert.doesNotMatch(offerDetail({id:'future-chair',category:'furniture'}),/矮桌|沙发/);
+  assert.equal(shopArt('future-chair'),'/static/illustrations/cabin.svg');
+});
+
 test('desktop and mobile load the same domain rules and contracts', () => {
   const modules = readdirSync(new URL('../packages/learning-core/',import.meta.url)).filter(file => file.endsWith('.ts'));
   assert.ok(modules.length >= 12);

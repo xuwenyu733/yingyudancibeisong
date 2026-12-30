@@ -2,10 +2,11 @@
 import { onMounted, onUnmounted } from 'vue';
 import { usePlayerStore } from '../stores/player';
 import { checkInMessage } from '../utils/learning-copy';
-import { taskAction, useHouseTasks } from '../utils/use-house-tasks';
+import { taskAction, taskGuidance, useHouseTasks } from '../utils/use-house-tasks';
 import CoursePacks from './CoursePacks.vue';
 
 const props = defineProps<{ full?: boolean }>();
+const emit=defineEmits<{balanceChange:[balance:number]}>();
 const player = usePlayerStore();
 function createProfile(){uni.navigateTo({url:'/pages/child/create'})}
 const origin = props.full ? 'tasks' : 'partner';
@@ -17,7 +18,10 @@ const { missions, stale, needsProfile, plan, planUnavailable, offerFirstLesson, 
     uni.navigateTo({ url: '/pages/study/play?' + query, success: () => resolve(),
       fail: () => reject(new Error('暂时没能打开练习，请再试一次。')) });
   }),
-  (amount, earned) => player.setBalance(amount, earned),
+  (amount, earned, changed) => {
+    player.setBalance(amount, earned);
+    if(changed)emit('balanceChange',amount);
+  },
   () => player.hydrate(),
 );
 let stopWatching: (() => void) | undefined;
@@ -76,18 +80,16 @@ defineExpose({ reload: loadMissions, dismiss });
             <text class="task-title">{{ task.title }}</text>
             <text class="task-copy">{{ task.desc }}</text>
             <text class="task-progress">{{ task.progress }} / {{ task.target }} 次</text>
+            <text class="task-guidance" v-if="taskGuidance(task)">{{ taskGuidance(task) }}</text>
             <text class="task-meter" aria-hidden="true">
               <text class="task-fill" :style="{ width: Math.min(100, task.progress / Math.max(1, task.target) * 100) + '%' }" />
             </text>
           </text>
           <view v-if="!task.claimable" class="task-cta" :class="{ earned: task.claimed }">
             <text>{{ pending === 'start:' + task.id ? '打开中…' : taskAction(task) + ' ›' }}</text>
-            <text class="reward">{{ task.claimed ? '已领取' : '+' + task.reward + ' 分' }}</text>
+            <text v-if="task.claimed || !taskGuidance(task)" class="reward">{{ task.claimed ? '已领取' : '+' + task.reward + ' 分' }}</text>
           </view>
-          <text v-else class="again">{{ pending==="claim:"+task.id ? "领取中…" : "点此领取" }}</text>
-        </button>
-        <button v-if="task.claimable" class="btn mini claim-task" :disabled="busy" @click="claim(task)">
-          {{ pending === 'claim:' + task.id ? '领取中…' : '领 ' + task.reward + ' 分' }}
+          <text v-else class="task-cta claim-task">{{ pending === 'claim:' + task.id ? '领取中…' : '领 ' + task.reward + ' 分' }}</text>
         </button>
       </view>
     </view>

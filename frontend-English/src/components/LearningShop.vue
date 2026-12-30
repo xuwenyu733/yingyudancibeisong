@@ -2,15 +2,29 @@
 import {nextTick,onMounted,onUnmounted,ref} from 'vue'
 import type {ShopGoods} from '../types/api'
 import {shopCatalog,applyShopItem} from '../api'
+import {ApiResponseError} from '../api/http'
+import {offerDetail,shopArt,shopDescription} from '../utils/shop-art'
 import {capturePracticeProfile,practiceProfileIsCurrent} from '../utils/practice-storage'
 import {errorMessage} from '../utils/format'
 import PointLedger from './PointLedger.vue'
 
+const emit=defineEmits<{purchase:[]}>()
+const ledger=ref<InstanceType<typeof PointLedger>>()
+const shopToggle=ref<HTMLButtonElement>()
 const section=ref<'shop'|'bag'|''>('')
 const balance=ref<number>()
 const rows=ref<ShopGoods[]>([])
 const pending=ref(''),notice=ref(''),loading=ref(false),offer=ref('')
-let owner=capturePracticeProfile(),sequence=0
+let owner=capturePracticeProfile(),sequence=0,balanceRevision=0
+function onBalanceChange(amount:number){
+  ledger.value?.refreshOpened()
+  if(section.value && check() && !pending.value){
+    balanceRevision++
+    balance.value=amount
+    if(offer.value)notice.value='积分已更新，请核对兑换后的余额。'
+  }
+}
+defineExpose({onBalanceChange})
 function close(){
   sequence++;section.value=offer.value=pending.value=notice.value=''
   balance.value=undefined;rows.value=[];loading.value=false
@@ -29,15 +43,17 @@ async function open(target:'shop'|'bag',select='',after=''){
   owner=capturePracticeProfile()
   if(!owner.childId){notice.value='请先选择一个孩子的档案。';return}
   section.value=target;loading.value=true
-  const n=++sequence
+  const n=++sequence, startingBalanceRevision=balanceRevision
   try{
     const result=await shopCatalog(target==='bag')
     if(n!==sequence||!check())return
     rows.value=result.items
-    balance.value=result.balance
+    if(startingBalanceRevision===balanceRevision)balance.value=result.balance
+    loading.value=false
     notice.value=after
     if(select){
       await nextTick()
+      if(n!==sequence||!check())return
       const item=document.getElementById('catalog-item-'+select)
       if(item)item.focus()
       else notice.value='暂时没在背包里找到这件物品，请重新读取。'
@@ -58,40 +74,64 @@ async function cancel(id:string){
 async function choose(item:ShopGoods,confirm=false){
   if(pending.value||!check())return
   if(section.value==='shop'&&item.owned){await open('bag',item.id);return}
-  if(section.value==='shop'&&!confirm){offer.value=item.id;return}
+  if(section.value==='shop'&&!confirm){
+    offer.value=item.id
+    await nextTick()
+    if(offer.value===item.id && check())
+      document.getElementById('catalog-item-'+item.id)?.querySelector<HTMLButtonElement>('.cancel-offer')?.focus()
+    return
+  }
   if(confirm&&offer.value!==item.id)return
+  if(confirm && (balance.value==null || balance.value<item.price)){await cancel(item.id);return}
   const isBag=section.value==='bag',n=sequence
   offer.value='';pending.value=item.name
   try{
     await applyShopItem(item,isBag)
     if(n!==sequence||!check())return
     pending.value=''
+    if(!isBag){
+      ledger.value?.refreshOpened()
+      emit('purchase')
+    }
     await open('bag',item.id,isBag?'已设置，下次进屋时生效。':'已兑换，已放入背包。')
-  }catch(e){if(n===sequence && check())notice.value=errorMessage(e)+' 请先重新查看背包确认状态。'}
+  }catch(e){
+    if(n!==sequence||!check())return
+    if(!isBag && e instanceof ApiResponseError && [404,409].includes(e.status)){
+      pending.value=''
+      await open('shop','',errorMessage(e))
+      return
+    }
+    notice.value=errorMessage(e)+' 请先重新查看背包确认状态。'
+  }
   finally{if(n===sequence)pending.value=''}
 }
 </script>
 <template>
   <section class="card catalog">
     <div class="tools">
-      <button class="btn line" :aria-expanded="section==='shop'" :disabled="!!pending" @click="open('shop')">积分商城</button>
+      <button ref="shopToggle" class="btn line" :aria-expanded="section==='shop'" :disabled="!!pending" @click="open('shop')">积分商城</button>
       <button class="btn line" :aria-expanded="section==='bag'" :disabled="!!pending" @click="open('bag')">我的背包</button>
-      <button class="pill" v-if="section" :disabled="!!pending" @click="close">收起</button>
+      <button class="pill" v-if="section" :disabled="!!pending" @click="close();shopToggle?.focus()">收起</button>
     </div>
-    <PointLedger/>
+    <PointLedger ref="ledger"/>
     <div role="status" class="message">{{ pending?'正在处理「'+pending+'」…':loading?'正在核对…':notice }}</div>
-    <template v-if="section && balance!=null">
-      <p>商城积分 {{ balance }} 分 · 小屋积分另计。家具是摆放方案，需要对应楼层已有家具、未锁定并有足够空间。兑换后在背包应用，下次进入小屋生效。</p>
+    <template v-if="section && !loading && balance!=null">
+      <p class="balance-note"><strong>商城积分 {{ balance }} 分</strong> · 小屋积分另计。家具是摆放方案，兑换后在背包应用，下次进入小屋生效。</p>
       <div class="items">
-        <article v-for="item in rows" :key="item.id" :id="'catalog-item-'+item.id" tabindex="-1">
-          <h3>{{item.name}}</h3><p class="muted">{{item.desc}}</p>
-          <div v-if="offer===item.id" class="tools" @keydown.esc="cancel(item.id)">
-            <span>确认后剩 {{balance-item.price}} 分</span>
-            <button class="pill" @click="cancel(item.id)">再想想</button>
-            <button class="btn" @click="choose(item,true)">确认兑换</button>
+        <article v-for="item in rows" :key="item.id" :id="'catalog-item-'+item.id" :aria-label="item.name" tabindex="-1">
+          <div class="product-head">
+            <img :src="shopArt(item.id,'/illustrations/')" width="64" height="64" alt="" />
+            <div><h3>{{item.name}}</h3><span class="kind">{{item.category==='furniture'?'摆放方案':item.category==='decor'?'房间装饰':'伙伴外观'}}</span></div>
+          </div>
+          <p class="muted">{{shopDescription(item.id,item.desc)}}</p>
+          <div v-if="offer===item.id" class="tools offer" role="group" :aria-label="'兑换'+item.name" @keydown.esc="cancel(item.id)">
+            <strong>{{item.price ? '花 '+item.price+' 分，还剩 '+(balance-item.price)+' 分' : '免费兑换，不扣积分'}}</strong>
+            <span>{{offerDetail(item)}}</span>
+            <button class="pill cancel-offer" @click="cancel(item.id)">再想想</button>
+            <button class="btn" :disabled="item.price>balance" @click="choose(item,true)">确认兑换</button>
           </div>
           <router-link v-else-if="section==='shop'&&!item.owned&&item.price>balance" class="pill" to="/partner/tasks">{{label(item)}}，去做任务</router-link>
-          <button v-else class="btn line" :disabled="!!pending || (section==='bag' && item.category==='outfit' && item.equipped)" @click="choose(item)">{{label(item)}}</button>
+          <button v-else class="btn line" :aria-label="label(item)+' · '+item.name" :disabled="!!pending || (section==='bag' && item.category==='outfit' && item.equipped)" @click="choose(item)">{{label(item)}}</button>
         </article>
       </div>
       <p v-if="!rows.length">{{section==='bag'?'还没有物品，可去积分商城看看。':'暂时没有可兑换的物品。'}}</p>
@@ -99,8 +139,13 @@ async function choose(item:ShopGoods,confirm=false){
   </section>
 </template>
 <style scoped>
-.catalog{margin-top:16px}.items{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
-.items article{padding:18px 16px;border:1px solid #dce8df;border-radius:17px;background:#fcfdf8;overflow-wrap:anywhere}
+.catalog{margin-top:16px}.items{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(255px,calc((100% - 24px)/3))),1fr))}
+.items article{padding:18px 16px;border:1px solid #dce8df;border-radius:17px;background:linear-gradient(155deg,#fffefa,#f5fbf7);overflow-wrap:anywhere;display:flex;flex-direction:column;gap:12px;min-width:0;align-items:stretch}
+.product-head{display:flex;align-items:center;gap:12px}.product-head img{max-width:27%;height:auto;flex-shrink:0}.product-head h3{font-size:18px;line-height:1.4}
+.balance-note{line-height:1.65;color:#3c584e}.balance-note strong,.kind{color:#14634e}.kind{font-size:13px}
+.items .muted{line-height:1.65;margin:0 0 auto}
+.tools.offer{padding:12px 10px;background:#fff4d9;border-radius:14px;line-height:1.6;font-size:14px;color:#643d10}.offer strong,.offer span{flex-basis:100%}
+.offer button{flex:1 1 auto;min-height:44px;padding:9px}
 .items article:focus{outline:3px solid #19805a;outline-offset:1px}
 .tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.message:not(:empty){margin:12px 0;padding:10px;background:#fff5e2;color:#603c0f;border-radius:14px}
 h3{margin:0}.tools [aria-expanded="true"]{background:#14634e;color:white}

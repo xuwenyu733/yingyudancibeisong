@@ -1,5 +1,19 @@
 // Thin interface between the project's generated Prisma client and the local SQLite runtime.
 let db, columns;
+// The mobile database is already open on this worker. Prisma raw queries
+// serialize parameters through SharedArrayBuffer, unavailable in ordinary
+// WebViews. Use the same SQL templates and bind every value separately.
+export function ledgerReader(){
+ return (parts,...values)=>{
+   const statement=db.prepare(parts.join('?'));
+   try {
+     statement.bind(values);
+     const rows=[];
+     while(statement.step()) rows.push({id:statement.get()[0]});
+     return rows;
+   } finally { statement.free(); }
+ };
+}
 export function setDatabase(database) {
  db=database;
  db.run('PRAGMA foreign_keys=ON;');

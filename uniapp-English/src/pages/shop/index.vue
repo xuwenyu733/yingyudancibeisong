@@ -73,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { shopArt, shopDescription } from "../../utils/shop-art";
+import { shopArt, shopDescription, offerDetail } from "../../utils/shop-art";
 import { computed, ref, nextTick, shallowRef, watch } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { CATEGORY_LABEL, type ShopCategory } from "../../data/catalog";
@@ -123,7 +123,7 @@ const list = computed(() =>
 function buttonText(item: ShopGoods) {
   if (item.equipped && item.category === "outfit") return "已装备";
   if (!item.owned && item.price > player.points) return `还差 ${item.price-player.points} 积分`;
-  if (item.owned && item.id!=="outfit-default") return "已拥有 · 去背包";
+  if (item.owned) return item.id==="outfit-default" ? "装备原色" : "已拥有 · 去背包";
   if (item.category === "outfit" && item.price === 0) return item.id==="outfit-default" ? "装备原色" : "免费装备 · "+item.name;
   return `兑换 · ${item.price}`;
 }
@@ -137,16 +137,15 @@ function goBack() {
   uni.switchTab({ url: "/pages/pet/index" });
 }
 
-function offerDetail(item: ShopGoods) {
-  if (item.category === "furniture") return "本楼层是否已有未锁定的"+(item.id==="sofa-left"?"沙发":"矮桌")+"尚未核对。需要先有对应家具和位置，兑换的是摆放方案。";
-  return item.category === "decor" ? "兑换后从背包开启，进屋时生效。" : "兑换后自动穿戴，可随时恢复原色。";
-}
-
 function buy(item: ShopGoods) {
   const profile = action();
   if (!profile || loading.value || errorText.value || buying.value) return;
   cancelOffer();
-  if (item.owned && item.id!=="outfit-default") {
+  if (item.owned && item.id==="outfit-default") {
+    if(!item.equipped)void redeem(item,profile);
+    return;
+  }
+  if (item.owned) {
     uni.navigateTo({url:"/pages/bag/index?item="+encodeURIComponent(item.id)});
     return;
   }
@@ -178,7 +177,10 @@ async function redeem(item: ShopGoods, profile: ShopProfile) {
   buyName.value=item.name;
   buying.value = true;
   try {
-    const result = await player.redeem(item);
+    // Purchase replay deliberately preserves a newer outfit. Restoring
+    // an owned coat is an explicit equip action and never another debit.
+    const result = item.owned && item.id==="outfit-default"
+      ? await player.equipOutfit(item.id) : await player.redeem(item);
     if (current(profile)) uni.showToast({ title: result.message, icon: "none" });
   } finally {
     if (current(profile)) buying.value = false;
