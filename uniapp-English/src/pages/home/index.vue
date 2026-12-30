@@ -8,7 +8,13 @@
       </view>
       <view class="meta">
         <text class="meta-item chip">📅 {{ errorText ? '本机练习' : streakMessage(task?.streak) }}</text>
-        <text v-if="!errorText" class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
+        <template v-if="!errorText && task?.child">
+          <text v-if="player.walletStatus==='ready'" class="meta-item chip">⭐ {{ player.points }} 商城积分</text>
+          <text v-else-if="player.walletStatus==='checking'" class="meta-item chip" role="status">正在核对积分…</text>
+          <button v-else class="meta-item parent wallet-retry" aria-label="重新核对商城积分" @click="retryWallet">
+            {{ player.balanceCheckedAt ? '上次 '+player.points+' 分 · 点此核对' : '积分暂未确认 · 重试' }}
+          </button>
+        </template>
         <button v-if="syncLabel" class="meta-item parent" @click="continuity.refresh(true)">{{ syncLabel }}</button>
         <button class="meta-item parent" @click="goParent">家长入口</button>
       </view>
@@ -364,6 +370,10 @@ async function loadRoute(keepCurrent = false) {
   }
 }
 
+function retryWallet(){
+  if (!active || !practiceProfileIsCurrent(shownPlan)) { void load(); return; }
+  if (player.walletStatus!=='checking') void player.refreshWallet().catch(()=>undefined);
+}
 function load() { return readHome(false); }
 function reconnectHome() {
   // Keep the open unit and flipped cards while reconciling the same plan.
@@ -525,7 +535,11 @@ onShow(() => {
     // #endif
   }
   active = true;
-  void load();
+  // Returning to this same unit should refresh the plan, without unmounting
+  // its mask and selection. Never retain the previous child's cards.
+  const keepCards=hub.value?.hasOpenCards() && task.value?.child?.id===shownPlan.childId &&
+    practiceProfileIsCurrent(shownPlan) && checkedDay===studyDay();
+  void readHome(!!keepCards);
 });
 onHide(() => {
   continuity.stop();

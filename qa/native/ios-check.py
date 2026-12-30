@@ -140,7 +140,7 @@ def add_ui_target(project):
     XML.fromstring(xml)
     scheme.write_text(xml,encoding='utf-8')
 
-def available_devices():
+def available_devices(only=None):
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json',output=True))['devicetypes']
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json',output=True))['runtimes']
     sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-version',output=True)
@@ -150,6 +150,8 @@ def available_devices():
     names={d['name']:d['identifier'] for d in types}
     for kind, choices in [('Phone',['iPhone 16','iPhone 15','iPhone 14']),
                           ('Tablet',['iPad (10th generation)','iPad Air 11-inch (M2)','iPad mini (6th generation)'])]:
+        if only and kind != only:
+            continue
         selected=next((names[x] for x in choices if x in names),None)
         require(selected,'Missing simulator '+kind)
         yield kind,selected,runtime['identifier']
@@ -171,7 +173,7 @@ def interrupted_share(device):
     return stale,keep
 
 
-def check_simulators(stage,offline,paired):
+def check_simulators(stage,offline,paired,only=None):
     require(platform.system()=='Darwin','Simulator checks need macOS and Xcode.')
     run('xcodebuild','-version')
     # The local-only app remains a separate bundle. No development team,
@@ -181,14 +183,16 @@ def check_simulators(stage,offline,paired):
         '-configuration','Debug','-sdk','iphonesimulator','ARCHS='+platform.machine(),
         'SYMROOT='+str(stage/'build'), 'OBJROOT='+str(stage/'obj'),'CONFIGURATION_BUILD_DIR='+str(out),
         'CODE_SIGN_IDENTITY=-','build')
-    for kind,model,runtime in available_devices():
+    for kind,model,runtime in available_devices(only):
         device=run('xcrun','simctl','create','WordQuestQA-'+kind,model,runtime,output=True)
         require(re.fullmatch('[A-Fa-f0-9-]{36}',device),'No simulator created')
         print('Testing',kind,model,runtime,flush=True)
         try:
             run('xcrun','simctl','bootstatus',device,'-b')
+            print(kind+': installing the offline edition',flush=True)
             run('xcrun','simctl','install',device,out/'WordQuest.app')
             stale,keep=interrupted_share(device)
+            print(kind+': starting the UI tests',flush=True)
             run('xcodebuild','-quiet','-project',paired/'WordQuest.xcodeproj','-scheme','RoomQA',
                 '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',stage/'DerivedData',
                 '-parallel-testing-enabled','NO','-configuration','Debug','-resultBundlePath',stage/(kind+'.xcresult'),
@@ -213,7 +217,10 @@ def main():
     parser.add_argument('offline',type=Path,help='trial-*/delivery/iPhone/WordQuest-Xcode.zip')
     parser.add_argument('--paired',type=Path,help='optional previously generated family test archive')
     parser.add_argument('--simulate',action='store_true')
+    parser.add_argument('--device',choices=['Phone','Tablet'],help='Run just this simulator family. By default run both.')
     opts=parser.parse_args()
+    if opts.device and not opts.simulate:
+        parser.error('--device requires --simulate')
     with tempfile.TemporaryDirectory(prefix='wordquest-apple-') as folder:
         stage=Path(folder)
         offline=unpack(opts.offline,stage/'local',False)
@@ -230,7 +237,7 @@ def main():
         require((offline/'Info.plist').read_bytes()!=(paired/'Info.plist').read_bytes(),'Bundle collision')
         add_ui_target(paired)
         print('PASS offline and linked resource checks',flush=True)
-        if opts.simulate:check_simulators(stage,offline,paired)
+        if opts.simulate:check_simulators(stage,offline,paired,opts.device)
 
 
 if __name__=='__main__':

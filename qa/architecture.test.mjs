@@ -1,6 +1,6 @@
 import './mobile/offline-shell-cases.mjs';
 import { practiceHome, resumeLabel } from '../packages/learning-core/practice-home.ts';
-import { bookTitle, bookLabel, matchesBook, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
+import { bookTitle, bookLabel, matchesBook, matchesUnit, checkInMessage, activityHeight } from '../packages/learning-core/learning-copy.ts';
 import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, matchesPracticeSpelling, scheduleRecheck } from '../packages/learning-core/learning-drills.ts';
 import { paintWeeklyPoster, weeklyAccuracy, posterSaveFailure } from '../packages/learning-core/weekly-poster.ts';
 
@@ -125,6 +125,18 @@ test('highlighted examples retain the full text and only highlight whole words o
     const target = forms.find(([w,m,en])=>w===word && m===meaning && en===sentence)?.[3];
     assert.ok(highlighted(sentence,word,target).length, word);
   }
+});
+
+test('book search recognises unit numbers, full-width digits and grade labels without prefix collisions',()=>{
+  const book={name:'人教PEP · 三年级上册',publisher:'人教PEP',volume:'上册',grade:3,units:[{title:'第 12 单元 · 单元复习'}]};
+  for(const q of ['Unit １２','十二','第十二单元','12单元','人教 PEP','３ 上','三年级上册']){
+    assert.ok(matchesBook(book,q),q);
+  }
+  assert.ok(!matchesBook(book,'Unit 1'));
+  assert.ok(!matchesBook(book,'三下'));
+  assert.ok(matchesUnit('Unit 9 · Farm','第九单元'));
+  assert.ok(!matchesUnit('第 10 单元 · Hello','1'));
+  assert.ok(matchesUnit('第 10 单元 · Hello','hello'));
 });
 
 test('learning shop uses the matching illustrated preset on desktop and mobile',async()=>{

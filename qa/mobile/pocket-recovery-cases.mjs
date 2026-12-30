@@ -1,12 +1,38 @@
 import assert from 'node:assert/strict';
 
 export async function registerPocketRecovery(check, { child, older, wallet, normalToday }) {
-  const chooseSibling = async (page, go) => {
+  let walletOffline=true;
+  await check('new-pocket-home-never-presents-a-missing-or-old-balance-as-live',async(page,go)=>{
+    await go('home/index');
+    const head=page.locator('.top .meta:visible').first();
+    await head.waitFor();
+    const retry=head.getByRole('button',{name:'重新核对商城积分'});
+    await retry.waitFor({timeout:3000});
+    assert.doesNotMatch(await head.innerText(),/\d+\s*商城积分/);
+    walletOffline=false;
+    await retry.tap();
+    await head.getByText(/89\s*商城积分/).waitFor();
+    walletOffline=true;
+    await page.reload({waitUntil:'domcontentloaded'});
+    await retry.waitFor();
+    assert.doesNotMatch(await head.innerText(),/89\s*商城积分/);
+    assert.match(await head.innerText(),/上次\s*89\s*分/);
+    await chooseSibling(page,go);
+    await go('home/index');
+    await retry.waitFor();
+    assert.doesNotMatch(await head.innerText(),/89|0\s*商城积分/);
+  },{intercept:(key,current)=>{
+    if(key==='/economy/wallet')return walletOffline ? {abort:'internetdisconnected'} :
+      {json:{...wallet,childId:current.id,balance:89}};
+    if(key==='/study/today')return {json:{...normalToday,child:current}};
+    if(key==='/reports/weekly')return {json:{child:current,daily:[],studiedCount:0,wrongTop:[]}};
+  }});
+  async function chooseSibling(page, go) {
     await go('parent/index');
     await page.getByText('切换孩子',{exact:true}).tap();
     await page.getByRole('dialog',{name:'选择孩子'}).getByText(older.nickname,{exact:true}).tap();
     await page.locator('.profile-name').filter({hasText:older.nickname}).waitFor();
-  };
+  }
 
   let offline = true;
   const retries = [];

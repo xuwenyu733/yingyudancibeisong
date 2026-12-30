@@ -102,6 +102,12 @@ jobs:
   apple:
     runs-on: macos-15-intel
     timeout-minutes: 40
+    # Each simulator starts from a clean runtime. A slow phone boot must
+    # not consume the tablet's entire validation window (or vice versa).
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [Phone, Tablet]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -127,8 +133,8 @@ jobs:
           node tools/device-trial/build.cjs ios
           test ! -e backend-English/dist
           test ! -e uniapp-English/dist
-      - name: Compile both editions and run iPhone and iPad UI checks
-        run: python3 qa/native/ios-check.py tools/device-trial/output/trial-*/delivery/iPhone/WordQuest-Xcode.zip --simulate
+      - name: Compile both editions and run ${{ matrix.device }} UI checks
+        run: python3 qa/native/ios-check.py tools/device-trial/output/trial-*/delivery/iPhone/WordQuest-Xcode.zip --simulate --device "${{ matrix.device }}"
 
   journeys:
     runs-on: ubuntu-24.04

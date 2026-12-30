@@ -63,10 +63,35 @@ export function bookLabel(book: Book) {
   return [bookTitle(book),bookCaption(book)].filter(Boolean).join(' · ');
 }
 
+const digits='零一二三四五六七八九';
+function unitNumber(value:string){
+  const number=value.normalize('NFKC').toLowerCase().replace(/\s/g,'')
+    .match(/^(?:unit|第)?([1-9]\d?|[一二三四五六七八九]|[一二三四五六七八九]?十[一二三四五六七八九]?)(?:单元)?$/)?.[1];
+  if(!number)return;
+  if(/^[0-9]/.test(number))return Number(number);
+  if(!number.includes('十'))return digits.indexOf(number);
+  const [tens,ones]=number.split('十');
+  return (tens?digits.indexOf(tens):1)*10+(ones?digits.indexOf(ones):0);
+}
+
+export function matchesUnit(title:string,query:string){
+  const target=unitNumber(query);
+  if(target){
+    const prefix=title.normalize('NFKC').trim().match(/^(?:unit\s*\d+|(?:第\s*)?[0-9一二三四五六七八九十\s]+单元)/i)?.[0];
+    if(prefix)return unitNumber(prefix)===target;
+  }
+  const simplify=(text:string)=>text.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+  return simplify(title).includes(simplify(query));
+}
+
 export function matchesBook(book: Textbook, query: string) {
-  const q = query.trim().toLowerCase();
-  return !q || [book.name, book.publisher, book.volume, bookLabel(book), ...book.units.map(unit => unit.title)]
-    .some(text => text?.toLowerCase().includes(q));
+  const q = query.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+  const grade=q.match(/^([1-9一二三四五六七八九])(?:年级)?(上|下)册?$/);
+  if(grade)return book.grade===(Number(grade[1])||digits.indexOf(grade[1])) &&
+    (book.volume||book.name).includes(grade[2]!);
+  return !q || [book.name, book.publisher, book.volume, bookLabel(book)]
+    .some(text => text?.normalize('NFKC').replace(/\s+/g,'').toLowerCase().includes(q)) ||
+    book.units.some(unit=>matchesUnit(unit.title,q));
 }
 
 export function streakMessage(streak: number | undefined) {

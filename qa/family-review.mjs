@@ -62,7 +62,7 @@ async function enter(browser,mobile,grade,due,wrong,interrupt=false,weekly=null)
   },{token,account,id:child.id});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  const requests=[];
+  const requests=[], learned=words.map(w=>({...w}));
   let attempts=0;
   await context.route('**/*', async route=>{
     const req=route.request(),url=new URL(req.url());
@@ -77,7 +77,7 @@ async function enter(browser,mobile,grade,due,wrong,interrupt=false,weekly=null)
       if(path==='/study/learned/'+unit.id) {
         ++attempts;
         if(interrupt && attempts===1)return route.fulfill({headers,status:503,json:{message:'try later'}});
-        return route.fulfill({headers,json:{childId:interrupt && attempts===2?'other':child.id,items:words}});
+        return route.fulfill({headers,json:{childId:interrupt && attempts===2?'other':child.id,items:learned}});
       }
       const fixtures={
         '/children':{currentChildId:child.id,items:[child]},'/textbooks':{items:[book]},
@@ -108,11 +108,87 @@ async function enter(browser,mobile,grade,due,wrong,interrupt=false,weekly=null)
     await page.goto('about:blank');
     await context.close();
   };
-  return {page,hub,cards,press,check,requests,plan,misses,context};
+  return {page,hub,cards,press,check,requests,plan,misses,context,learned,reads:()=>attempts};
 }
 
 for(const mobile of [false,true]) {
 const label = mobile ? 'H5' : 'PC';
+test(label+' searches every card, prioritises exact terms and recovers failed revalidation',async t=>{
+  const browser=await startBrowser(t);
+  const {page,context,cards,hub,press,learned}=await enter(browser,mobile,3,2,1);
+  try{
+    await cards.first().waitFor();
+    const hideAndShow=()=>page.evaluate(()=>{
+      let hidden=true;
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+      hidden=false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const path='**/api/study/learned/'+unit.id;
+    await page.route(path,r=>r.abort('internetdisconnected'));
+    await hideAndShow();
+    await hub.getByText('重新核对词卡',{exact:true}).waitFor();
+    assert.equal(await cards.count(),20);
+    await page.unroute(path);
+    for(const [i,w] of learned.entries())w.spelling=i===22?"we're here":"we're here "+i;
+    await press('重新核对词卡');
+    await hub.getByText(/词卡已更新/).waitFor();
+    const search=hub.locator('.focus-panel input');
+    await search.fill("  WE’RE  here  ");
+    const hits=hub.locator('.hub-results .hub-link');
+    await hits.first().waitFor();
+    assert.equal(await hits.count(),26);
+    assert.match(await hits.first().innerText(),/第23词/);
+    await cards.first().locator('.select-word').click();
+    await hits.last().click();
+    await hub.locator('.highlight-word').first().waitFor();
+    assert.equal(await cards.count(),6);
+    assert.match(await hub.locator('.highlight-word').innerText(),/here 25/);
+    await hub.locator('.highlight-word .select-word').click();
+    await press('查看已选');
+    const selected=hub.locator('.picked-list');
+    assert.equal(await selected.locator('.picked-row').count(),2);
+    await press('遮住英文');
+    assert.doesNotMatch(await selected.innerText(),/we're/i);
+    assert.doesNotMatch(await selected.ariaSnapshot(),/we're/i);
+    await press('清空选择');
+    assert.equal(await selected.count(),0);
+    await press('撤销清空');
+    assert.equal(await selected.locator('.picked-row').count(),2);
+    await selected.getByText('移除',{exact:true}).first().click();
+    assert.equal(await selected.locator('.picked-row').count(),1);
+    await press('清空选择');
+    await cards.first().locator('.select-word').click();
+    assert.equal(await hub.getByText('撤销清空',{exact:true}).count(),0);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  }finally{await page.goto('about:blank');await context.close()}
+});
+test(label+' rechecks a corrected lesson of equal length on return without disclosing a masked answer',async t=>{
+  const browser=await startBrowser(t);
+  const {page,context,cards,hub,press,learned,reads}=await enter(browser,mobile,3,2,1);
+  try{
+    await cards.first().waitFor();
+    await cards.first().locator('.select-word').click();
+    await cards.nth(1).locator('.select-word').click();
+    await press('遮住英文');
+    const count=reads();
+    learned[0]={...learned[0],id:'updated-0',spelling:'revised',meaning:'修订的词义'};
+    await page.evaluate(()=>{
+      let hidden=true;
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+      hidden=false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await cards.first().getByText('修订的词义',{exact:true}).waitFor({timeout:3500});
+    assert.equal(reads(),count+1);
+    assert.doesNotMatch(await hub.innerText(),/revised/);
+    await hub.getByText('只练选中 1 词',{exact:true}).waitFor();
+    await cards.first().locator('.hub-word').click();
+    assert.match(await cards.first().innerText(),/revised/);
+  }finally{await page.goto('about:blank');await context.close()}
+});
 test(label+' weekly report separates assessments, displayed mistakes and actionable words',async t=>{
   const browser=await startBrowser(t);
   const wrongTop=words.slice(0,5).map((w,i)=>({...w,wrongCount:1,retired:i===0}));
@@ -194,7 +270,14 @@ test(label+' restores pending review counts without mixing new queue sizes',asyn
       plan.day='2026-12-30';plan.words=words.slice(2,8);plan.reviewDue=plan.remaining=plan.words.length;
       misses.length=0;
       await page.goto(origin+(mobile?'/#/pages/home/index':'/home'));
-      await hub.locator('.hub-card.learned').click();
+      const toggle=hub.locator('.hub-card.learned');
+      await toggle.waitFor();
+      // H5 keeps the home tab mounted. A second toggle would close the
+      // child's open panel. A full PC navigation starts with a closed panel.
+      if(mobile){
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        assert.ok(await hub.locator('.hub-content').isVisible());
+      }else await toggle.click();
       const name=scenario==='due'?'到期复习':scenario==='mistakes'?'错词专练':'复习';
       const label='继续上次'+name+' · 第 1 / '+count+' 题';
       await hub.getByText(label,{exact:true}).waitFor();
@@ -233,7 +316,13 @@ test(label+' review mistakes, mask, locate again and pick a learned word',async 
   await press('重试');
   const status=hub.locator('.card-audio-status');
   await status.getByText(/还需补齐/).first().waitFor();
+  const more=status.locator('.missing-toggle');
+  await more.waitFor();
+  assert.equal(await status.locator('.missing-voices').count(),0);
+  await more.click();
+  assert.match(await status.locator('.missing-voices').innerText(),new RegExp(words[0].spelling));
   await press('遮住英文');
+  assert.equal(await status.locator('.missing-voices').count(),0);
   assert.equal(await cards.count(),20);
   assert.ok(!(await status.innerText()).includes(words[0].spelling));
   await status.getByText('补齐录音',{exact:true}).waitFor();

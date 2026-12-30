@@ -8,7 +8,7 @@ import { studyDay } from './study-day';
 import { errorMessage } from '@client/utils/format';
 import { voiceStorageStats } from './browser-audio';
 import { capturePracticeProfile, practiceProfileIsCurrent, rememberWordSelection, type PracticeReturn } from './practice-storage';
-import { bookLabel, isStudyBook, matchesBook, voicePackLabel, canRetryVoicePack } from './learning-copy';
+import { bookLabel, isStudyBook, matchesBook, matchesUnit, voicePackLabel, canRetryVoicePack } from './learning-copy';
 import type { Textbook, TodayTask, UnitView, Word } from '../contracts/api';
 
 export type HubPanel = 'learned' | 'dictation' | 'tiles' | 'unitTest' | 'units';
@@ -51,6 +51,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   }
   function toggleCover(english: boolean) {
     stopCardVoice();
+    missingOpen.value=false;
     exampleId.value = '';
     const reset = cover.value && reverse.value === english;
     cover.value = !reset;
@@ -129,7 +130,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const units = computed(() => {
     const available = book.value?.units ?? [];
     const q = search.value.trim().toLowerCase();
-    const matched = active.value === 'units' && q ? available.filter(entry => entry.title.toLowerCase().includes(q)) : [];
+    const matched = active.value === 'units' && q ? available.filter(entry => matchesUnit(entry.title,q)) : [];
     return matched.length ? matched : available.filter(unit => drill.value ? learned(unit) > 0 : unit.wordCount > 0 || !!unit.unitTest);
   });
   function testTarget(menu: UnitView[]) {
@@ -154,12 +155,33 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const cardPack = ref<VoiceStatus>();
   // Keep the current session's selection out of URLs and learner history.
   const lookup=ref(''),selectedIds=ref<string[]>([]),pickNotice=ref('')
+  function searchForm(value:string){
+    return value.normalize('NFKC').trim().replace(/\s+/g,' ').replace(/[’‘]/g,"'").replace(/[‐‑–]/g,'-').toLowerCase()
+  }
   const matches=computed(()=>{
-    const query=lookup.value.trim().toLowerCase()
-    return query?words.value.map((item,index)=>({item,index})).filter(hit=>
-      hit.item.spelling.toLowerCase().includes(query)||hit.item.meaning.includes(query)).slice(0,10):[]
+    const query=searchForm(lookup.value)
+    if(!query)return [];
+    const hits=words.value.flatMap((item,index)=>{
+      const spelling=searchForm(item.spelling),meaning=searchForm(item.meaning);
+      const rank=spelling===query||meaning===query ? 0 : spelling.startsWith(query)||meaning.startsWith(query)?1:2;
+      return spelling.includes(query)||meaning.includes(query)?[{item,index,rank}]:[];
+    });
+    return hits.sort((a,b)=>a.rank-b.rank||a.index-b.index);
   })
   const chosen=computed(()=>words.value.filter(item=>selectedIds.value.includes(item.id)))
+  const picking=ref(false),previousSelection=ref<string[]>([]);
+  const selectedCards=computed(()=>words.value.flatMap((item,index)=>
+    selectedIds.value.includes(item.id)?[{item,index}]:[]));
+  function clearSelected(){
+    if(!valid()||!selectedIds.value.length)return;
+    previousSelection.value=selectedIds.value;
+    selectedIds.value=[];picking.value=false;pickNotice.value='';
+  }
+  function undoSelection(){
+    if(!valid()||selectedIds.value.length||!previousSelection.value.length)return;
+    selectedIds.value=previousSelection.value;
+    previousSelection.value=[];picking.value=true;
+  }
   function locate(index:number){
     if(!Number.isInteger(index)||index<0||index>=words.value.length)return
     pickGroup(Math.floor(index/20)); lookup.value=''
@@ -168,8 +190,13 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const located=ref('')
   function selectWord(id:string){
     if(!valid()||!words.value.some(x=>x.id===id))return
+    previousSelection.value=[];
     pickNotice.value=''
-    if(selectedIds.value.includes(id)){selectedIds.value=selectedIds.value.filter(key=>key!==id);return}
+    if(selectedIds.value.includes(id)){
+      selectedIds.value=selectedIds.value.filter(key=>key!==id);
+      if(!selectedIds.value.length)picking.value=false;
+      return;
+    }
     if(selectedIds.value.length>=20){pickNotice.value='一次最多选 20 个词，可先练已选的词。';return}
     selectedIds.value=[...selectedIds.value,id]
   }
@@ -178,11 +205,15 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     try{stopCardVoice();start({mode:'review',selection:rememberWordSelection(chosen.value.map(v=>v.id))})}
     catch{pickNotice.value='选词暂未保存，请确认档案和设备可用空间。'}
   }
+  const missingOpen=ref(false);
   const absent=computed(()=>{
     // The download status must not reveal a covered card's spelling.
     if (cover.value && reverse.value) return [];
     const missing=cardPack.value?.missing||[]
-    return batch.value.flatMap(w=>[w.audioUrl&&missing.includes(w.audioUrl)?w.spelling+' 发音':'',w.exampleAudioUrl&&missing.includes(w.exampleAudioUrl)?w.spelling+' 例句':''].filter(Boolean))
+    return batch.value.flatMap(w=>{
+      const parts=[w.audioUrl&&missing.includes(w.audioUrl)?'发音':'',w.exampleAudioUrl&&missing.includes(w.exampleAudioUrl)?'例句':''].filter(Boolean);
+      return parts.length?[w.spelling+' · '+parts.join('和')]:[];
+    });
   })
   const cacheNote=ref('')
   async function showStorage(){
@@ -192,6 +223,8 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     catch{cacheNote.value='本机未提供录音占用信息。'}
   }
   let activeUnit='',oldCount=0,priorGroup=0
+  const cardsNotice=ref(''),retryCards=ref(false);
+  let checkingCards=false;
   const excluded=ref<string[]>([]),lastMissed=ref<Word[]>([])
   type Round={trail:Word[];choices:Word[];missed:string[];collected:number;found:boolean;clue:string;excluded:string[];last:Word[]}
   let savedRound:Round|undefined
@@ -212,6 +245,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   let stopPack: (() => void) | undefined;
   let packSequence = 0;
   function cancelPack() {
+    missingOpen.value=false;
     ++packSequence;
     stopPack?.();
     stopPack = undefined;
@@ -227,6 +261,59 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   }
   function reconnectCards() {
     if (cardPack.value?.state === 'offline' || cardPack.value?.state === 'partial') prepareCards();
+    if(retryCards.value)void recheckCards();
+  }
+  // A corrected entry can keep the same ID and the same unit count. A menu
+  // count alone is not enough to decide if cached forms are still current.
+  async function recheckCards(){
+    if(checkingCards || loading.value || !activeUnit || !valid() || !drill.value || !words.value.length)return;
+    const id=activeUnit,version=serial;
+    const current=()=>version===serial && id===activeUnit && id===unit.value?.id && valid() && drill.value;
+    checkingCards=true;
+    try{
+      const result=await fetchLearnedWords(id);
+      if(!current())return;
+      if(result.childId!==profile.childId || !Array.isArray(result.items))throw Error();
+      const fresh=result.items;
+      const same=(w:Word,i:number)=>{
+        const old=words.value[i];
+        return old && old.id===w.id && old.spelling===w.spelling && old.meaning===w.meaning &&
+          old.phonetic===w.phonetic && old.audioUrl===w.audioUrl && old.example===w.example &&
+          old.exampleZh===w.exampleZh && old.exampleAudioUrl===w.exampleAudioUrl &&
+          old.usageCue===w.usageCue && old.recordingPhonetic===w.recordingPhonetic &&
+          old.exampleForm?.phrase===w.exampleForm?.phrase && old.exampleForm?.note===w.exampleForm?.note;
+      };
+      if(retryCards.value)cardsNotice.value='';
+      retryCards.value=false;
+      if(fresh.length===words.value.length && fresh.every(same)){
+        words.value=fresh;
+        return;
+      }
+      const previous=new Map(words.value.map(w=>[w.id,w]));
+      const keep=new Set(fresh.filter(w=>{
+        const old=previous.get(w.id);
+        return old?.spelling===w.spelling && old.meaning===w.meaning;
+      }).map(w=>w.id));
+      const kept=selectedIds.value.filter(key=>keep.has(key));
+      previousSelection.value=previousSelection.value.filter(key=>keep.has(key));
+      if(!kept.length)picking.value=false;
+      const removed=selectedIds.value.length-kept.length;
+      const anchor=batch.value[0]?.id;
+      const at=fresh.findIndex(w=>w.id===anchor);
+      const hadGame=!!trail.value.length;
+      endTrail(); savedRound=undefined; lastMissed.value=[];
+      selectedIds.value=kept;pickNotice.value=located.value='';
+      revealed.value=[];words.value=fresh;
+      group.value=at<0?Math.min(group.value,Math.max(0,Math.ceil(fresh.length/20)-1)):Math.floor(at/20);
+      cardsNotice.value='词卡已更新。'+(removed?'已移除 '+removed+' 个不再适用的选词。':'')+
+        (hadGame?'题目有变化，已回到词卡。':'');
+      prepareCards();
+    }catch{
+      if(current()){
+        retryCards.value=true;
+        cardsNotice.value='暂时无法核对最新词卡，显示上次的内容。';
+      }
+    }finally{if(version===serial)checkingCards=false;}
   }
   const groupLabels = computed(() => Array.from({ length: Math.ceil(words.value.length / 20) },
     (_, i) => '第 ' + (20 * i + 1) + '–' + Math.min(20 * (i + 1), words.value.length) + ' 词'));
@@ -364,6 +451,8 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   function clear() {
     cancelPack();
     endTrail();
+    cardsNotice.value='';retryCards.value=checkingCards=false;
+    picking.value=false;previousSelection.value=[];
     reverse.value = false;
     serial++;
     words.value = []; error.value = ''; loading.value = false;
@@ -425,7 +514,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
       start({ mode: 'review', focus: kind, unitId: id, group: group.value ? String(group.value) : undefined });
     }
   }
-  return { lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
+  return { missingOpen,picking,previousSelection,selectedCards,clearSelected,undoSelection,lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, cardsNotice,retryCards,recheckCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
     search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong, dueLabel, wrongLabel,
     dueDraft, wrongDraft, unitDraft, drillLabel,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
