@@ -22,6 +22,7 @@ import { mkdtempDisposableSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureStaticAssets } from '../uniapp-English/scripts/ensure-static.mjs';
+import stageText from '../tools/device-trial/mobile/stage-text.cjs';
 import { createHash, randomUUID, webcrypto } from 'node:crypto';
 import { createOfflineAudio } from '../packages/offline-audio/serve.mjs';
 import { checkLearningAssets } from './check-learning-assets.mjs';
@@ -151,6 +152,25 @@ test('learning shop uses the matching illustrated preset on desktop and mobile',
   assert.match(offerDetail({id:'sofa-left',category:'furniture'}),/沙发/);
   assert.doesNotMatch(offerDetail({id:'future-chair',category:'furniture'}),/矮桌|沙发/);
   assert.equal(shopArt('future-chair'),'/static/illustrations/cabin.svg');
+});
+
+test('offline compilation handles Windows line endings without touching binary or dependency inputs',t=>{
+  const root=mkdtempDisposableSync(join(tmpdir(),'wq-text-staging-'));
+  t.after(()=>root.remove());
+  const safe=join(root.path,'node_modules');mkdirSync(safe);
+  const text='\ufeff词卡\r\n\r\n第二行\n',media=Buffer.from([255,13,10,0]);
+  writeFileSync(join(root.path,'page.vue'),text);
+  writeFileSync(join(root.path,'migration.sql'),'CREATE TABLE x (a TEXT);\r\n');
+  writeFileSync(join(root.path,'LocalFiles.h'),'#pragma once\r\n');
+  writeFileSync(join(root.path,'icon.png'),media);
+  writeFileSync(join(safe,'library.js'),text);
+  stageText.prepareTextInputs(root.path);
+  stageText.prepareTextInputs(root.path);
+  assert.equal(readFileSync(join(root.path,'page.vue'),'utf8'),'\ufeff词卡\n\n第二行\n');
+  assert.equal(readFileSync(join(root.path,'migration.sql'),'utf8'),'CREATE TABLE x (a TEXT);\n');
+  assert.equal(readFileSync(join(root.path,'LocalFiles.h'),'utf8'),'#pragma once\n');
+  assert.deepEqual(readFileSync(join(root.path,'icon.png')),media);
+  assert.equal(readFileSync(join(safe,'library.js'),'utf8'),text);
 });
 
 test('desktop and mobile load the same domain rules and contracts', () => {

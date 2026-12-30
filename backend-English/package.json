@@ -88,8 +88,9 @@
     "fast-uri": "3.1.9",
     "terser": "5.51.4",
     "glob": "15.0.3",
+    "minimatch@^11": "11.0.25",
     "test-exclude": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.25"
     }
   }
 }

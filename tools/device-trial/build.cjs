@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const {prepareTextInputs} = require('./mobile/stage-text.cjs');
 const root = path.resolve(__dirname,'../..');
 const app = path.join(root,'uniapp-English');
 const api = path.join(root,'backend-English');
@@ -38,6 +39,7 @@ for (const name of ['temp','assets','build','checks','delivery']) fs.mkdirSync(f
 for (const name of ['base.cjs','seed.cjs','ios','android','mobile']) {
   fs.cpSync(path.join(__dirname,name),file(name),{recursive:true,filter:p=>!['.git','node_modules','__pycache__'].includes(path.basename(p))});
 }
+for (const dir of ['mobile','ios','android']) prepareTextInputs(file(dir));
 // The staged scripts resolve the locked dependencies through their parent directory.
 const learning = file('build','learning');
 execFileSync(process.execPath,[compiler,'-p','tsconfig.build.json','--incremental','false','--outDir',learning],{cwd:api,stdio:'inherit',windowsHide:true});
@@ -59,8 +61,16 @@ for (const key of Object.keys(env)) {
 }
 const run = (command,args,cwd=work) => execFileSync(command,args,{env,cwd,stdio:'inherit',windowsHide:true});
 const node = (script,...args) => run(process.execPath,[script,...args]);
-run(process.execPath,[cli,'migrate','deploy','--schema','prisma/schema.prisma'],api);
-const schema = fs.readFileSync(path.join(api,'prisma/schema.prisma'),'utf8');
+// Only the empty trial gets normalised migration copies. A Windows checkout
+// otherwise bakes CRLF-specific checksums into its private SQLite snapshot.
+const schemaDir=file('build','trial-schema');
+const schemaFile=path.join(schemaDir,'schema.prisma');
+fs.mkdirSync(schemaDir);
+fs.copyFileSync(path.join(api,'prisma/schema.prisma'),schemaFile);
+fs.cpSync(path.join(api,'prisma/migrations'),path.join(schemaDir,'migrations'),{recursive:true});
+prepareTextInputs(schemaDir);
+run(process.execPath,[cli,'migrate','deploy','--schema',schemaFile],api);
+const schema = fs.readFileSync(schemaFile,'utf8');
 const client = schema.replace(/provider\s*=\s*"prisma-client-js"/,
   'provider = "prisma-client-js"\n  output = "./pclient"\n  engineType = "client"');
 if (schema===client) throw new Error('Prisma client declaration changed.');

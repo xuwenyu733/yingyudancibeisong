@@ -11,7 +11,6 @@ fs.cpSync(rooted('pet-house/source-connected'),local('app-src/pet-house/source-c
   recursive:true,filter:name=>!['node_modules','tests','.git','coverage'].includes(path.basename(name)),
 });
 for(const name of ['design-system','learning-core','contracts','offline-audio'])cp('packages/'+name,'app-src/packages/'+name);
-if(!fs.existsSync(file('node_modules')))fs.symlinkSync(rooted('uniapp-English/node_modules'),file('node_modules'),process.platform==='win32'?'junction':'dir');
 function edit(name,fn) {
  const dest=file(name);const text=fs.readFileSync(dest,'utf-8').replace(/\r\n/g,'\n');
  const next=fn(text);
@@ -97,3 +96,5 @@ for (const [name,markers] of required) {
  const contents=fs.readFileSync(file(name),'utf8');
  for(const label of markers)if(!contents.includes(label))throw Error('Offline integration missing in '+name+' ('+label+')');
 }
+require('./stage-text.cjs').prepareTextInputs(local('app-src'));
+if(!fs.existsSync(file('node_modules')))fs.symlinkSync(rooted('uniapp-English/node_modules'),file('node_modules'),process.platform==='win32'?'junction':'dir');
