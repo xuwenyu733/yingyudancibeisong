@@ -15,6 +15,41 @@ test('visitor lifecycle rejects late responses and reports recoverable failures'
  async function fixture(run){const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(8000);try{await page.goto(url,{waitUntil:'domcontentloaded'});await page.evaluate(()=>{window.now=100000;Date.now=()=>now;window.timers=new Map();let serial=0;window.setInterval=fn=>{timers.set(++serial,fn);return serial;};window.clearInterval=id=>timers.delete(id);window.tick=()=>{now+=3000;for(const fn of timers.values())fn();};window.guest={id:'a'.repeat(32),publicId:'PET-AAAAAAAAAA',name:'来访朋友',roomId:'room-2',floor:1};});await run(page);assert.deepEqual(errors,[]);}finally{await page.close();}}
  async function owner(page){await page.evaluate(async()=>{const {createVisitorPanel}=await import('/visitor-ui.js');window.polls=[];window.sceneGuests=[];window.ownerApi={getState:()=>({ready:true}),getEstate:()=>({estate:{activeRoomId:'room-1'}}),setRoomVisitors:value=>sceneGuests=value,selectEstateRoom:async()=>{throw Error('楼层暂时无法打开');}};window.visitorPanel=createVisitorPanel({client:{request:()=>new Promise(resolve=>polls.push(resolve)),post:async()=>({ok:true})},getApi:()=>ownerApi});polls[0]({visitors:[guest]});});await page.locator('.room-visitors').waitFor({state:'visible'});}
  await t.test('an old poll cannot revive a guest after the host ends the visit',()=>fixture(async page=>{await owner(page);await page.evaluate(()=>tick());await page.getByRole('button',{name:'结束来访朋友的参观'}).click();await page.locator('.room-visitors').waitFor({state:'hidden'});await page.evaluate(()=>polls[1]({visitors:[guest]}));assert(await page.locator('.room-visitors').isHidden());assert.equal(await page.evaluate(()=>sceneGuests.length),0);}));
+ await t.test('a friend joining, leaving or changing floors cannot steal the remaining visitor control',()=>fixture(async page=>{
+  await owner(page);
+  const end=page.getByRole('button',{name:'结束来访朋友的参观'});
+  await end.focus();
+  await page.evaluate(()=>{
+   window.kept=document.activeElement;
+   window.other={...guest,id:'b'.repeat(32),publicId:'PET-0000000000',name:'新来的朋友'};
+   tick();polls[1]({visitors:[guest,other]});
+  });
+  await page.getByText('新来的朋友',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>kept===document.activeElement),true);
+  await page.evaluate(()=>{tick();polls[2]({visitors:[{...guest,roomId:'room-1',floor:0}]});});
+  await page.getByText('1 楼 · 在这里').waitFor();
+  assert.equal(await page.evaluate(()=>kept===document.activeElement),true);
+ }));
+ await t.test('a failed floor switch stays visible at phone landscape height and does not double-open',()=>fixture(async page=>{
+  await page.setViewportSize({width:568,height:320});
+  await owner(page);
+  await page.evaluate(()=>{
+   window.visits=0;
+   ownerApi.selectEstateRoom=async()=>{visits++;await new Promise(r=>{window.releaseRoom=r});throw Error('请先完成当前装修');};
+  });
+  const go=page.getByRole('button',{name:'2 楼 · 去看看'}).first();
+  await go.click();
+  await page.evaluate(()=>{tick();polls[1]({visitors:[guest,{...guest,id:'b'.repeat(32),publicId:'PET-BBBBBBBBBB',name:'新朋友'}]});});
+  await page.getByText('新朋友',{exact:true}).waitFor();
+  const enabled=await go.isEnabled();
+  await page.evaluate(()=>releaseRoom());
+  const notice=page.locator('.room-visitors [role="status"]').filter({hasText:'请先完成当前装修'});
+  await notice.waitFor({timeout:1800});
+  assert.equal(enabled,false);
+  assert.equal(await page.evaluate(()=>visits),1);
+  assert(await go.isEnabled());
+ }));
+
  await t.test('heartbeat ordering does not rebuild rows and steal keyboard focus',()=>fixture(async page=>{await owner(page);await page.evaluate(()=>{window.other={...guest,id:'b'.repeat(32),publicId:'PET-BBBBBBBBBB',name:'另一位朋友'};tick();polls[1]({visitors:[guest,other]});});await page.getByRole('button',{name:'结束来访朋友的参观'}).focus();await page.evaluate(()=>{window.focusBefore=document.activeElement;tick();polls[2]({visitors:[other,guest]});});assert.equal(await page.evaluate(()=>document.activeElement===focusBefore),true);}));
  await t.test('failed floor navigation is visible and does not reject an event handler',()=>fixture(async page=>{await owner(page);await page.getByRole('button',{name:'2 楼 · 去看看'}).click();await page.getByRole('status').filter({hasText:'楼层暂时无法打开'}).waitFor();assert(await page.locator('.room-visitors').isVisible());}));
  await t.test('switching floors starts a fresh heartbeat and ignores an old rejection',()=>fixture(async page=>{

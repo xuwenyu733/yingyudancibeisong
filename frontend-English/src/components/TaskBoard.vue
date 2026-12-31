@@ -11,7 +11,7 @@ const router = useRouter();
 function createProfile(){void router.push('/child')}
 const origin = props.full ? 'tasks' : 'partner';
 const { missions, stale, needsProfile, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
-  loadMissions, dismiss, watchBrowser, doCheckIn, claim, jump } = useHouseTasks(!!props.full,
+  loadMissions, checkWallet, dismiss, watchBrowser, doCheckIn, claim, jump } = useHouseTasks(!!props.full,
   target => router.push({ path: '/study', query: { ...target, from: origin } }),
   (amount, _earned, changed) => { if(changed)emit('balanceChange',amount); },
 );
@@ -26,7 +26,7 @@ onUnmounted(() => {
   dismiss();
   stopWatching?.();
 });
-defineExpose({ reload: loadMissions, dismiss });
+defineExpose({ reload: loadMissions, checkWallet, dismiss });
 </script>
 
 <template>

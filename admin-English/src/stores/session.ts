@@ -5,6 +5,13 @@ import type { AdminUser } from '../types'
 
 import { storedToken, saveLogin, endLogin } from '../api/identity'
 
+function activeOperator(value: AdminUser | null | undefined): value is AdminUser {
+  return !!value && value.enabled === true &&
+    typeof value.id === 'string' && !!value.id.trim() &&
+    typeof value.username === 'string' && !!value.username.trim() &&
+    ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'SUPPORT'].includes(value.role)
+}
+
 export const useSessionStore = defineStore('session', () => {
   const token = ref(storedToken())
   const user = ref<AdminUser | null>(null)
@@ -29,9 +36,20 @@ export const useSessionStore = defineStore('session', () => {
 
   const isSuper = computed(() => user.value?.role === 'SUPER_ADMIN')
   const isLoggedIn = computed(() => Boolean(token.value))
+  let guard: (() => boolean) | undefined
+  function guardLogout(callback: () => boolean) {
+    guard = callback
+    return () => { if (guard === callback) guard = undefined }
+  }
+  function approveLogout() {
+    return !guard || guard()
+  }
 
   async function login(username: string, password: string, temporary = true) {
     const res = await api.login(username, password)
+    if (!activeOperator(res?.user) || typeof res?.token !== 'string') {
+      throw new Error('未能确认管理账号和岗位，请重新登录。')
+    }
     saveLogin(res.token, temporary)
     reviewFamily = undefined
     notice.value = ''
@@ -57,7 +75,13 @@ export const useSessionStore = defineStore('session', () => {
 
   async function refreshMe() {
     if (!token.value) return
+    const expected = token.value
     const me = await api.fetchMe()
+    if (expected !== token.value) return
+    if (!activeOperator(me) || (user.value && user.value.id !== me.id)) {
+      logout()
+      throw new Error('未能确认管理账号和岗位，请重新登录。')
+    }
     user.value = me
   }
 
@@ -78,6 +102,8 @@ export const useSessionStore = defineStore('session', () => {
     notice,
     isSuper,
     isLoggedIn,
+    guardLogout,
+    approveLogout,
     login,
     logout,
     refreshMe,

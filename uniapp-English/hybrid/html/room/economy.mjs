@@ -1,5 +1,5 @@
 import {itemBaseSku,itemCopyNumber} from './inventory-key.mjs';
-import {acquireStorageLock} from './storage.mjs';
+import {acquireStorageLock,writeVerified} from './storage.mjs';
 import {SURFACE_CATALOG,WALL_PAINTS} from './surface-catalog.mjs';
 import {giftProduct} from './gift-catalog.mjs';
 
@@ -57,6 +57,18 @@ const DEFAULT_PET='apricot-fox';
 const BUILTIN=new Map(BUILTIN_STORAGE.map(item=>[item.id,item]));
 const STORAGE=new Map(STORAGE_CATALOG.map(item=>[item.sku??item.id,item]));
 export function furnitureProduct(sku){const base=itemBaseSku(sku),item=CATALOG.get(base);if(!item||base!==sku&&item.category==='flooring')return null;return base===sku?item:{...item,sku,baseSku:base,copyNumber:itemCopyNumber(sku),name:item.name+' · 第'+itemCopyNumber(sku)+'件'};}
+// Quests ask for a kind, but ownership and floor storage belong to individual
+// pieces. Filter by instance first so a stored original doesn't hide its copy.
+export function placedFurnitureKinds(owned=[],stored=[]){
+  const hidden=stored instanceof Set?stored:new Set(stored);
+  const visible=new Set(BUILTIN_STORAGE.map(item=>item.id).filter(id=>!hidden.has(id)));
+  for(const sku of owned){
+    if(hidden.has(sku))continue;
+    const item=furnitureProduct(sku);
+    if(item&&item.category!=='flooring')visible.add(itemBaseSku(sku));
+  }
+  return [...visible];
+}
 export function inventoryCatalog(owned=[]){return [...STORAGE_CATALOG,...owned.filter(sku=>itemBaseSku(sku)!==sku).map(furnitureProduct).filter(Boolean)];}
 const storageProduct=sku=>STORAGE.get(sku)||(furnitureProduct(sku)?.category!=='flooring'?furnitureProduct(sku):null)||giftProduct(sku);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -272,6 +284,18 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
       pets:{catalog:PET_CATALOG,owned:account.petOwned,active:account.activePet},
       catalog:SHOP_CATALOG,tiers:ROOM_TIERS,nextTier:ROOM_TIERS[account.maxRoomLevel+1]||null});
   }
+  // The live HUD needs a handful of values. Full copy/validation still applies
+  // to the save, but avoid walking every prior layout and transaction per tick.
+  function getShopState(){
+    return copyJSON({
+      balance:account.balance,owned:account.owned,stored:account.stored||[],roomLevel:account.roomLevel,
+      maxRoomLevel:account.maxRoomLevel,appearance:account.appearance,totalSpent:account.totalSpent,
+      pets:{catalog:PET_CATALOG,owned:account.petOwned,active:account.activePet},
+      nextTier:ROOM_TIERS[account.maxRoomLevel+1]||null,
+      ...(own(account,'studyStyle')?{studyStyle:account.studyStyle}:{}),
+      valid:!loadError&&!writeError,error:loadError||writeError,
+    });
+  }
   const reply=(ok,code,message)=>({ok,code,message,state:getState()});
   function ensureCurrentArchive(){
     if(!adapter)return;
@@ -300,7 +324,7 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
             // 多标签页并发写保护：落盘前重读一次，外部已改则拒绝本次写入，避免旧快照覆盖新数据。
             // 初始为空的两个页面也必须比较 null，避免第二个页面覆盖第一个页面的购买与扣分。
             ensureCurrentArchive();
-            const saved=adapter.setItem(storageKey,encoded);if(saved&&typeof saved.then==='function'){Promise.resolve(saved).catch(()=>{});throw new Error('需要同步存储适配器');}
+            writeVerified(adapter,storageKey,encoded);
             lastPersisted=encoded;
           }catch{if(!writeError)writeError={code:'STORAGE_WRITE_FAILED',message:'账户保存失败，本次积分、产权和布局均未变更'};fail(writeError.code,writeError.message);}
         }
@@ -538,6 +562,6 @@ export function createEconomy({storageAdapter,storageKey='original-pet-room-acco
     const value=account.layouts&&own(account.layouts,key)?account.layouts[key]:null;
     return value===null||value===undefined?null:layoutCopy(value);
   }
-  return {getState,getLayout:()=>layoutCopy(account.layout),getRoomLayout,purchase,grantGift,grantFurniture,expand,setRoomLevel,purchasePet,selectPet,creditLearning,reward,spend,setLayout,setAppearance,storeFurniture,unstoreFurniture,storeAllFurniture};
+  return {getState,getShopState,getLayout:()=>layoutCopy(account.layout),getRoomLayout,purchase,grantGift,grantFurniture,expand,setRoomLevel,purchasePet,selectPet,creditLearning,reward,spend,setLayout,setAppearance,storeFurniture,unstoreFurniture,storeAllFurniture};
 }
 function validWallColor(value){return typeof value==='string'&&(/^#[0-9a-fA-F]{6}$/.test(value)||WALL_PAINTS.some(paint=>paint.id===value));}

@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createChildRequestTracker } from '../../packages/learning-core/child-creation-request.ts';
+import { createChildRequestTracker, formDefaults, nicknameInitial, nicknameIssue } from '../../packages/learning-core/child-creation-request.ts';
+import { readFileSync } from 'node:fs';
+
+test('visible names stay usable through the form, avatar and protected transfer',()=>{
+  for(const name of ['\u200B','\u2800\u3164','\u200D\u0300','<','a\u202eb','\ud83d','星'.repeat(13)])assert.ok(nicknameIssue(name));
+  for(const name of ['🌿小叶','🌱'.repeat(12),'小蓝','🌻‍🌱','A&B'])assert.equal(nicknameIssue(name),'');
+  assert.equal(nicknameInitial('\u200b🌿小叶'),'🌿');
+  assert.equal(nicknameInitial(' \u3164 '),'');
+  const code=f=>readFileSync(new URL(f,import.meta.url),'utf8').replaceAll('\r\n','\n');
+  const portable=code('../../packages/learning-core/child-creation-request.ts');
+  assert.ok(portable.includes(code('../../backend-English/src/children/nickname.ts').trim()));
+  const avatars=[{id:'mint'},{id:'sky'}];
+  assert.deepEqual(formDefaults(()=>{throw Error()},avatars),{stage:'primary',avatarId:'mint'});
+  assert.deepEqual(formDefaults(()=>'-1',avatars),{stage:'primary',avatarId:'mint'});
+  assert.deepEqual(formDefaults(k=>k==='wq_stage'?'junior':'sky',avatars),{stage:'junior',avatarId:'sky'});
+});
 
 const form = { nickname:'待保存的孩子', grade:2, textbookId:'garden', newWordsPerDay:10 };
 test('a pacing choice survives retries and a pre-upgrade pending request is reused', () => {

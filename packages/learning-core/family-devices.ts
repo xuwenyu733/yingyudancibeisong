@@ -1,3 +1,4 @@
+import {nicknameIssue} from './child-creation-request';
 import { sealedFormat, unsealArchive } from './protected-archive';
 import { ref } from '@client/utils/reactivity';
 import { request } from '@client/api/http';
@@ -25,30 +26,50 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
   // A platform password input can retain its native value even after v-model
   // is reset in the same turn. Replace it on submit, including failed retries.
   const credentialRevision = ref(0);
-  function preview(f: ReturnType<typeof JSON.parse>) {
-    // Never submit the original file. Only a v1 archive with the expected
+  async function preview(f: ReturnType<typeof JSON.parse>) {
+    // Never submit the original file. Only a supported archive with the expected
     // fields can reach the preview, and an adult must confirm the import.
-    if (!f || f.format !== 'wordquest.review.v1' || typeof f.nickname !== 'string' ||
-        !f.nickname.trim() || f.nickname.length>12 || !Number.isInteger(f.grade) || f.grade<1 || f.grade>9 ||
+    const withLimit=f?.format==='wordquest.review.v2';
+    if (!f || (!withLimit && f.format !== 'wordquest.review.v1') ||
+        (withLimit && (!Number.isInteger(f.reviewLimitPerDay) || f.reviewLimitPerDay<0 || f.reviewLimitPerDay>40)) ||
+        typeof f.nickname !== 'string' ||
+        !!nicknameIssue(f.nickname) || !Number.isInteger(f.grade) || f.grade<1 || f.grade>9 ||
         !Number.isInteger(f.count) || f.count<0 || f.count>5100 || typeof f.words !== 'string' ||
         !/^[a-zA-Z0-9+/]*={0,2}$/.test(f.words) || f.words.length!==4*Math.ceil(f.count*14/3) ||
         typeof f.source !== 'string' || !/^[a-f0-9]{64}$/.test(f.source) ||
         typeof f.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(f.checksum) ||
         typeof f.textbookId !== 'string' || !/^[\w.-]{1,128}$/.test(f.textbookId) ||
         typeof f.paceWithReviews !== 'boolean' || !Number.isInteger(f.newWordsPerDay) ||
-        f.newWordsPerDay<1 || f.newWordsPerDay>30 || Object.keys(f).length!==10) throw Error();
+        f.newWordsPerDay<1 || f.newWordsPerDay>30 || Object.keys(f).length!==(withLimit?11:10)) throw Error();
     const { format, source, nickname, grade, textbookId, newWordsPerDay, paceWithReviews, count, words, checksum } = f;
-    const archive = JSON.stringify({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words,checksum});
+    const dataFields = {format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,
+      ...(withLimit?{reviewLimitPerDay:f.reviewLimitPerDay}:{}),count,words};
+    const archive = JSON.stringify({...dataFields,checksum});
+    // The server always verifies the file. Detect accidental corruption here as
+    // well when the browser has Web Crypto, before asking for a family password.
+    if(globalThis.crypto?.subtle) {
+      const bytes=new TextEncoder().encode(JSON.stringify(dataFields));
+      const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+      if(Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')!==checksum)throw Error();
+    }
     let due=0,wrong=0,capped=0;
     const data=atob(words);
+    if(data.length!==count*14 || btoa(data)!==words)throw Error();
+    const ids=new Set<string>();
     const today=Math.floor((Date.now()+8*3600000)/86400000);
     for(let offset=0;offset<data.length;offset+=14){
+      const id=data.slice(offset,offset+8);
+      const start=data.charCodeAt(offset+10)*256+data.charCodeAt(offset+11);
+      const dueDay=data.charCodeAt(offset+12)*256+data.charCodeAt(offset+13);
+      const level=data.charCodeAt(offset+8);
+      if(ids.has(id) || level<1 || level>7 || start<18262 || dueDay<start)throw Error();
+      ids.add(id);
       if(data.charCodeAt(offset+9))wrong++;
       if(data.charCodeAt(offset+9)===255)capped++;
-      if(data.charCodeAt(offset+12)*256+data.charCodeAt(offset+13)<=today)due++;
+      if(dueDay<=today)due++;
     }
     const summary=count?'待复习 '+due+' 词 · 错词 '+wrong+' 个'+(capped?'，含 '+capped+' 个历史错数达 255 次以上的词':'')+'。原文件只精确到日期，不计入今天新词额度。':'这份文件不含学习记录，仅会新建档案并迁入学习设置。';
-    transfer.value = {nickname,grade,count,archive,summary};
+    return {nickname,grade,count,archive,summary:summary+' 每日新词 '+newWordsPerDay+' 个，计入复习上限 '+(withLimit?f.reviewLimitPerDay:40)+' 题。'};
   }
 
   async function unlockArchive() {
@@ -62,7 +83,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
     try {
       const text=await unsealArchive(lockedFile.value,secret);
       if(seq!==pick||!page.current(owner))return;
-      preview(JSON.parse(text));
+      const checked=await preview(JSON.parse(text));
+      if(seq!==pick||!page.current(owner))return;
+      transfer.value=checked;
       lockedFile.value='';
       transferMessage.value='已在本机解锁。请确认孩子与接收账号。';
     } catch {
@@ -77,6 +100,7 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
 
   function clearTransfer() {
     filePassword.value = lockedFile.value = '';
+    credentialRevision.value++;
     ++pick;
     picking = false;
     fileInput?.remove();
@@ -125,7 +149,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
           lockedFile.value=JSON.stringify(f);
           transferMessage.value='在本设备输入导出时设置的迁移口令。口令不会上传。';
         } else {
-          preview(f);
+          const checked=await preview(f);
+          if(seq!==pick||!page.current(owner))return;
+          transfer.value=checked;
           transferMessage.value='这是旧版未加密文件，请妥善保管，迁入并核对后再删除文件。';
         }
       } catch {
@@ -140,13 +166,18 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
     if(!owner || !familyDeviceSession() || importing.value || !current || !importAccount.value || importPassword.value.length<10) return;
     importing.value = true;
     transferMessage.value = '';
+    const seq=pick;
     const data = {username:importAccount.value.trim(),password:importPassword.value,archive:current.archive};
     let received=false;
     importPassword.value = '';
     credentialRevision.value++;
     try {
       const result = await request<{childId:string;replayed:boolean;count:number}>('/children/offline-import',{ method:'POST',data });
-      if(!page.current(owner))return;
+      if(seq!==pick || !page.current(owner))return;
+      if(!result || typeof result.childId!=='string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(result.childId) ||
+          result.count!==current.count || typeof result.replayed!=='boolean') {
+        throw Error('迁入结果还没确认，请刷新档案核对。');
+      }
       received=true;
       if (onImported) {
         // The parent deliberately starts a new local profile from this file.
@@ -162,9 +193,9 @@ function useArchiveTransfer(guardian: () => ArchiveScope, onImported?: () => voi
       transferMessage.value = (result.replayed?'这份学习档案已导入，没有重复创建。':'已另建档案，迁入 '+result.count+' 个学过的词。') +
         ' 请在本页上方选择「'+current.nickname+'」继续学习。';
     } catch(e) {
-      if(page.current(owner))transferMessage.value = received?'档案已迁入，列表刷新失败。请刷新档案，不必重新提交文件。':errorMessage(e) + ' 原档案不受影响，同一文件可以重试。';
+      if((received || seq===pick) && page.current(owner))transferMessage.value = received?'档案已迁入，列表刷新失败。请刷新档案，不必重新提交文件。':errorMessage(e) + ' 原档案不受影响，同一文件可以重试。';
     } finally {
-      if(page.current(owner)) importing.value = false;
+      if(seq===pick && page.current(owner)) importing.value = false;
     }
   }
   return { lockedFile, filePassword, credentialRevision, unlockArchive, choosingArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword };
@@ -222,18 +253,24 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
     renaming.value=aliasText.value='';
     deviceAccount.value = devicePassword.value = selectedDevice.value = '';
   }
-  function closeDevices() {
+  function collapseDevices() {
     generation++;
     selection.value='';
-    files.clearTransfer();
     cancelRevoke();
+    passwordVersion.value++;
     devices.value = [];cursor.value='';deviceCount.value=0;
     deviceNotice.value = '';
     connected.value = familyDeviceSession();
     loadingDevices.value = opened.value = false;
   }
+  function closeDevices() {
+    collapseDevices();
+    files.clearTransfer();
+  }
   function deviceTime(time:string) {
-    const d = new Date(Date.parse(time)+8*3600000);
+    const timestamp=typeof time==='string'?Date.parse(time):NaN;
+    if(!Number.isFinite(timestamp) || timestamp<=0 || timestamp>Date.now()+300000)return '时间待核对';
+    const d = new Date(timestamp+8*3600000);
     const n = (num:number) => String(num).padStart(2,'0');
     return d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日 '+n(d.getUTCHours())+':'+n(d.getUTCMinutes())+' 北京时间';
   }
@@ -355,5 +392,5 @@ export function useFamilyDevices(guardian: () => ReturnType<typeof useGuardianPa
     }
   }
   return { ...files, deviceSelection:selection, devicePasswordVersion:passwordVersion, deviceCursor:cursor, deviceCount, renaming, aliasText, editAlias, saveAlias, connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened,
-    closeDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice };
+    closeDevices, collapseDevices, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice };
 }

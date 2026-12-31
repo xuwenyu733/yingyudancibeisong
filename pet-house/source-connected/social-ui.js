@@ -16,14 +16,40 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const searchResult=el('div',undefined,friendView),requests=el('div',undefined,friendView),friends=el('div',undefined,friendView),blocks=el('details',undefined,friendView);el('summary','已屏蔽的账号',blocks);const blockList=el('div',undefined,blocks);
  requests.setAttribute('aria-label','好友申请列表');friends.setAttribute('aria-label','我的好友列表');inviteView.setAttribute('aria-label','参观邀请列表');
  const chatTitle=el('strong','先在好友列表选择“聊天”',chatView),history=el('div',undefined,chatView);history.className='social-messages';history.setAttribute('role','log');history.setAttribute('aria-label','聊天记录');
- const form=el('form',undefined,chatView),text=el('textarea',undefined,form),send=el('button','发送',form);text.maxLength=1000;text.rows=3;text.placeholder='和朋友说点什么（最多1000字）';text.setAttribute('aria-label','聊天消息');send.type='submit';send.disabled=text.disabled=true;
+ const form=el('form',undefined,chatView),text=el('textarea',undefined,form),send=el('button','发送',form);text.maxLength=2000;text.rows=3;text.placeholder='和朋友说点什么（最多1000字）';text.setAttribute('aria-label','聊天消息');send.type='submit';send.disabled=text.disabled=true;
+ // Detect common contact formats locally only. The warning never echoes
+ // the matched text and editing a draft never sends it.
+ const sensitive=el('div',undefined,form);
+ sensitive.className='social-private-note';sensitive.hidden=true;
+ form.insertBefore(sensitive,send);
+ el('span','这句话里可能有电话或邮箱，先保护好自己的信息。',sensitive).setAttribute('role','status');
+ const redact=el('button','隐去联系方式',sensitive);
+ const countHint=el('small','',form);countHint.setAttribute('role','status');
+ const maskContacts=value=>value
+  .replace(/[A-Za-z0-9._+%-]{1,64}@[A-Za-z0-9.-]{1,120}\.[A-Za-z]{2,24}/g,'（已隐去邮箱）')
+  .replace(/(?:\+?86[ -]?)?1[3-9](?:[ -]?\d){9}/g,'（已隐去电话）');
+ function updateDraftHelp(){
+  const length=[...text.value].length;
+  const match=!text.disabled && maskContacts(text.value)!==text.value;
+  sensitive.hidden=!match;
+  countHint.textContent=text.disabled||length<900?'':length>1000?'还有 '+(length-1000)+' 个字符需要删减。':'还可写 '+(1000-length)+' 个字符。';
+ }
+ text.addEventListener('input',updateDraftHelp);
+ redact.onclick=()=>{
+  if(text.disabled)return;
+  text.value=maskContacts(text.value);
+  updateDraftHelp();text.focus();
+  notice('已在本机替换，请再检查一下，还没有发送。');
+ };
  const chatTools=el('div',undefined,chatView);chatTools.className='social-chat-tools';
  const clearChat=el('button','清空对话',chatTools);clearChat.disabled=true;
  const results=el('details',undefined,chatView);results.hidden=true;el('summary','举报进度',results);const rows=el('ol',undefined,results);
  const reportStatus=el('button','查看我的举报',chatTools);reportStatus.type='button';
  reportStatus.onclick=()=>void action(async()=>{
   const serial=chatGeneration;
-  const result=await client.request('reports');
+  let result;
+  try{result=await client.request('reports');}
+  catch(error){if(!disposed&&!doc.hidden&&opened&&view==='chat'&&serial===chatGeneration)notice(error.message||'暂时查不到举报进度。');return;}
   if(disposed||doc.hidden||!opened||view!=='chat'||serial!==chatGeneration)return;
   rows.replaceChildren();
   for(const item of result.items)el('li',new Date(item.createdAt).toLocaleString('zh-CN')+' · 尾号 '+String(item.id).slice(-5)+' · '+({pending:'待处理',reviewed:'已处理',dismissed:'已结案'}[item.state]||'已提交'),rows);
@@ -33,6 +59,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  const drafts=new Map(),pendingSends=new Map(),sendingTo=new Set(),clearingFor=new Set();
  const notice=message=>{if(!disposed)status.textContent=message;};
  const inviteState={pending:'已发出，等待同意',accepted:'已同意，可以参观',expired:'邀请已过期',declined:'对方已婉拒',revoked:'主人已结束邀请',left:'访客已离开'};
+ let visibilityCycle=0,announcedInvite=null;
  const notifiedInvites=new Set();let lastBackgroundPoll=-Infinity;const inviteToast=el('section',undefined,doc.body);inviteToast.className='social-invite-toast';inviteToast.hidden=true;inviteToast.setAttribute('role','status');const inviteToastText=el('p','',inviteToast),inviteToastOpen=el('button','查看参观邀请',inviteToast),inviteToastHide=el('button','稍后',inviteToast);inviteToastOpen.onclick=()=>open('invites');inviteToastHide.onclick=()=>inviteToast.hidden=true;
  function showVisitNotice(message,invitation){
   inviteToastText.textContent=message;
@@ -49,7 +76,24 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  chatView.insertBefore(latestLink,form);
  latestLink.onclick=()=>{latestLink.hidden=true;void chat(selectedPeer);};
  const nearBottom=()=>history.scrollHeight-history.scrollTop-history.clientHeight<18;
+ function withExpiry(message,requestedAt){
+  if(!Number.isFinite(message.remainingMs))return message;
+  const visibleUntil=requestedAt+Math.min(30*86400000,message.remainingMs);
+  return visibleUntil>win.performance.now()?{...message,visibleUntil}:null;
+ }
+ function expireMessages(){
+  if(!opened||view!=='chat'||!messageRows.length)return;
+  const now=win.performance.now();
+  const live=messageRows.filter(message=>!Number.isFinite(message.visibleUntil)||now<message.visibleUntil);
+  if(live.length===messageRows.length)return;
+  const focused=history.contains(doc.activeElement);
+  messageRows=live;hasOlder=false;
+  paintMessages();
+  if(!live.length){latest='0';latestLink.hidden=true;}
+  if(focused&&doc.activeElement===doc.body)chatTab.focus({preventScroll:true});
+ }
  function paintMessages(older=false){
+  const focused=history.contains(doc.activeElement)?doc.activeElement:null;
   const anchor=history.scrollHeight-history.scrollTop;
   const previous=history.scrollTop;
   const openMenu=history.querySelector('details[open]')?.parentElement;
@@ -58,12 +102,38 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   history.replaceChildren();if(hasOlder)history.append(previousPage);for(const message of messageRows){const existing=old.get(message.id);if(existing){history.append(existing);continue;}
    const bubble=el('div',undefined,history);bubble.dataset.messageId=message.id;bubble.className=message.mine?'social-bubble mine':'social-bubble';el('p',message.text,bubble);el('small',new Date(message.sentAt).toLocaleString('zh-CN'),bubble);
   if(!message.mine){
-   const choices=el('details',undefined,bubble);el('summary','举报消息',choices);
+   const choices=el('details',undefined,bubble),summary=el('summary','举报消息',choices);
+   let reporting=false;
    for(const [reason,label] of [['harassment','不友善内容'],['privacy','索要个人信息'],['other','其他不适当内容']]){
-    button(choices,label,async()=>{await client.post('report',{messageId:message.id,reason});choices.open=false;notice('举报已提交，可以在「查看我的举报」中查看处理结果。');});
+    button(choices,label,async()=>{
+     if(reporting || doc.hidden || !opened || view!=='chat' || !history.contains(bubble))return;
+     const peer=peerId,serial=chatGeneration;
+     const live=()=>currentChat(peer,serial)&&opened&&!doc.hidden&&view==='chat'&&history.contains(bubble);
+     const keyboard=doc.activeElement?.matches?.(':focus-visible') && choices.contains(doc.activeElement);
+     reporting=true;
+     const controls=[...choices.querySelectorAll('button')];
+     for(const btn of controls)btn.disabled=true;
+     try{
+      await client.post('report',{messageId:message.id,reason});
+      if(!live())return;
+      choices.open=false;
+      summary.textContent='这条已举报';
+      choices.replaceChildren(summary);
+      button(choices,'查看处理结果',()=>reportStatus.click());
+      notice('举报已提交，可以在「查看我的举报」中查看处理结果。');
+      if(keyboard&&doc.activeElement===doc.body)summary.focus({preventScroll:true});
+     }catch(error){
+      reporting=false;
+      if(!live())return;
+      for(const btn of controls)btn.disabled=false;
+      notice(error.message||'举报未能确认，请稍后重试。');
+      if(keyboard&&doc.activeElement===doc.body)controls.find(btn=>btn.textContent===label)?.focus({preventScroll:true});
+     }
+    });
    }
   }
  }
+  if(focused?.isConnected&&history.contains(focused)&&!focused.disabled)focused.focus({preventScroll:true});
   history.scrollTop=older?Math.max(0,history.scrollHeight-anchor):preserve?previous:history.scrollHeight;
   if(preserve)latestLink.hidden=false;
  }
@@ -112,6 +182,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   clearChat.disabled=!peerId||chatChecking||clearing||sending;
   text.disabled=text.disabled||clearing;
   send.disabled=text.disabled||sending;
+  updateDraftHelp();
  }
  const currentChat=(selected,serial)=>!disposed&&selected===peerId&&serial===chatGeneration;
  function chatError(error,selected,serial){
@@ -154,7 +225,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  });
  async function loadMessages(initial=false,older=false){
   if(!opened||doc.hidden||view!=='chat'||!peerId||chatLocked||(!initial&&chatChecking))return;
-  const selected=peerId,serial=chatGeneration,first=messageRows[0]?.id;
+  const selected=peerId,serial=chatGeneration,first=messageRows[0]?.id,requestedAt=win.performance.now();
   if(older&&(!first||!hasOlder||previousPage.disabled))return;
   if(older)previousPage.disabled=true;
   let result;
@@ -178,14 +249,18 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     await confirmRendered(selected,serial);
     return;
   }
-  for(const message of result.messages)if(!seen.has(message.id)){seen.add(message.id);messageRows.push(message);}
+  for(const message of additions)if(!seen.has(message.id)){
+   seen.add(message.id);
+   const fresh=withExpiry(message,requestedAt);
+   if(fresh)messageRows.push(fresh);
+  }
   messageRows.sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:BigInt(a.id)>BigInt(b.id)?1:0);
   // Keep a bounded history for long chats. Older pages may be fetched
   // again without marking skipped rows read.
   if(older&&messageRows.length>300){messageRows=messageRows.slice(0,300);latestLink.hidden=false;latest=messageRows.at(-1).id;}
   if(!older&&messageRows.length>300){messageRows=messageRows.slice(-300);hasOlder=true;}
   const cursor=result.messages.at(-1)?.id;if(cursor&&BigInt(cursor)>BigInt(latest))latest=cursor;
-  if(initial||older||result.messages.length||result.reset)paintMessages(older);
+  if(initial||older||additions.length||result.reset)paintMessages(older);
   await confirmRendered(selected,serial);
  }
  async function chat(user){
@@ -235,7 +310,33 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    if(strong.textContent!==label)strong.textContent=label;
   }
  }
- async function refresh(){if(disposed||busy||doc.hidden)return;if(!opened&&win.performance.now()-lastBackgroundPoll<10000)return;lastBackgroundPoll=win.performance.now();busy=true;try{const state=await client.overview();if(disposed)return;const pendingInvites=state.invitations.filter(x=>x.direction==='received'&&x.state==='pending'),freshInvites=pendingInvites.filter(x=>!notifiedInvites.has(x.id));if(freshInvites.length){const message=freshInvites[0].name+'邀请你去家里参观，接受后即可进入。';if(opened)notice(message);else showVisitNotice(message,true);try{win.navigator.vibrate?.([60,40,60]);}catch{/* Text remains available when vibration is unsupported or disabled. */}}for(const item of pendingInvites)notifiedInvites.add(item.id);if(!pendingInvites.length&&!inviteToastOpen.hidden)inviteToast.hidden=true;const unread=state.friends.reduce((n,user)=>n+user.unread,0)+state.incoming.length+state.invitations.filter(item=>item.direction==='received'&&item.state==='pending').length;trigger.textContent=unread?'朋友 · '+unread:'朋友';
+ function clearInvitationPrompt(){
+  if(!inviteToastOpen.hidden)inviteToast.hidden=true;
+  if(announcedInvite&&status.textContent===announcedInvite.message)notice('');
+  announcedInvite=null;
+ }
+ async function refresh(){
+  if(disposed||busy||doc.hidden)return;
+  if(!opened&&win.performance.now()-lastBackgroundPoll<10000)return;
+  const cycle=visibilityCycle;
+  lastBackgroundPoll=win.performance.now();busy=true;
+  try{
+   const state=await client.overview();
+   if(disposed||doc.hidden||cycle!==visibilityCycle)return;
+   const pendingInvites=state.invitations.filter(x=>x.direction==='received'&&x.state==='pending');
+   const live=new Set(pendingInvites.map(item=>item.id));
+   if(announcedInvite&&!live.has(announcedInvite.id))clearInvitationPrompt();
+   const fresh=pendingInvites.find(item=>!notifiedInvites.has(item.id));
+   if(fresh){
+    const message=fresh.name+'邀请你去家里参观，接受后即可进入。';
+    announcedInvite={id:fresh.id,message};
+    if(opened)notice(message);else showVisitNotice(message,true);
+    try{win.navigator.vibrate?.([60,40,60]);}catch{/* Text remains available without vibration. */}
+   }
+   for(const id of notifiedInvites)if(!live.has(id))notifiedInvites.delete(id);
+   for(const id of live)notifiedInvites.add(id);
+   const unread=state.friends.reduce((n,user)=>n+user.unread,0)+state.incoming.length+pendingInvites.length;
+   trigger.textContent=unread?'朋友 · '+unread:'朋友';
   trigger.setAttribute('aria-label',unread?'打开朋友，'+state.incoming.length+' 条申请，'+pendingInvites.length+' 个参观邀请，'+state.friends.reduce((n,u)=>n+u.unread,0)+' 条新消息':'打开朋友');
   const next=JSON.stringify(state);if(next!==signature||awaitingList.size){signature=next;syncFriends(state.friends);requests.replaceChildren();blockList.replaceChildren();inviteView.replaceChildren();
    el('h3','好友申请',requests);if(!state.incoming.length)el('p','暂无新申请',requests);
@@ -255,7 +356,10 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
    }
   }
   if(opened&&view==='chat'&&peerId){if(!state.friends.some(user=>user.publicId===peerId))forgetChat(peerId,{removed:true});else await loadMessages();}
- }catch(error){if(opened)notice(error.message);}finally{busy=false;}}
+  }catch(error){
+   if(opened&&!doc.hidden&&cycle===visibilityCycle)notice(error.message);
+  }finally{if(cycle===visibilityCycle)busy=false;}
+ }
  let searchSerial=0;
  function resetSearch(){++searchSerial;searchResult.replaceChildren();searchButton.disabled=false;}
  search.addEventListener('input',resetSearch);
@@ -290,7 +394,12 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
  form.onsubmit=event=>{
   event.preventDefault();
   if(sendingTo.has(peerId)||clearingFor.has(peerId)||chatChecking||chatLocked||!opened||view!=='chat'||deniedPeers.has(peerId)||!peerId)return;
-  if(!text.value.trim()){notice('请先输入要说的话，不能只发空格。');text.focus();return;}
+  if(!/[^\s\p{Cf}\p{M}\u2800\u3164\uffa0]/u.test(text.value)){
+   notice('请输入看得见的内容，不能只发空白。');text.focus();return;
+  }
+  if([...text.value].length>1000 || /[\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(text.value)){
+   notice('请使用不超过 1000 个字符的普通文字或表情。');text.focus();return;
+  }
   sendingTo.add(peerId);chatControls();
   const selected=peerId,serial=chatGeneration,content=text.value;
   let queue=pendingSends.get(selected);if(!queue){queue=new Map();pendingSends.set(selected,queue);}
@@ -299,6 +408,7 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   const clientId=pendingSend.id;
   void action(async()=>{
    try{
+    const requestedAt=win.performance.now();
     const result=await client.send(selected,content,clientId);
     // Switching away and back is fine. A cleared conversation is not.
     if(pendingSends.get(selected)?.get(content)?.id!==clientId)return;
@@ -306,7 +416,8 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
     if(drafts.get(selected)===content)drafts.delete(selected);
     if(disposed||!opened||view!=='chat'||peerId!==selected||chatChecking||chatLocked||deniedPeers.has(selected))return;
     if(text.value===content)text.value='';
-    if(!messageRows.some(message=>message.id===result.message.id))messageRows.push(result.message);
+    const fresh=withExpiry(result.message,requestedAt);
+    if(fresh&&!messageRows.some(message=>message.id===fresh.id))messageRows.push(fresh);
     if(messageRows.length>300){messageRows=messageRows.slice(-300);hasOlder=true;}paintMessages();notice('消息已发送');
    }catch(error){chatError(error,selected,serial);}
    finally{sendingTo.delete(selected);if(!disposed)chatControls();}
@@ -334,10 +445,13 @@ export function createFriendsPanel({client,doc=document,beforeInvite=async()=>{}
   }
  };doc.addEventListener('keydown',escape);tab('friends');
  const ticker=createVisibleTicker({
-  doc,interval:2500,onTick:()=>void refresh(),
+  doc,interval:2500,onTick:()=>{expireMessages();void refresh();},
   onHidden(){
    // A parent or either friend may withdraw access while this window is away.
    // Drop rendered history now, and invalidate every in-flight history page.
+   visibilityCycle++;busy=false;
+   clearInvitationPrompt();
+   signature='';inviteView.replaceChildren();
    if(opened&&view==='chat')hideConversation();
   },
   onVisible(){

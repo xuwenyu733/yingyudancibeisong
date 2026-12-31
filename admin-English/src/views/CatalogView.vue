@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeRouteLeave } from 'vue-router'
 import { snapshot, clipUrl } from '../api'
-import { onMounted, ref, watch, computed } from 'vue'
+import { onMounted, onScopeDispose, ref, watch, computed } from 'vue'
 import {
   deleteTextbook,
   deleteUnit,
@@ -32,6 +32,17 @@ const wordTotal = ref(0)
 const wordPage = ref(1)
 const wordPageSize = 30
 const wordQ = ref('')
+const waitingForSearch = ref(false)
+const loadingWords = ref(false)
+watch(wordQ, () => {
+  // A row from a different query must never remain a live edit/delete target.
+  ++wordRequest
+  waitingForSearch.value = true
+  loadingWords.value = false
+  words.value = []
+  wordPage.value = 1
+  wordTotal.value = 0
+}, { flush: 'sync' })
 const textbookId = ref('')
 const unitId = ref('')
 const importText = ref('')
@@ -84,8 +95,10 @@ const previewRows = computed(() =>
     (r) =>
       filter.value === 'all' ||
       (filter.value === 'edited'
-        ? r.changed !== false
-        : r.needsChoice || r.media?.checkSentence || !r.media?.audio || !r.media?.exampleAudio),
+        ? r.changed !== false && !r.needsChoice
+        : r.needsChoice || r.media?.checkSentence || !r.media?.audio ||
+          (!!r.after.example && !r.media?.exampleAudio) ||
+          (!!r.previousMedia?.exampleAudio && !r.media?.exampleAudio)),
   ),
 )
 watch([unitId, importText], () => {
@@ -100,6 +113,7 @@ async function previewImport() {
   try {
     const result = await previewWordImport(unit, content)
     if (unitId.value === unit && importText.value === content) {
+      filter.value = 'all'
       wordPreview.value = result
       importStatus.value = '请核对下方新增与更正内容。'
     }
@@ -180,7 +194,12 @@ async function rollbackImport() {
       )
     )
       return
-    sessionStorage.setItem(key, JSON.stringify(batch))
+    const savedReview = JSON.stringify(batch)
+    sessionStorage.setItem(key, savedReview)
+    if (sessionStorage.getItem(key) !== savedReview) {
+      importStatus.value = '本标签无法记住待核对的批次，尚未撤销。请检查浏览器存储后重试。'
+      return
+    }
     const result = await rollbackWordImport(selected, batch.revision).catch((reason) => {
       if (
         reason instanceof AdminRequestError &&
@@ -248,6 +267,40 @@ const wordForm = ref<Word>({
   example: '',
 })
 
+// Treat replacing a form separately from editing its fields. Async replies
+// only acknowledge the values that were actually submitted.
+const bookFields = (form: Textbook) =>
+  JSON.stringify([form.id, form.name, form.publisher, form.grade, form.volume])
+const unitFields = (form: Unit) =>
+  JSON.stringify([form.id, form.textbookId, form.title, form.order, form.free])
+let savedBook = bookFields(tbForm.value)
+let savedUnit = unitFields(unitForm.value)
+watch(tbForm, form => { savedBook = bookFields(form) }, { flush: 'sync' })
+watch(unitForm, form => { savedUnit = unitFields(form) }, { flush: 'sync' })
+const dirtyBook = () => bookFields(tbForm.value) !== savedBook
+const dirtyUnit = () => unitFields(unitForm.value) !== savedUnit
+function replaceEditor(level: 'book' | 'unit' | 'both') {
+  const dirty = (level !== 'unit' && dirtyBook()) || (level !== 'book' && dirtyUnit())
+  return !dirty || confirm('还有未保存的教材或单元修改，确定放弃这些修改吗？')
+}
+function selectScope(event: Event, isUnit: boolean) {
+  const input = event.target as HTMLSelectElement
+  const selected = isUnit ? unitId : textbookId
+  if (selected.value === input.value) return
+  if (replaceEditor(isUnit ? 'unit' : 'both')) selected.value = input.value
+  else input.value = selected.value
+}
+
+function newEntryId() {
+  if (!globalThis.crypto?.getRandomValues) {
+    error.value = '当前浏览器不能生成编号，请换用支持的浏览器重试。'
+    return ''
+  }
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), value =>
+    value.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
 let editRevision = 0
 watch(
   wordForm,
@@ -282,26 +335,34 @@ async function loadUnits() {
   }
 }
 
-async function loadWords() {
+async function loadWords(target = wordPage.value) {
   const request = ++wordRequest
+  loadingWords.value = false
   if (!unitId.value) {
+    waitingForSearch.value = false
     words.value = []
     wordTotal.value = 0
     return
   }
-  const res = await fetchWords({
-    unitId: unitId.value,
-    q: wordQ.value.trim() || undefined,
-    page: wordPage.value,
-    pageSize: wordPageSize,
-  }).catch((reason) => {
+  loadingWords.value = true
+  try {
+    const res = await fetchWords({
+      unitId: unitId.value,
+      q: wordQ.value.trim() || undefined,
+      page: target,
+      pageSize: wordPageSize,
+    })
+    if (request !== wordRequest) return
+    wordPage.value = target
+    words.value = res.items
+    wordTotal.value = res.total
+    waitingForSearch.value = false
+    rebaseEditor()
+  } catch (reason) {
     if (request === wordRequest) throw reason
-    return null
-  })
-  if (request !== wordRequest || !res) return
-  words.value = res.items
-  rebaseEditor()
-  wordTotal.value = res.total
+  } finally {
+    if (request === wordRequest) loadingWords.value = false
+  }
 }
 
 async function refresh() {
@@ -347,13 +408,18 @@ function dirtyWord() {
     (k) => wordForm.value[k] !== (original.value?.[k] ?? ''),
   )
 }
-onBeforeRouteLeave(
-  () =>
-    (!dirtyWord() && !drafts.size && !importText.value && !importDrafts.size) ||
-    confirm('仍有未保存的词库编辑，离开后将丢失。确定离开？'),
-)
+function canLeaveEditor() {
+  return !session.isLoggedIn ||
+    (!dirtyBook() && !dirtyUnit() && !dirtyWord() && !drafts.size && !importText.value && !importDrafts.size) ||
+    confirm('仍有未保存的词库编辑，离开后将丢失。确定离开？')
+}
+onScopeDispose(session.guardLogout(canLeaveEditor))
+onBeforeRouteLeave(canLeaveEditor)
 function suggest(isUnit: boolean) {
-  const id = (isUnit ? 'unit' : 'book') + '-' + crypto.randomUUID().slice(0, 12)
+  if (!replaceEditor(isUnit ? 'unit' : 'book')) return
+  const uuid = newEntryId()
+  if (!uuid) return
+  const id = (isUnit ? 'unit' : 'book') + '-' + uuid.slice(0, 12)
   if (isUnit)
     unitForm.value = {
       id,
@@ -374,6 +440,7 @@ watch(
     if (previous && importText.value) importDrafts.set(previous, importText.value)
     else if (previous) importDrafts.delete(previous)
     importText.value = importDrafts.get(selected) || ''
+    importDrafts.delete(selected)
     wordPreview.value = null
     importStatus.value = ''
     words.value = []
@@ -402,6 +469,7 @@ watch(
 onMounted(refresh)
 
 function editTextbook(t: Textbook) {
+  if (!replaceEditor(textbookId.value === t.id ? 'book' : 'both')) return
   textbookId.value = t.id
   tbFormInput.value?.focus()
   tbForm.value = {
@@ -415,6 +483,7 @@ function editTextbook(t: Textbook) {
 }
 
 function editUnit(u: Unit) {
+  if (!replaceEditor('unit')) return
   unitId.value = u.id
   unitFormInput.value?.focus()
   unitForm.value = {
@@ -460,6 +529,9 @@ function editWord(w: Word) {
   wordFormInput.value?.focus()
 }
 
+function clearEditor() {
+  if (!dirtyWord() || confirm('确定放弃未保存的修改，清空单词表单吗？')) resetWordForm()
+}
 function resetWordForm() {
   original.value = undefined
   wordForm.value = {
@@ -481,9 +553,13 @@ async function saveTextbook() {
   saveTextbookPending.value = true
   try {
     const editor = tbForm.value
+    const sent = bookFields(editor)
     const stored = await upsertTextbook({ ...editor, grade: Number(editor.grade) })
-    if (editor === tbForm.value) editor.expectedVersion = stored.expectedVersion
-    message.value = '教材已保存'
+    if (editor === tbForm.value) {
+      editor.expectedVersion = stored.expectedVersion
+      savedBook = sent
+      message.value = dirtyBook() ? '已保存之前的教材信息，后来的修改还没保存。' : '教材已保存'
+    }
     await refresh()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
@@ -492,26 +568,28 @@ async function saveTextbook() {
   }
 }
 
+const removing = ref(false)
+const writing = computed(() => removing.value || readOnly.value || saveTextbookPending.value ||
+  saveUnitPending.value || saveWordPending.value || importBusy.value || loading.value)
+
 async function removeTextbook(id: string) {
-  const tb = textbooks.value.find((item) => item.id === id)
-  const unitsCount = tb?._count?.units ?? 0
-  if (
-    !confirm(
-      unitsCount > 0
-        ? `教材「${id}」下还有 ${unitsCount} 个单元，需先删空单元。仍要尝试删除吗？`
-        : `确认删除空教材「${id}」？`,
-    )
-  ) {
-    return
-  }
+  const tb = textbooks.value.find(item => item.id === id)
+  if (!tb || tb.locked || tb._count?.units || writing.value) return
+  const warning = textbookId.value === id && (dirtyBook() || dirtyUnit())
+    ? '未保存的教材和单元编辑也将丢失。' : ''
+  if (!confirm(`确认删除空教材「${tb.name}」（编号 ${id}）？${warning}`)) return
   error.value = ''
+  message.value = ''
+  removing.value = true
   try {
-    await deleteTextbook(id)
+    await deleteTextbook(id, tb.expectedVersion)
     message.value = '教材已删除'
     if (textbookId.value === id) textbookId.value = ''
     await refresh()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '删除失败'
+  } finally {
+    removing.value = false
   }
 }
 
@@ -523,15 +601,23 @@ async function saveUnit() {
   error.value = ''
   saveUnitPending.value = true
   try {
+    const editor = unitForm.value
+    const sent = unitFields(editor)
     const payload = {
-      ...unitForm.value,
+      ...editor,
       textbookId: unitForm.value.textbookId || textbookId.value,
       order: Number(unitForm.value.order),
     }
     const saved = await upsertUnit(payload)
-    if (unitForm.value.id === saved.id) unitForm.value.expectedVersion = saved.expectedVersion
-    message.value = '单元已保存'
-    await loadUnits()
+    if (unitForm.value === editor && editor.id === saved.id) {
+      editor.expectedVersion = saved.expectedVersion
+      savedUnit = sent
+      message.value = dirtyUnit() ? '已保存之前的单元信息，后来的修改还没保存。' : '单元已保存'
+    }
+    if (textbookId.value !== payload.textbookId) return
+    try { await loadUnits() } catch {
+      if (textbookId.value === payload.textbookId) error.value = '单元已保存，列表尚未刷新。请重新读取，无需重复提交。'
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
   } finally {
@@ -540,26 +626,27 @@ async function saveUnit() {
 }
 
 async function removeUnit(id: string) {
-  const unit = units.value.find((item) => item.id === id)
-  const wordsCount = unit?._count?.words ?? 0
-  if (
-    !confirm(
-      wordsCount > 0
-        ? `单元「${id}」下还有 ${wordsCount} 个单词，需先删空单词。仍要尝试删除吗？`
-        : `确认删除空单元「${id}」？`,
-    )
-  ) {
-    return
-  }
+  const unit = units.value.find(item => item.id === id)
+  if (!unit || unit.locked || unit._count?.words || writing.value) return
+  const hasDraft = drafts.has(id) || importDrafts.has(id) ||
+    (unitId.value === id && (dirtyUnit() || dirtyWord() || importText.value))
+  const warning = hasDraft ? '此单元还有未保存的编辑或导入草稿，删除后将丢失。' : ''
+  if (!confirm(`确认删除空单元「${unit.title}」（编号 ${id}）？${warning}`)) return
   error.value = ''
+  message.value = ''
+  removing.value = true
   try {
-    await deleteUnit(id)
+    await deleteUnit(id, unit.expectedVersion)
     message.value = '单元已删除'
     if (unitId.value === id) unitId.value = ''
+    drafts.delete(id)
+    importDrafts.delete(id)
     await loadUnits()
     await loadWords()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '删除失败'
+  } finally {
+    removing.value = false
   }
 }
 
@@ -582,7 +669,11 @@ async function saveWord() {
   )
     return
   const editor = wordForm.value
-  if (!editor.id && !editor.requestId) editor.requestId = crypto.randomUUID()
+  if (!editor.id && !editor.requestId) {
+    const requestId = newEntryId()
+    if (!requestId) return
+    editor.requestId = requestId
+  }
   const submitted = { ...editor, id: editor.id || undefined }
   delete submitted.location
   const revision = editRevision
@@ -618,12 +709,15 @@ async function saveWord() {
 
 async function removeWord(id: string) {
   const selected = unitId.value
-  if (!confirm(`确认删除单词「${id}」？若已有学习记录将被后端拒绝，避免误删。`)) {
-    return
-  }
+  const word = words.value.find(item => item.id === id)
+  if (!word || writing.value) return
+  const note = wordForm.value.id === id && dirtyWord() ? '未保存的单词修改也将丢失。' : ''
+  if (!confirm(`确认删除「${word.spelling} · ${word.meaning}」？已有关联学习记录的词会保留。${note}`)) return
   error.value = ''
+  message.value = ''
+  removing.value = true
   try {
-    await deleteWord(id)
+    await deleteWord(id, word.expectedVersion)
     if (selected !== unitId.value) return
     if (wordForm.value.id === id) resetWordForm()
     message.value = '单词已删除'
@@ -631,6 +725,8 @@ async function removeWord(id: string) {
     await Promise.all([loadWords(), loadUnits()])
   } catch (e) {
     if (selected === unitId.value) error.value = e instanceof Error ? e.message : '删除失败'
+  } finally {
+    removing.value = false
   }
 }
 
@@ -645,21 +741,19 @@ async function searchWords() {
 }
 
 async function changeWordPage(delta: number) {
-  const current = wordPage.value
+  if (loadingWords.value || waitingForSearch.value) return
   const selected = unitId.value
-  wordPage.value = Math.max(1, current + delta)
+  error.value = ''
   try {
-    await loadWords()
+    await loadWords(Math.max(1, wordPage.value + delta))
   } catch (e) {
-    if (selected !== unitId.value) return
-    wordPage.value = current
-    error.value = e instanceof Error ? e.message : '翻页失败，请重试'
+    if (selected === unitId.value) error.value = e instanceof Error ? e.message : '翻页失败，请重试'
   }
 }
 </script>
 
 <template>
-  <div>
+  <div :aria-busy="removing" :inert="removing">
     <div class="page-head">
       <div>
         <h1>词库管理</h1>
@@ -699,7 +793,7 @@ async function changeWordPage(delta: number) {
       <div class="toolbar">
         <strong>教材</strong
         ><button v-if="!readOnly" class="btn ghost" @click="suggest(false)">新增教材 · 自动编号</button>
-        <select v-model="textbookId" aria-label="选择教材">
+        <select :value="textbookId" @change="selectScope($event, false)" aria-label="选择教材">
           <option disabled value="">选择教材</option>
           <option v-for="t in textbooks" :key="t.id" :value="t.id">
             {{ t.name }}（{{ t._count?.units ?? 0 }} 单元）
@@ -740,7 +834,7 @@ async function changeWordPage(delta: number) {
                 <button
                   class="btn danger sm"
                   type="button"
-                  :disabled="t.locked || (t._count?.units ?? 0) > 0"
+                  :disabled="writing || t.locked || (t._count?.units ?? 0) > 0"
                   :title="(t._count?.units ?? 0) > 0 ? '请先移除下属单元' : '删除'"
                   v-if="!readOnly"
                   @click.stop="removeTextbook(t.id)"
@@ -763,7 +857,7 @@ async function changeWordPage(delta: number) {
         ><button v-if="!readOnly" class="btn ghost" :disabled="!textbookId" @click="suggest(true)">
           新增单元 · 自动编号
         </button>
-        <select v-model="unitId" aria-label="选择单元">
+        <select :value="unitId" @change="selectScope($event, true)" aria-label="选择单元">
           <option disabled value="">选择单元</option>
           <option v-for="u in units" :key="u.id" :value="u.id">
             {{ u.title }}（{{ u._count?.words ?? 0 }} 词）
@@ -808,7 +902,7 @@ async function changeWordPage(delta: number) {
                 <button
                   class="btn danger sm"
                   type="button"
-                  :disabled="u.locked || (u._count?.words ?? 0) > 0"
+                  :disabled="writing || u.locked || (u._count?.words ?? 0) > 0"
                   :title="(u._count?.words ?? 0) > 0 ? '请先移除下属单词' : '删除'"
                   v-if="!readOnly"
                   @click.stop="removeUnit(u.id)"
@@ -835,7 +929,9 @@ async function changeWordPage(delta: number) {
           @keyup.enter="searchWords"
         />
         <button class="btn ghost sm" type="button" @click="searchWords">搜索</button>
-        <span class="hint">共 {{ wordTotal }}</span>
+        <span class="hint" role="status">
+          {{ loadingWords ? '正在读取单词…' : waitingForSearch ? '条件已更改，请按回车或点搜索' : '共 ' + wordTotal + ' 个词' }}
+        </span>
       </div>
       <details v-if="unitId" class="word-import">
         <summary>批量导入与发布预览</summary>
@@ -885,10 +981,13 @@ async function changeWordPage(delta: number) {
             <option value="edited">仅变化</option>
             <option value="issue">疑问或缺素材</option>
           </select>
+          <p class="hint" role="status">当前筛选显示 {{ previewRows.length }} / {{ wordPreview.rows.length }} 条。发布范围仍为整批。</p>
+          <p class="hint" v-if="!previewRows.length">没有符合当前筛选的词条。</p>
           <ol>
-            <li v-for="row in previewRows" :key="row.number || row.after.spelling">
+            <li v-for="row in previewRows" :key="row.number || row.after.spelling" :value="row.number">
+              <strong>第 {{ row.number }} 行 · {{ row.needsChoice ? '待选择' : row.changed === false ? '未变' : row.before ? '更正' : '新增' }} · {{ row.after.spelling }}</strong>
               <div v-if="row.needsChoice" class="err">
-                第 {{ row.number }} 行同名，请在第五列填写词号或“新增”后再预览。<span
+                有同名词。请在第五列填写词号或“新增”后再预览。<span
                   v-for="c in row.candidates"
                   :key="c.id"
                   >{{ c.id }} · {{ c.meaning }}　</span
@@ -897,8 +996,8 @@ async function changeWordPage(delta: number) {
               <div v-if="row.media" class="hint">
                 {{ row.media.checkSentence ? '需核对词形' : '' }}
                 {{ row.media.audio ? '词音可用' : '无打包词音' }} ·
-                {{ row.media.exampleAudio ? '例句可听' : '无例句录音' }} ·
-                {{ row.media.translation || '暂无译句' }}
+                {{ row.after.example ? (row.media.exampleAudio ? '例句可听' : '无例句录音') : '未提供例句' }}
+                <span v-if="row.after.example"> · {{ row.media.translation || '暂无译句' }}</span>
                 <strong v-if="row.previousMedia?.exampleAudio && !row.media.exampleAudio"
                   >将失去原例句录音</strong
                 >
@@ -917,11 +1016,10 @@ async function changeWordPage(delta: number) {
                   :aria-label="`试听例句 · ${row.after.spelling} · ${wordPreview.title} · 第 ${row.number} 行`"
                 />
               </div>
-              <strong>{{ row.before ? '更正' : '新增' }} · {{ row.after.spelling }}</strong>
               <div v-if="row.before">
                 原释义：{{ row.before.meaning }} · {{ row.before.phonetic }} · {{ row.before.example }}
               </div>
-              <div>发布后：{{ row.after.meaning }} · {{ row.after.phonetic }} · {{ row.after.example }}</div>
+              <div>{{ row.needsChoice ? '待核对' : '本次内容' }}　{{ row.after.meaning }}<span v-if="row.after.phonetic"> · {{ row.after.phonetic }}</span><span v-if="row.after.example"> · {{ row.after.example }}</span></div>
             </li>
           </ol>
           <button
@@ -969,7 +1067,7 @@ async function changeWordPage(delta: number) {
         >
           保存单词
         </button>
-        <button class="btn ghost" type="button" @click="resetWordForm">清空表单</button>
+        <button class="btn ghost" type="button" @click="clearEditor">清空表单</button>
       </div>
       <div class="table-wrap" tabindex="0" style="margin-top: 12px">
         <table>
@@ -990,28 +1088,29 @@ async function changeWordPage(delta: number) {
               <td>{{ w.example }}</td>
               <td style="white-space: nowrap">
                 <button class="btn ghost sm" type="button" @click.stop="editWord(w)">编辑</button>
-                <button class="btn danger sm" type="button" v-if="!readOnly" @click.stop="removeWord(w.id)">
+                <button class="btn danger sm" type="button" v-if="!readOnly" :disabled="writing" @click.stop="removeWord(w.id)">
                   删除
                 </button>
               </td>
             </tr>
             <tr v-if="!words.length">
               <td colspan="5" class="hint">
-                {{ unitId ? '当前单元暂无单词' : '请先选择单元' }}
+                {{ !unitId ? '请先选择单元' : loadingWords ? '正在读取…' : waitingForSearch ? '等待查询' :
+                  error ? '尚未读取到列表，可重新搜索。' : wordQ.trim() ? '没有符合条件的单词' : '当前单元暂无单词' }}
               </td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="pager">
-        <button class="btn ghost sm" type="button" :disabled="wordPage <= 1" @click="changeWordPage(-1)">
+        <button class="btn ghost sm" type="button" :disabled="loadingWords || waitingForSearch || wordPage <= 1" @click="changeWordPage(-1)">
           上一页
         </button>
         <span>第 {{ wordPage }} 页</span>
         <button
           class="btn ghost sm"
           type="button"
-          :disabled="wordPage * wordPageSize >= wordTotal"
+          :disabled="loadingWords || waitingForSearch || wordPage * wordPageSize >= wordTotal"
           @click="changeWordPage(1)"
         >
           下一页

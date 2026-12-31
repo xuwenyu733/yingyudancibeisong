@@ -34,3 +34,18 @@
   .room-sync-recovery p{margin:3px 0;line-height:1.55}
 }
 .room-sync-backups{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:12px;background:#343d3355;box-sizing:border-box}.room-sync-backups .room-entry-message{margin:0;width:100%;max-height:100%;display:flex;flex-direction:column;min-height:0}.room-sync-backup-list{overflow:auto;overscroll-behavior:contain;min-height:0}.room-sync-backup-list article{padding:12px 0;border-top:1px solid #dce3ce}.room-sync-backups h1{margin:0}.room-sync-backups p{margin:6px 0}
+.room-sync-backups {grid-template-rows:minmax(0,1fr);padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.room-sync-backups .room-entry-message{overflow:hidden;background:#fffdf6;color:#304839}
+.room-sync-backups header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0}
+.room-sync-backups header h1{font-size:clamp(18px,4vw,23px)}
+.room-sync-backups .room-entry-message button{padding:9px 12px;margin:4px;color:#275842;touch-action:manipulation}
+.room-sync-backups button:disabled{opacity:.55;cursor:default}
+.room-sync-backups button:focus-visible,.room-sync-backups summary:focus-visible{outline:3px solid #24654e;outline-offset:-2px}
+.room-sync-backups .room-sync-backup-list{touch-action:pan-y;overflow-wrap:anywhere;font-size:14px;padding-right:4px}
+.room-sync-backups .recovery-versions.one-version{grid-template-columns:1fr;max-width:480px;margin-inline:auto}
+.room-sync-backups .room-entry-message output:not(:empty){border-top:1px solid #dce3ce;margin-top:6px;padding-top:6px;font-weight:600}
+.room-sync-backups .room-entry-message output{display:block;max-height:25%;overflow:auto;flex-shrink:0;color:#29452d;overflow-wrap:anywhere}
+@media(max-height:440px),(max-width:420px){
+ .room-sync-backups .room-entry-message{padding:8px 12px;line-height:1.4;font-size:14px}
+ .room-sync-backups .room-entry-message button{padding:8px 10px;margin:4px 6px 4px 0}
+}

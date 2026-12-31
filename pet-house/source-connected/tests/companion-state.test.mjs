@@ -25,7 +25,7 @@ test('pet and room names, outfits, sound and furniture design survive remount wi
   assert.equal(store.getState().memories['cloud-table'].by, '甜甜', '第一次带回家的来历不能被后续摆放覆盖');
 });
 
-test('v2.24: 好友名单默认四位、可增删、非法名单被拒绝', () => {
+test('v2.24: 故事角色默认四位、可增删、非法名单被拒绝', () => {
   const adapter = memory(), store = createCompanionStore({ adapter, key });
   assert.deepEqual(store.getState().friendNames, ['小桃子', '小石头', '小月亮', '豆豆']);
   assert.equal(store.update({ friendNames: ['小桃子', '小桃子', ' 新朋友 ', '新朋友'] }).ok, true);
@@ -35,7 +35,7 @@ test('v2.24: 好友名单默认四位、可增删、非法名单被拒绝', () =
   assert.equal(store.update({ friendNames: ['只留一位'] }).ok, true);
   const reloaded = createCompanionStore({ adapter, key }).getState();
   assert.deepEqual(reloaded.friendNames, ['只留一位'], '名单随存档持久化');
-  assert.equal(store.update({ friendNames: [] }).ok, true, '允许清空名单=暂不接待客人');
+  assert.equal(store.update({ friendNames: [] }).ok, true, '允许清空名单暂停自动故事');
   assert.deepEqual(store.getState().friendNames, []);
 });
 

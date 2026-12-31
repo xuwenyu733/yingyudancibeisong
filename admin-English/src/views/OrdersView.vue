@@ -17,16 +17,17 @@ if (typeof history.state?.family === 'string') {
   delete state.family
   history.replaceState(state, '')
 }
-const q = ref(fromReview ? session.takeReviewFamily() : '')
+const familyId = ref(fromReview ? session.takeReviewFamily() : '')
+const q = ref('')
 const reviewScope = ref(fromReview)
-const needsSearch = ref(fromReview && !q.value)
+const needsSearch = ref(fromReview && !familyId.value)
 const status = ref('')
 const loading = ref(false)
 const error = ref('')
 
 let until: string | undefined
 let requestId = 0
-watch([q, status], () => {
+watch([q, status, familyId], () => {
   requestId++
   rows.value = []
   page.value = 1
@@ -37,12 +38,13 @@ watch([q, status], () => {
   needsSearch.value = true
 }, { flush: 'sync' })
 async function load(target = page.value) {
-  if (reviewScope.value && !q.value.trim()) return
+  if (reviewScope.value && !familyId.value) return
   const id = ++requestId
   loading.value = true
   error.value = ''
   try {
     const res = await fetchOrders({
+      parentId: reviewScope.value ? familyId.value : undefined,
       q: q.value.trim() || undefined,
       status: status.value || undefined,
       until,
@@ -70,6 +72,7 @@ function search() {
 
 function showAllFamilies() {
   reviewScope.value = false
+  familyId.value = q.value = status.value = ''
   history.replaceState({ ...history.state, fromReview: false }, '')
   search()
 }
@@ -88,7 +91,9 @@ onMounted(() => {
     <div class="page-head">
       <div>
         <h1>历史订单</h1>
-        <p>搜索家庭编号 / 家长 / 套餐 / 单号，按状态筛选</p>
+        <p v-if="reviewScope && familyId" role="status">仅核对家庭尾号 {{ familyId.slice(-6) }} 的订单。筛选不会切换到其他家庭。</p>
+        <p v-else-if="reviewScope">核对范围已失效，可回看板重新选择家庭。</p>
+        <p v-else>可查家庭编号、家长、套餐或{{ session.isSuper ? '单号' : '完整单号' }}，按状态筛选。</p>
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
@@ -97,7 +102,9 @@ onMounted(() => {
         <input
           aria-label="查询订单"
           v-model="q"
-          placeholder="搜索家庭编号 / 家长 / 套餐 / 单号"
+          :disabled="reviewScope && !familyId"
+          autocomplete="off"
+          :placeholder="reviewScope ? '筛选这户的订单' : '家庭编号、家长、套餐或完整单号'"
           @keyup.enter="search"
         />
         <select aria-label="按订单状态筛选" v-model="status" @change="search">
@@ -108,8 +115,8 @@ onMounted(() => {
           <option value="failed">失败</option>
           <option value="closed">已关闭</option>
         </select>
-        <button class="btn ghost sm" type="button" @click="search">搜索</button>
-        <button v-if="reviewScope && !q.trim()" class="btn ghost sm" type="button" @click="showAllFamilies">
+        <button class="btn ghost sm" type="button" :disabled="reviewScope && !familyId" @click="search">搜索</button>
+        <button v-if="reviewScope" class="btn ghost sm" type="button" @click="showAllFamilies">
           查看全部家庭订单
         </button>
         <span class="hint" role="status">{{ loading ? '正在查询…' : needsSearch ? '待查询' : '共 ' + total }}</span>
@@ -158,7 +165,7 @@ onMounted(() => {
             </tr>
             <tr v-if="!rows.length && !loading && !error">
               <td colspan="7" class="hint">
-                {{ needsSearch ? (reviewScope && !q.trim() ? '请从核对申请重新打开，或输入新的查询条件。' : '条件已变化，请点击搜索。') : '暂无订单' }}
+                {{ needsSearch ? (reviewScope && !familyId ? '请从核对申请重新打开，或选择查看全部家庭订单。' : '条件已变化，请点击搜索。') : '暂无订单' }}
               </td>
             </tr>
           </tbody>

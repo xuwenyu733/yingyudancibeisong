@@ -13,6 +13,7 @@ export interface Child {
   grade: number;
   textbookId: string | null;
   newWordsPerDay?: number;
+  reviewLimitPerDay?: number;
   paceWithReviews?: boolean;
 }
 
@@ -138,6 +139,7 @@ export interface TodayTask {
   reviewLimit?: number;
   reviewDue?: number;
   reviewBacklog?: number;
+  reviewedToday?: number;
   newBatchSize?: number;
   reviewRemaining?: number;
   courseWords?: Array<{ id: string; unitId: string; review: boolean }>;
@@ -204,6 +206,7 @@ export interface ShopGoods {
   roomAction?: Record<string, unknown>;
   owned?: boolean;
   equipped?: boolean;
+  usable?: boolean;
 }
 
 export interface WrongWord extends Word {
@@ -234,6 +237,7 @@ export interface WeeklyReport {
   }>;
   upcoming?: { days: Array<{ day: string; count: number }>; carry: number; dailyLimit: number; recommended: number; target: number; adaptive: boolean; hasLearned: boolean };
   reviewLoad?: ReviewLoad;
+  practiceStats?: { distinctWords:number; reviewAttempts:number; recoveredWords:number };
   firstAttempts?: { independent: number; choice: number; hint: number; reading: number; unknown: number; missed: number };
   familyPractice?: { audioUrl?:string; id: string; spelling: string; meaning: string; reason: string }[];
   recallPace?: {tested:number; correct:number; shortenHardWords:boolean};
@@ -249,7 +253,7 @@ export interface WeeklyReport {
   accuracy: number;
   activeDays: number;
   streak: number;
-  wrongTop: { id?:string; audioUrl?:string; spelling: string; meaning: string; wrongCount: number; retired?: boolean }[];
+  wrongTop: { id?:string; audioUrl?:string; spelling: string; meaning: string; wrongCount: number; retired?: boolean; revised?: boolean; legacyMeaning?:boolean }[];
   daily: { date: string; count: number }[];
 }
 

@@ -40,6 +40,8 @@ const step=async(p,d,wrong=false)=>{
 const verifyPlanChange = async (editor, reader, index, requested, reminderTime) => {
   await click(editor, '家长入口');
   const goal = editor.locator('.goal-count select:visible').first();
+  const reviewLimit=editor.locator('.review-count select:visible').first();
+  const limit=index?6:40;
   const book = editor.locator('select[aria-label="当前教材"]:visible,select[aria-label="学习教材"]:visible').first();
   await book.locator('option').nth(1).waitFor({ state:'attached' });
   const time = editor.locator('select[aria-label="提醒时间"]:visible').first();
@@ -47,6 +49,7 @@ const verifyPlanChange = async (editor, reader, index, requested, reminderTime) 
     assert.equal(await time.evaluate(t => t.selectedOptions[0].textContent.trim()), '19:30');
   }
   await goal.selectOption({index:14});
+  await reviewLimit.selectOption({index:limit});
   const savedBook = editor.waitForResponse(r => r.url().endsWith('/textbook') && r.request().method()==='POST' && r.ok());
   await book.selectOption({index});
   await editor.locator('.guardian-account input:visible,input.guardian-account:visible').first().fill(user);
@@ -55,6 +58,7 @@ const verifyPlanChange = async (editor, reader, index, requested, reminderTime) 
   const saved = await (await savedBook).json();
   const changed = index ? 'pep-g3b-v1' : 'pep-g3a-v1';
   assert.equal(saved.textbookId, changed);
+  assert.equal(await reviewLimit.evaluate(node=>node.selectedIndex),limit);
   await editor.waitForFunction(() => document.querySelector('.goal-count select')?.selectedIndex===14 &&
     !document.querySelector('.goal-count select')?.disabled);
   const savedGoal = editor.waitForResponse(r=>r.url().endsWith('/daily-goal') && r.ok() && r.request().method()==='POST');
@@ -62,6 +66,7 @@ const verifyPlanChange = async (editor, reader, index, requested, reminderTime) 
   await editor.locator('.goal-save:visible').click();
   const plan = await (await savedGoal).json();
   assert.equal(plan.newWordsPerDay, requested);
+  assert.equal(plan.reviewLimitPerDay,limit);
   assert.equal(plan.paceWithReviews,true);
   const reminder = editor.waitForResponse(r=>r.url().endsWith('/reminders/enabled') && r.ok() && r.request().method()==='POST');
   await time.selectOption({label:reminderTime});
@@ -73,6 +78,8 @@ const verifyPlanChange = async (editor, reader, index, requested, reminderTime) 
   const today = await (await refreshed).json();
   assert.equal(today.child.textbookId, changed);
   assert.equal(today.child.newWordsPerDay, requested);
+  assert.equal(today.reviewLimit,limit);
+  assert.equal(today.child.reviewLimitPerDay,limit);
   await label(reader,index?'开始学 1 个词':'开始学 8 个词').waitFor();
   await reader.getByText(index?/三年级下册/:/三年级上册/).filter({visible:true}).first().waitFor();
   await click(editor,editor===pc?'返回孩子的学习页':'‹ 返回孩子的学习页');
@@ -172,7 +179,7 @@ await pc.waitForURL(/result/,{timeout:12000});
 console.log('PASS receipt at both devices');
 const {makeOfflineArchive}=await import('../backend-English/dist/children/offline-archive.js');
 const fromDevice={id:'qa-'+randomBytes(8).toString('hex'),nickname:'原设备',grade:1,
-  textbookId:'pep-g1a-v1',newWordsPerDay:7,paceWithReviews:true};
+  textbookId:'pep-g1a-v1',newWordsPerDay:7,paceWithReviews:true,reviewLimitPerDay:9};
 const row={word:first.words[0],createdAt:new Date(Date.now()-86400000),nextReviewAt:new Date(),box:1};
 const archive=makeOfflineArchive(fromDevice,[row],[]);
 let transferred;
@@ -182,7 +189,7 @@ for (const p of [h5,pc]) {
   const before=await (await children).json();
   assert.equal(before.currentChildId,first.childId);
   assert.equal(before.items.length,p===pc?2:1);
-  if (p===pc) assert(before.items.some(child=>child.id===transferred));
+  if (p===pc) assert(before.items.some(child=>child.id===transferred && child.reviewLimitPerDay===9));
   await click(p,'家庭账号恢复与小屋权限');
   assert.equal(await label(p,'绑定当前家庭').count(),0);
   await click(p,'家庭账号恢复与小屋权限');
@@ -193,8 +200,12 @@ for (const p of [h5,pc]) {
   };
   await pick(Buffer.from('{}'));
   await p.getByText(/请使用旧离线版从家长中心导出的学习文件/).first().waitFor();
+  await pick(Buffer.from(JSON.stringify({...archive,reviewLimitPerDay:11})));
+  await p.getByText(/文件内容或版本不匹配/).first().waitFor();
+  assert.equal(await label(p,'确认迁入新档案').count(),0);
   await pick(Buffer.from(JSON.stringify(archive)));
   await label(p,'原设备 · 1 年级 · 已学 1 词').waitFor();
+  await p.getByText(/计入复习上限 9 题/).first().waitFor();
   const fields=p.locator('.device-fields:visible input:visible');
   await fields.nth(0).fill(user);
   await fields.nth(1).fill(password);
@@ -265,6 +276,7 @@ for(const phone of [false,true]){
    const list=await (await changed).json();
    assert.equal(list.items.length,1);
    assert.equal(list.currentChildId,imported.childId);
+   assert.equal(list.items.find(c=>c.id===imported.childId).reviewLimitPerDay,9);
    console.log('PASS first child from offline transfer',phone?'H5':'PC');
  }finally{await fresh.context().close();}
 }

@@ -10,7 +10,7 @@ import { shanghaiDate } from '../common/day';
 import { PrismaService } from '../prisma/prisma.service';
 import { EXTRA_PREFIX, gradeUnitTest, isUnitTest, openUnitTest, unitCoverage } from './unit-test';
 import { StartPracticeDto } from './dto/start-practice.dto';
-import { judgeZhToEn } from './answer-judge';
+import { contextTarget, judgeZhToEn } from './answer-judge';
 import { gradedUsage, toPublicWord } from '../common/word';
 import {
   AttemptRecord,
@@ -170,6 +170,7 @@ export class StudyService {
       reviewLimit,
       reviewDue: reviewWords.length,
       reviewBacklog: Math.max(0, totalDue - reviewWords.length),
+      reviewedToday: usedToday,
       reviewRemaining: reviewSlots,
       // A parent's daily goal is a total, not a single unbroken round.
       newBatchSize: Math.min(newWords.length, practiceBatchSize(child.grade)),
@@ -536,7 +537,7 @@ export class StudyService {
         const answer = dto.answers[index];
         if (answer.wordId !== word.id || !answer.answer?.trim()) throw new BadRequestException('提交的题目与本组练习不符');
         const existing = reviews.get(word.id) ?? null;
-        const target=word.exercise==='context'&&word.contextAnswer?word.contextAnswer:word.spelling;
+        const target=word.exercise==='context' ? contextTarget(word) : word.spelling;
         const correct = word.exercise !== 'read' && word.exercise !== 'listen'
           ? judgeZhToEn(answer.answer, target, [], word.meaning, word.exercise === 'write', word.exercise !== 'tiles',
             word.exercise === 'context' ? word.contextPrompt : undefined)

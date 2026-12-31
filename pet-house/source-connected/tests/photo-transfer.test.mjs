@@ -1,5 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+test('browser export never includes a private caption in the filename and always releases the anchor',async()=>{
+  let target,removed=0,deny=false;
+  const doc={defaultView:{},createElement:()=>({
+    click(){target=this.download;if(deny)throw Error('dismissed')},
+    remove(){removed++},
+  }),body:{append(){}}};
+  const options={doc,title:'不可带出名称',image:'data:image/jpeg;base64,AA=='};
+  assert((await exportLifePhoto(options)).ok);
+  assert.match(target,/^WordQuest-postcard-\d{17}\.jpg$/);
+  deny=true;
+  await assert.rejects(exportLifePhoto(options),/dismissed/);
+  assert.equal(removed,2);
+});
+
 import {exportLifePhoto,recoverPhotoTransfers} from '../life-photo.mjs';
 
 function fixture(reason='',clean=true){

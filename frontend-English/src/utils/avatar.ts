@@ -1,3 +1,5 @@
+import {nicknameInitial} from './child-creation-request'
+
 export interface AvatarOption {
   id: string
   label: string
@@ -13,7 +15,7 @@ export const AVATAR_OPTIONS: AvatarOption[] = [
 ]
 
 export function avatarDataUrl(option: AvatarOption, name = '词') {
-  const letter = (Array.from(name.trim())[0] || '词').toUpperCase()
+  const letter = (nicknameInitial(name) || '词')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const svg = `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
@@ -25,7 +27,8 @@ export function avatarDataUrl(option: AvatarOption, name = '词') {
 }
 
 export function resolveAvatar(name?: string, childId?: string) {
-  const id = childId ? localStorage.getItem('wq_avatar_id:' + childId) : null
+  let id:string|null=null
+  try{if(childId)id=localStorage.getItem('wq_avatar_id:' + childId)}catch{ /* use the default colour */ }
   const option = AVATAR_OPTIONS.find((item) => item.id === id) || AVATAR_OPTIONS[0]
   return avatarDataUrl(option, name || '词')
 }

@@ -48,6 +48,8 @@
 .room-language-feedback{min-height:18px;color:#405f51}
 .room-language-footer{grid-column:1/-1;color:#526855}
 .room-language-footer p{margin:0}
+.room-language-footer[data-unsaved=true]{background:#fff4d7;border:1px solid #d2ae65;border-radius:14px;padding:10px;color:#654316}
+.room-language-footer[data-unsaved=true] button{min-height:44px;margin-top:6px}
 .room-language-done{grid-column:1/-1}
 .room-language-done ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
 .room-language-done li{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid #e5e8d8;padding:6px 0}

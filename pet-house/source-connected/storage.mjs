@@ -19,6 +19,18 @@ export function acquireStorageLock(adapter, keys) {
   return () => { if (released) return; released = true; requested.forEach(key => held.delete(key)); };
 }
 
+// Some embedded hosts implement setItem as a no-op when storage is disabled.
+// A synchronous adapter is durable only after the exact value can be read back.
+export function writeVerified(adapter,key,raw) {
+  if(typeof adapter?.getItem!=='function')throw new TypeError('当前设备无法核对保存结果');
+  const saved=raw===null?adapter.removeItem(key):adapter.setItem(key,raw);
+  if(saved&&typeof saved.then==='function'){
+    Promise.resolve(saved).catch(()=>{});
+    throw new TypeError('小屋需要同步存储');
+  }
+  if(adapter.getItem(key)!==raw)throw new Error('设备没有保留这次修改，请检查剩余空间。');
+}
+
 const encoder = new TextEncoder();
 /** 字符串的 UTF-8 字节数（与 localStorage 存储口径一致的近似值）。 */
 export function estimateBytes(value) {

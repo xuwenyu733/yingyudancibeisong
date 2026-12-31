@@ -93,6 +93,18 @@ export function caseMismatch(answer: string, expected: string): boolean {
   const tokens = answer.trim().split(/\s+/);
   return required.split(/\s+/).some((word, i) => /^[A-Z]/.test(word) && !/^[A-Z]/.test(tokens[i] || ''));
 }
+// An authored phrase may hide one ordinary word from the start of a
+// printed sentence ("Fill ..."), not a proper name. Compare it to the
+// matching lower-case dictionary token; keep the printed form for reading.
+export function contextTarget(word: { spelling: string; contextPrompt?: string; contextAnswer?: string }) {
+  const printed = word.contextAnswer;
+  if (!printed) return word.spelling;
+  const lower = printed.toLowerCase();
+  if (/^[A-Z][a-z]+$/.test(printed) && /^[\s"'“‘(]*_____/.test(word.contextPrompt ?? '') &&
+      word.spelling.split(/\s+/).includes(lower)) return lower;
+  return printed;
+}
+
 export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false, contextPrompt?: string) {
   // 'practice' is also a US verb. 'practise' is never the noun.
   const typed = value.normalize('NFKC').trim();
@@ -116,7 +128,7 @@ export function matchesPracticeSpelling(value: string, expected: string, meaning
     const attempt = spellingForm(plain, form);
     return (!checkCase || !caseMismatch(plain, form)) &&
       (attempt === target || (allowPronouns && matchesPhrase(attempt, target)));
-  }) || (expected.includes('/') && input === normalizeSpelling(expected));
+  }) || (expected.includes('/') && typed === expected.normalize('NFKC').trim());
 }
 
 function spellingTemplate(spelling: string) {
@@ -126,17 +138,62 @@ function spellingTemplate(spelling: string) {
 // The palette only contains letters and digits. Restore fixed spaces,
 // apostrophes and punctuation for display, persistence and server grading.
 export function formatTileAnswer(spelling: string, typed: string) {
-  const template = spellingTemplate(spelling);
+  const template = spelling.split('/')[0].trim().normalize('NFC');
   const letters = spellingTemplate(typed).replace(/[^a-z0-9]/g, '');
   if (!letters) return '';
   let result = '', index = 0, punctuation = '';
   for (const symbol of template) {
-    if (!/[a-z0-9]/.test(symbol)) { punctuation += symbol; continue; }
+    const base=spellingTemplate(symbol);
+    if (!/^[a-z0-9]$/.test(base)) { punctuation += symbol; continue; }
     if (index >= letters.length) return result;
-    result += punctuation + letters[index++];
+    const letter=letters[index++];
+    // A child cannot choose capitals or accents from the lower-case bank.
+    // Restore only the printed form, never replace an incorrectly picked letter.
+    result += punctuation + (base===letter ? symbol : /[A-Z]/.test(symbol) ? letter.toUpperCase() : letter);
     punctuation = '';
   }
   return result + punctuation + letters.slice(index);
+}
+
+// Only claim letter keys while focus is inside the tile panel. Use the
+// same controls as touch input, preserving duplicate tiles and saved order.
+export function installTileKeyboard(root:HTMLElement) {
+  function onKey(event:KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+        !(event.target instanceof HTMLElement) || event.target.closest('input,textarea,[contenteditable="true"]'))return;
+    const panel=event.target.closest<HTMLElement>('.tiles-box');
+    if (!panel || !root.contains(panel))return;
+    const answer=panel.querySelector<HTMLElement>('.tile-answer');
+    const key=event.key;
+    let button:HTMLElement|null|undefined;
+    if (/^[a-z0-9]$/i.test(key)) {
+      button=Array.from(panel.querySelectorAll<HTMLElement>('.tile-key')).find(node=>
+        node.dataset.letter===key.toLowerCase() && !node.matches('[disabled],[aria-disabled="true"]'));
+    } else if(key==='Backspace'){
+      button=panel.querySelector<HTMLElement>('.tile-edit button, .tile-edit uni-button');
+    } else if(key==='Enter' && answer===event.target){
+      button=panel.parentElement?.querySelector<HTMLElement>('.write-box .btn');
+    } else return;
+    event.preventDefault();
+    if(event.repeat || !button || button.matches('[disabled],[aria-disabled="true"]'))return;
+    if(answer!==event.target) answer?.focus({preventScroll:true});
+    button.click();
+  }
+  function onClick(event:MouseEvent){
+    if(event.detail!==0 || !(event.target instanceof Element))return;
+    const tile=event.target.closest<HTMLElement>('.tile-key,.tile-edit button,.tile-edit uni-button');
+    // Keyboard activation disables the pressed tile. Keep subsequent Tab
+    // presses inside this question rather than returning to the document.
+    if(tile && document.activeElement===tile) {
+      tile.closest('.tiles-box')?.querySelector<HTMLElement>('.tile-answer')?.focus({preventScroll:true});
+    }
+  }
+  root.addEventListener('keydown',onKey,true);
+  root.addEventListener('click',onClick,true);
+  return ()=>{
+    root.removeEventListener('keydown',onKey,true);
+    root.removeEventListener('click',onClick,true);
+  };
 }
 
 // A deterministic scramble is stable when the device restores the current question.

@@ -306,6 +306,8 @@ test('weekly reports distinguish an empty week and bound long phrases and word c
   report.studiedCount = report.daily[6].count = 3;
   report.wrongTop = [1,2,3].map(i => ({spelling:'environmental protection', meaning:'保护环境'.repeat(10), wrongCount:i}));
   assert.equal(weeklyAccuracy(report),'0%');
+  assert.equal(weeklyAccuracy({...report,accuracy:null}),'—');
+  assert.equal(weeklyAccuracy({...report,accuracy:102}),'—');
   paintWeeklyPoster(pen, {title:'孩子的学习周报',report, familyOnly:true});
   assert.equal(bars.length, 1);
   assert.ok(labels.every(x => x.x >= 0 && x.right <= 600 && x.y < 900));
@@ -316,6 +318,24 @@ test('weekly reports distinguish an empty week and bound long phrases and word c
   assert(labels.some(x=>x.value.includes('成长周记')));
   assert(!labels.some(x=>/昵称|答错|正确率|%/.test(x.value)));
   for (const word of report.wrongTop) assert(!labels.some(x=>x.value.includes(word.spelling)));
+  report.wrongWordCount=5;
+  report.wrongTop=[{...report.wrongTop[0],retired:true,revised:true}];
+  labels.length=0;
+  paintWeeklyPoster(pen,{title:'家庭核对',report,familyOnly:true});
+  assert(labels.some(x=>x.value.includes('作答时版本')));
+  assert(!labels.some(x=>x.value.includes('已下架')));
+  assert(labels.some(x=>x.value.includes('请勿公开')));
+  report.wrongTop=[];
+  labels.length=0;
+  paintWeeklyPoster(pen,{title:'家庭核对',report,familyOnly:true});
+  assert(labels.some(x=>x.value.includes('有错词')));
+  assert(!labels.some(x=>x.value.includes('没有答错')));
+  labels.length=0;
+  paintWeeklyPoster(pen,{title:'家庭核对',report});
+  assert(!labels.some(x=>/错词|家庭|已下架|作答时版本/.test(x.value)));
+  labels.length=0;
+  paintWeeklyPoster(pen,{title:'跨年周报',report:{...report,daily:[report.daily[0]],period:{start:'2025-12-26',end:'2026-01-01'}}});
+  assert(labels.some(x=>x.value.startsWith('2025-12-26')));
 });
 
 test('local voice can take over mid-recording without a false timeout, duplicate readiness, or stale cancellation', async () => {
@@ -448,8 +468,12 @@ test('published school books cover each semester with playable spelling in origi
 });
 
 test('spelling drills restore punctuation, accept regional spellings and reject extra letters', () => {
-  assert.equal(formatTileAnswer('T-shirt', 'tshirt'), 't-shirt');
-  assert.equal(formatTileAnswer("I’m fine.", 'imfine'), "i’m fine.");
+  assert.equal(formatTileAnswer('T-shirt', 'tshirt'), 'T-shirt');
+  assert.equal(formatTileAnswer('T-shirt', 'st'), 'S-t');
+  assert.equal(formatTileAnswer('WHO','who'),'WHO');
+  assert.equal(formatTileAnswer('café','cafe'),'café');
+  assert.equal(formatTileAnswer('café','cafa'),'cafa');
+  assert.equal(formatTileAnswer("I’m fine.", 'imfine'), "I’m fine.");
   assert.ok(matchesPracticeSpelling("I'm fine", 'I’m fine.'));
   assert.ok(matchesPracticeSpelling('color', 'colour'));
   assert.ok(!matchesPracticeSpelling('colourr', 'colour'));
@@ -457,6 +481,31 @@ test('spelling drills restore punctuation, accept regional spellings and reject 
   assert.equal(formatTileAnswer("what's up", 'whats'), "what's");
 });
 
+test('the same meaning cannot be marked wrong solely because another unit uses a synonym or a placeholder',()=>{
+  const books=JSON.parse(text('backend-English/src/data/pep-v1.json'));
+  for(const [book,ix,left,right] of [
+    ['pep-g7b-v1',1,'look after','take care of'],
+    ['pep-g9-all-v1',11,'disappoint','let down'],
+    ['pep-g9-all-v1',1,'attention','pay attention to'],
+  ]){
+    const options=books.find(b=>b.id===book).units[ix-1].words.map(([spelling,meaning])=>({spelling,meaning}));
+    const pair=[left,right].map(spelling=>options.find(w=>w.spelling===spelling));
+    assert.ok(pair.every(Boolean));
+    assert.equal(treasureRound(pair).length,1,left);
+    for(const field of ['meaning','spelling'])for(const index of [0,1]){
+      const choices=practiceChoices('clarity',pair,index,field,false,'',options,7);
+      assert.equal(new Set(choices).size,4);
+      assert.ok(!choices.includes(pair[1-index][field]));
+      assert.ok(choices.includes(pair[index][field]));
+    }
+  }
+  const deck=(s,t)=>treasureRound([{spelling:s,meaning:'甲'},{spelling:t,meaning:'乙'}]);
+  for(const [first,second] of [['color','colour'],["it's",'it’s'],['T-shirt','T‑shirt'],['theatre','theater'],
+    ['cafe','café'],['U.S.A.','USA'],['take care','take  care']])
+    assert.equal(deck(first,second).length,1);
+  for(const [first,second] of [['he','she'],['turn on','turn off'],['big','small']])
+    assert.equal(deck(first,second).length,2);
+});
 test('matching cards use unambiguous distractors and can rotate synonymous words', () => {
   const card = (spelling, meaning) => ({ spelling, meaning });
   const hi = card('hi', '嗨（打招呼）'), hello = card('hello', '你好（问候）'), bye = card('bye', '再见');
@@ -486,6 +535,8 @@ test('a greeting cannot be opposed to its annotated synonym and distractors reta
     ['J. K. Rowling','J.K. Rowling',true], ['IM Pei','I. M. Pei',true],
   ]) assert.equal(matchesPracticeSpelling(typed, word), correct, typed);
   assert.match(spellingFeedback('wa.ter','water'), /不用加点/);
+  assert.equal(matchesPracticeSpelling('us/uk','US/UK','',false,true),false);
+  assert.equal(matchesPracticeSpelling('UK','US/UK','',false,true),true);
   assert.equal(matchesPracticeSpelling('everyday', 'every day'), false);
   assert.equal(matchesPracticeSpelling('Every   day', 'every day'), true);
   assert.equal(matchesPracticeSpelling('a long', 'along'), false);
@@ -601,7 +652,10 @@ test('all ambiguous school meanings have distinct Chinese-only usage prompts', (
   }
   const ambiguous = [...scope].filter(([, words]) => words.size > 1);
   assert.equal(ambiguous.length, 159);
-  assert.equal(rows.length, 333);
+  // Preserve all original exact-meaning groups. The remaining notes cover
+  // overlapping (not textually identical) glosses in and across lessons.
+  assert.equal(rows.filter(([, meaning]) => scope.get(meaning)?.size > 1).length, 333);
+  assert.equal(rows.length, 400);
   for (const [meaning, words] of ambiguous) {
     assert.deepEqual(new Set(rows.filter(row => row[1] === meaning).map(row => row[0])), words);
   }

@@ -37,12 +37,13 @@ export class OfflineImportService {
     }
     const result=(replayed:boolean)=>({childId:id,replayed,count:f.count});
     const already=async()=>{
-      const current=await this.db.child.findUnique({where:{id},select:{parentId:true,creationRequestFingerprint:true,newWordsPerDay:true,grade:true,_count:{select:{reviewStates:true}}}});
+      const current=await this.db.child.findUnique({where:{id},select:{parentId:true,creationRequestFingerprint:true,newWordsPerDay:true,grade:true,reviewLimitPerDay:true,_count:{select:{reviewStates:true}}}});
       if(!current)return false;
       if(current.parentId!==parent.id)throw new ConflictException('档案已变化，请重新核对。');
       if(current.creationRequestFingerprint!==f.checksum)throw new ConflictException(
         '这份离线档案以前已迁入。为保留两边的新记录，没有覆盖当前进度。现档 '+current.grade+' 年级、'+current._count.reviewStates+' 词、每天 '+current.newWordsPerDay+
-        ' 词。文件 '+f.grade+' 年级、'+f.count+' 词、每天 '+f.newWordsPerDay+' 词。请先保留文件。');
+        ' 个新词、复习上限 '+current.reviewLimitPerDay+' 题。文件 '+f.grade+' 年级、'+f.count+' 词、每天 '+f.newWordsPerDay+
+        ' 个新词、复习上限 '+(f.reviewLimitPerDay??40)+' 题。相同数量也可能有不同的复习日期或错词，请先保留文件。');
       return true;
     };
     if(await already())return result(true);
@@ -77,7 +78,8 @@ export class OfflineImportService {
         const book=await tx.textbook.findFirst({where:{id:textbookId,grade:f.grade}});
         if(!book)throw new BadRequestException('教材版本或年级不匹配，未导入。');
         await tx.child.create({data:{id,parentId:parent.id,nickname:f.nickname.trim(),grade:f.grade,textbookId,
-          archiveSource:f.source,newWordsPerDay:f.newWordsPerDay,paceWithReviews:f.paceWithReviews,creationRequestFingerprint:f.checksum}});
+          archiveSource:f.source,newWordsPerDay:f.newWordsPerDay,paceWithReviews:f.paceWithReviews,
+          reviewLimitPerDay:f.reviewLimitPerDay??40,creationRequestFingerprint:f.checksum}});
         // A new family can start from its old device. A different child
         // selected or created concurrently must keep its selection.
         if(!parent.currentChildId) {

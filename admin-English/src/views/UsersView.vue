@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, computed, watch } from 'vue'
+import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { beijingTime } from '../beijing-time'
 import { creditWallet, fetchChildren, fetchParents, manualCredits } from '../api'
 import { AdminRequestError } from '../api/http'
@@ -9,6 +9,17 @@ import type { ChildRow, ParentRow } from '../types'
 const session = useSessionStore()
 const parents = ref<ParentRow[]>([])
 const children = ref<ChildRow[]>([])
+const visibleId = ref('')
+function hideId() { visibleId.value = '' }
+watch(children, hideId, { flush: 'sync' })
+onMounted(() => {
+  document.addEventListener('visibilitychange', hideId)
+  window.addEventListener('pagehide', hideId)
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', hideId)
+  window.removeEventListener('pagehide', hideId)
+})
 const parentTotal = ref(0)
 const childTotal = ref(0)
 const parentPage = ref(1)
@@ -26,23 +37,54 @@ const creditForm = ref({ childId: '', amount: 10, reason: '后台手动加积分
 type Credit = typeof creditForm.value & { eventId: string }
 const receiptKey = 'wq-admin-credit:' + session.user?.id
 const pending = ref<Credit | null>(null)
-try {
-  const saved = JSON.parse(sessionStorage.getItem(receiptKey) || 'null')
-  if (
-    typeof saved?.childId === 'string' &&
-    typeof saved.reason === 'string' &&
-    typeof saved.eventId === 'string' &&
-    Number.isSafeInteger(saved.amount) &&
-    saved.amount > 0
-  ) {
-    pending.value = saved
-    creditForm.value = { childId: saved.childId, amount: saved.amount, reason: saved.reason }
+const receiptDamaged = ref(false)
+let unreadable: string | null = null
+const visibleText = (value: string) => /[^\s\p{Cf}\p{M}\u2800\u3164\uffa0]/u.test(value)
+const reasonOK = computed(() => visibleText(creditForm.value.reason))
+if (session.isSuper) {
+  try {
+    const raw = sessionStorage.getItem(receiptKey)
+    if (raw !== null) {
+      unreadable = raw
+      const saved = JSON.parse(raw)
+      if (typeof saved?.childId !== 'string' || !saved.childId.trim() ||
+          typeof saved.reason !== 'string' || !visibleText(saved.reason) || saved.reason.length > 200 ||
+          typeof saved.eventId !== 'string' || !saved.eventId.trim() || saved.eventId.length > 200 ||
+          !Number.isSafeInteger(saved.amount) || saved.amount < 1 || saved.amount > 2147483647) {
+        throw new Error()
+      }
+      pending.value = saved
+      creditForm.value = { childId: saved.childId, amount: saved.amount, reason: saved.reason }
+      unreadable = null
+    }
+  } catch {
+    receiptDamaged.value = true
   }
-} catch {
-  /* A new operation checks that it can persist before sending. */
+}
+function clearDamaged() {
+  if (!receiptDamaged.value || !confirm('已核对上次发放的入账情况？仅清除本机读不出的记录，不会添加或撤回任何积分。')) return
+  try {
+    if (sessionStorage.getItem(receiptKey) !== unreadable) {
+      error.value = '本机记录已变化，请重新打开本页再核对。'
+      return
+    }
+    sessionStorage.removeItem(receiptKey)
+    if (sessionStorage.getItem(receiptKey) !== null) throw new Error()
+    receiptDamaged.value = false
+    unreadable = null
+    error.value = ''
+  } catch {
+    error.value = '本机存储暂时不可用，请先恢复存储再核对记录。'
+  }
 }
 
 const target = computed(() => children.value.find((c) => c.id === creditForm.value.childId))
+const maxCredit = computed(() => Math.max(0,2147483647-(target.value?.balance??0)))
+const lookupDay = ref('')
+const next = ref<string>()
+const lookupAmount = ref<number>()
+const receipt = ref<Credit & { balance?: number; blocked?: boolean }>()
+const copied = ref('')
 const lookup = ref('')
 const records = ref<Awaited<ReturnType<typeof manualCredits>>['items']>()
 const lookupNote = ref('')
@@ -51,11 +93,19 @@ const parentError = ref('')
 let receiptVersion = 0
 watch(
   () => creditForm.value.childId,
-  (next, prior) => {
+  (selected, prior) => {
     receiptVersion++
+    lookupDay.value=''
+    lookupAmount.value=undefined
+    next.value=undefined
+    if (selected && selected!==prior) {
+      receipt.value=undefined
+      copied.value=''
+      message.value=''
+    }
     records.value = undefined
     lookupNote.value = lookup.value = ''
-    if (!pending.value && prior && prior !== next) {
+    if (!pending.value && prior && prior !== selected) {
       creditForm.value.amount = 10
       creditForm.value.reason = '后台手动加积分'
     }
@@ -71,15 +121,14 @@ watch(
   },
   { flush: 'sync' },
 )
-const receipt = ref<Credit & { balance?: number; blocked?: boolean }>()
-const copied = ref('')
 async function copyReceipt() {
-  if (!receipt.value) return
+  const number = receipt.value?.eventId
+  if (!number) return
   try {
-    await navigator.clipboard.writeText(receipt.value.eventId)
-    copied.value = '编号已复制'
+    await navigator.clipboard.writeText(number)
+    if (receipt.value?.eventId===number) copied.value = '编号已复制'
   } catch {
-    copied.value = '请选中编号复制'
+    if (receipt.value?.eventId===number) copied.value = '请选中编号复制'
   }
 }
 const unsearched = ref(false)
@@ -118,9 +167,6 @@ watch(
   },
   { flush: 'sync' },
 )
-const lookupDay = ref(''),
-  next = ref<string>(),
-  lookupAmount = ref<number>()
 watch([lookupAmount, lookupDay], () => {
   receiptVersion++
   records.value = undefined
@@ -129,6 +175,11 @@ watch([lookupAmount, lookupDay], () => {
 })
 async function checkHistory(append = false) {
   if (!target.value && !pending.value) return
+  if (lookupAmount.value!=null && String(lookupAmount.value)!=='' &&
+    (!Number.isSafeInteger(lookupAmount.value)||lookupAmount.value<1||lookupAmount.value>2147483647)){
+    lookupNote.value='请填写有效的正整数积分数量，或留空查全部金额。'
+    return
+  }
   const version = ++receiptVersion
   if (!append) {
     records.value = undefined
@@ -284,13 +335,17 @@ function clearCredit() {
 }
 
 async function doCredit() {
-  if (crediting.value || !session.isSuper) return
+  if (crediting.value || !session.isSuper || receiptDamaged.value) return
   if (!pending.value && (!target.value || loading.value)) {
     error.value = '请在当前列表重新选择要加分的孩子。'
     return
   }
   const { childId, amount, reason } = pending.value || creditForm.value
-  if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !reason.trim()) {
+  if(!pending.value && amount>maxCredit.value){
+    error.value='积分余额会超过上限，请核对数量。本次没有发放。'
+    return
+  }
+  if (!childId.trim() || !Number.isSafeInteger(amount) || amount < 1 || !visibleText(reason)) {
     error.value = '请填写孩子 ID、正整数积分和发放原因'
     return
   }
@@ -302,7 +357,9 @@ async function doCredit() {
         n.toString(16).padStart(2, '0'),
       ).join('')
       const operation = { childId: childId.trim(), amount, reason: reason.trim(), eventId }
-      sessionStorage.setItem(receiptKey, JSON.stringify(operation))
+      const line=JSON.stringify(operation)
+      sessionStorage.setItem(receiptKey, line)
+      if(sessionStorage.getItem(receiptKey)!==line)throw new Error()
       pending.value = operation
     } catch {
       error.value = '无法保存操作编号，本次没有发放。请检查浏览器存储后再试。'
@@ -317,6 +374,9 @@ async function doCredit() {
       reason: operation.reason,
       eventId: operation.eventId,
     })
+    // Keep the same local receipt when a gateway returns incomplete JSON.
+    if(!result||typeof result.applied!=='boolean'||result.delta!==operation.amount||
+      !Number.isSafeInteger(result.balance)||result.balance<0)throw new Error()
     receipt.value = { ...operation, balance: result.balance }
     copied.value = ''
     clearCredit()
@@ -328,7 +388,7 @@ async function doCredit() {
       error.value = '列表暂时无法刷新，积分已入账，请勿重新发放。'
     }
   } catch (e) {
-    if (e instanceof AdminRequestError && e.status >= 400 && e.status < 500 && e.status !== 408) {
+    if (e instanceof AdminRequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
       if (e.status === 409) {
         receipt.value = { ...operation, blocked: true }
         copied.value = ''
@@ -358,6 +418,10 @@ async function doCredit() {
 
     <div v-if="session.isSuper" class="panel" style="margin-bottom: 14px">
       <div class="toolbar"><strong>手动加积分</strong></div>
+      <div v-if="receiptDamaged" role="alert" class="err">
+        上次发放的本机记录无法读取。请先选中对应的孩子，核对人工加分记录，避免重复发放。
+        <button type="button" class="btn line" @click="clearDamaged">已核对，清除损坏记录</button>
+      </div>
       <div v-if="receipt" class="receipt">
         <strong>{{ receipt.blocked ? '该编号存在冲突，请核对原单，勿重复发放' : '发放回单' }}</strong>
         · 档案尾号 {{ receipt.childId.slice(-6) }} · {{ receipt.blocked ? '申请' : '入账' }}
@@ -374,13 +438,13 @@ async function doCredit() {
       </p>
       <p v-else-if="!pending" class="hint">请先在下方孩子列表选中并核对档案。</p>
       <p v-if="pending" style="overflow-wrap: anywhere">
-        原操作编号 {{ pending.eventId }} · 孩子 {{ pending.childId }} · {{ pending.amount }} 分
+        原操作编号 {{ pending.eventId }} · 档案尾号 {{ pending.childId.slice(-6) }} · {{ pending.amount }} 分
       </p>
       <p v-if="pending && !crediting" role="status">上次发放结果待确认，请用原操作编号核对。</p>
       <div class="form-grid">
         <label>
           孩子 ID
-          <input :disabled="crediting || !!pending" v-model="creditForm.childId" list="child-ids" />
+          <input autocomplete="off" :disabled="crediting || !!pending" v-model="creditForm.childId" list="child-ids" />
           <datalist id="child-ids">
             <option v-for="c in children" :key="c.id" :value="c.id">
               {{ c.nickname }}
@@ -392,6 +456,7 @@ async function doCredit() {
             :disabled="crediting || !!pending"
             ref="creditInput"
             v-model.number="creditForm.amount"
+            :max="pending ? 2147483647 : maxCredit"
             type="number"
             min="1"
         /></label>
@@ -407,17 +472,21 @@ async function doCredit() {
           crediting ||
           (!pending && (!target || loading)) ||
           !creditForm.childId.trim() ||
-          !creditForm.reason.trim() ||
+          receiptDamaged || !reasonOK ||
           !Number.isSafeInteger(creditForm.amount) ||
-          creditForm.amount < 1
+          creditForm.amount < 1 || (!pending && creditForm.amount > maxCredit)
         "
       >
         {{ crediting ? '核对中…' : pending ? '核对并完成发放' : '发放积分' }}
       </button>
+      <p v-if="!pending && !reasonOK" class="err" role="alert">请填写看得见的发放原因。</p>
+      <p v-if="target && !pending && creditForm.amount > maxCredit" role="alert" class="err">
+        余额将超过上限。本次最多可发放 {{ maxCredit }} 分。
+      </p>
       <details v-if="target || pending" style="margin-top: 12px">
         <summary>查这位孩子的人工加分记录</summary>
         <div class="toolbar">
-          <input aria-label="操作编号" v-model="lookup" placeholder="留空查最近 20 笔" maxlength="200" />
+          <input autocomplete="off" aria-label="操作编号" v-model="lookup" placeholder="留空查最近 20 笔" maxlength="200" />
           <button class="btn line" type="button" @click="checkHistory()">只查入账结果</button>
           <input type="date" aria-label="按北京时间查账" v-model="lookupDay" />
           <input
@@ -449,7 +518,7 @@ async function doCredit() {
       <div class="toolbar">
         <strong>家长</strong><span role="alert" class="err" v-if="parentError">{{ parentError }}</span>
         <input
-          aria-label="搜索家长"
+          aria-label="搜索家长" autocomplete="off"
           v-model="parentQ"
           placeholder="昵称 / 完整账号标识 / ID"
           @keyup.enter="searchParents"
@@ -504,7 +573,7 @@ async function doCredit() {
       <div class="toolbar">
         <strong>孩子</strong><span role="alert" class="err" v-if="childError">{{ childError }}</span>
         <input
-          aria-label="搜索孩子"
+          aria-label="搜索孩子" autocomplete="off"
           v-model="childQ"
           placeholder="搜索昵称 / 家长 / ID"
           @keyup.enter="searchChildren"
@@ -523,7 +592,7 @@ async function doCredit() {
               <th>家长</th>
               <th>积分</th>
               <th>累计学习（已结算组 / 正式词次 / 诊断题）</th>
-              <th>ID</th>
+              <th>档案编号</th>
               <th v-if="session.isSuper"></th>
             </tr>
           </thead>
@@ -534,7 +603,14 @@ async function doCredit() {
               <td>{{ c.parentNickname }}</td>
               <td>{{ c.balance }}</td>
               <td>{{ c.sets ?? '—' }} / {{ c.attempts }} / {{ c.diagnostic ?? '—' }}</td>
-              <td>{{ c.id }}</td>
+              <td>
+                <button type="button" class="btn ghost sm" :aria-expanded="visibleId === c.id"
+                  :aria-label="visibleId === c.id ? '隐藏档案编号' : '查看完整编号，尾号 ' + c.id.slice(-6)"
+                  @click="visibleId = visibleId === c.id ? '' : c.id">
+                  {{ visibleId === c.id ? '收起编号' : '尾号 ' + c.id.slice(-6) }}
+                </button>
+                <div v-if="visibleId === c.id" style="max-width: 18em; overflow-wrap: anywhere">{{ c.id }}</div>
+              </td>
               <td v-if="session.isSuper">
                 <button
                   class="btn ghost sm"

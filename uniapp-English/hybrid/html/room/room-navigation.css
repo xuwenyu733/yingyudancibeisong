@@ -16,7 +16,7 @@
  background:var(--hud-surface);border:1px solid var(--hud-line);border-radius:30px;
  box-shadow:var(--hud-shadow);padding:2px;width:max-content;
 }
-.pet-room-view[data-room-toolbar] .room-shop .room-profile-entry>svg {
+.pet-room-view .room-shop .room-profile-entry>svg {
  position:absolute;right:-1px;bottom:-1px;width:18px;height:18px;padding:3px;box-sizing:border-box;
  color:var(--ui-on-button,#fff);background:var(--ui-button,#087761);
  border:1.5px solid var(--hud-surface);border-radius:50%;pointer-events:none;
@@ -43,6 +43,15 @@
  background:var(--hud-surface);box-shadow:var(--hud-shadow);pointer-events:auto;
 }
 .pet-room-view .room-shop__topbar .room-camera-tools{left:-1px;top:calc(100% + 7px);}
+/* Standalone embedded rooms have a drawing shortcut instead of the
+   unified life toolbar. Keep it beside both camera buttons. */
+.pet-room-view:not([data-room-toolbar]) .creative-dock{
+ left:calc(var(--hud-x) + 193px);top:calc(var(--hud-top) + 57px);
+}
+.pet-room-view:not([data-room-toolbar]) .creative-dock button{
+ min-height:44px;white-space:nowrap;box-shadow:var(--hud-shadow);
+ color:var(--room-text,#294b3a);background:var(--hud-surface);border:1px solid var(--hud-line);border-radius:22px;
+}
 .pet-room-view .room-camera-tools button[data-room-camera] {
  display:inline-flex;align-items:center;justify-content:center;gap:5px;position:relative;min-height:44px;
  white-space:nowrap;cursor:pointer;padding:0 12px;touch-action:manipulation;

@@ -3,6 +3,7 @@ import { buildMonthCalendar, previousDay, badgeTierForLevel, BADGE_TIERS, MAX_AV
 import {createBadgeEmblem,badgeProgressionTitle} from './badge-art.mjs';
 import {createAchievementEmblem,achievementTitle} from './achievement-art.mjs';
 import {activeElementFor,typingCandidate} from './dom.mjs';
+import {validRoomLabel} from './companion-extra.mjs';
 import {bindRoomThemeButton} from './theme.mjs';
 import {acquisitionCaption} from './acquisition-time.mjs';
 let profileSequence=0;
@@ -21,8 +22,8 @@ export async function prepareAvatar(file, win = globalThis, { signal } = {}) {
   const checkCanceled = () => { if (signal?.aborted) throw new Error('头像上传已取消'); };
   checkCanceled();
   const mime=typeof file?.type==='string'?file.type.split(';',1)[0].trim().toLowerCase():'';
-  const type=mime==='image/jpg'?'image/jpeg':mime;
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('请选择 JPG、PNG 或 WebP 图片');
+  let type=mime==='image/jpg'?'image/jpeg':mime;
+  if (type && type!=='application/octet-stream' && !['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('请选择 JPG、PNG 或 WebP 图片');
   if (file.size===0) throw new Error('这张图片是空文件。请确认图片已保存完整，再重新选择。');
   if (!Number.isSafeInteger(file.size) || file.size < 0) throw new Error('无法读取图片大小，请先把图片保存到本机。');
   if (file.size > 10 * 1024 * 1024) throw new Error('图片超过 10MB，请选择小一些的图片。');
@@ -33,6 +34,8 @@ export async function prepareAvatar(file, win = globalThis, { signal } = {}) {
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value);
   const webp = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+  // Some Android providers omit the type. Match the bytes, never the file suffix.
+  if (!type || type==='application/octet-stream') type=jpeg?'image/jpeg':png?'image/png':webp?'image/webp':'';
   if (!(type === 'image/jpeg' && jpeg || type === 'image/png' && png || type === 'image/webp' && webp)) throw new Error('图片内容与格式不符，请重新选择');
   const url = win.URL.createObjectURL(file.type===type?file:file.slice(0,file.size,type));
   try {
@@ -196,7 +199,9 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   el('small', 'room-profile-avatar-help', 'JPG / PNG / WebP · 最大 10 MB', avatarActions);
   const identityStatus = el('p', 'room-profile-identity-status', '', identity);
   identityStatus.setAttribute('role', 'status'); identityStatus.setAttribute('aria-live', 'polite');
-  const onlineIdentity=api.getSocialIdentity?.(),accountId=onlineIdentity?.publicId||api.getAccountId?.();
+  // The storage namespace may contain a private child identifier, never offer it as a friend ID.
+  const publicId=api.getSocialIdentity?.()?.publicId;
+  const accountId=typeof publicId==='string'&&/^PET-[A-F0-9]{10}$/.test(publicId)?publicId:null;
   uploadAvatar.addEventListener('click', () => {
     if (pending || disposed) return;
     identityStatus.textContent = '请选择一张头像图片。';
@@ -209,7 +214,54 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     if (!pending && !disposed) identityStatus.textContent = '未更换头像，可以重新选择。';
   }, listen);
   avatarInput.addEventListener('change', () => { const file = avatarInput.files?.[0]; avatarInput.value = ''; if (file) void uploadPhoto(file); }, listen);
-  clearAvatar.addEventListener('click', () => saveIdentity(() => api.setProfileAvatar(null)), listen);
+  // Only a re-encoded crop is staged here. Never write a file or a draft to an account
+  // before the user confirms it, and discard it if this profile closes.
+  let candidate=null, activeRead=null;
+  const choice=el('section','room-profile-choice',undefined,identity);
+  choice.setAttribute('aria-label','头像预览');choice.hidden=true;
+  const preview=el('div','room-profile-choice-image',undefined,choice);
+  const explain=el('p','room-profile-choice-info','',choice);
+  const saveChoice=el('button','edit-button room-profile-choice-save','用作头像',choice);
+  const cancelChoice=el('button','edit-button room-profile-choice-cancel','取消',choice);
+  explain.id=panel.id+'-preview';
+  saveChoice.setAttribute('aria-describedby',explain.id);
+  function discardPhoto(){
+    candidate=null;explain.textContent='';choice.hidden=true;avatarRow.hidden=false;preview.replaceChildren();
+    updateIdentityButtons();
+  }
+  function showPhoto(value){
+    candidate={value};
+    if(value){
+      const image=el('img','','',preview);image.src=value;image.alt='新头像预览';
+      explain.textContent='只保存裁好的小图。请避开真实姓名、校服和住址。';
+      saveChoice.textContent='用作头像';
+    }else{
+      preview.append(foxAvatar(preview,profile?.gender||'none'));
+      explain.textContent='恢复默认头像会替换现在用的照片。';
+      saveChoice.textContent='确认恢复';
+    }
+    choice.hidden=false;avatarRow.hidden=true;identityStatus.textContent='预览中，还没有保存。';
+    updateIdentityButtons();
+    cancelChoice.focus({preventScroll:true});
+    choice.scrollIntoView?.({block:'center'});
+  }
+  cancelChoice.addEventListener('click',()=>{
+    if(!candidate||pending)return;
+    discardPhoto();identityStatus.textContent='已取消，原头像没有改变。';
+    uploadAvatar.focus({preventScroll:true});
+  },listen);
+  saveChoice.addEventListener('click',async()=>{
+    const selected=candidate;
+    if(!selected||pending||disposed||!opened)return;
+    await saveIdentity(()=>api.setProfileAvatar(selected.value),()=>{
+      if(candidate===selected)discardPhoto();
+      return selected.value?'头像已更新。':'已恢复默认头像。';
+    });
+    if(opened&&!disposed&&!candidate)uploadAvatar.focus({preventScroll:true});
+  },listen);
+  clearAvatar.addEventListener('click',()=>{
+    if(opened&&!disposed&&!pending&&!candidate)showPhoto(null);
+  },listen);
   const genderButtons = el('div', 'room-profile-genders', null, identity);
   const styleLabel = el('span', 'room-profile-styles-label', '默认头像', genderButtons);
   genderButtons.setAttribute('role','group');
@@ -228,8 +280,29 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   nameInput.placeholder = '给自己起个昵称';
   nameInput.addEventListener('input', () => { nameDirty = true; }, listen);
   const saveName = el('button', 'edit-button', '保存', nameRow);
-  const accountActions=accountId?el('div','room-profile-account-id',null,identity):identity;
-  if(accountId){const card=accountActions;el('strong','',onlineIdentity?'我的小屋ID · 可分享给朋友':'本机小屋ID',card);el('code','',accountId,card);const copyId=el('button','', '复制小屋ID',card);copyId.addEventListener('click',async()=>{try{if(!win.navigator?.clipboard?.writeText)throw new Error();await win.navigator.clipboard.writeText(accountId);identityStatus.textContent='小屋ID已复制';}catch{identityStatus.textContent='请选中上方ID后复制';}},listen);if(onlineIdentity){const friends=el('button','','打开朋友',card);friends.addEventListener('click',()=>{close(true);api.openFriends?.();},listen);}}
+  const accountActions=el('div','room-profile-account-id',null,identity);
+  if(accountId){
+    el('strong','','我的小屋 ID · 只给认识的朋友',accountActions);
+    const code=el('code','',accountId,accountActions);
+    const copyId=el('button','','复制小屋ID',accountActions);
+    copyId.addEventListener('click',async()=>{
+      try{
+        if(!win.navigator?.clipboard?.writeText)throw new Error();
+        await win.navigator.clipboard.writeText(accountId);
+        if(opened&&!disposed)identityStatus.textContent='小屋 ID 已复制。';
+      }catch{
+        if(!opened||disposed)return;
+        win.getSelection?.()?.selectAllChildren?.(code);
+        identityStatus.textContent='请长按或选中小屋 ID 后复制。';
+      }
+    },listen);
+    if(typeof api.openFriends==='function'){
+      const friends=el('button','','打开朋友',accountActions);
+      friends.addEventListener('click',()=>{close(true);api.openFriends();},listen);
+    }
+  }else if(typeof api.getAccountId==='function'){
+    el('strong','','当前没有可分享的好友 ID。',accountActions);
+  }
   saveName.addEventListener('click', () => setName(), listen);
 
   // 等级 + 经验
@@ -309,7 +382,53 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   const makeupRow = el('div', 'room-profile-makeup', null, checkin);
   const makeupButton = el('button', 'edit-button', '', makeupRow);
   makeupButton.hidden = true;
-  makeupButton.addEventListener('click', () => doMakeUp(), listen);
+  const makeupConfirm=el('div','room-profile-makeup-confirm',undefined,makeupRow);
+  makeupConfirm.hidden=true;makeupConfirm.setAttribute('role','group');makeupConfirm.setAttribute('aria-label','确认补签日期');
+  makeupConfirm.id=panel.id+'-makeup';makeupButton.setAttribute('aria-controls',makeupConfirm.id);
+  const makeupCopy=el('p','','',makeupConfirm);makeupCopy.id=makeupConfirm.id+'-price';
+  const cancelMakeup=el('button','edit-button','先不补签',makeupConfirm);
+  const approveMakeup=el('button','edit-button','确认补签',makeupConfirm);
+  approveMakeup.setAttribute('aria-describedby',makeupCopy.id);
+  let makeupQuote=null,dayTimer=0;
+  function resetMakeup(){
+    makeupQuote=null;makeupConfirm.hidden=true;makeupButton.setAttribute('aria-expanded','false');
+  }
+  makeupButton.addEventListener('click',()=>{
+    if(disposed||pending||makeupButton.hidden)return;
+    const target=previousDay(anchorToday()),cost=number(profile?.makeupCost||100);
+    if(!target||!cost||number(profile?.balance)<cost)return;
+    makeupQuote={target,cost,balance:profile.balance};
+    const date=Number(target.slice(5,7))+' 月 '+Number(target.slice(8))+' 日';
+    makeupCopy.textContent='补签 '+date+' 需要 '+cost+' '+label+'，还剩 '+(profile.balance-cost)+' '+label+'。只补签到记录，不发经验和签到积分。';
+    makeupConfirm.hidden=false;makeupButton.setAttribute('aria-expanded','true');
+    cancelMakeup.focus({preventScroll:true});makeupConfirm.scrollIntoView?.({block:'nearest'});
+  },listen);
+  cancelMakeup.addEventListener('click',()=>{
+    if(pending)return;
+    resetMakeup();makeupButton.focus();
+  },listen);
+  approveMakeup.addEventListener('click',()=>{
+    if(!makeupQuote||pending||disposed)return;
+    const {target}=makeupQuote;
+    resetMakeup();checkin.focus({preventScroll:true});void doMakeUp(target);
+  },listen);
+  function scheduleCalendar(){
+    win.clearTimeout(dayTimer);
+    const now=new Date();
+    const delay=profile?.calendarZone==='Asia/Shanghai'?86400000-((now.getTime()+8*3600000)%86400000)
+      :profile?.calendarZone&&profile.calendarZone!=='local'?60000
+      :new Date(now.getFullYear(),now.getMonth(),now.getDate()+1).getTime()-now.getTime();
+    dayTimer=win.setTimeout(()=>{
+      if(disposed)return;
+      if(!doc.hidden)refresh(true);
+      scheduleCalendar();
+    },Math.max(1000,delay+60));
+  }
+  function onWake(){
+    if(!disposed&&!doc.hidden){refresh(true);scheduleCalendar();}
+  }
+  doc.addEventListener('visibilitychange',onWake,listen);
+  win.addEventListener('pageshow',onWake,listen);
   const calHead = el('div', 'room-profile-calendar-head-row', null, checkin);
   const calPrev = el('button', 'room-profile-calendar-nav', '‹', calHead);
   const calTitle = el('span', 'room-profile-calendar-title', '', calHead);
@@ -522,6 +641,10 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
       if (disposed || panel.hidden) return;
       let archive;
       try{archive=JSON.parse(json)}catch{ /* Offer a file-specific retry before confirmation. */ }
+      if(archive?.format==='pet-room-database-recovery'){
+        archiveStatus.textContent='这是联机小屋的冲突备份。请在原来的小屋打开“更多 → 存档备份 → 从下载文件预览装修”。';
+        return;
+      }
       const rooms=archive?.estate?.rooms;
       const house=archive?.format==='pet-estate-save'&&archive.version===1&&Array.isArray(rooms)&&rooms.length>0;
       const legacy=archive?.format===1&&archive.economy;
@@ -686,14 +809,17 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     const hint = next.nextBadgeHint;
     nextBadgeLine.textContent = hint ? `下一枚:「${hint.name}」· ${hint.hint}` : '';
     nextBadgeLine.hidden = !hint;
-    renderCheckin();
     const cal = next.calendar || {};
+    const priorDay=thisToday;
     if (cal.year && cal.month) {
       const thisMonth = `${cal.year}-${String(cal.month).padStart(2, '0')}`;
-      if (viewMonth === null) viewMonth = thisMonth;
+      if (viewMonth === null || viewMonth===priorDay?.slice(0,7)) viewMonth = thisMonth;
     }
     const todayCell = (cal.days || []).find(day => day.isToday);
     if (todayCell?.date) thisToday = todayCell.date;
+    if(priorDay&&thisToday!==priorDay)checkinResult.textContent='';
+    if(!dayTimer||priorDay!==thisToday)scheduleCalendar();
+    renderCheckin();
     signedDates = Array.isArray(next.checkInDates) ? next.checkInDates.slice() : [];
     renderCalendar(buildMonthCalendar(signedDates, anchorToday(), viewMonth));
     renderBadges(next.badges || []);
@@ -703,14 +829,16 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   function renderCheckin() {
     const today = profile?.todayReward, tomorrow = profile?.tomorrowReward;
     checkinButton.disabled = Boolean(profile?.todayChecked) || pending;
+    const capped=profile?.levelInfo?.reached;
+    const rewardText=reward=>capped?'已满级，'+label+' +'+reward.points:'经验 +'+reward.exp+' · '+label+' +'+reward.points;
     if (profile?.todayChecked) {
-      checkinPreview.textContent = '今天已经签到啦，明天继续～';
+      checkinPreview.textContent = '今天已经签到啦。';
       checkinButton.textContent = '今日已签到';
-      checkinTomorrow.textContent = '';
+      checkinTomorrow.textContent = tomorrow?'明天签到可得 '+rewardText(tomorrow):'';
     } else {
-      checkinPreview.textContent = today ? `签到可得 经验 +${today.exp} · ${label} +${today.points}` : '今天还没有签到。';
+      checkinPreview.textContent = today?'签到可得 '+rewardText(today):'今天还没有签到。';
       checkinButton.textContent = '签到';
-      checkinTomorrow.textContent = tomorrow ? `明天连续 ${tomorrow.day} 天：经验 +${tomorrow.exp} · ${label} +${tomorrow.points}` : '';
+      checkinTomorrow.textContent = '';
     }
     // 补签卡：额度未满、余额足够、且“昨天”确实存在断签缺口时才显示；
     // 昨天已在签到记录里（正常连签）时不显示，避免点了才发现没缺口（后端也已加 unchanged 守卫不扣费）。
@@ -718,9 +846,12 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     const yesterday = previousDay(anchorToday());
     const yesterdaySigned = (profile?.checkInDates || []).includes(yesterday);
     const canMakeup = (profile?.checkInDates || []).some(d=>d<yesterday) && !yesterdaySigned && makeup.count < 3 && number(profile?.balance) >= number(profile?.makeupCost || 100);
+    if(makeupQuote&&(!canMakeup||makeupQuote.target!==yesterday||makeupQuote.balance!==profile.balance||makeupQuote.cost!==number(profile.makeupCost||100))){
+      resetMakeup();checkinResult.textContent='日期或积分有变化，请重新查看补签信息。';
+    }
     makeupButton.hidden = !canMakeup;
     makeupButton.disabled = pending;
-    makeupButton.textContent = `补签昨天（${number(profile?.makeupCost || 100)} ${label}，本月 ${3 - number(makeup.count)} 次）`;
+    makeupButton.textContent = `补签昨天（${number(profile?.makeupCost || 100)} ${label}，本月还可补 ${3 - number(makeup.count)} 次）`;
   }
   function renderCalendar(next) {
     const signature = JSON.stringify([next, anchorToday()]);
@@ -871,6 +1002,11 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   function close(returnTo) {
     if (disposed || !opened) return;
     opened = false;
+    resetMakeup();
+    if(activeRead){
+      activeRead.abort();activeRead=null;pending=false;updateIdentityButtons();identityStatus.textContent='';
+    }
+    if(candidate){discardPhoto();if(!pending)identityStatus.textContent='';}
     avatarButton.setAttribute('aria-expanded', 'false');
     win.cancelAnimationFrame(openFrame); openFrame = 0;
     panel.classList.remove('open');
@@ -884,8 +1020,12 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     saveIdentity(() => api.setProfileGender(gender));
   }
   function setName() {
-    if (pending) return;
+    if (pending||candidate) return;
     const value = nameInput.value.trim();
+    if (value && !validRoomLabel(value, 40)) {
+      identityStatus.textContent = '昵称里要有看得见的字或表情，请去掉特殊控制符和尖括号。';
+      nameInput.focus(); return;
+    }
     saveIdentity(() => api.setProfileName(value), () => {
       if (nameInput.value.trim() !== value) return '上次的昵称已保存，新输入的昵称还没保存。';
       nameDirty = false;
@@ -893,8 +1033,10 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     });
   }
   function updateIdentityButtons() {
-    saveName.disabled = uploadAvatar.disabled = clearAvatar.disabled = pending;
-    for (const button of genderButtons.querySelectorAll('button')) button.disabled = pending;
+    saveName.disabled = uploadAvatar.disabled = clearAvatar.disabled = pending||Boolean(candidate);
+    approveMakeup.disabled = cancelMakeup.disabled = pending;
+    saveChoice.disabled = cancelChoice.disabled = pending;
+    for (const button of genderButtons.querySelectorAll('button')) button.disabled = pending||Boolean(candidate);
     hudQuick.disabled = pending; checkinButton.disabled = pending || Boolean(profile?.todayChecked); makeupButton.disabled = pending;
   }
   // Show the saved snapshot immediately. Supersede any older read still in flight,
@@ -918,16 +1060,18 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   async function uploadPhoto(file) {
     if (pending || disposed) return;
     if (typeof api.setProfileAvatar !== 'function') { identityStatus.textContent = '当前房间尚未接入头像保存'; return; }
-    pending = true; updateIdentityButtons(); identityStatus.textContent = '正在裁剪并压缩图片…';
+    if(candidate)return;
+    const reading=new win.AbortController();activeRead=reading;
+    pending=true;updateIdentityButtons();identityStatus.textContent='正在裁剪并压缩图片…';
     try {
-      const avatar = await prepareAvatar(file, win, { signal: events.signal });
-      if (disposed) return;
-      const result = await api.setProfileAvatar(avatar);
-      if (disposed) return;
-      identitySaved(result);
-      identityStatus.textContent = result?.ok === true ? '头像已保存，刷新后也会保留' : result?.message || '头像保存失败，请重试';
-    } catch (error) { if (!disposed) identityStatus.textContent = error?.message || '图片处理失败，请换一张图片'; }
-    finally { pending = false; if (!disposed) { updateIdentityButtons(); refresh(true); } }
+      const avatar=await prepareAvatar(file,win,{signal:reading.signal});
+      if(disposed||!opened||activeRead!==reading)return;
+      pending=false;activeRead=null;showPhoto(avatar);
+    }catch(error){
+      if(!disposed&&activeRead===reading)identityStatus.textContent=error?.message||'图片处理失败，请换一张图片。';
+    }finally{
+      if(activeRead===reading){activeRead=null;pending=false;if(!disposed)updateIdentityButtons();}
+    }
   }
   nameInput.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !typingCandidate(event) && !event.repeat) { event.preventDefault(); setName(); }
@@ -967,7 +1111,8 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
         const badges = result.newBadges ? `，解锁 ${result.newBadges} 枚勋章！` : '';
         const levelUp = result.levelUps?.length ? `，升级到 Lv.${result.levelUps.at(-1)}！` : '';
         const capped = result.capped ? '（已满级，积分照发）' : '';
-        checkinResult.textContent = `签到成功，经验 +${result.exp} · ${label} +${result.points}${points}${levelUp}${badges}${capped}`;
+        const reward=Number.isFinite(result.exp)&&Number.isFinite(result.points)?'，经验 +'+result.exp+' · '+label+' +'+result.points:'';
+        checkinResult.textContent='签到成功'+reward+points+levelUp+badges+capped;
         if (quick) quickMessage(result.pointsSettled === false ? '已签到，积分稍后到账' : '签到成功');
         celebrate();
       } else if (result?.unchanged) {
@@ -981,17 +1126,17 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
     }
   }
   // 补签昨天（v2.7/batch1）：走 api.makeUpCheckIn，出错/成功都回显在签到结果行。
-  async function doMakeUp() {
+  async function doMakeUp(target) {
     if (disposed || pending) return;
     pending = true; updateIdentityButtons();
     checkinResult.textContent = '补签中…';
     try {
-      const result = await api.makeUpCheckIn();
+      const result = await api.makeUpCheckIn(target);
       if (disposed) return;
       if (result?.ok && !result.unchanged) {
         // 扣费失败时后端消息已含「积分暂未扣除（code）」说明，前端不再拼接误导性的“自动补扣”。
-        const cost = result.pointsApplied === false ? '' : `，已扣 ${result.cost} ${label}`;
-        checkinResult.textContent = `${result.message}${cost}${result.stretched ? '，连续天数接上了！' : ''}`;
+        const cost = result.pointsApplied!==false&&Number.isFinite(result.cost)?'，已扣 '+result.cost+' '+label:'';
+        checkinResult.textContent = (result.message||'已补签 '+target)+cost+(result.stretched?'，连续天数接上了！':'');
         celebrate();
       } else if (result?.unchanged) {
         checkinResult.textContent = result?.message || '昨天已经在签到记录里了';
@@ -1011,7 +1156,12 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
   panel.addEventListener('click', event => { if (event.target === panel) close(false); }, listen);
   doc.addEventListener('keydown', event => {
     if (!opened || disposed || !(panel.contains(activeElementFor(root)) || hud.contains(activeElementFor(root)) || activeElementFor(root) === avatarButton)) return;
-    if (event.key === 'Escape' && !typingCandidate(event)) { event.preventDefault(); close(true); return; }
+    if (event.key === 'Escape' && !typingCandidate(event)) {
+      event.preventDefault();
+      if(makeupQuote){resetMakeup();makeupButton.focus();}
+      else if(candidate&&!pending)cancelChoice.click();
+      else close(true);
+    }
   }, listen);
 
   return {
@@ -1031,9 +1181,9 @@ export function createProfilePanel({ root, api, pointsLabel = '积分' } = {}) {
       if (opened) refresh();
     },
     dispose() {
-      if (disposed) return; disposed = true; events.abort();themeBinding.dispose();
+      if (disposed) return; disposed = true; activeRead?.abort(); activeRead=null;candidate=null;preview.replaceChildren(); events.abort();themeBinding.dispose();
       win.cancelAnimationFrame(openFrame); openFrame = 0;
-      win.clearTimeout(celebrateTimer); win.clearTimeout(quickTimer); badgeDetails.clear();
+      win.clearTimeout(dayTimer);win.clearTimeout(celebrateTimer); win.clearTimeout(quickTimer); badgeDetails.clear();
       delete root.dataset.roomProfileOpen;
       panel.remove(); hud.remove(); avatarButton.remove();
     },

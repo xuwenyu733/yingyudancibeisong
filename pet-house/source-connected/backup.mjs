@@ -1,7 +1,7 @@
 /** 存档备份（v2.17/F6）：自动保留最近几次完整存档，支持一键导出/恢复。
  * 纯函数、Node 可测；adapter 至少要有 getItem/setItem/removeItem（与 economy 相同的同步适配器约束）。
  */
-import { acquireStorageLock } from './storage.mjs';
+import { acquireStorageLock, writeVerified } from './storage.mjs';
 
 export const BACKUP_KEY_SUFFIX = '-backups-v1';
 export const MAX_BACKUPS = 3;            // 最多保留最近 3 份
@@ -34,7 +34,7 @@ function jsonCopy(input, { maxDepth = 20, maxNodes = 200000 } = {}) {
 }
 
 function validEntry(entry) {
-  return plain(entry) && typeof entry.id === 'string' && entry.id.length <= 64 &&
+  return plain(entry) && typeof entry.id === 'string' && entry.id.trim().length > 0 && entry.id.length <= 64 &&
     typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at)) &&
     typeof entry.note === 'string' && entry.note.length <= 120 && plain(entry.archive);
 }
@@ -44,7 +44,12 @@ export function parseBackups(value) {
   let raw;
   try { raw = jsonCopy(typeof value === 'string' ? JSON.parse(value) : value); } catch { return { ok: false, message: '备份列表损坏，已忽略' }; }
   if (!Array.isArray(raw) || raw.length > MAX_BACKUPS + 8) return { ok: false, message: '备份列表损坏，已忽略' };
-  const backups = raw.filter(validEntry);
+  const ids=new Set(),duplicates=new Set();
+  for(const entry of raw.filter(validEntry)){
+    if(ids.has(entry.id))duplicates.add(entry.id);
+    ids.add(entry.id);
+  }
+  const backups = raw.filter(entry=>validEntry(entry)&&!duplicates.has(entry.id));
   backups.sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : 0));
   return { ok: true, backups, ...(backups.length!==raw.length?{damaged:true,message:'部分备份损坏，保留原记录，请先核对。'}:{}) };
 }
@@ -63,7 +68,7 @@ export function writeBackups(adapter, key, backups) {
   if (!adapter || typeof adapter.setItem !== 'function') return { ok: false, message: '当前环境无法访问存储' };
   const encoded = encodeBackups(backups);
   if (bytes(encoded) > MAX_BACKUP_BYTES) return { ok: false, message: `备份过大（超过 ${(MAX_BACKUP_BYTES / 1024 / 1024).toFixed(1)}MB），请先导出到本地` };
-  try { adapter.setItem(key, encoded); } catch { return { ok: false, message: '备份写入失败' }; }
+  try { writeVerified(adapter,key,encoded); } catch { return { ok: false, message: '备份写入失败' }; }
   return { ok: true, backups: backups.map(entry => ({ id: entry.id, at: entry.at, note: entry.note, archive: entry.archive })) };
 }
 
@@ -80,7 +85,8 @@ export function addBackup({ adapter, key, archive, note = '', now = new Date() }
     archive: jsonCopy(archive),
   };
   const pin = note !== '手动备份' && backups.find(item=>item.note==='手动备份');
-  backups = [entry, ...backups.filter(item => item.id !== entry.id)];
+  if(backups.some(item=>item.id===entry.id))return {ok:false,message:'备份编号重复，请稍后再试。'};
+  backups = [entry, ...backups];
   while(backups.length>MAX_BACKUPS || (backups.length>1 && bytes(encodeBackups(backups))>MAX_BACKUP_BYTES)){
     const index=backups.at(-1)===pin ? backups.length-2 : backups.length-1;
     if(index===0)return {ok:false,message:'空间不足，保留了你的手动备份。请先导出或整理旧备份。'};

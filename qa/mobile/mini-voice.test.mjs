@@ -35,7 +35,7 @@ function loadPlayer() {
   const name = 'pronunciation/' + createHash('sha256').update(new Uint8Array(mp3)).digest('hex').slice(0,24) + '.mp3';
   const fs = {
     readFileSync:key=>{controls.reads=(controls.reads||0)+1;return storage.get(key)},
-    writeFileSync(key,bytes) { if (controls.full) throw Error('full'); storage.set(key,bytes); },
+    writeFileSync(key,bytes) { if (controls.full) throw Error('full'); if(!controls.loseFile)storage.set(key,bytes); },
     unlinkSync:key=>storage.delete(key),
     readdirSync:dir=>[...storage.keys()].filter(k=>k.startsWith(dir+'/')).map(k=>k.slice(dir.length+1)),
   };
@@ -46,6 +46,10 @@ function loadPlayer() {
       requests.push(options.url);
       assert.equal(options.url,api+'/'+name);
       assert.equal(options.responseType,'arraybuffer');
+      if(controls.dropReply) {
+        controls.lateReply=()=>options.success({statusCode:200,data:mp3});
+        return {abort(){controls.aborted=true}};
+      }
       const timer = setTimeout(()=>{
         options.success({statusCode:200,data:controls.corrupt ? new ArrayBuffer(2400) : mp3});
         options.complete();
@@ -146,6 +150,38 @@ test('OS interruptions stop exactly one player and never auto-start a network fa
   assert.deepEqual([ready,failed],[2,2]);
   const cancel=start();cancel();players[4].paused();players[4].failed();
   assert.deepEqual([ready,failed,players.length],[2,2,5]);
+});
+
+test('a silent download cannot strand the group, play stale bytes or prevent a fresh manual attempt',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {player,word,controls,requests,storage}=loadPlayer();
+  controls.network='wifi';controls.dropReply=true;
+  const states=[];
+  const collect=()=>player.prepareWordAudio([word],s=>states.push(s.state),true);
+  collect();
+  const tick=async n=>{t.mock.timers.tick(n);await new Promise(resolve=>setImmediate(resolve));};
+  await tick(0);
+  assert.equal(requests.length,1);
+  await tick(7000);
+  assert.deepEqual(states,['loading','partial']);
+  assert.equal(controls.aborted,true);
+  controls.lateReply();
+  await tick(0);
+  assert.equal(storage.size,0);
+  controls.dropReply=false;
+  collect();
+  await tick(0);
+  await tick(8);
+  assert.deepEqual(states,['loading','partial','loading','ready']);
+  assert.equal(storage.size,1);
+});
+test('mini program only marks a clip ready after reading the persisted file',async()=>{
+  const {controls,storage,prepare}=loadPlayer();
+  controls.loseFile=true;
+  assert.equal(await prepare(true),'full');
+  assert.equal(storage.size,0);
+  controls.loseFile=false;
+  assert.equal(await prepare(true),'ready');
 });
 
 test('mini program cancellation and pruning leave other data intact',async()=>{

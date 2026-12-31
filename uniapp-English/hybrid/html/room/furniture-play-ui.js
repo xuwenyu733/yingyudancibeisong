@@ -1,6 +1,6 @@
 import {ACTIVITY_CHOICES,activityChoice} from './activity-content.mjs';
 import {furnitureActivityKind} from './furniture-activity.mjs';
-import {itemBaseSku} from './inventory-key.mjs';
+import {itemBaseSku,itemCopyNumber} from './inventory-key.mjs';
 const ACTIONS=[
  ['shop-reading-shelf','reading-shelf','阅读书架','走过去，翻开小故事'],['table','table','小桌茶会','到桌旁坐坐、喝杯茶'],['shop-cloud-table','cloud-table','云朵茶会','到桌旁坐坐、喝杯茶'],
  ['sofa','sofa','软软沙发','走过去坐下，再点可起身'],['ottoman-a','ottoman-a','黄色软凳','坐下来歇一会儿'],['ottoman-b','ottoman-b','绿色软凳','走过去坐坐'],
@@ -32,7 +32,9 @@ export function createFurniturePlayPanel({root,api}){
    const action=api.seatAction?.(id);
    const hint=action==='adjust'?'通道太窄，去挪一挪':action==='stand'?'正坐在这里，点一下起身':
     action==='cancel'?'正在过去，点一下取消':id==='lamp'&&typeof lampOn==='boolean'?(lampOn?'灯亮着，点一下关灯':'灯关着，点一下开灯'):help;
-   const b=el('button',null,cards,'furniture-play-card');b.dataset.furniturePlay=id;const img=el('img',null,b);img.src=new URL(`./assets/products/previews/${sku}.png`,import.meta.url).href;img.alt='';img.draggable=false;const copy=el('span',null,b);el('strong',name,copy);el('small',hint,copy);
+   const b=el('button',null,cards,'furniture-play-card');b.dataset.furniturePlay=id;const img=el('img',null,b);img.src=new URL(`./assets/products/previews/${sku}.png`,import.meta.url).href;img.alt='';img.draggable=false;const copy=el('span',null,b);const index=itemCopyNumber(id);
+   const repeated=rows.some(([otherId])=>otherId!==id&&itemBaseSku(otherId)===itemBaseSku(id));
+   el('strong',index>1||repeated?name+' · 第'+index+'件':name,copy);el('small',hint,copy);
    if(action)b.dataset.seatAction=action;
    b.addEventListener('click',async()=>{
    b.disabled=true;

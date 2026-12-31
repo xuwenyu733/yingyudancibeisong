@@ -19,5 +19,5 @@ test('runtime loads a complete server-owned rule graph and fails closed on drift
       assert.ok(manifest[name], file+' requires '+name);
   }
   await appendFile(join(dir,'inventory-key.mjs'),'// changed');
-  await assert.rejects(resolveRuleRoot(dir),/不完整/);
+  await assert.rejects(resolveRuleRoot(dir),error=>error.message.includes('不完整')&&error.message.includes('inventory-key.mjs')&&!error.message.includes(dir));
 });

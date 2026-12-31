@@ -1,4 +1,4 @@
-import { capturePracticeProfile } from './practice-storage';
+import { capturePracticeProfile,minimizeRoomDiagnostics } from './practice-storage';
 import { keys, read, remove, write } from '@client/utils/platform-storage';
 
 export const privacyNotice = [
@@ -8,6 +8,15 @@ export const privacyNotice = [
   '家长中心可修改档案设置、关闭分享、清空私聊、删除孩子档案或撤回同意并注销。学习进度保留至删除。已下载文件、其他设备和旧备份需单独清理，无法远程收回他人已保存的副本。',
   '如不同意，请不要创建或绑定家庭账号。未满 14 周岁请由监护人操作。如需处理历史订单或删除未绑定资料，请联系提供本次服务的管理员。',
 ];
+
+// These obsolete device-wide keys have no account or child identifier.
+// They must not survive an upgrade on a shared device.
+export function discardLegacyIdentity() {
+  minimizeRoomDiagnostics();
+  for(const key of ['wq_nickname','wq_last_session_wrongs']){
+    try { remove(key); } catch { /* These keys are never read. */ }
+  }
+}
 
 function ownedDraft(key:string, target:string[]) {
   if(!key.startsWith('wq-life-photo-draft-v1:'))return false;
@@ -32,13 +41,13 @@ export function localWorkKinds(only?:string, ids:string[] = []) {
         if(key==='word-quest-room-pending-v1') {
           const queue=JSON.parse(read(key));
           if(queue.events?.some((e:{eventId?:string})=>allowed.some(id=>id && e?.eventId?.startsWith('study:'+id+':')))) kinds.add('待同步的小屋积分');
-        } else if(key==='wq-context-outbox-v1:'+account || key==='wq-context-rejections-v1:'+account) {
+        } else if(key==='wq-context-outbox-v1:'+account || key==='wq-context-retry-v1:'+account) {
           if(JSON.parse(read(key)).some((e:{childId?:string})=>!only||e.childId===only)) kinds.add('小屋任务记录');
         } else if(key.startsWith('wq-practice-conflict:'+account+':'+(only?only+':':''))) {
           kinds.add('进度冲突副本');
         } else if(key.startsWith('wq-practice-v1:'+account+':'+(only?only+':':''))) {
           const d=JSON.parse(read(key));
-          if(d && !d.syncedResult && (d.answers?.length || d.typed || d.tileIds?.length || d.waitingForSync)) kinds.add('未完成或待同步的练习');
+          if(d && !d.syncedResult && (d.answers?.length || d.picked || d.typed || d.tileIds?.length || d.corrections?.length || d.waitingForSync || d.settlementUnconfirmed)) kinds.add('未完成或待同步的练习');
         }
       } catch {kinds.add('待核对的本机记录');}
     }
@@ -61,54 +70,81 @@ export function listLocalCopies():LocalCopy[] {
         if(d?.childId!==childId || !Array.isArray(d.answers) || d.sessionId!==key.split(':')[3])return [];
         const answers:string[]=d.answers.map((e:{answer?:string})=>String(e?.answer??'').slice(0,160));
         if(d.typed)answers.push('未提交 · '+String(d.typed).slice(0,160));
-        return [{stamp:Number(d.writtenAt)||0,key, label:String(d.title||'练习副本'),time:d.writtenAt?new Date(d.writtenAt).toLocaleString():'时间未知',answers}];
+        const stamp=Number(d.writtenAt);
+        const dated=Number.isFinite(stamp) && stamp>0 && stamp<=Date.now()+300000;
+        return [{stamp:dated?stamp:0,key,label:String(d.title||'练习副本'),time:dated?new Date(stamp).toLocaleString():'时间未知',answers}];
       }catch{return [];}
     }).sort((a,b)=>b.stamp-a.stamp || a.key.localeCompare(b.key));
   } catch {return [];}
 }
 export function removeLocalCopy(copy:LocalCopy) {
-  if(!listLocalCopies().some(row=>row.key===copy.key&&row.stamp===copy.stamp&&JSON.stringify(row.answers)===JSON.stringify(copy.answers)))throw Error('档案或副本已经变更，请重新核对。');
+  if(!listLocalCopies().some(row=>row.key===copy.key&&row.label===copy.label&&row.stamp===copy.stamp&&JSON.stringify(row.answers)===JSON.stringify(copy.answers)))throw Error('档案或副本已经变更，请重新核对。');
   remove(copy.key);
+  if(keys().includes(copy.key))throw Error('这份本机副本还在，请检查设备存储后重试。');
 }
 
 // Never clear another family's drafts, or call clear() on the shared web origin.
 export function clearPrivateCopies(account:string, children:string[], childOnly?:string) {
   if (!account) return;
-  const relevant = childOnly ? [childOnly] : children;
+  const relevant = (childOnly ? [childOnly] : children).filter(Boolean);
   const current = capturePracticeProfile();
   const clearPreferences = current.account===account && (!childOnly || current.childId===childOnly);
   let partial=false;
-  for (const k of keys()) {
-    if(k.startsWith('wq-life-photo-draft-v1:')) { if(ownedDraft(k,relevant))remove(k);continue; }
-    const parts=k.split(':');
-    if(k.startsWith('word-quest-player-mirror-v2:'+account+':') && (!childOnly || parts[2]===childOnly)) {
-      remove(k);
-      continue;
-    }
-    if(k==='word-quest-room-pending-v1'){
-      try {
-        const saved = JSON.parse(read(k));
-        if (Array.isArray(saved.events)) {
-          const events=saved.events.filter((r:{eventId?:string})=>!relevant.some(id=>r?.eventId?.startsWith('study:'+id+':')));
-          if(!events.length) remove(k);
-          else if(events.length!==saved.events.length)write(k,JSON.stringify({...saved,events}));
-        }
-      } catch { partial=true; }
-      continue;
-    }
-    if (!k.startsWith('wq-') && !k.startsWith('wq_')) continue;
-    if (['wq_token','wq-learning-session-generation-v1'].includes(k)) continue;
-    if ((parts.includes(account) && (!childOnly || parts.includes(childOnly))) ||
-        relevant.some(id=>parts.includes(id)||k==='wq_avatar_'+id||k==='wq_goal_'+id) ||
-        clearPreferences && ['wq_avatar_id','wq_stage','wq_nickname','wq_last_session_wrongs'].includes(k)) {
-      remove(k);
-    } else if (childOnly && k==='wq-practice-child:'+account && read(k)===childOnly) remove(k);
-    else if (childOnly && (k==='wq-context-outbox-v1:'+account || k==='wq-context-rejections-v1:'+account)) {
-      try {
-        const rows=JSON.parse(read(k)||'[]');
-        if (Array.isArray(rows)) write(k,JSON.stringify(rows.filter(r=>r?.childId!==childOnly)));
-      } catch {partial=true;}
+  const removed=new Set<string>();
+  function discard(key:string){
+    removed.add(key);
+    remove(key);
+  }
+  function replace(key:string, data:unknown) {
+    const text=JSON.stringify(data);
+    write(key,text);
+    if (read(key)!==text) partial=true;
+  }
+  for (const key of keys()) {
+    try {
+      if(key.startsWith('wq-life-photo-draft-v1:')) {
+        if(ownedDraft(key,relevant))discard(key);
+        continue;
+      }
+      // Match the actual owner fields, not a word, unit or session ID in the
+      // arbitrary suffix. Never clear a sibling's record or another account.
+      const [prefix,owner,child]=key.split(':');
+      if(prefix==='word-quest-player-mirror-v2') {
+        if(owner===account && (!childOnly || child===childOnly))discard(key);
+        continue;
+      }
+      if(key==='word-quest-room-pending-v1'){
+        const saved = JSON.parse(read(key));
+        if (!Array.isArray(saved?.events)) { partial=true; continue; }
+        const events=saved.events.filter((row:{eventId?:string})=>!relevant.some(id=>row?.eventId?.startsWith('study:'+id+':')));
+        if(!events.length)discard(key);
+        else if(events.length!==saved.events.length)replace(key,{...saved,events});
+        continue;
+      }
+      if (!key.startsWith('wq-') && !key.startsWith('wq_')) continue;
+      if (['wq_token','wq-learning-session-generation-v1'].includes(key)) continue;
+      if (relevant.some(id=>key==='wq_avatar_id:'+id || key==='wq_avatar_'+id || key==='wq_goal_'+id) ||
+          clearPreferences && ['wq_avatar_id','wq_stage','wq_nickname','wq_last_session_wrongs'].includes(key)) {
+        discard(key);
+        continue;
+      }
+      if(owner!==account)continue;
+      if(!childOnly || child===childOnly) {
+        discard(key);
+      } else if (key==='wq-practice-child:'+account && read(key)===childOnly) discard(key);
+      else if (key==='wq-context-outbox-v1:'+account || key==='wq-context-retry-v1:'+account) {
+        const rows=JSON.parse(read(key)||'[]');
+        if(!Array.isArray(rows)){partial=true;continue;}
+        const keep=rows.filter(row=>row?.childId!==childOnly);
+        if (keep.length===rows.length) continue;
+        if (keep.length) replace(key,keep);
+        else discard(key);
+      }
+    } catch {
+      // One blocked or unrecognized record must not leave all later copies
+      // untouched. Fail visibly after attempting the rest.
+      partial=true;
     }
   }
-  if(partial)throw Error('部分本机记录未能清理，请检查设备存储。');
+  if(partial || keys().some(key=>removed.has(key)))throw Error('部分本机记录未能清理，请检查设备存储。');
 }

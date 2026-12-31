@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { bookLabel, isStudyBook } from '../utils/learning-copy'
+import { formDefaults, nicknameIssue, nicknameInitial } from '../utils/child-creation-request'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useFirstTransfer } from '../utils/family-devices'
 import { useRoute, useRouter } from 'vue-router'
@@ -13,12 +14,15 @@ const goals = [5, 10, 15, 20]
 const backAfter=ref(false)
 const preferred=new Map<string,{grade:number;book:string}>()
 const nickname = ref('')
-const stage = ref<'primary' | 'junior'>(
-  (localStorage.getItem('wq_stage') as 'primary' | 'junior') || 'primary',
-)
+const nameError = ref('')
+watch(nickname,value=>{
+  if(nameError.value || Array.from(value.trim()).length>12)nameError.value=nicknameIssue(value)
+})
+const defaults=formDefaults(key=>localStorage.getItem(key),AVATAR_OPTIONS)
+const stage = ref<'primary' | 'junior'>(defaults.stage)
 const grade = ref(stage.value === 'junior' ? 7 : 3)
 const textbookId = ref('')
-const avatarId = ref(localStorage.getItem('wq_avatar_id') || AVATAR_OPTIONS[0].id)
+const avatarId = ref(defaults.avatarId)
 const dailyGoal = ref(10)
 const paceWithReviews = ref(true)
 const books = ref<Textbook[]>([])
@@ -72,8 +76,9 @@ async function submit() {
   if (loading.value || importing.value || transfer.value || loadingBooks.value || bookError.value) return
   if (!learningSessionIsCurrent(owner)) { errorText.value = '账号已切换，请重新进入建档页。'; return }
   const name = nickname.value.trim()
-  if (!name) {
-    errorText.value = '请填写孩子昵称'
+  nameError.value=nicknameIssue(name)
+  if (nameError.value) {
+    errorText.value = ''
     document.getElementById('child-nickname')?.focus()
     return
   }
@@ -170,12 +175,12 @@ onMounted(() => {
             class="avatar"
             :class="{ active: avatarId === item.id }"
             :title="item.label" :aria-description="item.label"
-            :aria-label="nickname.trim() ? Array.from(nickname.trim())[0]?.toUpperCase() + '，' + item.label : item.label.slice(0,2)" :aria-pressed="avatarId === item.id"
+            :aria-label="nicknameInitial(nickname) ? nicknameInitial(nickname) + '，' + item.label : item.label" :aria-pressed="avatarId === item.id"
             :style="{ background: item.bg, borderColor: item.color }"
             @click="avatarId = item.id"
           >
             <span class="letter" :class="{ swatch: !nickname.trim() }" :style="{ background: item.color }">
-              {{ Array.from(nickname.trim())[0]?.toUpperCase() || item.label.slice(0,2) }}
+              {{ nicknameInitial(nickname) || item.label.slice(0,2) }}
             </span>
             <span v-if="avatarId === item.id" class="tick">✓</span>
           </button>
@@ -183,8 +188,9 @@ onMounted(() => {
         <p class="hint">头像显示昵称首字。头像颜色保存在本机，换设备可重新选择。</p>
 
         <label class="label" for="child-nickname">你的昵称</label>
-        <small role="alert" v-if="errorText==='请填写孩子昵称'">请填写孩子昵称</small><input id="child-nickname" v-model="nickname" class="field" maxlength="12" placeholder="孩子昵称，例如小宇" />
-        <p class="hint">伙伴会这样称呼你</p>
+        <input id="child-nickname" v-model="nickname" class="field" maxlength="32" aria-describedby="child-nickname-help" :aria-invalid="!!nameError" placeholder="孩子昵称，例如小宇" />
+        <small v-if="nameError" role="alert" class="error">{{nameError}}</small>
+        <p class="hint" id="child-nickname-help">伙伴会这样称呼你。用 1–12 个字的昵称就好，不用写真实姓名、电话或学校。</p>
 
         <label class="label">正在读哪个学段？</label>
         <div class="pills">

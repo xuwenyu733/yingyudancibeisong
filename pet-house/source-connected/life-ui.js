@@ -1,6 +1,7 @@
 import {createRequestId} from './request-id.mjs';
+import {itemBaseSku} from './inventory-key.mjs';
 import {typingCandidate} from './dom.mjs';
-import {setRoomInteractivity} from './room-interactivity.mjs';
+import {setRoomInteractivity,notifyLifeSuccess} from './room-interactivity.mjs';
 import {createAdventureView} from './adventure-ui.js';
 import {createCraftView} from './craft-ui.js';
 import {createLifeStage} from './life-stage.js';
@@ -20,27 +21,62 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  const toolbar=el('div',null,panel,'life-toolbar'),body=el('div',null,panel,'life-body');
  body.tabIndex=0;body.setAttribute('role','region');body.setAttribute('aria-label','生活内容，可滚动');
  const footer=el('footer',null,panel,'life-footer'),status=el('output','正在连接小屋生活…',footer,'life-status');status.setAttribute('role','status');
- let renderEvents=new win.AbortController();let stage=null,lessonView=null,chosenLesson=null,recentCook=null,adventureView=null,craftView=null,craftFilter='all',previewReturn=null;const stageSelection={slot:0,recipe:'cookies',preparations:{}};let preparationScope='';
+ let renderEvents=new win.AbortController();let stage=null,lessonView=null,chosenLesson=null,recentCook=null,adventureView=null,craftView=null,craftFilter='all',previewReturn=null;let stageSelection={slot:0,recipe:'cookies',preparations:{}};let preparationScope='';
  function restorePreparation(){
-  const key=getApi()?.getShop?.()?.storageKey;
-  if(!key||key===preparationScope)return;
-  preparationScope=key;
-  try{Object.assign(stageSelection,JSON.parse(win.localStorage.getItem('wq-kitchen:'+key)||'{}'));}catch{}
-  if(!stageSelection.preparations||typeof stageSelection.preparations!=='object')stageSelection.preparations={};
+  const key=getApi()?.getShop?.()?.storageKey||'';
+  if(key===preparationScope)return;
+  preparationScope=key;recentCook=null;
+  stageSelection={slot:0,recipe:'cookies',preparations:{}};
+  if(!key)return;
+  let saved;
+  try{saved=JSON.parse(win.localStorage.getItem('wq-kitchen:'+key)||'{}');}catch{return;}
+  if(!saved||typeof saved!=='object')return;
+  if(Number.isInteger(saved.slot)&&saved.slot>=0&&saved.slot<3)stageSelection.slot=saved.slot;
+  if(C.recipes.some(r=>r.id===saved.recipe))stageSelection.recipe=saved.recipe;
+  if(C.crops.some(c=>c.id===saved.lastHarvest)&&Number.isSafeInteger(saved.harvestedAt)){
+    stageSelection.lastHarvest=saved.lastHarvest;stageSelection.harvestedAt=saved.harvestedAt;
+  }
+  for(const {id,cost} of C.recipes){
+    const bowl=saved.preparations?.[id];
+    if(!bowl?.added)continue;
+    const added={};
+    for(const [ingredient,needed] of Object.entries(cost)){
+      const amount=bowl.added[ingredient];
+      if(Number.isInteger(amount)&&amount>0)added[ingredient]=Math.min(amount,needed);
+    }
+    stageSelection.preparations[id]={added,mixed:bowl.mixed===true};
+  }
  }
- function savePreparation(){if(!preparationScope)return;try{win.localStorage.setItem('wq-kitchen:'+preparationScope,JSON.stringify(stageSelection));}catch{}}
+ function savePreparation(){
+  if(!preparationScope||getApi()?.getShop?.()?.storageKey!==preparationScope)return false;
+  try{
+    const raw=JSON.stringify(stageSelection),key='wq-kitchen:'+preparationScope;
+    win.localStorage.setItem(key,raw);return win.localStorage.getItem(key)===raw;
+  }catch{return false;}
+ }
+ function friendlyFailure(error){
+   const text=error?.message;
+   if(typeof text==='string'&&/[\u4e00-\u9fff]/.test(text)&&text.length<160&&!/https?:\/\/|\b(?:key|token|authorization)\b/i.test(text))return text;
+   if(error?.name==='QuotaExceededError')return '本机空间可能不足，请腾出空间后再试。';
+   return '暂时连不上小屋，请检查网络后重新连接。';
+ }
  const tabButtons=new Map();for(const [id,label] of GROUPS){const b=el('button',label,tabs);b.setAttribute('role','tab');b.setAttribute('aria-selected','false');b.dataset.lifeTab=id;tabButtons.set(id,b);b.addEventListener('click',()=>navigate(id),listen);}
  let craftHandoff=false,materialGoal='',targetProduct='',targetBlueprint='';
  async function placeCrafted(sku){
   if(busy||disposed||craftHandoff)return;craftHandoff=true;close();
-  try{const api=getApi(),id='shop-'+sku;if(!api?.getState().ready)throw new Error('房间还没准备好，请稍后再试');
+  try{
+   const api=getApi(),base='shop-'+sku;
+   if(!api?.getState().ready)throw new Error('房间还没准备好，请稍后再试');
+   const id=api.getFurniture(base)?base:Object.keys(api.getLayout?.()?.furniture||{}).find(
+     candidate=>itemBaseSku(candidate)===base&&api.getFurniture(candidate)
+   )||base;
    if(!api.getFurniture(id)){const result=await api.unstoreFurniture(sku);if(!result?.ok)throw new Error(result?.message||'暂时摆不下，家具仍在仓库里');}
    if(disposed)return;if(!await api.setDecorationMode(true))throw new Error('家具已经保存，稍后可从装修中调整');
    if(!api.selectDecorationFurniture(id))throw new Error('没有选中这件家具，可从底部家具栏选择');
   }catch(error){if(!disposed){await open('craft');say(error.message,true);}}
   finally{craftHandoff=false;}
  }
- function navigate(id,options={}){if(busy||!TABS.some(x=>x[0]===id))return;if(id==='lesson')return openLesson(options.activity);if(!data||id==='photo'&&data?.albumLoaded===false)return open(id);active=id;body.scrollTop=0;sub=options.sub||(id==='garden'?'plots':id==='kitchen'?'recipes':sub);if(options.filter)craftFilter=options.filter;
+ function navigate(id,options={}){if(busy||!TABS.some(x=>x[0]===id))return;if(id==='lesson')return openLesson(options.activity);if(!data||id==='photo'&&data?.albumLoaded===false)return open(id);if(lessonView?.canLeave?.()===false)return;active=id;body.scrollTop=0;sub=options.sub||(id==='garden'?'plots':id==='kitchen'?'recipes':sub);if(options.filter)craftFilter=options.filter;
  if(id==='garden'&&options.sub==='market'){materialGoal=options.blueprint||'';targetProduct=options.product||'';}
  if(id==='craft')targetBlueprint=options.blueprint||'';
  if(options.recipe)stageSelection.recipe=options.recipe;if(options.crop)stageSelection.crop=options.crop;if(Number.isInteger(options.slot))stageSelection.slot=options.slot;render();}
@@ -56,13 +92,18 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   if(action.type==='feed-pet'&&data?.state.inventory[action.id]===1&&currentLifeOrder(data.state).recipe===action.id&&!win.confirm('这是邻居订单需要的最后一份料理。仍要给伙伴吃吗？取消可保留给订单。'))return;
   const neighborAction=action.type==='accept-quest'||action.type==='claim-quest';
   const restoreFocus=neighborAction&&doc.activeElement?.matches?.(':focus-visible');
+  const galleryKey=active==='gallery' && doc.activeElement?.matches?.(':focus-visible')
+    ?doc.activeElement.dataset.galleryKey:undefined;
   busy=true;setBusy();let shared=null,neighborSaved=false;
   try{
    const harvested=action.type==='harvest'?data?.state.plots[action.slot]?.crop:null;
-   await prepare?.();const result=await client.act(action,{photoDraft});afterSave?.(result);if(disposed)return;
+   await prepare?.();const result=await client.act(action,{photoDraft});
+   const cleared=afterSave?.(result);
+   if(disposed)return;
    data=received(result);say(result.replayed&&result.photoTitle&&result.photoTitle!==action.title.trim()?'这张明信片已保存到私人相册，标题是「'+result.photoTitle+'」。':result.message);shared=action.type==='feed-pet'?action.id:null;
    if(action.type==='cook'){recentCook=action.id;delete stageSelection.preparations[action.id];delete stageSelection.lastHarvest;savePreparation();}
-   if(harvested){stageSelection.recipe=C.recipes.find(recipe=>recipe.cost[harvested])?.id||stageSelection.recipe;stageSelection.lastHarvest=harvested;stageSelection.harvestedAt=Date.now();savePreparation();}win.dispatchEvent(new win.CustomEvent('room-life-success',{detail:{type:action.type}}));
+   if(harvested){stageSelection.recipe=C.recipes.find(recipe=>recipe.cost[harvested])?.id||stageSelection.recipe;stageSelection.lastHarvest=harvested;stageSelection.harvestedAt=Date.now();savePreparation();}notifyLifeSuccess(win,action.type,preparationScope);
+   if(action.type==='photo-save'&&cleared===false)say('相册已保存。本机草稿还有变动或未能移除，请在摄影室核对。',true);
    const currentPost=active==='gallery'&&gallery?.posts.get(action.id);
    if(currentPost&&['reaction','favorite','post-delete'].includes(action.type)){
     if(action.type==='reaction'){
@@ -84,9 +125,14 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     if(error.recoveredState)data=received(error.recoveredState);
     if(active==='gallery'&&[401,403,404].includes(error.status))refreshGallery();
     else if(error.recoveredState)render();
-    say(error.message,true);
+    say(friendlyFailure(error),true);
   }}
   finally{busy=false;if(!disposed){setBusy();
+    if(galleryKey&&opened&&active==='gallery'){
+     const row=[...body.querySelectorAll('[data-gallery-post]')].find(n=>n.dataset.galleryPost===action.id);
+     const key=[...(row?.querySelectorAll('[data-gallery-key]')||[])].find(n=>n.dataset.galleryKey===galleryKey);
+     (key||toolbar.querySelector('button:enabled')||exit).focus({preventScroll:true});
+    }
     if(neighborSaved&&opened&&active==='quests'){
      const row=[...body.querySelectorAll('[data-neighbor-quest]')].find(n=>n.dataset.neighborQuest===action.id);
      if(row){
@@ -118,7 +164,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
       ? {label:labels[kind],run:()=>practiceInRoom(kind)}
       : undefined;
     const onPostcard=allowHouseholdPractice&&lesson.photoPhrase?()=>openLessonPostcard(lesson.photoPhrase):undefined;
-    lessonView=createRoomLanguageView({container:body,activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard,
+    lessonView=createRoomLanguageView({container:body,
+      onSaveState:warning=>{summary.textContent=warning||'示范道具随时可用，可以暂停继续。';},activity:chosenLesson,accountKey:lessonAccountKey,childId:lessonChildId,onEvidence:onLessonEvidence,onClose:close,household,onPostcard,
       onProgress:phase=>say(phase==='expired'?'旧练习仅供回顾，重新练习可以记录新进度。':phase==='complete'?'遮住英文，试着把这句话说给伙伴听。':phase==='answered'?'做到了！可以再听一次。':phase==='continue'?'接着选，也可以再听一次。':'听指令，在场景里完成动作。')});
     body.scrollTop=scrollTop;
     setBusy();
@@ -151,7 +198,11 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     n.dataset.neighborQuest=q.id;n.tabIndex=-1;
     if(q.requires)el('p',q.requires.map(id=>(placed.has(id)?'✓ ':'○ ')+(C.blueprints.find(x=>x.id===id)?.name||({table:'矮桌',lamp:'台灯','floor-pot':'地面盆栽'})[id]||'家具')).join(' · '),n,'life-checks');
     el('small','奖励：'+materials(q.reward)+' · '+q.gift,n);
-    button(n,done?'已完成':accepted?'验收并领奖':'接取委托',()=>perform({type:accepted?'claim-quest':'accept-quest',id:q.id}),{disabled:done});
+    const missing=accepted&&!done&&q.requires?.find(id=>!placed.has(id));
+    const plan=missing&&C.blueprints.find(item=>item.id===missing);
+    if(plan&&!owned.has(missing))button(n,'去制作'+plan.name,()=>navigate('craft',{filter:'all',blueprint:missing}));
+    else if(missing&&onWarehouse)button(n,'去仓库找家具',()=>{close();onWarehouse();});
+    else button(n,done?'已完成':accepted?'验收并领奖':'接取委托',()=>perform({type:accepted?'claim-quest':'accept-quest',id:q.id}),{disabled:done});
    });
   }else if(active==='sets'){
    el('span','图册按拥有的家具点亮，不消耗已有家具。',toolbar);
@@ -217,10 +268,25 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     if(s.outfits.includes(job.id))button(toolbar,'穿戴职业帽',()=>perform({type:'wear-career',id:job.id}));
     C.careerTasks.filter(x=>x.job===job.id).forEach(task=>{
      const done=s.careerClaims.includes(task.id),progress=s.stats[task.stat];
-     const n=card(task.name,'进度 '+Math.min(progress,task.need)+' / '+task.need+' · 职业经验 '+xp+' / '+task.xp);
+     const n=card(task.name,'进度 '+Math.min(progress,task.need)+' / '+task.need+' · 已有 '+xp+' 点经验，需要 '+task.xp+' 点');
      const missing=careerGoalHint(task,progress,xp);
      el('p',done?'这份奖励已放进小屋。':missing?missing+'。':'达标啦，可以领取奖励了！',n,'life-help');
-     button(n,done?'已领取':missing?'暂未达标':'领取职业奖励',()=>perform({type:'claim-career',id:task.id}),{disabled:done||!!missing});
+     if(!done&&missing){
+      const actions={
+       crafted:['去制作家具','craft',{filter:'all'}],sets:['查看主题图册','sets'],
+       harvested:['去花园收获','garden'],watered:['去给小苗浇水','garden'],
+       cooked:['去做料理','kitchen'],delivered:['查看邻居订单','kitchen',{sub:'orders'}]
+      };
+      const [label,destination,options]=actions[task.stat];
+      const next={...options};
+      if(destination==='garden'){
+       const now=data.serverNow+win.performance.now()-data._receivedAt;
+       const candidate=s.plots.findIndex(p=>p&&(task.stat==='watered'?!p.watered:p.readyAt<=now));
+       const waiting=s.plots.findIndex(p=>p),empty=s.plots.findIndex(p=>!p);
+       next.slot=candidate>=0?candidate:task.stat==='harvested'&&waiting>=0?waiting:Math.max(0,empty);
+      }
+      button(n,label,()=>navigate(destination,next));
+     }else button(n,done?'已领取':'领取职业奖励',()=>perform({type:'claim-career',id:task.id}),{disabled:done});
     });
    }
   }else if(active==='photo')renderPhoto();
@@ -234,13 +300,22 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  const hiddenPosts=new Set();
  function resetGallery(){gallery={posts:new Map(),nextPage:0,pages:1,loading:false,error:''};}
  async function fetchGalleryPage(current){
+  const requestedAt=win.performance.now();
   const result=await client.gallery({page:current.nextPage,cursor:current.cursor,favorites});
   if(current!==gallery||disposed)return [];
   current.nextPage++;
   current.cursor=result.nextCursor;
   current.pages=Object.hasOwn(result,'nextCursor')?Math.min(101,current.nextPage+Number(!!result.nextCursor)):Math.min(result.pages,101);
   const added=[];
-  for(const post of result.posts){if(!current.posts.has(post.id))added.push(post);current.posts.set(post.id,post);}
+  for(const post of result.posts){
+   // Time is relative to the service, not the date set on a child's phone.
+   if(Number.isFinite(post.remainingMs)){
+    post.visibleUntil=requestedAt+Math.min(post.remainingMs,7*86400000);
+    if(post.visibleUntil<=win.performance.now()){current.expired=true;continue;}
+   }
+   if(!current.posts.has(post.id))added.push(post);
+   current.posts.set(post.id,post);
+  }
   return added;
  }
  function refreshGallery(){resetGallery();body.scrollTop=0;render();}
@@ -261,6 +336,9 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    button(galleryTail,'重试加载',()=>{gallery.error='';void loadMoreGallery();});
   }else if(gallery.loading)galleryTail.textContent='正在读取作品…';
   else if(gallery.nextPage<gallery.pages)galleryTail.textContent='继续滑动查看更多作品';
+  else if(gallery.posts.size&&[...gallery.posts.keys()].every(id=>hiddenPosts.has(id)))
+    galleryTail.textContent='当前作品都已隐藏。点上方「显示本次隐藏的作品」可恢复。';
+  else if(!gallery.posts.size&&gallery.expired)galleryTail.textContent='作品展示时间已结束。可以刷新看看其他作品。';
   else if(!gallery.posts.size)galleryTail.textContent=favorites?'还没有收藏。回到好友作品，点空心星就能收藏。':'这里还没有作品。可以到摄影室拍照并发布到展厅。';
   else galleryTail.hidden=true;
  }
@@ -277,7 +355,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
     for(const post of added)drawGalleryCard(post);
     body.scrollTop=scrollTop;
    }
-  }catch(error){current.error=error.message||'暂时无法读取作品';}
+  }catch(error){current.error=friendlyFailure(error);}
   finally{
    current.loading=false;
    if(opened&&active==='gallery'&&current===gallery){updateGalleryTail();maybeLoadGallery();}
@@ -286,13 +364,44 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  function drawGalleryCard(post){
   if(hiddenPosts.has(post.id))return;
   const n=card(post.title),image=el('img',null,n,'life-photo-thumb');image.loading='lazy';image.src=post.image;image.alt=post.title;el('small',post.authorName+' · '+(C.themes.find(x=>x.id===post.theme)?.name||'原创')+' · '+post.reactions+' 个表情',n);
-   const row=el('div',null,n,'life-actions');if(post.mine)button(row,'撤下作品',()=>confirm('从展厅撤下这件作品？相册中的照片会保留。')&&perform({type:'post-delete',id:post.id}));else for(const [reaction,emoji,label]of [['like','👍','好看'],['creative','💡','有创意'],['cozy','💛','温馨']])button(row,(post.reaction===reaction?'✓':'')+emoji,()=>perform({type:'reaction',id:post.id,reaction:post.reaction===reaction?null:reaction}),{label:'为'+post.title+'送出'+label});button(row,post.favorite?'★':'☆',()=>perform({type:'favorite',id:post.id,enabled:!post.favorite}),{label:post.favorite?'取消收藏'+post.title:'收藏'+post.title});if(!post.mine)button(row,'本次隐藏',()=>{hiddenPosts.add(post.id);render();say('作品已在本页隐藏，刷新前可在上方恢复。');});
+  n.dataset.galleryPost=post.id;
+  const row=el('div',null,n,'life-actions');
+  if(post.mine)button(row,'撤下作品',()=>confirm('从展厅撤下这件作品？相册中的照片会保留。')&&perform({type:'post-delete',id:post.id}));
+  else for(const [reaction,emoji,label]of [['like','👍','好看'],['creative','💡','有创意'],['cozy','💛','温馨']]){
+   const chosen=post.reaction===reaction;
+   const respond=button(row,(chosen?'✓':'')+emoji,()=>perform({type:'reaction',id:post.id,reaction:chosen?null:reaction}),
+    {label:chosen?'取消为'+post.title+'送出的'+label:'为'+post.title+'送出'+label});
+   respond.setAttribute('aria-pressed',String(chosen));
+   respond.dataset.galleryKey=reaction;
+  }
+  const favorite=button(row,post.favorite?'★':'☆',()=>perform({type:'favorite',id:post.id,enabled:!post.favorite}),
+    {label:post.favorite?'取消收藏'+post.title:'收藏'+post.title});
+  favorite.setAttribute('aria-pressed',String(!!post.favorite));
+  favorite.dataset.galleryKey='favorite';
+  if(!post.mine)button(row,'本次隐藏',()=>{
+   const keyboard=doc.activeElement?.matches?.(':focus-visible');
+   hiddenPosts.add(post.id);render();say('作品已在本页隐藏，点上方按钮可以恢复。');
+   if(keyboard)toolbar.querySelector('button:enabled')?.focus({preventScroll:true});
+  });
    if(post.designCode)el('small','装修码指向当前最新布置，可能与拍照时不同。',n);
    if(post.designCode)button(n,'查看装修码 '+post.designCode,()=>{close();onDesign?.(post.designCode);});
   body.insertBefore(n,galleryTail);
  }
  let pose='front',photoTitle='我的小屋作品',caption='',phraseId='',frame='cream',sticker='⭐',zoom=1,editorCanvas=null,photoRoomId=null,phraseAudio=null;
  let photoScope='',photoDraft=null,photoQuota=false,photoDraftNote=null;
+ // At most one unsaved image per visited floor in this panel. A system
+ // storage refusal must not let switching floors discard a child's picture.
+ const heldPhotos=new Map();
+ function matchesLastSaved(scope,live){
+  const saved=heldPhotos.get(scope)?.base;
+  return !!saved&&saved.id===live?.id&&saved.updatedAt===live.updatedAt&&
+   saved.signature===live.signature&&saved.source===live.source&&
+   (saved.receipt?.requestId||'')===(live.receipt?.requestId||'');
+ }
+ win.addEventListener('beforeunload',event=>{
+  if(!heldPhotos.size)return;
+  event.preventDefault();event.returnValue=true;
+ },listen);
  const photoEditor=()=>({title:photoTitle,caption,phraseId,frame,sticker,zoom,pose});
  const currentPhotoRoom=()=>getApi()?.getEstate?.()?.estate?.activeRoomId||data?.activeRoomId||null;
 
@@ -341,7 +450,9 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    let selected=null;
    try{selected=win.sessionStorage.getItem(scope);}catch{}
    const draft=selected?storedPhotoDraft(scope,selected):null;
-   usePhotoDraft(roomId,selected===''?null:draft||photoDrafts(scope)[0]||null);
+   const held=heldPhotos.get(scope);
+   usePhotoDraft(roomId,held?.draft??(selected===''?null:draft||photoDrafts(scope)[0]||null));
+   photoQuota=!!held;
   }
   if(photoImage&&preferredPhrase&&preferredPhrase!==phraseId&&!photoQuota&&confirm('为这节课新建明信片？原作品保留在本机草稿。取消则继续编辑旧作品。')){
    usePhotoDraft(roomId,null);rememberPhotoSelection(scope,'');
@@ -352,6 +463,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   if(!photoDraftNote)return;
   const picker=panel.querySelector('[data-photo-draft-picker]');
   if(picker)picker.disabled=busy||photoQuota;
+  const recover=panel.querySelector('[data-save-local-photo]');
+  if(recover)recover.hidden=!(photoImage&&photoQuota);
   photoDraftNote.hidden=!photoImage;
   photoDraftNote.textContent=photoQuota?'这台设备暂时保存不了草稿。照片还在本页，离开前请保存到相册或下载。':'这张草稿保存在本机。保存到相册后，只有你可以查看。';
  }
@@ -361,7 +474,8 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   const previous=photoDraft;
   const same=previous?.signature===signature&&previous.source===photoImage;
   const existing=previous&&storedPhotoDraft(photoScope,previous.id);
-  const changedElsewhere=existing&&(existing.signature!==previous.signature||existing.source!==previous.source);
+  const changedElsewhere=existing&&!matchesLastSaved(photoScope,existing)&&
+    (existing.signature!==previous.signature||existing.source!==previous.source);
   // Keep the other tab's version and any photo awaiting a confirmed response.
   const keepId=previous&&!changedElsewhere&&previous.source===photoImage&&(same||(!previous.receipt&&!existing?.receipt));
   if(Object.hasOwn(patch,'receipt')&&!keepId)return false;
@@ -376,28 +490,50 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
    // Keep a stable large blob and write only the small fields while typing.
    const {source,...meta}=draft;
    const fresh=win.localStorage.getItem(sourceKey)===null;
+   const serialized=JSON.stringify({...meta,sourceId:id});
    if(fresh)win.localStorage.setItem(sourceKey,source);
-   try {win.localStorage.setItem(key,JSON.stringify({...meta,sourceId:id}));}
-   catch(error){if(fresh)win.localStorage.removeItem(sourceKey);throw error;}
+   try {
+    if(fresh&&win.localStorage.getItem(sourceKey)!==source)throw Error('图片没有保存');
+    win.localStorage.setItem(key,serialized);
+    if(win.localStorage.getItem(key)!==serialized)throw Error('文字没有保存');
+   }catch(error){
+    if(fresh&&win.localStorage.getItem(key)===null)win.localStorage.removeItem(sourceKey);
+    throw error;
+   }
    if(old?.id===id)win.localStorage.removeItem(photoScope);
    rememberPhotoSelection(photoScope,id);
+   heldPhotos.delete(photoScope);
    photoQuota=false;
-  }catch{photoQuota=true;}
+  }catch{
+   heldPhotos.set(photoScope,{draft,base:existing?.id===id&&!changedElsewhere?existing:null});
+   photoQuota=true;
+  }
   updatePhotoDraftNote();
   return !photoQuota;
  }
  function clearPhotoDraft(scope,id,expected=photoDraft){
   try{
    const live=storedPhotoDraft(scope,id);
-   if(live&&expected&&(live.signature!==expected.signature||live.source!==expected.source||live.updatedAt!==expected.updatedAt)){
+   if(live&&expected&&!matchesLastSaved(scope,live)&&(live.signature!==expected.signature||live.source!==expected.source||live.updatedAt!==expected.updatedAt)){
     say('另一页已更新这张作品，已保留新版本。请重新打开摄影室核对。',true);
     return false;
    }
-   if(readPhotoDraft(draftKey(scope,id))?.id===id){
-    win.localStorage.removeItem(draftKey(scope,id));win.localStorage.removeItem(draftKey(scope,id)+':image');
+   function removeChecked(key){
+    win.localStorage.removeItem(key);
+    if(win.localStorage.getItem(key)!==null)throw Error('未移除');
    }
-   if(readPhotoDraft(scope)?.id===id)win.localStorage.removeItem(scope);
-  }catch{return false;}
+   const key=draftKey(scope,id);
+   if(readPhotoDraft(key)?.id===id){
+    removeChecked(key);
+    removeChecked(key+':image');
+   }else if(expected?.id===id&&win.localStorage.getItem(key)===null&&
+            win.localStorage.getItem(key+':image')===expected.source)removeChecked(key+':image');
+   if(readPhotoDraft(scope)?.id===id)removeChecked(scope);
+  }catch{
+   if(!disposed&&photoScope===scope)say('没能移除本机草稿，请检查设备存储后再试。',true);
+   return false;
+  }
+  if(heldPhotos.get(scope)?.draft.id===id)heldPhotos.delete(scope);
   if(scope===photoScope&&photoDraft?.id===id){
    usePhotoDraft(currentPhotoRoom(),null);
    rememberPhotoSelection(scope,null);
@@ -431,13 +567,42 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   if(photoMode==='album'){
    if(!photos||data?.albumLoaded===false){card('暂时连不上相册','恢复连接后即可查看相册作品。');button(body,'重新连接',()=>open('photo'));return;}
    el('span','相册作品默认只有自己可查看。',toolbar);
-   const theme=select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');
+   /* Online album settings */
+   const theme=data.sharingAllowed===false||!photos.length ? null :
+    select(toolbar,'发布主题',C.themes.map(x=>[x.id,x.name]),'original');
+   if(data.sharingAllowed===false)el('span','当前未开启好友分享，仍可保存和下载自己的作品。',toolbar);
+   /* End online album settings */
    if(!photos.length){body.classList.add('life-one');card('相册还没有作品','拍摄、加上标题和边框，然后保存到相册。');return;}
    photos.forEach(p=>{const n=card(p.title),image=el('img',null,n,'life-photo-thumb');image.src=p.image;image.alt=p.title;const row=el('div',null,n,'life-actions');const phrase=lifePhotoPhrase(p.phraseId);
     if(phrase){el('p',phrase.english,n).lang='en';el('p',phrase.chinese,n);button(row,'听这句英文',()=>playPhotoPhrase(phrase.id));}
-    el('small',p.postId?'好友可见至 '+new Date(p.expiresAt).toLocaleString('zh-CN'):'仅自己可见',n);
-    if(p.postId)button(row,'从展厅撤下',()=>confirm('撤下这张作品？私人相册会保留。')&&perform({type:'post-delete',id:p.postId}));
-    else button(row,'发布展厅',()=>confirm('确认向好友展示「'+p.title+'」？画面、标题、好友化名及已分享的同层装修码可见 7 天，请确认没有真实姓名或联系方式。')&&perform({type:'publish',photoId:p.id,title:p.title,theme:theme.value}));button(row,'下载',()=>void download(p.image,p.title));button(row,'删除',()=>confirm('删除这张相册作品？如已发布，也将从好友展厅撤下。')&&perform({type:'photo-delete',id:p.id}));});return;
+    /* Online album actions */
+    const expiry=Date.parse(p.expiresAt);
+    const end=Number.isFinite(expiry)?new Date(expiry+28800000).toISOString().slice(0,16).replace('T',' ')+'（北京时间）':'待核对';
+    el('small',p.postId?'好友可见至 '+end:'仅自己可见',n);
+    if(p.postId)button(row,'从展厅撤下',()=>confirm('从好友展厅撤下「'+p.title+'」？私人相册会保留。')&&perform({type:'post-delete',id:p.postId}));
+    else if(theme){
+     let attach=false;
+     if(p.availableDesignCode){
+      const toggle=button(row,'附上本层装修码',()=>{
+       attach=!attach;
+       toggle.setAttribute('aria-pressed',String(attach));
+       toggle.textContent=attach?'已附装修码 · 点此取消':'附上本层装修码';
+      });
+      toggle.setAttribute('aria-pressed','false');
+      el('small','默认只发作品。附上装修码后，好友可查看此楼层最新的分享方案。',n);
+     }
+     button(row,'发布展厅',()=>{
+      const exposure=data.sharingAllowed===undefined?'旧服务可能同时附上已分享的同层装修码。':
+        attach?'另附本层装修码，可查看最新分享方案。':'不附装修码。';
+      if(!confirm('确认向好友展示「'+p.title+'」？好友可查看画面、标题和化名 7 天。'+exposure+'请确认没有真实姓名或联系方式。'))return;
+      return perform({type:'publish',photoId:p.id,title:p.title,theme:theme.value,...(attach?{designCode:p.availableDesignCode}:{})});
+     });
+    }
+    /* End online album actions */
+    button(row,'下载',()=>void download(p.image,p.title));
+    button(row,'删除',()=>confirm('删除相册里的「'+p.title+'」？如已发布，也将从好友展厅撤下。')&&perform({type:'photo-delete',id:p.id}));
+   });
+   return;
   }
   body.classList.add('life-photo-editor');const preview=el('div',null,body,'life-photo-preview');editorCanvas=el('canvas',null,preview);editorCanvas.setAttribute('aria-label','明信片预览');
   const controls=el('div',null,body,'life-photo-controls'),poses=select(controls,'下次拍摄动作',[['front','自然站立'],['tilt','可爱歪头'],['hop','跳起来']],pose);poses.addEventListener('change',()=>{pose=poses.value;if(photoImage)say('已选下次拍摄动作，点重新拍摄后才会更换画面。');},{signal:renderEvents.signal});
@@ -490,7 +655,14 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
   const border=select(controls,'边框',[['cream','奶油'],['forest','森林'],['stars','星空'],['candy','糖果']],frame),decor=select(controls,'照片贴纸',[['⭐','星星'],['🌸','小花'],['🎀','蝴蝶结'],['🍓','草莓'],['','不贴']],sticker),crop=select(controls,'照片缩放',[[1,'完整画面'],[1.2,'放大1.2倍'],[1.5,'放大1.5倍']],zoom);
   for(const input of [border,decor,crop])input.addEventListener('change',()=>{frame=border.value;sticker=decor.value;zoom=Number(crop.value);editPhoto();},{signal:renderEvents.signal});
   const row=el('div',null,controls,'life-actions');
-  photoDraftNote=el('p','',controls,'life-help');photoDraftNote.setAttribute('role','status');updatePhotoDraftNote();
+  photoDraftNote=el('p','',controls,'life-help');photoDraftNote.setAttribute('role','status');
+  const saveLocal=button(controls,'重新保存本机草稿',()=>{
+   if(!storePhotoDraft())return say('本机仍未保存，可以先下载或保存到私人相册。',true);
+   render();say('本机草稿已保存。');
+   panel.querySelector('.life-photo-controls input')?.focus({preventScroll:true});
+  });
+  saveLocal.dataset.saveLocalPhoto='true';
+  updatePhotoDraftNote();
 
   if((photos?.length??0)>=8){
    el('p','相册已满（8/8）。可以先下载明信片，或整理相册腾出一个位置。',controls,'life-help');
@@ -534,12 +706,29 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  }
  async function download(image,name,draft=false){try{const result=await exportLifePhoto({image,title:name,doc,draft});say(result.message);}catch(error){say(error.message,true);}}
  body.addEventListener('scroll',maybeLoadGallery,{...listen,passive:true});
- function tick(){if(!opened||!data)return;const current=data.serverNow+(win.performance.now()-(data._receivedAt??win.performance.now()));for(const timer of body.querySelectorAll('[data-life-ready-at]')){const seconds=Math.max(0,Math.ceil((Number(timer.dataset.lifeReadyAt)-current)/1000));timer.textContent=seconds?'约 '+Math.floor(seconds/60)+'分'+seconds%60+'秒后成熟':'已经成熟，可以收获啦';}}
+ function expireGallery(){
+  if(active!=='gallery'||!gallery?.posts?.size)return;
+  const now=win.performance.now();
+  let changed=false;
+  for(const [id,post]of gallery.posts){
+   if(!Number.isFinite(post.visibleUntil)||now<post.visibleUntil)continue;
+   gallery.posts.delete(id);hiddenPosts.delete(id);
+   gallery.expired=changed=true;
+  }
+  if(!changed)return;
+  for(const row of body.querySelectorAll('[data-gallery-post]')){
+   if(gallery.posts.has(row.dataset.galleryPost))continue;
+   if(row.contains(doc.activeElement))exit.focus({preventScroll:true});
+   row.remove();
+  }
+  updateGalleryTail();maybeLoadGallery();
+ }
+ function tick(){if(!opened||!data||doc.hidden)return;expireGallery();const current=data.serverNow+(win.performance.now()-(data._receivedAt??win.performance.now()));adventureView?.tick?.(current);for(const timer of body.querySelectorAll('[data-life-ready-at]')){const seconds=Math.max(0,Math.ceil((Number(timer.dataset.lifeReadyAt)-current)/1000));timer.textContent=seconds?'约 '+Math.floor(seconds/60)+'分'+seconds%60+'秒后成熟':'已经成熟，可以收获啦';}}
  const timer=win.setInterval(tick,1000);const received=value=>{value._receivedAt=win.performance.now();return value;};
  function practiceInRoom(kind){
   const api=getApi();
   if(api?.hasHouseholdPractice?.(kind)!==true)return say('这间小屋暂时没有相应的物品，可以继续在示范场景练习。',true);
-  close();
+  if(close()===false)return;
   if(api.previewHouseholdPractice?.(kind)!==true){
    openLesson(chosenLesson);
    say('刚才没有在小屋播放这个动作，可以留在示范场景。',true);
@@ -547,7 +736,7 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  }
  function openLessonPostcard(id){photoMode='capture';return open('photo',id);}
  function openLesson(activity){
-  if(disposed||busy)return;
+  if(disposed||busy||lessonView?.canLeave?.()===false)return;
   const wasOpened=opened;
   if(!wasOpened)returnFocus=doc.activeElement;
   const age=getApi()?.getCompanion?.()?.companion?.ageMode;
@@ -560,20 +749,20 @@ export function createLifePanel({doc=document,client,getApi,onWarehouse,onInvite
  }
  async function open(tab='home',preferredPhrase){
   if(tab==='lesson')return openLesson();
-  if(disposed)return;restorePreparation();const serial=++loadGeneration;active=TABS.some(x=>x[0]===tab)?tab:'home';body.scrollTop=0;resetGallery();data=null;const hadRoomBeforeLoad=active==='photo'&&currentPhotoRoom();if(hadRoomBeforeLoad)syncPhotoContext(preferredPhrase);sub=active==='kitchen'?'recipes':'plots';returnFocus=doc.activeElement;opened=true;shade.hidden=false;pause(true);exit.focus();render();say('正在同步房间和生活记录…');
-  try{const refreshed=await client.refresh({album:active==='photo'});if(disposed||serial!==loadGeneration)return;data=received(refreshed);if(active==='photo')syncPhotoContext(hadRoomBeforeLoad?null:preferredPhrase);render();say(active==='photo'?'已连接私人相册':'生活进度已连接；材料与奖励会自动保存');}catch(error){if(!disposed&&serial===loadGeneration){if(active==='photo'&&photoImage&&photoScope){render();say(photoQuota?'暂时连不上相册。照片还在本页，可以先下载。':'暂时连不上相册。可以继续编辑或下载本机草稿。',true);return;}say(error.message,true);body.replaceChildren();const n=card('暂时没有打开',error.message);button(n,'重新连接',()=>open(active));}}
+  if(disposed||lessonView?.canLeave?.()===false)return;restorePreparation();const serial=++loadGeneration;active=TABS.some(x=>x[0]===tab)?tab:'home';body.scrollTop=0;resetGallery();data=null;const hadRoomBeforeLoad=active==='photo'&&currentPhotoRoom();if(hadRoomBeforeLoad)syncPhotoContext(preferredPhrase);sub=active==='kitchen'?'recipes':'plots';returnFocus=doc.activeElement;opened=true;shade.hidden=false;pause(true);exit.focus();render();say('正在同步房间和生活记录…');
+  try{const refreshed=await client.refresh({album:active==='photo'});if(disposed||serial!==loadGeneration)return;data=received(refreshed);if(active==='photo')syncPhotoContext(hadRoomBeforeLoad?null:preferredPhrase);render();say(active==='photo'?'已连接私人相册':'生活进度已连接；材料与奖励会自动保存');}catch(error){if(!disposed&&serial===loadGeneration){if(active==='photo'&&photoImage&&photoScope){render();say(photoQuota?'暂时连不上相册。照片还在本页，可以先下载。':'暂时连不上相册。可以继续编辑或下载本机草稿。',true);return;}const reason=friendlyFailure(error);say(reason,true);body.replaceChildren();const n=card('暂时没有打开',reason);button(n,'重新连接',()=>open(active));}}
  }
- function close(){if(disposed)return;if(busy)return say('正在保存，请稍等一下');opened=false;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();++loadGeneration;shade.hidden=true;photoGeneration++;
+ function close(){if(disposed)return;if(busy)return say('正在保存，请稍等一下');if(lessonView?.canLeave?.()===false)return false;opened=false;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();++loadGeneration;shade.hidden=true;photoGeneration++;
   resetGallery();galleryTail=null;toolbar.replaceChildren();body.replaceChildren();data=null;
   pause(false);returnFocus?.focus?.({preventScroll:true});}
  exit.addEventListener('click',close,listen);shade.addEventListener('keydown',event=>{if(event.defaultPrevented||typingCandidate(event))return;if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){const all=[...panel.querySelectorAll('button,input,select,[tabindex="0"]')].filter(x=>!x.disabled&&x.getClientRects().length);if(!all.length)return;const first=all[0],last=all.at(-1);if(event.shiftKey&&doc.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&doc.activeElement===last){event.preventDefault();first.focus();}}},listen);
  doc.addEventListener('pet-room-interaction',event=>{const {type,detail}=event.detail||{};if(type!=='furniture-trial-end'||detail?.mode!=='craft'||detail.sku!==previewReturn)return;previewReturn=null;if(detail.reason==='return'&&!disposed){void open('craft').then(()=>{if(disposed||!opened||active!=='craft')return;const card=[...body.querySelectorAll('[data-blueprint]')].find(n=>n.dataset.blueprint===detail.sku);card?.scrollIntoView({block:'nearest'});card?.querySelector('button')?.focus({preventScroll:true});});}}, {...listen,capture:true});
  doc.addEventListener('visibilitychange',()=>{
-  if(doc.hidden)stopPhraseAudio();
+  if(doc.hidden)stopPhraseAudio();else tick();
   if(!opened||active!=='gallery')return;
   if(doc.hidden)refreshGallery();
   else maybeLoadGallery();
  },listen);
  win.addEventListener('resize',maybeLoadGallery,listen);
- return {open,openLesson,close,get opened(){return opened;},dispose(){if(disposed)return;const wasOpened=opened;disposed=true;opened=false;++loadGeneration;++photoGeneration;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();events.abort();win.clearInterval(timer);shade.remove();if(wasOpened)pause(false);}};
+ return {open,openLesson,close,get opened(){return opened;},dispose(){if(disposed)return;const wasOpened=opened;disposed=true;opened=false;heldPhotos.clear();++loadGeneration;++photoGeneration;renderEvents.abort();lessonView?.dispose();lessonView=null;stage?.dispose();stage=null;adventureView?.dispose();adventureView=null;craftView?.dispose();craftView=null;stopPhraseAudio();events.abort();win.clearInterval(timer);shade.remove();if(wasOpened)pause(false);}};
 }

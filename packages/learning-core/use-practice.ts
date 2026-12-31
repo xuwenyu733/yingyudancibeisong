@@ -1,10 +1,10 @@
 import { alternateFormHint } from './sense-review';
 import { createPracticeTimer, practiceSeconds } from './practice-time';
-import { practiceProgress, exampleSegments, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
+import { contextTarget, practiceProgress, exampleSegments, formatTileAnswer, letterBank, scheduleRecheck } from './learning-drills';
 import { completePictures, pictureFor, choiceContrast, dictationCue, practiceChoices, soundContrast } from './practice-choices';
 import { listeningDifference } from './spelling-feedback';
 import { computed, ref } from '@client/utils/reactivity';
-import { startPractice } from '@client/api';
+import { startPractice, fetchToday } from '@client/api';
 import { isSettlementConflict, submitPracticeOnce } from './practice-submission';
 import type { PracticeExercise, SessionResult } from '../contracts/api';
 import { beforeSubmit, hasPendingCheckpoint, latestPractice, refreshContinuity, syncConflict, syncDraft, type SyncStatus } from './continuity';
@@ -45,6 +45,19 @@ const unconfirmedMessage = (stored: boolean) => '这组练习已有提交。' +
 
 export function usePractice(onResult: (result: SessionResult, recap: PracticeRecap, alreadyCompleted?: boolean) => void) {
   const draft = ref<PracticeDraft | null>(null);
+  // The paper stays intact when a parent changes the cap. Do not carry its
+  // old credit estimate into a resumed lesson or write it back to the draft.
+  const resumedCredit = ref<number|null|undefined>(undefined);
+  const reviewNotice=computed(()=>{
+    const state=draft.value;
+    if(!state || state.assessmentDays || state.unitTest || state.waitingForSync)return '';
+    if(resumedCredit.value===null)return '上次的答案已保留。可计入的复习题数以交卷时为准。';
+    const total=state.words.filter(w=>w.queueKind==='review').length||state.words.length;
+    const credit=resumedCredit.value ?? state.creditableReviews;
+    if(credit==null || credit>=total)return '';
+    if(credit===0)return '本组复习只作巩固，不增加积分或周报词次。';
+    return '预计本组 '+credit+' 题计入复习，另 '+(total-credit)+' 题只作巩固，不增加积分或周报词次。';
+  });
   const typed = ref('');
   const listeningFallback = ref(false);
   const audioNotice = ref('');
@@ -217,16 +230,17 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     speaking.value = 0;
     resetPracticeAudio();
   }
-  const phrase = computed(() => !assessment.value && !!word.value?.spelling.includes(' '));
+  const singleSlot = computed(() => exercise.value === 'context' && !!word.value?.contextAnswer);
+  const phrase = computed(() => !assessment.value && !singleSlot.value && !!word.value?.spelling.includes(' '));
   const hasGap = computed(() => phrase.value && !revealed.value && !isTiles.value && typedExercise.value &&
     /…/.test(word.value?.spelling || ''));
   const inputCue = computed(() => !listeningReady.value ? '先点「听发音」'
     : assessment.value ? '输入英文单词或短语'
-    : hasGap.value ? '只写固定的英文部分' : phrase.value ? '输入英文短语，词间留空格' : '输入英文单词');
+    : singleSlot.value ? '只写空缺的一个词' : hasGap.value ? '只写固定的英文部分' : phrase.value ? '输入英文短语，词间留空格' : '输入英文单词');
   const prompt = computed(() => preview.value ? '读一读，再合上卡片试试' : assessment.value ? '看中文，独立写出英文'
     : audioSpelling.value && listeningFallback.value ? (isTiles.value ? '看中文，按顺序点字母' : '看中文，写出英文')
     : exercise.value === 'listen' && showPictures.value ? '听发音，选图或词义' : captions[exercise.value]);
-  const expected = computed(() => exercise.value==='context' && word.value?.contextAnswer ? word.value.contextAnswer : typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
+  const expected = computed(() => exercise.value==='context' && word.value ? contextTarget(word.value) : typedExercise.value || exercise.value === 'spell' ? word.value?.spelling : word.value?.meaning);
   const tiles = computed(() => isTiles.value && word.value && draft.value
     ? letterBank(word.value.spelling, draft.value.sessionId + ':' + draft.value.cursor, typed.value, draft.value.tileIds) : []);
   const tileAnswer = computed(() => formatTileAnswer(word.value?.spelling ?? '', typed.value));
@@ -266,10 +280,10 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
   const wordLengths = computed(() => {
     if (!cloze.value) return '';
     const parts = (word.value?.contextAnswer||word.value?.spelling)?.split('/')[0].trim().split(/\s+/) ?? [];
-    const counts = parts.map(part => part.replace(/[^a-z]/gi, '').length);
+    const counts = parts.map(part => part.normalize('NFKD').replace(/[^a-z0-9]/gi, '').length);
     if (!counts.length || counts.includes(0)) return '';
     const phrase = counts.length > 1 ? counts.length + ' 个词 · ' : '';
-    return phrase + counts.join(' + ') + ' 个字母';
+    return phrase + counts.join(' + ') + (parts.some(part => /[0-9]/.test(part)) ? ' 个字母或数字' : ' 个字母');
   });
   const exampleParts = computed(() => {
     const item = word.value;
@@ -301,10 +315,10 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (draft.value.picked === '—') return '可以先看正确答案，再继续下一题。';
     const picked = draft.value.picked;
     const item = word.value;
-    const alternative = item && typedExercise.value && (item.contextAnswer == null || item.contextAnswer === item.spelling)
+    const alternative = item && typedExercise.value && !singleSlot.value
       ? alternateFormHint(item,picked) : '';
     if (alternative) return alternative;
-    if (typedExercise.value && item?.usageContrasts?.length) {
+    if (typedExercise.value && !singleSlot.value && item?.usageContrasts?.length) {
       const other = item.usageContrasts.find(row => matchesPracticeSpelling(picked, row.spelling, item.meaning));
       if (other) return '你写的「' + other.spelling + '」对应「' + other.cue + '」。本题练的是「' + item.spelling + '」。';
     }
@@ -443,6 +457,7 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
     if (paused.value || !active || !checkProfile() || checkSettled()) return;
     speaking.value = 0;
     const serial = ++sequence;
+    resumedCredit.value=undefined;
     stopPreparing?.();
     voiceStatus.value = undefined;
     resetPracticeAudio();
@@ -492,6 +507,15 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
         markPractice();
         typed.value = saved.typed || '';
         title.value = saved.title;
+        if(next.mode==='review' && !saved.unitTest && !saved.assessmentDays && !saved.waitingForSync) {
+          resumedCredit.value=null;
+          void fetchToday().then(today=>{
+            if(!active || serial!==sequence || !practiceProfileIsCurrent(profile) ||
+                today.child?.id!==saved.childId || draft.value?.sessionId!==saved.sessionId ||
+                !Number.isSafeInteger(today.reviewRemaining) || today.reviewRemaining!<0) return;
+            resumedCredit.value=today.reviewRemaining!;
+          }).catch(()=>{ /* Preserve the lesson and avoid promising a stale credit. */ });
+        }
         listeningFallback.value = !!saved.readingFallbackNow && !saved.listeningRestored;
         if (checkSettled()) return;
         if (hasPendingCheckpoint(saved) && (continuityStatus === 'offline' || continuityStatus === 'local')) {
@@ -508,7 +532,8 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
       }
       if(alternate&&!saved)throw new Error('这份进度已变化，请回首页重新选择。');
     const prepared = lesson && readPreparedLesson(lesson);
-      const catalog = prepared || !lesson && !next.unitId?.startsWith('original-') ? [] : await loadCourseCatalog().catch(() => []);
+      const themed=next.unitId?.startsWith('original-') || next.wordIds?.some(id=>id.startsWith('original-'));
+      const catalog = prepared || (!lesson && !themed) ? [] : await loadCourseCatalog().catch(() => []);
       if (!active || serial !== sequence) return;
       requirePracticeProfile(profile);
       // A test can be completed on another device. Check the server before
@@ -830,5 +855,5 @@ export function usePractice(onResult: (result: SessionResult, recap: PracticeRec
 
   function dispose() { stopRetry(); if (deferred) flushDraft(); timer.mark(null); active = false; stopPreparing?.(); resetPracticeAudio(); }
 
-  return { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, progressChanged, elsewhere, newerOnDevice, syncNotice, checkProgress, checkOnReturn, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
+  return { reviewNotice, speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, progressChanged, elsewhere, newerOnDevice, syncNotice, checkProgress, checkOnReturn, showPractice, voiceStatus, voiceLabel, voiceRetry, prepareAudio, reconnect, silencePractice, visibilityChanged, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, draft, typed, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, word, progress, currentStep, exercise, prompt, expected, options, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, spellingHint, expression, answerFeedback, title, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, load, reload, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, checkSettled, checkProfile, paused, canResume, resumeProfile, resumePending, picture, persist, dispose };
 }

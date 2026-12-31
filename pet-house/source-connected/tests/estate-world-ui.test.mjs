@@ -44,7 +44,7 @@ test('floor world save controls work in desktop and narrow embedded rooms',{skip
     }));
     await t.test('download is one-floor JSON and a selected import file awaits confirmation',()=>pageFor(async page=>{
       const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'导出这一层',exact:true}).click();const download=await downloading;
-      assert.match(download.suggestedFilename(),/1楼-花园之家-小世界\.json$/);await download.cancel();
+      assert.match(download.suggestedFilename(),/1楼-小世界\.json$/);await download.cancel();
       await page.getByLabel('导入这一层的存档文件').setInputFiles({name:'花园.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'pet-room-world',version:1,roomId:'a',snapshot:{name:'花园'}}))});
       await page.locator('.estate-world-confirm').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>calls.filter(c=>c[0]==='import').length),0);
       await page.getByRole('button',{name:'确认读取这一层',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c[0]==='import'));assert.deepEqual(await page.evaluate(()=>calls.find(c=>c[0]==='import')),['import','a','a']);

@@ -44,14 +44,27 @@ export async function buildRules(target=packaged) {
   return files.size;
 }
 
+// Report only module names discovered by the restricted graph. Do not print a
+// filesystem path or arbitrary keys from a damaged manifest.
+function drift(actual,expected) {
+  try{
+    const wanted=JSON.parse(expected);
+    const files=Object.entries(JSON.parse(actual)).filter(([file,digest])=>wanted[file]!==digest);
+    return files.length?'（'+files.slice(0,4).map(([file])=>file).join('、')+'）':'';
+  }catch{return '';}
+}
 export async function resolveRuleRoot(target=packaged) {
   const folder=await lstat(target).catch(error=>{if(error.code!=='ENOENT') throw error;});
   if (!folder && target===packaged) return resolve(source);
   if (!folder?.isDirectory()) throw Error('未找到小屋规则包');
   const digest=hashes(await graph(target));
-  if (digest!==await readFile(join(target,'manifest.json'),'utf8')) throw Error('小屋规则包不完整，请重新构建');
+  const manifest=await readFile(join(target,'manifest.json'),'utf8');
+  if (digest!==manifest) throw Error('小屋规则包不完整，请重新构建'+drift(digest,manifest));
   // When shipping the website and server together, disallow stale rules.
   const primary=await lstat(source).catch(error=>{if(error.code!=='ENOENT')throw error;});
-  if (primary && digest!==hashes(await graph(source))) throw Error('小屋规则与本次版本不同，请重新构建');
+  if(primary){
+    const current=hashes(await graph(source));
+    if(digest!==current)throw Error('小屋规则与本次版本不同，请重新构建'+drift(current,digest));
+  }
   return resolve(target);
 }

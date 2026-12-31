@@ -97,17 +97,33 @@ test('phone room keeps the profile above the HUD, a readable pet name and usable
     assert.equal(await page.locator('.room-mobile-more').isVisible(),false);
     assert.equal(await page.locator('.room-mobile-dock').isVisible(),false);
     assert.equal(await page.locator('.room-shop__wallet').isVisible(),false);
+    assert.equal(await page.locator('.room-profile-account-id code').count(),0,'the local storage key is not a friend ID');
     const chosen=page.waitForEvent('filechooser');
     await tap('.room-profile-upload');
     const picker=await chosen;
     assert(!picker.isMultiple());
     const png=await readFile(resolve(root,'assets/products/previews/clover-planter.png'));
     await picker.setFiles({name:'photo.png',mimeType:'image/png',buffer:png});
+    const staged=page.locator('.room-profile-choice img');
+    await staged.waitFor({timeout:6000});
+    await staged.evaluate(image=>image.decode());
+    assert.equal(await mini.locator('img').count(),0);
+    assert.equal(await page.evaluate(()=>HamsterRoom.getProfile().profile.avatar),null);
+    await tap('.room-profile-choice-cancel');
+    assert.equal(await staged.count(),0);
+    assert.equal(await page.evaluate(()=>HamsterRoom.getProfile().profile.avatar),null);
+    await page.getByLabel('选择头像图片',{exact:true}).setInputFiles({name:'photo.png',mimeType:'image/png',buffer:png});
+    await staged.waitFor();await tap('.room-profile-close');assert.equal(await staged.count(),0);
+    await profileEntry.tap();
+    await page.getByLabel('选择头像图片',{exact:true}).setInputFiles({name:'photo.png',mimeType:'image/png',buffer:png});
+    await staged.waitFor();
+    const preview=await staged.getAttribute('src');
+    await tap('.room-profile-choice-save');
     const photo=page.locator('.room-profile-avatar-photo');
     await photo.waitFor();
     await photo.evaluate(i=>i.decode());
     assert.equal(await photo.evaluate(i=>i.naturalWidth),192);
-    const saved=await photo.getAttribute('src');
+    const saved=await photo.getAttribute('src');assert.equal(saved,preview);
     const small=mini.locator('img');
     await small.evaluate(i=>i.decode());
     assert.equal(await small.getAttribute('src'),saved);
@@ -127,6 +143,11 @@ test('phone room keeps the profile above the HUD, a readable pet name and usable
     assert.equal(await profileEntry.getAttribute('aria-expanded'),'false');
     await profileEntry.tap();
     await tap('.room-profile-reset-avatar');
+    assert.equal(await small.getAttribute('src'),saved);
+    await tap('.room-profile-choice-cancel');
+    assert.equal(await small.getAttribute('src'),saved);
+    await tap('.room-profile-reset-avatar');
+    await tap('.room-profile-choice-save');
     await photo.waitFor({state:'detached'});
     assert.equal(await small.count(),0);
     const originalArt=await mini.innerHTML();
@@ -207,6 +228,87 @@ test('phone room keeps the profile above the HUD, a readable pet name and usable
   }finally{await browser.close();}
 });
 
+test('the guide only offers connected tasks and returns the keyboard to the real launcher',suite,async()=>{
+  const browser=await launch();
+  try{
+    const {page,failures}=await localRoom(browser,{viewport:{width:390,height:772},hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(7000);
+    const more=page.locator('[data-room-action="more"]'),guide=page.locator('.studio-guide');
+    const focused=selector=>page.evaluate(s=>document.activeElement?.matches(s),selector);
+    assert.equal(await page.evaluate(()=>typeof HamsterRoom.openLife),'undefined');
+    await more.press('Enter');await page.locator('.studio-guide-launch').press('Enter');
+    assert(await guide.isVisible());assert(await focused('.studio-guide button'));
+    assert.equal(await guide.getByText('做一份小点心').count(),0);
+    await page.keyboard.press('Escape');assert(await focused('[data-room-action="more"]'));
+    await more.press('Enter');await page.locator('.studio-theme-launch').press('Enter');
+    assert(await focused('.studio-panel:not([hidden]) button'));
+    await page.getByRole('button',{name:'收起',exact:true}).click();assert(await focused('[data-room-action="more"]'));
+    const steps=await page.evaluate(async()=>{
+      const {notifyLifeSuccess}=await import('/room-interactivity.mjs');
+      const owner=HamsterRoom.getShop().storageKey;
+      let publicDetail;
+      window.addEventListener('room-life-success',e=>{publicDetail=e.detail;});
+      notifyLifeSuccess(window,'cook','another-child');
+      const wrong=HamsterRoom.getCompanion().companion.studioSteps.includes('cook');
+      notifyLifeSuccess(window,'cook',owner);
+      return {wrong,confirmed:HamsterRoom.getCompanion().companion.studioSteps.includes('cook'),publicDetail};
+    });
+    assert.deepEqual(steps,{wrong:false,confirmed:true,publicDetail:{type:'cook'}});
+    assert.deepEqual(failures,[]);
+  }finally{await browser.close();}
+});
+
+test('choosing a wish is local and cannot make a subsequent online reward look conflicted',suite,async()=>{
+  const browser=await launch();
+  try{
+    const {page,enter}=await localRoom(browser,{viewport:{width:390,height:812},hasTouch:true,isMobile:true});
+    await page.locator('[data-room-action="shop"]').tap();
+    await page.evaluate(async()=>{
+      const {openDatabaseStorage}=await import('/database-sync.mjs');
+      const storageKey=HamsterRoom.getShop().storageKey;
+      const entries=Object.fromEntries(Object.entries(localStorage).filter(([key])=>key===storageKey||key.startsWith(storageKey+'-')));
+      window.remote={ok:true,revision:2,entries};
+      window.sync=await openDatabaseStorage({storageKey,storage:localStorage,
+        fetcher:async()=>Response.json(window.remote)});
+    });
+    const wish=page.locator('.room-shop__card:has([data-trial-sku="clover-planter"]) .room-shop__wish');
+    await wish.tap();assert.equal(await wish.getAttribute('aria-pressed'),'true');
+    const receipt=await page.evaluate(()=>{
+      try{return sync.acceptRemote({...remote,revision:3},2);}
+      catch(error){return {ok:false,code:error.code};}
+      finally{sync.dispose();}
+    });
+    assert.equal(receipt.ok,true,receipt.code);
+    await page.reload();await enter();await page.locator('[data-room-action="shop"]').tap();
+    await wish.waitFor();assert.equal(await wish.getAttribute('aria-pressed'),'true');
+    await wish.tap();assert.equal(await wish.getAttribute('aria-pressed'),'false');
+  }finally{await browser.close();}
+});
+
+test('find interactions waters a numbered planter and stopping a second trip clears the target',suite,async()=>{
+  const browser=await launch();
+  try {
+    const {page,enter,failures}=await localRoom(browser,{viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+    for(const n of [1,2]){
+      assert.equal(await page.evaluate(async n=>(await HamsterRoom.purchaseFurnitureCopy('clover-planter','second-pot-'+n)).ok,n),true);
+    }
+    const id='shop-clover-planter--copy-2';
+    await page.locator('[data-room-action="play"]').tap();
+    const second=page.locator('[data-furniture-play="'+id+'"]');
+    assert.match(await second.innerText(),/第2件/);
+    await second.tap();
+    await page.waitForFunction(id=>HamsterRoom.getState().waterTarget===id,id);
+    await page.waitForFunction(()=>HamsterRoom.getState().watering);
+    await page.waitForFunction(()=>!HamsterRoom.getState().watering);
+    assert.equal(await page.evaluate(()=>HamsterRoom.getState().waterTarget),null);
+    await page.reload();await enter();
+    assert.equal(await page.evaluate(id=>HamsterRoom.interactFurniture(id),id),true);
+    const canvas=page.locator('[data-room-control="room"]');await canvas.focus();await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(()=>HamsterRoom.getState().waterTarget),null);
+    assert.deepEqual(failures,[]);
+  }finally{await browser.close();}
+});
+
 test('keyboard editing and inventory transfers keep focus in the current room',suite,async t=>{
   const browser=await launch();
   try{
@@ -250,6 +352,14 @@ test('keyboard editing and inventory transfers keep focus in the current room',s
         // Pointer activation should not transfer keyboard focus to the canvas.
         await (mobile?edit.tap():edit.click());await editing(true);
         assert.equal(await focused(control('room')),false);
+        const toggle=control('toggle-decoration-panel');
+        if(mobile){
+          const gap=await page.evaluate(()=>document.querySelector('.storage-strip').getBoundingClientRect().top-
+            document.querySelector('[data-room-control="decoration-panel"]').getBoundingClientRect().bottom);
+          assert(gap>320,'a full room must be visible between the phone controls on entry');
+          assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+          await toggle.tap();
+        }
         await page.locator('[data-wall-color="mint"]').click();
         await page.locator('[data-strip-sku="floor-pot"]').press('Enter');
         await control('store-furniture').press('Enter');

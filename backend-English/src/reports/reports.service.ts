@@ -50,6 +50,7 @@ export class ReportsService {
         contextEvidence: [],
         practiceSuggestion: "创建学习档案后，可在这里查看陪练建议。",
         studiedCount: 0,
+        practiceStats: {distinctWords:0,reviewAttempts:0,recoveredWords:0},
         accuracy: 0,
         activeDays: 0,
         streak: 0,
@@ -62,7 +63,7 @@ export class ReportsService {
     const weekly = await this.prisma.studyAttempt.findMany({
       where: { childId: child.id, day: { gte: period.start, lte: period.end }, diagnosticOnly: false },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      select: { day: true,createdAt:true, spellingSnapshot:true,meaningSnapshot:true,exercise: true, freshContext:true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
+      select: { day: true,createdAt:true, spellingSnapshot:true,meaningSnapshot:true,review:true,exercise: true, freshContext:true, correct: true, wordId: true, answerSupport: true, errorKind: true, recallAssessment: true, assessmentDays: true, outsideWindow: true, assisted: true },
     });
     // Assessments and room activities have their own denominators. Keep the
     // practice totals consistent with today's plan and the parent chart.
@@ -104,7 +105,7 @@ export class ReportsService {
     const cap = this.store.resolveDailyNewLimit(child);
     const upcoming = {
       days: forecastDays.map(day => ({ day, count: buckets.get(day) ?? 0 })),
-      dailyLimit: reviewLoad.reviewLimit, carry: Math.max(0,reviewLoad.due + reviewLoad.reviewed - reviewLoad.reviewLimit),
+      dailyLimit: reviewLoad.reviewLimit, carry: Math.max(0,reviewLoad.due - Math.max(0,reviewLoad.reviewLimit - reviewLoad.reviewed)),
       recommended: dailyRecommendation(cap,reviewLoad.introduced,reviewLoad.capacity,true),
       target:cap, adaptive:!!child.paceWithReviews, hasLearned:!!firstLearned,
     };
@@ -184,20 +185,42 @@ export class ReportsService {
     }));
     const recalled = recalls.filter((item) => item.correct).length;
     const correct = inRange.filter((item) => item.correct).length;
-    const activeDays = new Set(inRange.map((item) => item.day)).size;
-    const assessmentOnlyDays=new Set(weekly.filter(a=>a.recallAssessment&&!inRange.some(b=>b.day===a.day)).map(a=>a.day)).size;
-    const assessmentErrors=weekly.filter(a=>a.recallAssessment&&!a.correct&&!a.outsideWindow);
-    const practiceList=new Set<string>();
-    for(const e of assessmentErrors) {
-      if(inRange.some(a=>a.wordId===e.wordId && a.correct && a.answerSupport==='independent' && a.createdAt>e.createdAt))continue;
-      if(!practiceList.has(e.wordId))practiceList.add(e.wordId);
-    }
     const counts = new Map<string, number>();
     const errorCounts = new Map<string, number>();
+    const latestMissByWord = new Map<string, (typeof inRange)[number]>();
+    const independentByWord = new Map<string, (typeof inRange)[number]>();
+    const wordsSeen = new Set<string>();
+    let reviewAttempts=0;
+    // Input is newest first. A choice or a hint is useful practice, but
+    // cannot stand in for a later independent answer to the same content.
     for (const item of inRange) {
+      wordsSeen.add(item.wordId);
+      if (item.review) reviewAttempts++;
       counts.set(item.day, (counts.get(item.day) ?? 0) + 1);
-      if (!item.correct) errorCounts.set(item.wordId, (errorCounts.get(item.wordId) ?? 0) + 1);
+      if (!item.correct) {
+        errorCounts.set(item.wordId, (errorCounts.get(item.wordId) ?? 0) + 1);
+        if (!latestMissByWord.has(item.wordId)) latestMissByWord.set(item.wordId,item);
+      } else if (item.answerSupport==='independent' && !item.assisted && !independentByWord.has(item.wordId)) {
+        independentByWord.set(item.wordId,item);
+      }
     }
+    const activeDays = counts.size;
+    const assessmentOnlyDays = new Set(weekly.filter(a=>a.recallAssessment && !counts.has(a.day)).map(a=>a.day)).size;
+    const assessmentErrors=new Map<string,(typeof weekly)[number]>();
+    for (const attempt of weekly) {
+      if(!attempt.recallAssessment || attempt.correct || attempt.outsideWindow)continue;
+      const later=independentByWord.get(attempt.wordId);
+      if((!later || later.createdAt<=attempt.createdAt) && !assessmentErrors.has(attempt.wordId)){
+        assessmentErrors.set(attempt.wordId,attempt);
+      }
+    }
+    let recoveredWords=0;
+    for (const [id,miss] of latestMissByWord) {
+      const later=independentByWord.get(id);
+      if(later && later.createdAt>miss.createdAt && miss.spellingSnapshot && miss.meaningSnapshot &&
+        later.spellingSnapshot===miss.spellingSnapshot && later.meaningSnapshot===miss.meaningSnapshot)recoveredWords++;
+    }
+    const practiceStats={distinctWords:wordsSeen.size,reviewAttempts,recoveredWords};
 
     const ranking = [...errorCounts].sort(([firstId, firstCount], [secondId, secondCount]) =>
       secondCount - firstCount || firstId.localeCompare(secondId),
@@ -222,15 +245,14 @@ export class ReportsService {
       .sort((a,b) => priority(a) - priority(b) || (errorCounts.get(b.wordId) ?? 0) - (errorCounts.get(a.wordId) ?? 0))
       ;
     const latestMiss = candidates.find(item => !item.correct && item.errorKind && support[item.errorKind]);
-    const wordIds = [...practiceList,...ranking.map(([wordId]) => wordId)];
-    wordIds.push(...candidates.map(item => item.wordId));
+    const wordIds = [...new Set([...assessmentErrors.keys(), ...ranking.map(([wordId])=>wordId), ...candidates.map(item=>item.wordId)])];
     const words = wordIds.length ? await this.prisma.word.findMany({
       where: { id: { in: wordIds } }, select: { id:true, unitId:true,spelling:true,meaning:true,example:true,phonetic:true,retired:true },
     }) : [];
     const wordById = new Map(words.map(word => [word.id, word]));
     const wrongTop = ranking.flatMap(([wordId, wrongCount]) => {
       const word=wordById.get(wordId);
-      const old=inRange.find(row=>row.wordId===wordId&&!row.correct);
+      const old=latestMissByWord.get(wordId);
       if(!word)return [];
       const meaning=old?.meaningSnapshot??word.meaning;
       const spelling=old?.spellingSnapshot??word.spelling;
@@ -241,9 +263,9 @@ export class ReportsService {
     });
     const suggestionWord = latestMiss && wordById.get(latestMiss.wordId);
     const names = new Set<string>();
-    const missedAssessment=[...practiceList].flatMap(id=>{
-      const q=wordById.get(id), attempt=assessmentErrors.find(a=>a.wordId===id);
-      if(!q||q.retired||!attempt||!matchesRecallContent(attempt,q))return [];
+    const missedAssessment=[...assessmentErrors].flatMap(([id,attempt])=>{
+      const q=wordById.get(id);
+      if(!q||q.retired||!matchesRecallContent(attempt,q))return [];
       return [{id:q.id,spelling:q.spelling,meaning:q.meaning,audioUrl:toPublicWord(q).audioUrl,reason:'小测后再练，不改原分'}];
     });
     const familyPractice = candidates.flatMap(item => {
@@ -277,11 +299,11 @@ export class ReportsService {
         : familyPractice.length
         ? '先读中文，让孩子说出英文，再一起翻卡核对。'
         : inRange.length ? '让孩子挑一个学过的词，用它说一句英文。' : '和孩子一起完成今天的第一组练习。',
-      studiedCount: inRange.length,
+      studiedCount: inRange.length, practiceStats,
       accuracy:
         inRange.length === 0 ? 0 : Math.round((correct / inRange.length) * 100),
       activeDays,
-      streak: await this.store.streak(child.id),
+      streak: await this.store.streak(child.id,today),
       // One entry per word ID in the reporting period, before the top-five cut.
       wrongWordCount: errorCounts.size,
       wrongTop,

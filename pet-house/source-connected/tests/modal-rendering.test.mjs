@@ -93,7 +93,9 @@ test('shop uses a static room presentation instead of continuously compositing W
    await name.press('Escape');
    assert(await edit.isVisible(),'cancel the name without closing the shop');
    assert.notEqual(await page.evaluate(()=>room.api.getCompanion().companion.petName),'naitang');
-   await edit.click();await name.fill('奶糖');await page.getByRole('button',{name:'保存名字',exact:true}).click();await page.locator('.pet-rename').waitFor({state:'hidden'});
+   await edit.click();await name.fill('\u200b\u200d');await name.press('Enter');
+   assert(await name.isVisible());assert.match(await page.locator('.pet-settings-status').innerText(),/宠物名字/);
+   await name.fill('奶糖');await page.getByRole('button',{name:'保存名字',exact:true}).click();await page.locator('.pet-rename').waitFor({state:'hidden'});
    assert.equal(await page.evaluate(()=>room.api.getCompanion().companion.petName),'奶糖');assert.equal(await page.evaluate(()=>room.api.getShop().balance),before.balance);
    await page.getByRole('button',{name:'更换宠物',exact:true}).click();await page.locator('[data-pet-choice="cloud-bunny"]').click();await page.getByRole('button',{name:'暂不更换',exact:true}).click();assert.equal(await page.evaluate(()=>room.api.getShop().pets.active),before.pet);assert.equal(await page.evaluate(()=>room.api.getShop().balance),before.balance);
    await page.getByRole('button',{name:'更换宠物',exact:true}).click();await page.locator('[data-pet-choice="cloud-bunny"]').click();await page.locator('.pet-switch-confirmation button').evaluate(b=>{b.click();b.click();});await page.locator('.pet-switcher').waitFor({state:'hidden'});

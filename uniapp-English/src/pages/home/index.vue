@@ -78,12 +78,14 @@
             <text v-if="!taskHeading && (task?.textbook || localDraft) && shortTitle.number" class="unit-prefix">{{ shortTitle.number }}</text>
             <view class="heading" role="heading" aria-level="1">{{ taskHeading || shortTitle.title }}</view>
             <view class="muted goal-line">
-              <text v-if="newToday > dailyGoal">今天已学 {{ newToday }} 个新词</text>
-              <text v-else>今日新词 {{ newToday }} / {{ dailyGoal }}</text>
+              <text>{{ workload.text }}</text>
               <text v-if="canStart && !homePractice.current?.waiting" class="estimate">预计 {{ studyMinutes(homePractice.current ? homePractice.current.total-homePractice.current.position+1 : dueCount ? Math.min(3,dueCount) : task?.newBatchSize || task?.words.length || 1,homePractice.current?.query.focus,task?.child?.grade) }}</text>
             </view>
-            <text class="muted" v-if="dueCount">新词进度，复习另外记录</text>
-            <view class="progress"><view class="progress-fill wq-fill" :style="{ width: progress }" /></view>
+            <text class="muted" v-if="workload.review">{{ workload.review }}</text>
+            <view v-if="workload.goal" class="progress" role="progressbar" aria-label="今日新词进度"
+              aria-valuemin="0" :aria-valuenow="workload.value" :aria-valuemax="workload.goal">
+              <view class="progress-fill wq-fill" :style="{ width: workload.progress }" />
+            </view>
             <text v-if="homePractice.current" class="muted batch-hint">{{ practiceReturnLabel(homePractice.current) }}</text>
             <text v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</text>
             <button class="btn action wq-start" @click="start">{{ startLabel }}</button>
@@ -109,11 +111,11 @@
           <button class="pick-book" @click="showHub('units')">按词书选单元</button>
         </view>
         <button v-for="(unit, index) in routeUnits" :key="unit.id"
-          class="route-item" :class="{ current: task?.unit?.id === unit.id }" @click="showHub('units', unit.id)">
+          class="route-item" :aria-current="task?.unit?.id === unit.id ? 'step' : undefined" :class="{ current: task?.unit?.id === unit.id }" @click="showHub('units', unit.id)">
           <text class="dot">{{ unit.order ?? index + 1 }}</text>
           <view class="unit-detail">
             <text class="unit-name">{{ unit.title }}</text>
-            <text class="muted">已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</text>
+            <text class="muted">已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : unit.unitTest?.status === 'started' ? ' · 待交卷' : '' }}</text>
           </view>
           <text aria-hidden="true">›</text>
         </button>
@@ -169,7 +171,7 @@
 
 <script setup lang="ts">
 import { streakMessage, activityHeight, studyMinutes } from "../../utils/learning-copy";
-import { batchHint, dailyHeading, studyAction, compactHeading } from '../../utils/today-plan';
+import { batchHint, dailyHeading, homeWorkload, studyAction, compactHeading } from '../../utils/today-plan';
 import { practiceHome } from '../../utils/practice-home';
 import { gradeTheme } from '../../../../packages/design-system/grade'
 import { changedPlan, createContinuityMonitor } from '../../utils/continuity';
@@ -264,13 +266,7 @@ const brandChildText = computed(() => {
   return `${child.nickname} · ${gradeLabel(child.grade)}`;
 });
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7);
-const dailyGoal = computed(() => task.value?.suggestedNew ?? task.value?.newLimit ?? task.value?.dailyLimit ?? 0);
-const newToday = computed(() => task.value?.introducedToday ?? (task.value?.newRemaining === undefined
-  ? task.value?.studiedToday ?? 0
-  : Math.max(0, dailyGoal.value - task.value.newRemaining)));
-const progress = computed(() =>
-  dailyGoal.value ? Math.min(100, Math.round(100 * newToday.value / dailyGoal.value)) + '%' : '0%',
-);
+const workload = computed(() => homeWorkload(task.value,homePractice.value.current));
 const localDraft = ref(readPractice('normal||today|'));
 const localChoices = ref(localPracticeChoices());
 const lastRecap = ref(readPracticeRecap());
@@ -305,7 +301,7 @@ const unitTitle = computed(() =>
     : task.value?.unit?.title || "今天一起学单词",
 );
 const startLabel = computed(() => homePractice.value.action || studyAction(task.value, localDraft.value));
-const taskHeading = computed(() => dailyHeading(task.value, canStart.value));
+const taskHeading = computed(() => dailyHeading(task.value, canStart.value,homePractice.value.current));
 const shortTitle = computed(() => compactHeading(localDraft.value?.title || unitTitle.value));
 const currentBook = computed(() => {
   const id = task.value?.textbook?.id;
@@ -780,6 +776,11 @@ onHide(() => {
   }
 .hero-plan {display:grid;grid-template-columns:minmax(0,54fr) minmax(0,46fr);align-items:center;}
 .hero-copy {min-width:0;position:relative;z-index:1;}
+@media(max-width:375px){
+  .hero .hero-plan {grid-template-columns:minmax(0,61fr) minmax(0,39fr)}
+  .hero .hero-plan .hero-art {width:116%;margin-left:-4%;}
+  .hero .hero-copy .batch-hint {text-wrap:pretty;}
+}
 .hero-copy .unit-prefix {display:block;color:var(--wq-accent);font-size:14px;line-height:1.45;font-weight:700;margin-top:6px;}
 .hero-copy .unit-prefix + .heading {margin-top:1px;}
 .hero-copy .heading {text-wrap:balance;overflow-wrap:anywhere;color:var(--wq-ink);line-height:1.25;font-size:clamp(21px,5.8vw,33px);}

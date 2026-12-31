@@ -11,19 +11,23 @@ export function courseOffer(pack: CoursePack, task?: TodayTask | null) {
   if (!task?.courseWords || task.newRemaining == null || task.reviewRemaining == null) return;
   const byId = new Map(task.courseWords.filter(word => word.unitId === pack.unitId).map(word => [word.id, word]));
   const words = pack.words.flatMap(word => byId.get(word.id) || []);
-  const known = words.filter(word => word.review).length;
+  const knownIds = [...new Set(words.filter(word=>word.review).map(word=>word.id))];
+  const known = knownIds.length;
   const complete = known > 0 && known === pack.words.length && new Set(pack.words.map(word => word.id)).size === known;
   const fresh = Math.min(words.length - known, task.newRemaining);
   const review = Math.min(known, task.reviewRemaining);
   const parts = [fresh && ('学 ' + fresh + ' 个新词'), review && ('复习 ' + review + ' 个词')].filter(Boolean);
   const reason = !words.length ? '这节课暂时不可用，请换一课。'
-    : !task.newRemaining && !task.reviewRemaining ? '今天的新词和复习目标都完成啦！'
+    : known && !task.reviewRemaining ? (task.reviewLimit===0
+      ? '现在可以巩固本课学过的词，不计分。'
+      : '今天的计分复习已完成，还可以巩固本课学过的词。')
+    : !task.newRemaining && !task.reviewRemaining ? '今天的新词目标已完成，明天再来学新词吧。'
     : !task.newRemaining && known < words.length ? '今天的新词目标已达成，明天再来学这课吧。'
     : '今天的复习已完成，明天再来吧。';
   const action = !fresh && review ? '复习本课' : known ? '继续学词' : '开始本课';
   const activity = complete ? courseRoomActivity(pack.words, undefined, pack.id) : undefined;
   const progress = known ? '学过 ' + known + ' / ' + pack.words.length + ' 词' : '';
-  return { fresh, review, known, activity, progress, action, blocked: !parts.length, label: parts.length ? '这次可以' + parts.join('，') : reason };
+  return { fresh, review, known, knownIds, activity, progress, action, blocked: !parts.length, label: parts.length ? '这次可以' + parts.join('，') : reason };
 }
 
 export function useCourseShelf(props: { grade?: number; childId?: string; plan?: TodayTask | null }) {

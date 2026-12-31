@@ -25,17 +25,33 @@ export function createCraftView({container,data,filter='all',setFilter,perform,n
   else button('制作这件家具',()=>perform({type:'craft',id:b.id}),actions,'craft-primary');
   if(have&&!state.crafted.includes(b.id)){
    const start=button('练习组装 · 不扣材料',()=>{
-    start.disabled=true;
-    const parts=Object.keys(b.cost);
+    start.dataset.unavailable='true';start.disabled=true;
+    const parts=Object.keys(b.cost),options=new Map();
     const hint=el('span','按顺序选择材料：'+parts.map(lifeItemName).join(' → '),actions);
+    hint.setAttribute('role','status');
+    let confirming=false,retry=null;
+    const confirm=async()=>{
+      if(confirming||events.signal.aborted)return;
+      confirming=true;
+      try{await perform({type:'practice-craft',id:b.id});}finally{
+        confirming=false;
+        if(!events.signal.aborted){
+          hint.textContent='顺序已经选对了，刚才还没有收到保存结果。';
+          retry??=button('重新确认组装',confirm,actions,'craft-primary');retry.focus();
+        }
+      }
+    };
     for(const id of [...parts].reverse()){
-     const part=button(lifeItemName(id),()=>{
-      if(id!==parts[0]){hint.textContent='先选'+lifeItemName(parts[0]);return;}
-      part.disabled=true;parts.shift();
-      if(!parts.length)void perform({type:'practice-craft',id:b.id});
-      else hint.textContent='再选'+lifeItemName(parts[0]);
-     },actions);
+      const part=button(lifeItemName(id),()=>{
+        if(confirming||part.disabled)return;
+        if(id!==parts[0]){hint.textContent='先选'+lifeItemName(parts[0]);return;}
+        part.dataset.unavailable='true';part.disabled=true;parts.shift();
+        if(!parts.length)void confirm();
+        else{hint.textContent='再选'+lifeItemName(parts[0]);options.get(parts[0])?.focus();}
+      },actions);
+      options.set(id,part);
     }
+    options.get(parts[0])?.focus();
    },actions);
   }
   if(!have)button('放进家里试试',()=>preview(b.id),actions);

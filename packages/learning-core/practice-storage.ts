@@ -39,15 +39,29 @@ export interface PracticeDraft extends PracticePacket {
 }
 
 
-export function readRoomEvidence() {
-  let key = '';
+// Keep an unrecognized old queue intact. New progress can still be saved
+// and delivered independently, but neither queue is a source of account IDs.
+function readEvidenceRows(key:string):RoomEvidence[]|undefined {
   try {
-    const account = accountId();
-    key = account && 'wq-context-outbox-v1:' + account;
-    const raw = key && read(key);
-    const events = raw ? JSON.parse(raw) as RoomEvidence[] : [];
-    return { key, events: Array.isArray(events) ? events : [] };
-  } catch { return { key, events: [] as RoomEvidence[] }; }
+    const raw=read(key);
+    const rows:unknown=raw ? JSON.parse(raw) : [];
+    return Array.isArray(rows) ? rows as RoomEvidence[] : undefined;
+  } catch { return undefined; }
+}
+
+export function readRoomEvidence() {
+  const unavailable={key:'',events:[] as RoomEvidence[]};
+  try {
+    const account=accountId();
+    if(!account)return unavailable;
+    const primary='wq-context-outbox-v1:'+account;
+    const retry='wq-context-retry-v1:'+account;
+    const extra=readEvidenceRows(retry);
+    if(extra?.length)return {key:retry,events:extra};
+    const events=readEvidenceRows(primary);
+    if(events)return {key:primary,events};
+    return extra ? {key:retry,events:extra} : unavailable;
+  } catch { return unavailable; }
 }
 
 export function writeRoomEvidence(key: string, entries: RoomEvidence[]) {
@@ -55,13 +69,38 @@ export function writeRoomEvidence(key: string, entries: RoomEvidence[]) {
   catch { return false; }
 }
 
+// Rejections are diagnostic counts, not a history of the child's actions.
+// Keep the finite status categories only, even when loading an older store.
+function readRejections(key:string) {
+  const prior:unknown=JSON.parse(read(key)||'[]');
+  const history:RoomEvidenceRejection[]=[];
+  if(Array.isArray(prior))for(const row of prior.slice(-30)){
+    const {reason,status}=row??{};
+    if((status===400 && reason==='invalid-evidence') ||
+       (status===409 && reason==='superseded') ||
+       (status===404 && reason==='missing-child') ||
+       (status===0 && reason==='invalid-local-entry'))history.push({status,reason});
+  }
+  return history;
+}
+export function minimizeRoomDiagnostics(){
+  try{
+    const account=accountId();
+    if(!account)return;
+    const key='wq-context-rejections-v1:'+account;
+    const old=read(key);
+    if(!old)return;
+    const minimal=JSON.stringify(readRejections(key));
+    if(minimal!==old)write(key,minimal);
+  }catch{ /* Never block login or a saved task on optional diagnostics. */ }
+}
 export function rememberRoomEvidenceRejection(key: string, rejection: RoomEvidenceRejection) {
   try {
     if (!key || readRoomEvidence().key !== key) return;
-    const noticeKey = key.replace('wq-context-outbox-v1:', 'wq-context-rejections-v1:');
-    const prior = JSON.parse(read(noticeKey) || '[]') as unknown;
-    const history = Array.isArray(prior) ? prior.slice(-29) : [];
-    write(noticeKey, JSON.stringify([...history, rejection]));
+    const noticeKey='wq-context-rejections-v1:'+accountId();
+    const history=readRejections(noticeKey).slice(-29);
+    const {status,reason}=rejection;
+    write(noticeKey, JSON.stringify([...history,{status,reason}]));
   } catch { /* Diagnostics must not block subsequent pending work. */ }
 }
 
@@ -429,7 +468,7 @@ export type PracticeReturn = {
 };
 
 export function practiceReturnLabel({ waiting, retry, position, total, fresh }: PracticeReturn) {
-  if (fresh) return '已备好 ' + total + ' 道题，联网后提交';
+  if (fresh) return '已备好 ' + total + ' 道题，可以开始练习';
   if (waiting) return '答案已写在这台设备上，等待提交。';
   return (retry ? '继续加练，已答 ' : '上次做到第 ') + position + ' / ' + total + ' 题';
 }

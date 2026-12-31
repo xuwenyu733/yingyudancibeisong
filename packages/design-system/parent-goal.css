@@ -16,6 +16,17 @@
 .goal-count button::after { border:0; }
 .goal-actions button:disabled,.goal-actions button[disabled] { opacity:.6; cursor:default; }
 .goal-save { min-width:88px; width:auto; min-height:46px; padding:0 13px; margin:0; white-space:nowrap; font-size:15px; }
+.review-goal, .plan-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; flex:1 1 100%; gap:8px 15px; min-width:0; }
+.review-goal { border-top:1px solid #dfede7; padding-top:14px; }
+.review-description { display:grid; gap:4px; min-width:0; }
+.review-count { display:grid; grid-template-columns:44px minmax(88px,1fr) 44px; min-width:0; background:#edf8f2; border:1px solid #bddfce; border-radius:16px; overflow:hidden; }
+.review-count button,.review-count select { padding:0; margin:0; height:44px; min-width:0; border:0; background:transparent; color:#075d4a; font-size:21px; font-weight:700; line-height:44px; cursor:pointer; }
+.review-count select { width:100%; background:white; font-size:15px; text-align:center; }
+.review-count button::after { border:0; }
+.review-count button:disabled,.review-count button[disabled] { opacity:.6; cursor:default; }
+.review-count :focus-visible { outline:3px solid #167858; outline-offset:-3px; }
+.plan-summary { color:#135c48; font-weight:650; line-height:1.5; font-size:15px; }
+.review-explain { flex-basis:100%; font-size:13px; line-height:1.55; color:#476458; }
 .goal-result { flex:1 1 100%; font-size:13px; }
 .goal-conflict { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-weight:650; color:#714114; }
 .goal-reload { margin:0; background:#fff3db; border:1px solid #d3a55b; border-radius:13px; color:#714114; padding:2px 10px; min-height:44px; font-size:14px; font-weight:700; cursor:pointer; }
@@ -39,6 +50,8 @@
   .pace-summary,.pace-info { font-size:13px; }
 }
 @media(max-width:540px){
+  .review-count { flex:1 1 100%; }
+  .plan-actions .goal-save { flex-basis:100%; }
   .goal-actions { flex:1 1 100%; gap:8px; flex-wrap:wrap; }
   .goal-count { flex:1 1 156px; }
   .goal-save { flex:1 0 86px; }

@@ -62,7 +62,7 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
   if(config.roomAccessEnabled&&(!social||!['room_usage_days','room_usage_sessions','room_entry_tickets'].every(name=>tables.has(name)))){await pool.end();throw new Error('请先备份并安装仓鼠屋在线记录与身份桥接表，启动不会自动修改数据库');}
   const usage=config.roomAccessEnabled?createRoomUsageService(pool,{clock:roomClock}):null;
   if(config.lifeEnabled&&usage&&!['room_life_accounts','room_life_requests','room_life_photos','room_life_posts','room_life_reactions','room_life_favorites'].every(name=>tables.has(name))){await pool.end();throw new Error('请先备份并运行升级小屋生活数据库.cmd；启动不会自动建表');}
-  const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,managedSharing,clock:roomClock}):null;
+  const life=config.lifeEnabled&&usage?await createRoomLifeService(pool,{repository,validate,sourceRoot,managedSharing,designCodes:!!designs,clock:roomClock}):null;
   const economy=life?await createEconomicAuthority(pool,{repository,validate,sourceRoot,managedSharing,clock:roomClock,learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,learningFetcher,persistentCursor:tables.has('room_learning_sync')}):null;
   const entry=usage?createRoomEntryService(pool,{tables,onErased:key=>social.forgetRoom(key),learningApi:config.learningApi,learningIdentityNamespace:config.learningIdentityNamespace,managedVisits,deviceBindings:tables.has('room_device_bindings'),fetcher:learningFetcher,onVerifiedIdentity:economy?({accountKey,authorization,child})=>economy.syncLearning(accountKey,authorization,child.id,{budgetMs:650}):undefined}):null;
   const socialConfig={...config,sourceRoot,sourceModuleUrl:pathToFileURL(resolve(sourceRoot,'estate-state.mjs')).href};
@@ -179,9 +179,13 @@ export async function createAppServer(config,{pool=mysql.createPool(connectionOp
           }
           if((path==='/api/v1/designs/publish'||path==='/api/v1/designs/revoke')&&req.method==='POST'){
             if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{ok:false,message:'请使用JSON请求'});
-            const data=await body(req,2048);if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>key!=='roomId'))return json(res,400,{ok:false,message:'发布请求格式无效'});
+            const allowed=path.endsWith('/publish')?['roomId','expectedRevision','includeRoomName','includeDrawings']:['roomId'];
+            const data=await body(req,2048);
+            if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>!allowed.includes(key))){
+              return json(res,400,{ok:false,message:'发布请求格式无效'});
+            }
             if(path==='/api/v1/designs/revoke')return json(res,200,await designs.revoke(me,data.roomId));
-            return await shareReceipt(await designs.publish(me,data.roomId));
+            return await shareReceipt(await designs.publish(me,data.roomId,data));
           }
           if(req.method==='GET'&&/^\/api\/v1\/designs\/(?:\d{4}|s[0-9a-f]{24})$/.test(path))return json(res,200,await designs.find(me,path.slice('/api/v1/designs/'.length)));
           return json(res,400,{ok:false,message:'请输入装修码或有效的分享链接'});

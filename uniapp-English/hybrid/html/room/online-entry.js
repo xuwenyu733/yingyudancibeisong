@@ -16,7 +16,7 @@ async function designRequest(path,body){
  const response=await fetch('/api/v1/designs/'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
  const result=await response.json();if(!response.ok||!result.ok)throw result;return result;
 }
-const designService={alias:()=>client.identity.name,current:roomId=>designRequest('current?roomId='+encodeURIComponent(roomId)),revoke:roomId=>designRequest('revoke',{roomId}),publish:async roomId=>{const synced=await transport?.flush();if(!synced?.ok)throw new Error('当前装修尚未同步，请连接恢复后再生成装修码');return designRequest('publish',{roomId});},get:code=>designRequest(code)};
+const designService={alias:()=>client.identity.name,current:roomId=>designRequest('current?roomId='+encodeURIComponent(roomId)),revoke:roomId=>designRequest('revoke',{roomId}),publish:async (roomId,scope)=>{const synced=await transport?.flush();if(!synced?.ok)throw new Error('当前装修尚未同步，请连接恢复后再生成装修码');return designRequest('publish',{...scope,roomId,expectedRevision:synced.revision});},get:code=>designRequest(code)};
 function onlineHouse(identity){
  try{carryLocalHouse(storage,localKey,identity.accountKey);}catch{localHouse();return;}
  rememberDirectHome(storage,identity.accountKey);

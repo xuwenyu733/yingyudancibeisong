@@ -4,9 +4,13 @@ import { useReplyAudio } from '../utils/revisit';
 import { useFamilyPractice, checkDetails, trainingPlan } from '../utils/family-practice';
 import type { SkillFocus, WeeklyReport } from '../types/api';
 const props = defineProps<{ report: WeeklyReport | null }>();
-const { cards, position, current, revealed, nextLabel, next, reset, rows } = useFamilyPractice(() => props.report);
+const { cards, position, current, revealed, nextLabel, next, previous, recallAgain, reset, rows, volume } = useFamilyPractice(() => props.report);
 const {pronounce,cancel,hint:audioNotice}=useReplyAudio()
-watch(()=>current.value?.id,cancel)
+watch(() => current.value?.id, id => {
+  cancel()
+  if(!id && position.value>=0)reset()
+})
+watch(revealed, open => { if(!open)cancel() })
 onUnmounted(cancel)
 watch(() => props.report?.child?.id, reset);
 const labels = { meaning: '词义', listening: '听力', spelling: '拼写', context: '情境运用' };
@@ -42,7 +46,7 @@ function train(focus: SkillFocus) {
       <view v-if="rows.length" class="attempt-items">
         <text v-for="row in rows" :key="row.label" class="attempt-count">{{ row.label }} {{ row.count }} 次</text>
       </view>
-      <text v-if="rows.length" class="muted">每个词每组只记第一次作答。小测和小屋任务单独统计。</text>
+      <text v-if="rows.length" class="muted">{{volume}}每个词每组只记第一次作答。小测和小屋任务单独统计。</text>
       <text v-if="report.assessmentOnlyDays" class="muted">近 7 天有 {{ report.assessmentOnlyDays }} 天做了记忆小测、没做普通练习。这些天算入连续天数，不增加练习词次。</text>
       <text v-if="report.historicalRecall && report.historicalRecall.activeSubmitted" class="muted">在用词的七天测验累计交卷 {{report.historicalRecall.activeSubmitted}} 词，其中按时 {{ report.historicalRecall.activeTimely }} 词。下方按本周开放窗口统计。</text>
     </view>
@@ -114,7 +118,11 @@ function train(focus: SkillFocus) {
           </template>
         </view>
         <view class="parent-actions">
-          <button class="family-flip" @click="next">{{ nextLabel }}</button><button class="family-flip" v-if="current && revealed && current.audioUrl" @click="pronounce(current)">听这个词</button><text v-if="audioNotice" role="status">{{audioNotice}}</text>
+          <button class="family-flip" @click="next">{{ nextLabel }}</button>
+          <button v-if="current && revealed && current.audioUrl" class="family-close" @click="pronounce(current)">听这个词</button>
+          <button v-if="current && revealed" class="family-close" @click="recallAgain">遮住再想</button>
+          <button v-if="current && position>0" class="family-close" @click="previous">上一个词</button>
+          <text v-if="audioNotice" role="status">{{audioNotice}}</text>
           <button v-if="current && (!revealed || position + 1 < cards.length)" class="family-close" @click="reset">收起</button>
           <text class="muted">口头练习，不计分</text>
         </view>

@@ -85,6 +85,12 @@ test('album picker rejects false MIME, oversized and undecodable files and frees
   const winAlias=imageWindow();
   assert.ok(validAvatar(await prepareAvatar(jpeg,winAlias.win)));
   assert.deepEqual(winAlias.revoked,['blob:local-photo']);
+  for(const type of ['', 'application/octet-stream']){
+    const emptyType=imageWindow();
+    assert.ok(validAvatar(await prepareAvatar(new Blob([pngFile()],{type}),emptyType.win)));
+    await assert.rejects(prepareAvatar(new Blob(['bad'],{type}),emptyType.win),/格式不符/);
+    assert.deepEqual(emptyType.revoked,['blob:local-photo']);
+  }
   await assert.rejects(prepareAvatar(new Blob([pngFile()],{type:'image/jpg; x=0'})), /格式不符/);
   await assert.rejects(prepareAvatar(new Blob(['<svg>'], { type: 'image/svg+xml' })), /JPG/);
   await assert.rejects(prepareAvatar(new Blob([], { type: 'image/png' })), /空文件/);

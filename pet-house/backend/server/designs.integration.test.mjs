@@ -11,7 +11,13 @@ test('real MySQL four digit designs: authenticated publish, stable per-floor cod
  async function call(actor,path,data,method=data===undefined?'GET':'POST',headers={}){const res=await fetch(base+path,{method,headers:{Cookie:actor?.cookie||'',...(data?{'Content-Type':'application/json'}:{}),...headers},body:data?JSON.stringify(data):undefined});return {status:res.status,body:await res.json(),cookie:res.headers.get('set-cookie')};}
  const good=value=>{assert.equal(value.status,200,JSON.stringify(value.body));return value.body;};
  try{await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+app.server.address().port;
-  for(let i=0;i<2;i++){const res=await call(null,'/api/v1/social/enter',{}),identity=good(res).identity;actors.push({...identity,cookie:res.cookie.split(';')[0]});const map=new Map(),adapter={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)},estate=createEstateStore({storageAdapter:adapter,storageKey:identity.accountKey,initialPoints:5000});assert.equal(estate.createRoom().ok,true);const out=estate.exportArchive().archive;out.estate.rooms[0].extras={[identity.accountKey+'-private']:'secret'};assert.equal(estate.importArchive(out).ok,true);await app.repository.save(identity.accountKey,0,Object.fromEntries(map),{trustedAuthority:true});good(await call(actors[i],'/api/v1/save?namespace='+identity.accountKey,{baseRevision:1,entries:Object.fromEntries(map)},'PUT'));}
+  for(let i=0;i<2;i++){const res=await call(null,'/api/v1/social/enter',{}),identity=good(res).identity;actors.push({...identity,cookie:res.cookie.split(';')[0]});const map=new Map(),adapter={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)},estate=createEstateStore({storageAdapter:adapter,storageKey:identity.accountKey,initialPoints:5000});assert.equal(estate.createRoom().ok,true);const out=estate.exportArchive().archive;
+    const room=out.estate.rooms[0];
+    room.name='仅本人小名';
+    const drawing={version:1,strokes:[{tool:'brush',color:'#ff0000',size:.01,points:[[.1,.2],[.8,.9]]}]};
+    room.companion.wallDrawing=drawing;
+    room.companion.furnitureStyles={sofa:{drawing,color:'#efeecc'}};
+    out.estate.rooms[0].extras={[identity.accountKey+'-private']:'secret'};assert.equal(estate.importArchive(out).ok,true);await app.repository.save(identity.accountKey,0,Object.fromEntries(map),{trustedAuthority:true});good(await call(actors[i],'/api/v1/save?namespace='+identity.accountKey,{baseRevision:1,entries:Object.fromEntries(map)},'PUT'));}
   const [a,b]=actors;assert.equal((await call(null,'/api/v1/designs/0000')).status,401);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:'room-3'})).status,404);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:'room-1',owner_key:b.accountKey})).status,400);
@@ -30,6 +36,25 @@ test('real MySQL four digit designs: authenticated publish, stable per-floor cod
   good(await call(a,'/api/v1/social/request',{peerId:b.publicId}));
   good(await call(b,'/api/v1/social/respond',{peerId:a.publicId,accept:true}));
   const found=good(await call(b,'/api/v1/designs/'+published.code));assert.equal(found.revision,3);assert.equal(found.owner_key,undefined);assert.equal(found.accountKey,undefined);assert.deepEqual(found.snapshot.extras,{});assert.deepEqual(found.snapshot.companion.photos,[]);assert.equal(JSON.stringify(found).includes('secret'),false);
+  assert.notEqual(found.snapshot.name,'仅本人小名');
+  assert.equal(found.snapshot.companion.wallDrawing,null);
+  assert.equal(found.snapshot.companion.furnitureStyles.sofa?.drawing,undefined);
+  assert.equal(found.snapshot.companion.furnitureStyles.sofa?.color,'#efeecc');
+  const revision=(await app.repository.load(a.accountKey)).revision;
+  const publish=options=>call(a,'/api/v1/designs/publish',{roomId:'room-1',expectedRevision:revision,...options});
+  assert.equal((await publish({includeRoomName:'yes'})).status,400);
+  assert.equal((await publish({includeDrawings:true,expectedRevision:revision-1})).status,409);
+  const sharedName=good(await publish({includeRoomName:true}));assert.equal(sharedName.code,published.code);
+  const named=good(await call(b,'/api/v1/designs/'+published.code));
+  assert.equal(named.snapshot.name,'仅本人小名');assert.equal(named.snapshot.companion.wallDrawing,null);
+  good(await publish({includeDrawings:true}));
+  const drawn=good(await call(b,'/api/v1/designs/'+published.code));
+  assert.notEqual(drawn.snapshot.name,'仅本人小名');assert.ok(drawn.snapshot.companion.wallDrawing);
+  assert.ok(drawn.snapshot.companion.furnitureStyles.sofa.drawing);
+  good(await publish({}));
+  const plain=good(await call(b,'/api/v1/designs/'+published.code));
+  assert.equal(plain.snapshot.companion.wallDrawing,null);
+  assert.equal(plain.snapshot.companion.furnitureStyles.sofa.drawing,undefined);
   const service=await createDesignService(app.pool,{repository:app.repository,validate:await createValidator(config.sourceRoot),sourceRoot:config.sourceRoot,chooseCode:()=> '0000'});const leading=await service.publish(b,'room-2');assert.equal(leading.code,'0000');assert.equal((await service.find(a,'0000')).code,'0000');assert.equal((await call(b,'/api/v1/designs/000')).status,400);
   const [rows]=await app.pool.execute('SELECT design_code FROM social_room_designs WHERE owner_key=?',[a.accountKey]);assert.equal(rows.length,2);
   console.log(JSON.stringify({fourDigitDesigns:true,stableCodes:true,separateFloorCodes:true,concurrentSafe:true,leadingZeroPreserved:true,privateDataExcluded:true}));

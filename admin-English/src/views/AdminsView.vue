@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { AdminRequestError } from '../api/http'
 import { beijingTime } from '../beijing-time'
 import { createAdmin, fetchAdmins, updateAdmin } from '../api'
 import { useSessionStore } from '../stores/session'
+import { roleLabels as roles, roleScope } from '../staff-scope'
 import type { AdminUser } from '../types'
 
 const session = useSessionStore()
@@ -27,7 +29,6 @@ const form = ref({
 
 const creating = ref(false)
 const busyId = ref('')
-const roles = { EDITOR: '教研校对', SUPPORT: '家长服务', ADMIN: '运营管理员', SUPER_ADMIN: '超级管理员' }
 async function changeRole(row: AdminUser, event: Event) {
   const field = event.target as HTMLSelectElement
   const role = field.value as AdminUser['role']
@@ -35,17 +36,18 @@ async function changeRole(row: AdminUser, event: Event) {
   if (
     row.id === meId.value ||
     busyId.value ||
-    !confirm('将 ' + row.username + ' 的岗位改成' + roles[role] + '？原登录会失效。')
+    !confirm('将 ' + row.username + ' 的岗位从' + roles[row.role] + '改为' + roles[role] + '？' + roleScope[role] + (row.enabled ? '原登录会失效。' : '账号将保持停用。'))
   )
     return
   busyId.value = row.id
   message.value = error.value = ''
   try {
-    await updateAdmin(row.id, { role })
+    await updateAdmin(row.id, { role, expectedVersion: row.expectedVersion })
     message.value = '岗位已更新'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '未能更新岗位'
+    await load()
   } finally {
     busyId.value = ''
   }
@@ -82,6 +84,8 @@ async function create() {
     error.value = requirements
     return
   }
+  if (form.value.role === 'SUPER_ADMIN' &&
+    !confirm('确认创建超级管理员「' + form.value.username.trim() + '」？' + roleScope.SUPER_ADMIN)) return
   creating.value = true
   message.value = ''
   error.value = ''
@@ -99,20 +103,23 @@ async function create() {
 }
 
 async function toggle(row: AdminUser) {
-  if (busyId.value) return
+  if (busyId.value || updatingPassword.value) return
   if (row.id === meId.value) {
     error.value = '不能禁用自己的账号'
     return
   }
+  const impact = row.enabled ? '禁用后，原登录将失效。' : '启用后，可使用原有岗位登录。'
+  if (!confirm(`确认${row.enabled ? '禁用' : '启用'}「${row.username}」的${roles[row.role]}账号吗？${impact}`)) return
   message.value = ''
   error.value = ''
   try {
     busyId.value = row.id
-    await updateAdmin(row.id, { enabled: !row.enabled })
+    await updateAdmin(row.id, { enabled: !row.enabled, expectedVersion: row.expectedVersion })
     message.value = row.enabled ? '已禁用' : '已启用'
     await load()
   } catch (e) {
     error.value = e instanceof Error ? e.message : '操作失败'
+    await load()
   } finally {
     busyId.value = ''
   }
@@ -141,6 +148,8 @@ onUnmounted(() => {
 })
 
 function openPasswordDialog(row: AdminUser) {
+  if (busyId.value || updatingPassword.value) return
+  message.value = error.value = ''
   selectedAdmin.value = row
   passwordError.value = ''
   newPassword.value = ''
@@ -157,15 +166,19 @@ async function resetPassword() {
   updatingPassword.value = true
   passwordError.value = ''
   try {
-    await updateAdmin(account, { password: newPassword.value })
+    await updateAdmin(account, { password: newPassword.value, expectedVersion: selectedAdmin.value.expectedVersion })
     message.value = '密码已更新'
     passwordDialog.value?.close()
     if (account === meId.value) {
       session.logout()
       await router.replace({ path: '/login', query: { changed: '1' } })
-    }
+    } else await load()
   } catch (e) {
     passwordError.value = e instanceof Error ? e.message : '修改失败，请重试'
+    if (!(e instanceof AdminRequestError) || e.status !== 400) {
+      selectedAdmin.value = null
+      await load()
+    }
   } finally {
     newPassword.value = ''
     updatingPassword.value = false
@@ -183,12 +196,12 @@ async function resetPassword() {
       @cancel="updatingPassword && $event.preventDefault()"
     >
       <form @submit.prevent="resetPassword">
-        <h2 id="password-heading">修改 {{ selectedAdmin?.username }} 的密码</h2>
+        <h2 id="password-heading">{{ selectedAdmin ? '修改 ' + selectedAdmin.username + ' 的密码' : '请重新核对账号' }}</h2>
         <label
           >新密码<input
             type="password"
             v-model="newPassword"
-            :disabled="updatingPassword"
+            :disabled="updatingPassword || !selectedAdmin"
             required
             minlength="15"
             autocomplete="new-password"
@@ -196,12 +209,13 @@ async function resetPassword() {
             placeholder="15 至 128 个字符"
         /></label>
         <p class="hint" v-if="selectedAdmin?.id === meId">更新后请使用新密码重新登录。</p>
+        <p v-else-if="selectedAdmin" class="hint">更新将结束该账号在其他设备的登录，你的账号不受影响。</p>
         <p v-if="passwordError" class="err" role="alert">{{ passwordError }}</p>
         <div class="toolbar">
           <button class="btn ghost" type="button" :disabled="updatingPassword" @click="passwordDialog?.close()">
             取消
           </button>
-          <button class="btn" type="submit" :disabled="updatingPassword">
+          <button class="btn" type="submit" :disabled="updatingPassword || !selectedAdmin">
             {{ updatingPassword ? '保存中…' : '保存密码' }}
           </button>
         </div>
@@ -210,7 +224,7 @@ async function resetPassword() {
     <div class="page-head">
       <div>
         <h1>管理员账号</h1>
-        <p>不可禁用自己；至少保留一名启用的超级管理员</p>
+        <p>不能停用当前账号。至少保留一名启用的超级管理员。</p>
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
@@ -244,12 +258,13 @@ async function resetPassword() {
         <label>
           角色
           <select :disabled="creating" v-model="form.role">
-            <option value="EDITOR">教研校对（只看与预览）</option>
+            <option value="EDITOR">教研校对（查看、预览和导出）</option>
             <option value="SUPPORT">家长服务（查档与订单）</option>
             <option value="ADMIN">运营管理员</option>
             <option value="SUPER_ADMIN">超级管理员</option>
           </select>
         </label>
+        <p class="hint full" role="status">{{ roleScope[form.role] }}</p>
       </form>
       <button class="btn" form="admin-create" type="submit" :disabled="creating || !!listError">创建管理员</button>
     </div>
@@ -297,7 +312,7 @@ async function resetPassword() {
                 >
                   {{ row.enabled ? '禁用' : '启用' }}
                 </button>
-                <button class="btn ghost sm" type="button" @click="openPasswordDialog(row)">修改密码</button>
+                <button class="btn ghost sm" type="button" :disabled="!!busyId" @click="openPasswordDialog(row)">修改密码</button>
               </td>
             </tr>
           </tbody>

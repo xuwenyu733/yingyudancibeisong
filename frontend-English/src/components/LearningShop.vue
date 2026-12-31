@@ -8,7 +8,7 @@ import {capturePracticeProfile,practiceProfileIsCurrent} from '../utils/practice
 import {errorMessage} from '../utils/format'
 import PointLedger from './PointLedger.vue'
 
-const emit=defineEmits<{purchase:[]}>()
+const emit=defineEmits<{purchase:[];walletRead:[summary:{childId:string;balance:number}]}>()
 const ledger=ref<InstanceType<typeof PointLedger>>()
 const shopToggle=ref<HTMLButtonElement>()
 const section=ref<'shop'|'bag'|''>('')
@@ -16,8 +16,16 @@ const balance=ref<number>()
 const rows=ref<ShopGoods[]>([])
 const pending=ref(''),notice=ref(''),loading=ref(false),offer=ref('')
 let owner=capturePracticeProfile(),sequence=0,balanceRevision=0
+function receiveLedger(summary:{childId:string;balance:number}){
+  if(section.value && !pending.value && check() && owner.childId===summary.childId && balance.value!==summary.balance)
+    applyBalance(summary.balance)
+  emit('walletRead',summary)
+}
 function onBalanceChange(amount:number){
   ledger.value?.refreshOpened()
+  applyBalance(amount)
+}
+function applyBalance(amount:number){
   if(section.value && check() && !pending.value){
     balanceRevision++
     balance.value=amount
@@ -69,7 +77,7 @@ function label(item:ShopGoods){
 async function cancel(id:string){
   offer.value=''
   await nextTick()
-  document.getElementById('catalog-item-'+id)?.querySelector('button')?.focus()
+  document.getElementById('catalog-item-'+id)?.querySelector<HTMLElement>('button,a')?.focus()
 }
 async function choose(item:ShopGoods,confirm=false){
   if(pending.value||!check())return
@@ -101,6 +109,23 @@ async function choose(item:ShopGoods,confirm=false){
       await open('shop','',errorMessage(e))
       return
     }
+    if(!isBag && (!(e instanceof ApiResponseError) || !e.status || e.status===408 || e.status>=500)){
+      // A lost reply is not a reason to issue a second debit. Check this
+      // child's real inventory once; ownership alone does not prove a new debit.
+      const bag=await shopCatalog(true).catch(()=>null)
+      if(n!==sequence||!check())return
+      if(bag?.items.some(row=>row.id===item.id)){
+        rows.value=bag.items
+        balance.value=bag.balance
+        section.value='bag'
+        notice.value='已核对，「'+item.name+'」已在背包，不必再次兑换。'
+        ledger.value?.refreshOpened()
+        emit('purchase')
+        await nextTick()
+        if(n===sequence && check())document.getElementById('catalog-item-'+item.id)?.focus()
+      }else notice.value='未确认兑换，请先查看背包和积分明细。'
+      return
+    }
     notice.value=errorMessage(e)+' 请先重新查看背包确认状态。'
   }
   finally{if(n===sequence)pending.value=''}
@@ -113,7 +138,7 @@ async function choose(item:ShopGoods,confirm=false){
       <button class="btn line" :aria-expanded="section==='bag'" :disabled="!!pending" @click="open('bag')">我的背包</button>
       <button class="pill" v-if="section" :disabled="!!pending" @click="close();shopToggle?.focus()">收起</button>
     </div>
-    <PointLedger ref="ledger"/>
+    <PointLedger ref="ledger" @wallet-read="receiveLedger"/>
     <div role="status" class="message">{{ pending?'正在处理「'+pending+'」…':loading?'正在核对…':notice }}</div>
     <template v-if="section && !loading && balance!=null">
       <p class="balance-note"><strong>商城积分 {{ balance }} 分</strong> · 小屋积分另计。家具是摆放方案，兑换后在背包应用，下次进入小屋生效。</p>
@@ -124,8 +149,9 @@ async function choose(item:ShopGoods,confirm=false){
             <div><h3>{{item.name}}</h3><span class="kind">{{item.category==='furniture'?'摆放方案':item.category==='decor'?'房间装饰':'伙伴外观'}}</span></div>
           </div>
           <p class="muted">{{shopDescription(item.id,item.desc)}}</p>
-          <div v-if="offer===item.id" class="tools offer" role="group" :aria-label="'兑换'+item.name" @keydown.esc="cancel(item.id)">
-            <strong>{{item.price ? '花 '+item.price+' 分，还剩 '+(balance-item.price)+' 分' : '免费兑换，不扣积分'}}</strong>
+          <p v-if="section==='bag' && item.usable===false" class="muted">这件旧物品仍在背包，当前版本暂不能使用。</p>
+          <div v-else-if="offer===item.id" class="tools offer" role="group" :aria-label="'兑换'+item.name" @keydown.esc="cancel(item.id)">
+            <strong>{{item.price>balance ? '积分已更新，还差 '+(item.price-balance)+' 分。' : item.price ? '花 '+item.price+' 分，还剩 '+(balance-item.price)+' 分' : '免费兑换，不扣积分'}}</strong>
             <span>{{offerDetail(item)}}</span>
             <button class="pill cancel-offer" @click="cancel(item.id)">再想想</button>
             <button class="btn" :disabled="item.price>balance" @click="choose(item,true)">确认兑换</button>

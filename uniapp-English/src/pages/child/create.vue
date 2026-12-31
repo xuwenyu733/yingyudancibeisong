@@ -54,8 +54,10 @@
 
       <text class="hint avatar-help">头像显示昵称首字。头像颜色保存在本机，换设备可重新选择。</text>
       <text class="label" data-native-input-label="child-nickname">你的昵称</text>
-      <text v-if="submitError==='请填写孩子昵称'" role="alert">请填写孩子昵称</text><input id="child-nickname" :focus="nameFocus" @blur="nameFocus=false" :disabled="locked" v-model="nickname" class="field" maxlength="12" aria-label="你的昵称" aria-describedby="child-nickname-help" placeholder="孩子昵称，例如小宇" />
+      <input id="child-nickname" :focus="nameFocus" @blur="nameFocus=false" :disabled="locked" v-model="nickname" class="field" maxlength="32" aria-label="你的昵称" aria-describedby="child-nickname-help" :aria-invalid="!!nameError" placeholder="孩子昵称，例如小宇" />
+      <text v-if="nameError" role="alert" class="form-error">{{nameError}}</text>
       <text id="child-nickname-help" class="hint">伙伴会这样称呼你</text>
+      <text class="hint">用 1–12 个字的昵称就好，不用写真实姓名、电话或学校。</text>
 
       <text class="label">正在读哪个学段？</text>
       <view class="pills">
@@ -148,6 +150,7 @@
 
 <script setup lang="ts">
 import OptionPicker from "../../components/OptionPicker.vue";
+import { formDefaults,nicknameIssue } from "../../utils/child-creation-request";
 import { bookLabel, isStudyBook } from "../../utils/learning-copy";
 import { computed, ref, watch, nextTick, onUnmounted } from "vue";
 import { useFirstTransfer } from "../../utils/family-devices";
@@ -176,17 +179,20 @@ const preferred=new Map<string,{grade:number;book:string}>();
 function backParent() { uni.switchTab({ url: "/pages/parent/index" }); }
 const fromParent = ref(false);
 onLoad(query => { fromParent.value = query?.from === "parent"; });
-const stage = ref<"primary" | "junior">(
-  (uni.getStorageSync("wq_stage") as "primary" | "junior") || "primary",
-);
+const defaults=formDefaults(key=>uni.getStorageSync(key),AVATAR_OPTIONS);
+const stage = ref<"primary" | "junior">(defaults.stage);
 const primaryGrades = ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"];
 const juniorGrades = ["七年级", "八年级", "九年级"];
 const gradeLabels = computed(() => (stage.value === "junior" ? juniorGrades : primaryGrades));
 const gradeIndex = ref(stage.value === "junior" ? 0 : 2);
 const volumeIndex = ref(0);
 const nickname = ref("");
-const avatarId = ref(uni.getStorageSync("wq_avatar_id") || AVATAR_OPTIONS[0].id);
-const dailyGoal = ref(Number(uni.getStorageSync("wq_daily_goal") || 10));
+const nameError=ref("");
+watch(nickname,value=>{
+  if(nameError.value || Array.from(value.trim()).length>12)nameError.value=nicknameIssue(value);
+});
+const avatarId = ref(defaults.avatarId);
+const dailyGoal = ref(10);
 const paceWithReviews = ref(true);
 const loading = ref(false);
 const retry = ref(false);
@@ -238,8 +244,9 @@ async function submit() {
   if (!learningSessionIsCurrent(owner)) { submitError.value = '账号已切换，请重新进入建档页。'; return; }
   submitError.value = "";
   const name = nickname.value.trim();
-  if (!name) {
-    submitError.value='请填写孩子昵称';nameFocus.value=false;
+  nameError.value=nicknameIssue(name);
+  if (nameError.value) {
+    nameFocus.value=false;
     await nextTick();nameFocus.value=true;
     // #ifdef H5
     document.querySelector<HTMLInputElement>('#child-nickname input')?.focus();
@@ -252,7 +259,7 @@ async function submit() {
     return;
   }
   loading.value = true;
-  const selectedAvatar = avatarId.value, selectedStage = stage.value, selectedGoal = dailyGoal.value;
+  const selectedAvatar = avatarId.value, selectedStage = stage.value;
   try {
     const child = await createChild({
       nickname: name,
@@ -262,10 +269,8 @@ async function submit() {
       paceWithReviews: paceWithReviews.value,
     });
     try {
-      uni.setStorageSync("wq_nickname", name);
       uni.setStorageSync("wq_avatar_id", selectedAvatar);
       uni.setStorageSync("wq_avatar_"+child.id, selectedAvatar);
-      uni.setStorageSync("wq_goal_"+child.id, selectedGoal);
       uni.setStorageSync("wq_stage", selectedStage);
     } catch { /* Optional preferences must not trigger a second creation. */ }
     if(child.checkPacing)await new Promise<void>(ok=>uni.showModal({title:'已找回原档案',content:'原来的复习安排保持不变，请到家长中心核对。',showCancel:false,complete:()=>ok()}));

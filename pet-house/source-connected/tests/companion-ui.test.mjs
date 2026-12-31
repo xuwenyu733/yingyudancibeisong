@@ -4,7 +4,7 @@ import {createCompanionPanel,memoryCaption} from '../companion-ui.js';
 
 // Minimal browser DOM for form/event behavior. Rendering is verified separately
 // in the actual browser; this fixture exercises the public UI with its API.
-function fixture(availableAgeModes){
+function fixture(availableAgeModes,diaryOwner,storage){
   let document;const timers=new Map();let timerId=0;
   class Element{
     constructor(tag){this.tagName=tag.toUpperCase();this.ownerDocument=document;this.children=[];this.dataset={};this.attrs=new Map();this.listeners=new Map();this.hidden=false;this.value='';this.textContent='';this.className='';this.classList={add:name=>{this.className=[...new Set([...this.className.split(' ').filter(Boolean),name])].join(' ');},remove:name=>{this.className=this.className.split(' ').filter(x=>x!==name).join(' ');}};}
@@ -30,10 +30,30 @@ function fixture(availableAgeModes){
   let state={petName:'团团',roomName:'甜甜的小屋',ownerName:'甜甜',sound:{muted:false,volume:'quiet'},outfit:{hat:'none',scarf:'none',backpack:'none'},furnitureStyles:{},memories:{sofa:{at:'2026-10-28T00:00:00Z',by:'甜甜',source:'gift'}},garden:{flowers:2,stage:'小花园'},growth:{days:3,stage:'幼年'},theme:'light',nightMode:true,surprises:true,tourDone:true,rewards:[],collection:{pets:[{sku:'apricot-fox',name:'杏橘狐',owned:true,image:'./assets/pets/previews/apricot-fox.png'}],furniture:[{sku:'sofa',name:'大沙发',owned:true,image:'./assets/products/previews/sofa.png'},{sku:'star-lamp',name:'星灯',owned:false,image:'./assets/products/previews/star-lamp.png'}]},furniture:[{id:'sofa',name:'大沙发'}]};
   const calls=[];const api={getCompanion:()=>({ok:true,companion:structuredClone(state)}),updateCompanion(patch){calls.push(['update',patch]);for(const[key,value]of Object.entries(patch))state[key]=['sound','outfit'].includes(key)?{...state[key],...value}:value;return{ok:true};},setProfileName(name){calls.push(['name',name]);state.ownerName=name;return{ok:true};},customizeFurniture(id,patch){calls.push(['furniture',id,patch]);state.furnitureStyles[id]={...state.furnitureStyles[id],...patch};return{ok:true};},speakPetGreeting(){calls.push(['speak']);return {ok:true,message:'甜甜，你回来啦！'};},redeemSecret(code){calls.push(['secret',code]);return{ok:code==='星光回家',message:code==='星光回家'?'找到星星啦':'口令还没对上呀～'};}};
   if(availableAgeModes)api.getAvailableAgeModes=()=>availableAgeModes;
-  const ui=createCompanionPanel({root,api}),all=()=>{const result=[];function walk(el){result.push(el);for(const child of el.children)walk(child);}walk(root);return result;};
+  if(storage)document.defaultView.localStorage=storage;
+  const ui=createCompanionPanel({root,api,diaryOwner}),all=()=>{const result=[];function walk(el){result.push(el);for(const child of el.children)walk(child);}walk(root);return result;};
   const byLabel=label=>all().find(el=>el.getAttribute('aria-label')===label),byText=text=>all().find(el=>el.textContent===text),byClass=name=>all().filter(el=>el.className.split(' ').includes(name));
   ui.update({ready:true});return {root,document,ui,calls,byLabel,byText,byClass,timers,get state(){return state;},set state(next){state=next;}};
 }
+
+test('private mood record reports an ignored write and verifies removal only for this profile',async()=>{
+  const key='pet-room-mood-diary:v2:qa',other=key+'2';
+  const data=new Map([[other,'{}'],['pet-room-mood-diary','{}']]);let silent=true;
+  const storage={getItem:k=>data.get(k)??null,setItem(k,value){if(!silent)data.set(k,value);},removeItem(k){if(!silent)data.delete(k);}};
+  const f=fixture(undefined,'qa',storage),status=f.byClass('companion-mood-today')[0];
+  const select=f.byLabel('很开心');
+  await select.fire('click');assert.match(status.textContent,/没能存到/);
+  silent=false;await select.fire('click');assert.doesNotMatch(status.textContent,/没能存到/);assert.ok(data.has(key));
+  const clear=f.byText('清空我的本机心情');f.document.defaultView.confirm=()=>false;
+  await clear.fire('click');assert.ok(data.has(key));
+  f.document.defaultView.confirm=()=>true;silent=true;await clear.fire('click');
+  assert.match(status.textContent,/没能清空/);assert.ok(data.has(key));
+  silent=false;await clear.fire('click');assert.equal(data.has(key),false);assert.equal(data.size,2);
+  assert.equal(select.getAttribute('aria-pressed'),'false');assert.match(status.textContent,/已清空/);
+  data.set(key,'invalid');await select.fire('click');
+  assert.equal(data.get(key),'invalid');assert.match(status.textContent,/读取/);
+  f.ui.dispose();
+});
 
 test('age picker hides unsupported junior mode on an older database and accepts it after upgrade',async()=>{
  const old=fixture(['kindergarten','primary']);assert.deepEqual(old.byLabel('适龄模式').children.map(n=>n.value),['kindergarten','primary']);old.ui.dispose();
@@ -49,6 +69,20 @@ test('handbook persists names and nested sound choices through the public API',a
   const muted=f.byLabel('关闭所有音效');muted.checked=true;await muted.fire('change');assert.equal(f.state.sound.muted,true);assert.equal(f.state.sound.volume,'quiet');
   const volume=f.byLabel('音量档位');volume.value='standard';await volume.fire('change');assert.equal(f.state.sound.volume,'standard');assert.equal(f.state.sound.muted,true);
   f.ui.dispose();assert.equal(f.root.children.length,0);
+});
+
+test('handbook uses the visible inventory denominator and the real three growth stages',async()=>{
+  const f=fixture();
+  f.state={...f.state,growth:{id:'young',stage:'少年伙伴',days:8,learningSeconds:1800,next:{stage:'成年伙伴',daysRequired:30,learningSecondsRequired:7200}},
+    daily:{collection:{furniture:{percent:98}}}};
+  f.ui.update({ready:true});await f.byText('📖 伙伴手册').fire('click');
+  await f.byText('图鉴册').fire('click');await f.byText('家具图鉴').fire('click');
+  assert.match(f.byClass('companion-collection-summary')[0].textContent,/1 \/ 2.*50%/);
+  assert.deepEqual(f.byClass('companion-growth-dot').map(d=>d.dataset.current),['false','true','false']);
+  assert.match(f.byClass('companion-growth-summary')[0].textContent,/还差 22 个活跃日.*90 分钟/);
+  await f.byClass('companion-collection-cell')[0].fire('click');await f.byText('伙伴图鉴').fire('click');
+  assert.doesNotMatch(f.byClass('companion-memory')[0].textContent,/小雨/);
+  f.ui.dispose();
 });
 
 test('collection lights owned cells and shows the real furniture memory',async()=>{
@@ -81,7 +115,7 @@ test('removed learning playground has no tab, question UI or recording controls'
   assert.equal(f.byLabel('朗读声线'),undefined);
   assert.equal(f.byText('听听伙伴叫我'),undefined);
   assert.ok(f.byText('看看欢迎语'));
-  assert.ok(f.byLabel('好友每日留言上限'));
+  assert.ok(f.byLabel('每日自动故事上限'));
   f.ui.dispose();
 });
 
@@ -101,39 +135,57 @@ test('memory copy gracefully handles missing dates and unknown memories',()=>{
   assert.match(legacy,/升级前的收藏/);assert.doesNotMatch(legacy,/1970/);assert.equal(legacy.match(/获得时间未记录/g).length,1);assert.doesNotMatch(legacy,/日期未记录/);
 });
 
-test('name field limits match the persistence contract',()=>{
-  const f=fixture();assert.equal(f.byLabel('主人昵称').maxLength,40);assert.equal(f.byLabel('宠物名字').maxLength,12);assert.equal(f.byLabel('房间名字').maxLength,18);f.ui.dispose();
+test('handbook keeps complete Unicode names and rejects invisible or over-limit changes before writing any setting',async()=>{
+  const f=fixture();await f.byText('📖 伙伴手册').fire('click');
+  const owner=f.byLabel('主人昵称'),pet=f.byLabel('宠物名字'),room=f.byLabel('房间名字'),save=f.byText('把名字记下来');
+  owner.value='小溪';await owner.fire('input');
+  for (const [field,bad] of [[pet,'\u200d\u200b'],[pet,'兔'.repeat(13)],[room,'云'.repeat(19)],[room,'  '],[room,'<小屋>']]){
+    pet.value='月兔';room.value='小屋';field.value=bad;await field.fire('input');
+    await save.fire('click');assert.equal(f.calls.length,0);assert.equal(f.document.activeElement,field);
+  }
+  const a='🍃'.repeat(12),b='🏠'.repeat(18);
+  assert.equal(owner.maxLength,40);assert.ok(pet.maxLength>=a.length);assert.ok(room.maxLength>=b.length);
+  pet.value=a;room.value=b;await pet.fire('input');await room.fire('input');await save.fire('click');
+  assert.deepEqual(f.calls,[['name','小溪'],['update',{petName:a,roomName:b}]]);
+  f.ui.dispose();
 });
 
 test('v2.23: 欢迎语只用文字气泡——不再朗读语音，预览走公开问候方法，好友上限可配置并随状态刷新',async()=>{
   const f=fixture();await f.byText('📖 伙伴手册').fire('click');
   assert.ok(f.byText('欢迎语以文字小气泡显示，安静又温柔，不再播放语音朗读。'));
   const preview=f.byText('看看欢迎语');await preview.fire('click');assert.deepEqual(f.calls.at(-1),['speak']);
-  const limit=f.byLabel('好友每日留言上限');assert.equal(limit.value,'2','默认每天最多两条好友留言');
+  const limit=f.byLabel('每日自动故事上限');assert.equal(limit.value,'2','默认每天最多两条故事');
   limit.value='3';await limit.fire('change');assert.deepEqual(f.calls.at(-1),['update',{homeFriendLimit:3}]);
-  f.state={...f.state,homeFriendLimit:1};f.ui.update({ready:true});assert.equal(f.byLabel('好友每日留言上限').value,'1','状态刷新后上限跟随存档');
+  f.state={...f.state,homeFriendLimit:1};f.ui.update({ready:true});assert.equal(f.byLabel('每日自动故事上限').value,'1','状态刷新后上限跟随存档');
   assert.equal(f.byClass('companion-mute').length,0);
   f.ui.dispose();
 });
 
-test('v2.24: 好友白名单——添加走 updateCompanion、标签随存档刷新、可逐个移除',async()=>{
+test('故事角色可添加和移除，不用真实朋友的邀请权限',async()=>{
   const f=fixture();f.state={...f.state,friendNames:['小桃子','小石头']};f.ui.update({ready:true});
   await f.byText('📖 伙伴手册').fire('click');
   assert.equal(f.byClass('companion-friend-chip').length,2,'默认名单渲染成标签');
-  const input=f.byLabel('好朋友名字');input.value='新朋友';await f.byText('加入名单').fire('click');
+  const input=f.byLabel('故事角色名');input.value='新朋友';await f.byText('添加角色').fire('click');
   assert.deepEqual(f.calls.at(-1),['update',{friendNames:['小桃子','小石头','新朋友']}],'添加后提交完整新名单');
   assert.equal(f.state.friendNames.length,3);
   // 重复名字：纯逻辑拒绝，不提交。
-  const before=f.calls.length;input.value='小桃子';await f.byText('加入名单').fire('click');
-  assert.equal(f.calls.length,before,'重复好友不重复提交');
+  const before=f.calls.length;
+  await f.byText('读一张小屋故事').fire('click');
+  const hint=f.byClass('companion-story-example')[0].textContent;
+  assert.match(hint,/小屋故事.*小桃子.*Time for tea/);
+  assert.equal(f.calls.length,before);
+  input.value='小桃子';await f.byText('添加角色').fire('click');
+  assert.equal(f.calls.length,before,'同名角色不重复提交');
   // 空名单状态提示。
   f.state={...f.state,friendNames:[]};f.ui.update({ready:true});
-  const empty=f.byClass('companion-friend-chip')[0];assert.equal(empty.dataset.empty,'true','名单为空显示"暂不接待"');
+  const empty=f.byClass('companion-friend-chip')[0];assert.equal(empty.dataset.empty,'true','名单为空显示自动故事已暂停');
+  assert.match(empty.textContent,/自动故事已暂停/);
+  assert.equal(f.byClass('companion-story-example')[0].textContent,'');
   // 移除按钮。
   f.state={...f.state,friendNames:['小桃子','小石头']};f.ui.update({ready:true});
   const chips=f.byClass('companion-friend-chip');assert.equal(chips.length,2);
   const remove=chips[0].children.find(el=>el.className.split(' ').includes('companion-friend-remove'));
-  await remove.fire('click');
+  remove.focus();await remove.fire('click');assert.equal(f.document.activeElement,input);
   assert.deepEqual(f.calls.at(-1),['update',{friendNames:['小石头']}],'移除后提交剩余名单');
   f.ui.dispose();
 });

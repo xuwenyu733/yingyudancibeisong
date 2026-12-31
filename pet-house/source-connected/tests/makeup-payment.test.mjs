@@ -9,9 +9,16 @@ import {exportArchive as buildArchive,restoreArchive} from '../archive.mjs';
 // Exercise the actual room orchestration with real profile, account, archive
 // and estate stores. Only the renderer is omitted and storage faults injected.
 const source=readFileSync(new URL('../room.js',import.meta.url),'utf8');
-const start=source.indexOf('  function makeUpCheckIn(){'),end=source.indexOf('  function exportArchive(){',start);
+const start=source.indexOf('  function makeUpCheckIn('),end=source.indexOf('  function exportArchive(){',start);
 assert(start>0&&end>start);
 const memory=()=>({values:new Map(),getItem(key){return this.values.get(key)??null;},setItem(key,value){this.values.set(key,value);},removeItem(key){this.values.delete(key);}});
+
+test('a makeup quote for a different day cannot spend points',()=>{
+  const f=fixture();
+  assert.equal(f.makeUpCheckIn('2026-10-28').code,'MAKEUP_DAY_CHANGED');
+  assert.equal(f.context.economy.getState().balance,1000);
+  assert.equal(f.makeUpCheckIn('2026-10-29').balance,900);
+});
 
 function fixture({estate=false,balance=1000,volatile=false}={}){
   const base=memory(),storageKey='makeup-test',accountKey=storageKey+'-account-v1',profileKey=storageKey+'-profile-v1';

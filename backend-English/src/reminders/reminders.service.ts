@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnav
 import { addDays, shanghaiDate } from '../common/day';
 import { ParentUser } from '../domain/types';
 import { DataStore } from '../store/data.store';
+import { REMINDER_TIMES } from './reminder-times';
 
 // Providers can return the same token text on successive refreshes. Compare
 // the individual acquisition, so a late error cannot retire a newer grant.
@@ -18,8 +19,7 @@ export class RemindersService {
 
   constructor(private readonly store: DataStore) {}
 
-  async status(parent: ParentUser) {
-    const day = shanghaiDate();
+  async status(parent: ParentUser, day = shanghaiDate()) {
     const [setting, unstudiedCount, latest] = await Promise.all([
 
       this.store.getReminder(parent.id),
@@ -61,6 +61,12 @@ export class RemindersService {
   }
 
   async setEnabled(parent: ParentUser, enabled?: boolean, reminderTime?: string,version?:number) {
+    if ((enabled === undefined && reminderTime === undefined) ||
+        (enabled !== undefined && typeof enabled !== 'boolean') ||
+        (reminderTime !== undefined && !REMINDER_TIMES.includes(reminderTime)) ||
+        (version !== undefined && (!Number.isSafeInteger(version) || version < 0))) {
+      throw new BadRequestException('请重新读取家庭提醒，选择有效的提醒时间。');
+    }
     return this.saveSetting(parent,{
       enabled, ...(enabled===false?{accepted:false,acceptedAt:null}:{}),
       reminderTime:reminderTime===undefined?undefined:reminderTime||null
@@ -92,35 +98,56 @@ export class RemindersService {
   }
 
   async preview(parent: ParentUser) {
-    const { childName, unstudiedCount, reminderTime, enabled,mode,accepted } = await this.status(parent);
+    const now = new Date(), day = shanghaiDate(now);
+    const { childName, unstudiedCount, reminderTime, enabled,mode,accepted, latestState } = await this.status(parent,day);
     const reason = unstudiedCount
-      ? (reminderTime ? '北京时间 ' + reminderTime + ' 后检查。' : '') +
-        '今天还有 ' + unstudiedCount + ' 个孩子未练习，全家合发一条提醒。'
+      ? '今天还有 ' + unstudiedCount + ' 个孩子未练习，全家最多提醒一次。'
       : childName ? '今天全家都练习过了，不需要再提醒。' : '添加孩子档案后，就能预览提醒。';
-    return { parentId: parent.id, day: shanghaiDate(), status: 'mock', reason: '仅预览，未发送。' + (!enabled?'提醒已关闭，开启后才会按设置检查。':mode==='mock'?'此账号仅支持预览。':!accepted?'需先在小程序授权。':'') + reason };
+    const status = !enabled ? '提醒已关闭。' : mode === 'mock' ? '此账号仅支持预览。' :
+      latestState ? latestState+'。' : !accepted ? '需先在小程序授权。' :
+      shanghaiTime(now)>='22:00' ? '今天的提醒时段已结束。' : '';
+    const window = unstudiedCount ? '北京时间 '+(reminderTime ?? '20:00')+' 起检查，22:00 后不再发送。' : '';
+    return { parentId: parent.id, day, status: 'mock', reason:'仅预览，未发送。'+status+reason+window };
   }
 
   async runDailyCheck(clock: () => Date = () => new Date()) {
     const started=clock(), day=shanghaiDate(started);
-    const {checked,rows}=await this.store.reminderBatch(day,shanghaiTime(started));
-    const summary={day,checked,sent:0,skipped:checked-rows.length,failed:0,mock:0,unscanned:0};
-    let index=0;
-    const work=async()=>{
-      while(index<rows.length){
-        if(day!==shanghaiDate(clock()))break;
-        const setting=rows[index++];
-        try {
-          const parent=await this.store.findParent(setting.parentId);
-          const state=parent?await this.sendForParent(parent,day,clock):'skipped';
-          summary[state]++;
-        } catch {
-          summary.failed++;
-          this.logger.warn('本次家庭提醒未能完整核对，继续处理下一户。');
-        }
-      }
+    const startTime=shanghaiTime(started);
+    let batch=await this.store.reminderBatch(day,startTime);
+    const due=batch.due ?? batch.rows.length;
+    const summary={day,checked:batch.checked,sent:0,skipped:0,failed:0,mock:0,unscanned:0};
+    let scanned=0;
+    const open=()=>{
+      const now=clock();
+      return shanghaiDate(now)===day && shanghaiTime(now)>='19:00' && shanghaiTime(now)<'22:00';
     };
-    await Promise.all(Array.from({length:Math.min(3,rows.length)},work));
-    summary.unscanned=rows.length-index;
+    for (;;) {
+      const rows=batch.rows;
+      let index=0;
+      const work=async()=>{
+        while(index<rows.length && open()){
+          const setting=rows[index++];
+          scanned++;
+          try {
+            const parent=await this.store.findParent(setting.parentId);
+            const state=parent?await this.sendForParent(parent,day,clock):'skipped';
+            summary[state]++;
+          } catch {
+            summary.failed++;
+            this.logger.warn('本次家庭提醒未能完整核对，继续处理下一户。');
+          }
+        }
+      };
+      await Promise.all(Array.from({length:Math.min(3,rows.length)},work));
+      if(index<rows.length || (batch.next && !open())){
+        summary.unscanned=Math.max(due-scanned,rows.length-index);
+        break;
+      }
+      if(!batch.next)break;
+      batch=await this.store.reminderBatch(day,startTime,batch.next);
+    }
+    summary.checked=Math.max(summary.checked,scanned+summary.unscanned);
+    summary.skipped+=summary.checked-scanned-summary.unscanned;
     return summary;
   }
 
@@ -137,7 +164,8 @@ export class RemindersService {
     // A credential request cannot have notified a family. Only reserve the
     // one daily delivery once credentials are ready and time is still valid.
     const accessToken=await this.getAccessToken();
-    if(day!==shanghaiDate(clock()) || shanghaiTime(clock())>='22:00')return 'skipped';
+    const check=clock(), deliveryTime=shanghaiTime(check);
+    if(day!==shanghaiDate(check) || deliveryTime<start || deliveryTime>='22:00')return 'skipped';
     const receipt = await this.store.claimReminder(parent.id, day, setting.reminderTime, setting.version ?? 0);
     if (!receipt) return 'skipped';
 

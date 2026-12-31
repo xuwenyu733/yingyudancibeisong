@@ -81,7 +81,6 @@ export interface RoomEvidence {
 }
 
 export interface RoomEvidenceRejection {
-  attemptId?: string;
   status: 0 | 400 | 404 | 409;
   reason: 'invalid-local-entry' | 'invalid-evidence' | 'missing-child' | 'superseded';
 }
@@ -108,20 +107,20 @@ function sameAttempt(left: RoomEvidence, right: RoomEvidence) {
   return left?.attemptId === right?.attemptId && left?.childId === right?.childId;
 }
 
-function rejectedEvidence(error: unknown, attemptId: string): RoomEvidenceRejection | undefined {
+function rejectedEvidence(error: unknown): RoomEvidenceRejection | undefined {
   if (!(error instanceof ApiResponseError)) return;
   const { status, serverMessage } = error;
   // Match this endpoint's responses. A proxy or an older server can return the same status.
   if (status === 404 && (serverMessage === '找不到这个孩子档案' || serverMessage === '找不到对应的小屋学习档案')) {
-    return { attemptId, status, reason: 'missing-child' };
+    return {status, reason:'missing-child'};
   }
   if (status === 409 && serverMessage === '此小屋任务已经保存了另一份记录') {
-    return { attemptId, status, reason: 'superseded' };
+    return {status, reason:'superseded'};
   }
   if (status === 400 && (serverMessage === '小屋任务记录不完整或时间无效' ||
       (Array.isArray(serverMessage) && serverMessage.length && serverMessage.every(message =>
         typeof message === 'string' && /^(?:childId|attemptId|activity|version|startedAt|completedAt|steps)(?:\.[A-Za-z0-9]+)*\s/.test(message))))) {
-    return { attemptId, status, reason: 'invalid-evidence' };
+    return {status, reason:'invalid-evidence'};
   }
   return undefined;
 }
@@ -198,7 +197,7 @@ export async function syncRoomEvidence(reason?: 'reconnect') {
             return;
           }
         } catch (error) {
-          rejection = rejectedEvidence(error, item.attemptId);
+          rejection = rejectedEvidence(error);
           if (!rejection) {
             const refused = error instanceof ApiResponseError && error.status >= 400 && error.status < 500;
             if (!refused && retryAfterReconnect()) continue;

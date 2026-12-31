@@ -126,12 +126,13 @@ export function fetchWeekly() {
 }
 
 export function updateDailyGoal(childId: string, newWordsPerDay: number, paceWithReviews?: boolean,
-  previous?: { newWordsPerDay: number; paceWithReviews: boolean }) {
+  previous?: { newWordsPerDay: number; paceWithReviews: boolean },
+  review?: {reviewLimitPerDay:number;expectedReviewLimitPerDay:number}) {
   const expected = previous ? {
     expectedNewWordsPerDay: previous.newWordsPerDay, expectedPaceWithReviews: previous.paceWithReviews,
   } : {};
   return request<Child>('/children/' + encodeURIComponent(childId) + '/daily-goal', {
-    method: 'POST', data: { newWordsPerDay, paceWithReviews, ...expected }, learningChildId: childId,
+    method: 'POST', data: { newWordsPerDay, paceWithReviews, ...expected, ...review }, learningChildId: childId,
   });
 }
 
@@ -166,6 +167,7 @@ export function fetchWallet(cursor?:string) {
   return request<{
     childId: string;
     balance: number;
+    latestLedgerId?:string;
     nextLedgerCursor?:string;
     ledger: {
       id: string;

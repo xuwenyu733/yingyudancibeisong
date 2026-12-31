@@ -1,6 +1,6 @@
 import {GROUPS_SUFFIX,validateGroups} from './furniture-groups.mjs';
 import {quoteDesign,designFingerprint} from './design-plan.mjs';
-import {createEconomy,furnitureProduct,SHOP_CATALOG,BUILTIN_STORAGE} from './economy.mjs';
+import {createEconomy,furnitureProduct,BUILTIN_STORAGE} from './economy.mjs';
 import {createProfile} from './profile.mjs';
 import {defaultCompanion,validateCompanion,COMPANION_SUFFIX} from './companion-state.mjs';
 import {acquireStorageLock} from './storage.mjs';
@@ -22,7 +22,6 @@ const localCompanionKeys=['roomName',...localCompanionFields];
 const roomCompanion=companion=>Object.fromEntries(localCompanionFields.filter(key=>Object.hasOwn(companion,key)).map(key=>[key,clone(companion[key])]));
 const localOperations=new Set(['expand','set-room','store','unstore','store-all','copy-design']);
 const builtin=new Set(BUILTIN_STORAGE.map(item=>item.id));
-const movable=new Set(SHOP_CATALOG.filter(item=>item.category!=='flooring').map(item=>item.sku));
 const defaults={cream:{wallColor:'cream',theme:'light'},mint:{wallColor:'mint',theme:'eye-care'},candy:{wallColor:'rose',theme:'candy'}};
 const own=(value,key)=>Object.hasOwn(value,key);
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&[Object.prototype,null].includes(Object.getPrototypeOf(value));
@@ -104,7 +103,7 @@ function validateEstate(input){
 export function createEstateStore({storageAdapter,storageKey='hamster-room-layout-v3',initialPoints=0}={}){
   const keyBase=typeof storageKey==='string'?storageKey:'';
   const estateKey=keyBase+ESTATE_SUFFIX,accountKey=keyBase+'-account-v1',companionKey=keyBase+COMPANION_SUFFIX,profileKey=keyBase+'-profile-v1';
-  let adapter=storageAdapter,state=null,configError=null,lastError=null,initializationError=null,seen=false,volatileRaw=null,validatedRaw=null,validatedValue=null;
+  let adapter=storageAdapter,state=null,configError=null,lastError=null,initializationError=null,seen=false,volatileRaw=null,validatedRaw=null,validatedValue=null,validationGeneration=0;
   const roomAdapters=new Map(),globalMemory=new Map();
   try{
     if(typeof storageKey!=='string'||!storageKey.trim()||storageKey.length>160)throw fail('INVALID_STORAGE_KEY','庄园需要独立的存储名字');
@@ -121,7 +120,7 @@ export function createEstateStore({storageAdapter,storageKey='hamster-room-layou
     const companion=oldCompanion===null?defaultCompanion():validateCompanion(jsonText(oldCompanion));
     return validateEstate({version:1,activeRoomId:'room-1',mode:'castle',bank:bankOf(account),companion:sharedCompanion(companion),rooms:[{id:'room-1',name:companion.roomName,template:'cream',floor:0,createdAt:new Date().toISOString(),scene:sceneOf(account),companion:roomCompanion(companion),extras:{}}]});
   }
-  function fresh(mutable=false){if(configError)throw Object.assign(new Error(configError.message),configError);const raw=readRaw(estateKey);if(raw===null){if(seen)throw fail('ESTATE_MISSING','庄园记录被移除了，请重新加载并检查备份');return {raw,value:initial()};}if(raw!==validatedRaw){validatedValue=validateEstate(jsonText(raw));validatedRaw=raw;}seen=true;return {raw,value:mutable?clone(validatedValue):validatedValue};}
+  function fresh(mutable=false){if(configError)throw Object.assign(new Error(configError.message),configError);const raw=readRaw(estateKey);if(raw===null){if(seen)throw fail('ESTATE_MISSING','庄园记录被移除了，请重新加载并检查备份');return {raw,value:initial()};}if(raw!==validatedRaw){validatedValue=validateEstate(jsonText(raw));validatedRaw=raw;validationGeneration++;}seen=true;return {raw,value:mutable?clone(validatedValue):validatedValue};}
   function commitEntries(entries){
     const touched=[];
     try{for(const entry of entries){if(readRaw(entry.key)!==entry.before)throw fail('ARCHIVE_CONFLICT','记录已被另一个窗口更新');touched.push(entry);writeRaw(entry.key,entry.value);if(readRaw(entry.key)!==entry.value)throw fail('STORAGE_WRITE_FAILED','存储没有保留写入');}}
@@ -145,7 +144,15 @@ export function createEstateStore({storageAdapter,storageKey='hamster-room-layou
     requireRoom(fresh().value,id);if(roomAdapters.has(id))return roomAdapters.get(id);
     const projections=new Map();
     function project(estate,key){const room=requireRoom(estate,id);return JSON.stringify(key===accountKey?accountFor(estate,room,false):companionFor(estate,room,false));}
-    function readProjection(key){const {value}=fresh(),fingerprint=project(value,key),cached=projections.get(key);if(cached?.fingerprint===fingerprint)return cached.raw;projections.set(key,{fingerprint,raw:fingerprint});return fingerprint;}
+    function readProjection(key){
+      // Still read the owning key to observe external writes and removals.
+      const {value}=fresh(),cached=projections.get(key);
+      if(cached&&cached.generation===validationGeneration)return cached.raw;
+      const fingerprint=project(value,key);
+      const raw=cached?.fingerprint===fingerprint?cached.raw:fingerprint;
+      projections.set(key,{fingerprint,raw,generation:validationGeneration});
+      return raw;
+    }
     function assertNamespace(key){if(!ownsNamespace(key))throw fail('INVALID_STORAGE_KEY','房间不能访问其他项目的存储');}
     const facade={
       getItem(key){assertNamespace(key);if(key===accountKey||key===companionKey)return readProjection(key);if(key===profileKey)return readRaw(key);const {value}=fresh();if(key===storageKey+GROUPS_SUFFIX)return value.rooms[0].extras[key]??null;const room=requireRoom(value,id);if(own(room.extras,key))return room.extras[key];return id==='room-1'?readRaw(key):null;},
@@ -163,7 +170,7 @@ export function createEstateStore({storageAdapter,storageKey='hamster-room-layou
           else if(key===storageKey+GROUPS_SUFFIX){validateGroups(raw);estate.rooms[0].extras[key]=raw;}else room.extras[key]=raw;
         });
         if(!result.ok)throw Object.assign(new Error(result.message),result);
-        if(key===accountKey||key===companionKey)projections.set(key,{fingerprint:project(fresh().value,key),raw});
+        if(key===accountKey||key===companionKey)projections.set(key,{fingerprint:project(fresh().value,key),raw,generation:validationGeneration});
       },
       removeItem(key){assertNamespace(key);if(key===accountKey||key===companionKey)throw fail('INVALID_ARGUMENT','共享账本不能单独删除，请恢复完整庄园存档');if(key===profileKey){removeRaw(key);return;}const result=transact(estate=>{requireRoom(estate,id).extras[key]=null;});if(!result.ok)throw Object.assign(new Error(result.message),result);},
     };
@@ -234,7 +241,12 @@ export function createEstateStore({storageAdapter,storageKey='hamster-room-layou
     let archive;try{archive=parseRoomWorldArchive(input);if(archive.roomId!==id)throw fail('ROOM_WORLD_MISMATCH','存档属于其他楼层，请切换到对应楼层再导入');}catch(error){return {ok:false,...problem(error,'ROOM_WORLD_INVALID')};}
     return transact(estate=>{const room=requireRoom(estate,id);applyRoomSnapshot(room,archive.snapshot,{owned:estate.bank.owned,rewards:estate.companion.rewards,storageKey,sourceStorageKey:archive.storageKey||storageKey});keepOtherFloors(estate,room);return {roomId:id,relaunchRequired:true,message:'单层房屋已导入，共享账户和其他楼层保持不变'};});
   }
-  function designQuote(estate,room,input){return quoteDesign(input,{owned:estate.bank.owned,maxRoomLevel:room.scene.maxRoomLevel,balance:estate.bank.balance,rewards:estate.companion.rewards,badges:profileOf(readRaw(profileKey)).badges});}
+  function designQuote(estate,room,input){
+    const occupied=estate.bank.owned.filter(sku=>estate.rooms.some(other=>other!==room&&
+      !other.scene.stored.includes(sku)&&other.scene.layout?.furniture?.['shop-'+sku]));
+    return quoteDesign(input,{owned:estate.bank.owned,occupied,maxRoomLevel:room.scene.maxRoomLevel,
+      balance:estate.bank.balance,rewards:estate.companion.rewards,badges:profileOf(readRaw(profileKey)).badges});
+  }
   function previewRoomDesign(id,input){try{const estate=fresh().value,room=requireRoom(estate,id);return {ok:true,roomId:id,...designQuote(estate,room,input)};}catch(error){return {ok:false,...problem(error,'DESIGN_INVALID')};}}
   function applyRoomDesign(id,input={}){
     let options,hash;
@@ -246,12 +258,12 @@ export function createEstateStore({storageAdapter,storageKey='hamster-room-layou
       if(previous){if(previous.operation!=='copy-design'||previous.designHash!==hash||!room.scene.requests.includes(previous))throw fail('REQUEST_ID_REUSED','复制编号已用于其他操作');return {roomId:id,unchanged:true,spent:0,message:'这份装修已经复制，无需再次扣积分'};}
       const quote=designQuote(estate,room,options.snapshot);
       if(options.expectedFingerprint!==undefined&&options.expectedFingerprint!==quote.fingerprint)throw fail('DESIGN_CHANGED','装修内容已更新，请重新查询后确认');
-      if(quote.unavailable.length)return {ok:false,code:'DESIGN_LOCKED',message:'装修中有尚未解锁的限定物品或成就装扮',...quote};
+      if(quote.unavailable.length)return {ok:false,code:'DESIGN_LOCKED',message:quote.unavailable[0].reason||'还需要处理无法摆放的物品',...quote};
       if(quote.needsPurchase&&!options.buyMissing)return {ok:false,code:'DESIGN_PURCHASE_REQUIRED',message:'请先确认购买缺少物品和房型扩建',...quote};
       if(!quote.canApply)throw fail('INSUFFICIENT_POINTS',`需要 ${quote.total} 积分，当前只有 ${quote.balance} 积分`);
       if(room.world.checkpoints.length>=MAX_ROOM_WORLD_SAVES)throw fail('ROOM_WORLD_LIMIT','备份位置已满，请先在楼层存档中删除一个旧备份，再复制装修');
       const save={id:makeCheckpointId(room.world.checkpoints),roomId:id,name:`${room.name} · 复制前备份`,createdAt:new Date().toISOString(),snapshot:roomSnapshot(room)};
-      for(const item of quote.missing){estate.bank.owned.push(item.sku);estate.bank.claims.requests.push({id:options.requestId+':buy:'+item.sku,operation:'purchase',sku:item.sku,points:item.price});for(const other of estate.rooms)if(other!==room&&movable.has(item.sku)&&!other.scene.stored.includes(item.sku))other.scene.stored.push(item.sku);}
+      for(const item of quote.missing){estate.bank.owned.push(item.sku);estate.bank.claims.requests.push({id:options.requestId+':buy:'+item.sku,operation:'purchase',sku:item.sku,points:item.price});for(const other of estate.rooms)if(other!==room&&furnitureProduct(item.sku)?.category!=='flooring'&&!other.scene.stored.includes(item.sku))other.scene.stored.push(item.sku);}
       for(const item of quote.upgrades){room.scene.maxRoomLevel=item.level;room.scene.requests.push({id:options.requestId+':expand:'+item.level,operation:'expand',level:item.level,points:item.price});}
       estate.bank.balance-=quote.total;estate.bank.totalSpent+=quote.total;
       room.world.checkpoints.push(save);

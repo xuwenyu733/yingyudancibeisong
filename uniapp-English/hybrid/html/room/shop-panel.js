@@ -4,7 +4,7 @@ import {SURFACE_CATALOG} from './surface-catalog.mjs';
 import {drawSurfaceIllustration,decorateShopIllustration,drawBuiltinIllustration} from './shop-art.mjs';
 import {PRODUCT_PREVIEW_INFO} from './product-previews.mjs';
 import {activeElementFor,typingCandidate} from './dom.mjs';
-import {WISH_KEY_SUFFIX,readWishTargets,writeWishTargets,categoryOf,applyCatalogView,wishTargetOf,SORT_OPTIONS,WISH_CATEGORIES} from './shop-tools.mjs';
+import {WISH_KEY_SUFFIX,localWishKey,readWishTargets,writeWishTargets,categoryOf,applyCatalogView,wishTargetOf,SORT_OPTIONS,WISH_CATEGORIES} from './shop-tools.mjs';
 import {dailyFeature} from './companion-extra.mjs';
 import {itemBaseSku,MAX_ITEM_COPIES} from './inventory-key.mjs';
 import {createPetSettings} from './pet-settings-ui.js';
@@ -77,15 +77,29 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
   let feedback={text:'',tone:'neutral'},lastPlaced=null,styleGeneration=0;
   const cards=new Map(),claimed=new Set(),tabs=new Map(),panels=new Map();
   // v2.17/F4：每类一个筛选条（搜索/价格排序/只看未拥有）+ 每类心愿目标（本地持久化）。
-  const views=new Map();const wish={targets:null,key:null,init:false};
+  const views=new Map();const wish={targets:null,key:null};
   function healthyStorage(){try{return win.localStorage||null;}catch{return null;}}
-  function currentWishKey(){if(wish.init&&wish.key)return wish.key;wish.key=null;wish.init=true;const key=shop().storageKey;if(typeof key==='string'&&key.trim())wish.key=key+WISH_KEY_SUFFIX;return wish.key;}
-  function ensureWishTargets(){const key=currentWishKey();if(wish.targets!==null)return;wish.targets=key?readWishTargets(key,healthyStorage()):{pets:'',furniture:'',flooring:'',wall:''};}
+  function currentWishKey(){return localWishKey(shop().storageKey);}
+  function ensureWishTargets(){
+    const key=currentWishKey();
+    if(key===wish.key&&wish.targets!==null)return;
+    const storage=healthyStorage();
+    let readFrom=key;
+    if(key&&storage)try{
+      if(storage.getItem(key)===null)readFrom=shop().storageKey+WISH_KEY_SUFFIX;
+    }catch{/* A blocked device can still show a temporary choice. */}
+    wish.key=key;wish.targets=readWishTargets(readFrom,storage);
+  }
+  win.addEventListener?.('storage',event=>{
+    if(disposed||event.key!==null&&event.key!==currentWishKey())return;
+    wish.targets=null;
+    if(opened)render();
+  },listen);
   function setWish(category,sku){
     if(!WISH_CATEGORIES.includes(category))return;ensureWishTargets();
     wish.targets[category]=typeof sku==='string'&&sku&&wish.targets[category]!==sku?sku:'';
     const key=currentWishKey();if(!key||!writeWishTargets(key,wish.targets,healthyStorage()))feedback={text:'本机存储暂不可用，这次心愿只保留到关闭页面。',tone:'neutral'};
-  else feedback={text:wish.targets[category]?'心愿已保存':'已取消心愿',tone:'success'};
+  else feedback={text:wish.targets[category]?'心愿已保存在本机':'已取消心愿',tone:'success'};
   render();
   }
   function el(tag,className,text,parent){const node=doc.createElement(tag);if(tag==='button')node.type='button';if(className)node.className=className;if(text!==undefined)node.textContent=text;parent?.append(node);return node;}
@@ -209,7 +223,7 @@ export function createShopPanel({root,api,pointsLabel='学习积分',demo=false}
     tab.addEventListener('click',()=>selectTab(name),listen);
     tab.addEventListener('keydown',event=>{const names=[...tabs.keys()],index=names.indexOf(name);let next;if(event.key==='ArrowRight')next=names[(index+1)%names.length];if(event.key==='ArrowLeft')next=names[(index+names.length-1)%names.length];if(event.key==='Home')next=names[0];if(event.key==='End')next=names.at(-1);if(next){event.preventDefault();selectTab(next);tabs.get(next).focus();}},listen);
   }
-  const furniture=panels.get('furniture');el('p','room-shop__intro','先试摆，喜欢再兑换。点 ☆ 记下心愿。',furniture);const grid=el('div','room-shop__grid',undefined,furniture);
+  const furniture=panels.get('furniture');el('p','room-shop__intro','先试摆，喜欢再兑换。点 ☆ 在这台设备上记下心愿。',furniture);const grid=el('div','room-shop__grid',undefined,furniture);
   const flooring=panels.get('flooring');el('p','room-shop__intro','从清新格纹到金色拼花。兑换后铺满全屋，已收藏的地砖可免费切换。',flooring);
   const flooringGrid=el('div','room-shop__grid',undefined,flooring);
   const wall=panels.get('wall');el('p','room-shop__intro','墙上挂件集中在这里管理。已收藏的挂件可收回仓库、免费摆回墙上。',wall);

@@ -232,6 +232,19 @@ export const usePlayerStore = defineStore("player", () => {
     } catch (error) {
       if (current() && error instanceof ApiResponseError && [404,409].includes(error.status)) {
         try { await refreshShop(); } catch { /* Keep the original rejection visible. */ }
+      } else if (current() && (!(error instanceof ApiResponseError) || !error.status || error.status===408 || error.status>=500)) {
+        const bag=await refreshInventory().catch(()=>null);
+        if(current()){
+          const owned=bag?.items.find(row=>row.id===item.id);
+          if(owned){
+            const equipped=new Map(bag!.items.map(row=>[row.id,row.equipped]));
+            shopItems.value=shopItems.value.map(row=>row.id===item.id
+              ? {...row,owned:true,equipped:owned.equipped}
+              : row.category==='outfit' ? {...row,equipped:equipped.get(row.id)??false} : row);
+            return {ok:true,rechecked:true,message:'已核对，「'+item.name+'」已在背包，不必再次兑换。'};
+          }
+          return {ok:false,rechecked:true,message:'未确认兑换，请先查看背包和积分明细。'};
+        }
       }
       return { ok: false, message: errorMessage(error) };
     }

@@ -9,6 +9,7 @@ import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { DataStore } from '../src/store/data.store';
+import { ChildrenService } from '../src/children/children.service';
 import { RemindersService } from '../src/reminders/reminders.service';
 import { shanghaiDate } from '../src/common/day';
 import { reply } from './response';
@@ -50,8 +51,22 @@ describe('Family plans, pacing and shared reminders', () => {
     rmdirSync(directory);
   });
 
+  it('also validates plans called directly by the offline trial before reading or writing the store',async()=>{
+    const service=app.get(ChildrenService);
+    const owner={id:'offline-owner',nickname:'体验',openid:'offline',currentChildId:'first',authRevision:1};
+    for(const n of [-1,0,1.1,31,Infinity,NaN]){
+      await expect(service.create(owner,{grade:1,nickname:'小豆',newWordsPerDay:n})).rejects.toMatchObject({status:400});
+      await expect(service.updateGoal(owner,'first',{newWordsPerDay:n})).rejects.toMatchObject({status:400});
+    }
+    await expect(service.updateGoal(owner,'first',{newWordsPerDay:8,expectedPaceWithReviews:true})).rejects.toMatchObject({status:400});
+    await expect(service.updateGoal(owner,'first',{newWordsPerDay:8,expectedNewWordsPerDay:5})).rejects.toMatchObject({status:400});
+    await expect(service.updateGoal(owner,'first',{newWordsPerDay:8,reviewLimitPerDay:0,expectedReviewLimitPerDay:40})).rejects.toMatchObject({status:400});
+  });
+
   it('retains previous creation receipts and rejects conflicting new pacing choices', async () => {
     const form = { nickname: '晴晴', grade: 3, requestId: randomUUID(), textbookId: 'pep-g3a-v1' };
+    for(const nickname of ['\u200b\u200d','\u2800','小\u202e名','花'.repeat(13)])
+      await post('children').send({...form,nickname}).expect(400);
     const legacy = reply.child(await post('children').send(form).expect(201));
     const replay = reply.child(await post('children').send({ ...form, paceWithReviews: true }).expect(201));
     expect(replay).toMatchObject({ id: legacy.id, paceWithReviews: false, replayed: true });
@@ -62,10 +77,39 @@ describe('Family plans, pacing and shared reminders', () => {
     await post('children').send({ ...next, paceWithReviews: 'false' }).expect(400);
     const secondDevice = reply.family(await api().post('/api/auth/family/login').send(auth).expect(201)).token;
     const plan = async () => reply.progress(await get('study/continuity', secondDevice).expect(200)).plan;
-    expect(await plan()).toEqual({ textbookId: form.textbookId, newWordsPerDay: 10, paceWithReviews: true });
+    expect(await plan()).toEqual({ textbookId: form.textbookId, newWordsPerDay: 10, paceWithReviews: true, reviewLimitPerDay:40 });
     await post('children/' + child.id + '/textbook').send({ textbookId: 'pep-g3b-v1' }).expect(201);
     await post('children/' + child.id + '/daily-goal').send({ newWordsPerDay: 1 }).expect(201);
-    expect(await plan()).toEqual({ textbookId: 'pep-g3b-v1', newWordsPerDay: 1, paceWithReviews: true });
+    expect(await plan()).toEqual({ textbookId: 'pep-g3b-v1', newWordsPerDay: 1, paceWithReviews: true, reviewLimitPerDay:40 });
+    const url='children/'+child.id+'/daily-goal';
+    const draft={newWordsPerDay:1,reviewLimitPerDay:6,expectedReviewLimitPerDay:40,expectedNewWordsPerDay:1,expectedPaceWithReviews:true};
+    for(const limit of [null, -1, 41, 3.5, '4'])await post(url).send({...draft,reviewLimitPerDay:limit}).expect(400);
+    await post(url).send({...draft,expectedReviewLimitPerDay:undefined}).expect(400);
+    await post(url).send({...draft,expectedNewWordsPerDay:undefined,expectedPaceWithReviews:undefined}).expect(400);
+    await post(url).send(draft).expect(201);
+    await post(url).send(draft).expect(201);
+    expect(await plan()).toMatchObject({reviewLimitPerDay:6});
+    await post(url).send({...draft,reviewLimitPerDay:4}).expect(409);
+    await post(url).send({newWordsPerDay:5}).expect(201);
+    expect(await plan()).toMatchObject({reviewLimitPerDay:6,newWordsPerDay:5});
+    await post(url).send({...draft,newWordsPerDay:5,expectedNewWordsPerDay:5,
+      expectedReviewLimitPerDay:6,reviewLimitPerDay:0}).expect(201);
+    expect(await plan()).toMatchObject({reviewLimitPerDay:0});
+    expect(reply.today(await get('study/today',secondDevice).expect(200))).toMatchObject({
+      reviewLimit:0,reviewRemaining:0,child:{id:child.id,reviewLimitPerDay:0},
+    });
+  });
+
+  it('rejects unreadable device names, preserves the label and allows explicit removal',async()=>{
+    const active = reply.devices(await get('auth/devices').expect(200)).items.find(item=>item.current);
+    if(!active)throw Error('Missing current family session');
+    const set=(alias:string)=>post('auth/devices/'+active.id+'/alias').send({alias});
+    await set('书房平板').expect(201);
+    for (const alias of ['\u200B','\u2800','平板\u202e','\u2069']) await set(alias).expect(400);
+    const current=async()=>reply.devices(await get('auth/devices').expect(200)).items.find(item=>item.current);
+    expect((await current())?.alias).toBe('书房平板');
+    await set('').expect(201);
+    expect((await current())?.alias).toBeNull();
   });
 
   it('preserves this login when a guardian removes the other sessions with an exact list confirmation', async () => {
@@ -175,6 +219,19 @@ describe('Family plans, pacing and shared reminders', () => {
     expect(reply.children(await get('children').expect(200)).items.filter(item=>item.id===childId)).toHaveLength(1);
   });
 
+  it('can undo a promotion when the family still has a legacy demo book id on disk', async()=>{
+    const db=app.get(PrismaService);
+    const original=reply.child(await post('children').send({nickname:'下册回访',grade:3}).expect(201));
+    const previous='pep-g3b-v1';
+    await db.child.update({where:{id:original.id},data:{textbookId:'demo-g3b'}});
+    const endpoint='children/'+original.id+'/textbook';
+    const next=reply.child(await post(endpoint).send({textbookId:'pep-g4a-v1',promoteFromGrade:3,expectedTextbookId:previous}).expect(201));
+    await post(endpoint).send({textbookId:'pep-g3a-v1',undoPromotion:true,fromTextbookId:next.textbookId}).expect(409);
+    const back=reply.child(await post(endpoint).send({textbookId:next.previousBook,undoPromotion:true,fromTextbookId:next.textbookId}).expect(201));
+    expect(back).toMatchObject({id:original.id,grade:3,textbookId:previous});
+    expect(next.previousBook).toBe(previous);
+  });
+
   it('checks all siblings at the saved Shanghai time and does not consume consent during previews', async () => {
     const pendingBefore = reply.reminder(await get('reminders/status').expect(200)).unstudiedCount;
     const childA = reply.child(await post('children').send({ nickname: '家长测试甲', grade: 1 }).expect(201));
@@ -189,6 +246,10 @@ describe('Family plans, pacing and shared reminders', () => {
     expect(first.unstudiedCount).toBe(pendingBefore + 2);
     expect(family.currentChildId).toBe(childB.id);
     await post('reminders/enabled').send({reminderTime:'22:72'}).expect(400);
+    await post('reminders/enabled').send({enabled:true,expectedVersion:null}).expect(400);
+    const defaultPreview=reply.preview(await post('reminders/preview').send({}).expect(201));
+    expect(defaultPreview.reason).toContain('北京时间 20:00');
+    expect(defaultPreview.reason).toContain('22:00 后不再发送');
     await post('reminders/enabled').send({}).expect(400);
     const chosen = reply.reminder(await post('reminders/enabled').send({reminderTime:'19:30'}).expect(201));
     expect(chosen).toMatchObject({enabled:false,studiedToday:true,unstudiedCount:1,reminderTime:'19:30'});
@@ -202,6 +263,8 @@ describe('Family plans, pacing and shared reminders', () => {
     expect(await batch('22:00')).toMatchObject({mock:0,skipped:1});
     const preview = reply.preview(await post('reminders/preview').send({}).expect(201));
     expect(preview.reason).toContain('1 个孩子');
+    expect(preview.reason).toContain('北京时间 19:30');
+    expect(preview.reason).not.toContain('合发一条提醒');
     expect(preview.reason).not.toContain(childA.nickname);
     expect(reply.reminder(await get('reminders/status').expect(200))).toMatchObject({accepted:true,lastSentDay:null});
     await study(childA.id);
@@ -277,5 +340,26 @@ describe('Family plans, pacing and shared reminders', () => {
       keys.forEach((key,index)=>{ if(prior[index]===undefined) delete process.env[key]; else process.env[key]=prior[index]; });
       await db.parent.update({where:{id:parentId},data:{openid:before.openid}});
     }
+  });
+
+  it('visits each due family once across SQLite pages, even as delivered rows disappear',async()=>{
+    const db=app.get(PrismaService), store=app.get(DataStore);
+    const parents=Array.from({length:258},(_,n)=>({id:'paged-'+n,openid:'dev_paged_'+n,nickname:'批次'}));
+    await db.parent.createMany({data:parents});
+    await db.reminderSetting.createMany({data:parents.map(p=>({parentId:p.id,enabled:true,reminderTime:'19:30'}))});
+    const day=shanghaiDate();
+    let page=await store.reminderBatch(day,'20:30');
+    const visits:string[]=[];
+    while(page.rows.length){
+      expect(page.rows.length).toBeLessThanOrEqual(128);
+      expect(Object.keys(page.rows[0])).toEqual(['parentId']);
+      const ids=page.rows.map(row=>row.parentId).filter(id=>id.startsWith('paged-'));
+      visits.push(...ids);
+      await db.reminderSetting.updateMany({where:{parentId:{in:ids}},data:{lastSentDay:day}});
+      if(!page.next)break;
+      page=await store.reminderBatch(day,'20:30',page.next);
+    }
+    expect(visits.sort()).toEqual(parents.map(p=>p.id).sort());
+    expect((await store.reminderBatch(day,'22:00')).rows).toHaveLength(0);
   });
 });

@@ -30,9 +30,7 @@
     <view v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn btn-line" @click="practice.reload">重试</button></view>
     <view v-else :key="feedbackStage">
       <view v-show="!recalling" class="study-source">
-      <view v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
-        预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
-      </view>
+      <view v-if="reviewNotice" class="review-notice" role="status">{{reviewNotice}}</view>
       <view class="prompt" role="heading" aria-level="1" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</view>
       <view class="card quiz" :class="{ auditory: audioSpelling, expanded: revealed || exercise === 'context' || word.spelling.length > 9 || word.meaning.length > 7 }">
         <view class="quiz-copy">
@@ -69,9 +67,10 @@
       </view>
 
         <view v-if="isTiles && !draft.picked" class="tiles-box">
-          <view class="tile-answer" aria-live="polite">{{ tileAnswer || (listeningReady ? '点字母，拼出单词' : '先点「听发音」') }}</view>
+          <view class="tile-answer" tabindex="0" role="group" aria-label="拼词区，可输入字母，退格撤回，回车提交" aria-live="polite">{{ tileAnswer || (listeningReady ? '点字母，拼出单词' : '先点「听发音」') }}</view>
+          <text class="tile-count" aria-live="polite">{{ tiles.length===typed.length ? '字母已拼完，检查后提交' : '还剩 '+(tiles.length-typed.length)+' 个字母' }}</text>
           <view class="tile-letters">
-            <button v-for="tile in tiles" :key="tile.id" class="tile-key"
+            <button v-for="tile in tiles" :key="tile.id" class="tile-key" :class="{ placed: tile.used }" :data-letter="tile.letter" :aria-label="tile.letter + '，第 ' + (tile.id+1) + ' 块'"
               :disabled="tile.used || !listeningReady" @click="addLetter(tile.id)">{{ tile.letter }}</button>
           </view>
           <view class="tile-edit">
@@ -125,7 +124,7 @@
 import RecallCard from "../../components/RecallCard.vue"
 import SenseReview from "../../components/SenseReview.vue"
 import { targetMeaning } from "../../utils/sense-review"
-import { practiceFocus, practiceGroup } from '../../utils/learning-drills';
+import { practiceFocus, practiceGroup, installTileKeyboard } from '../../utils/learning-drills';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 // #ifdef APP-PLUS
 import { onBackPress } from '@dcloudio/uni-app';
@@ -189,7 +188,7 @@ const practice = usePractice((result, recap, alreadyCompleted) => {
   // #endif
   openResult(query);
 });
-const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
+const { reviewNotice, speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice;
 const recalling = ref(false)
 // Android WebView can keep the unanswered accessibility subtree when a
 // choice grid is disabled in place. Refresh the group on that transition,
@@ -255,6 +254,7 @@ onMounted(() => {
   const element = value instanceof HTMLElement ? value : value?.$el;
   if (!(element instanceof HTMLElement)) return;
   const root: HTMLElement = element;
+  const removeTileKeys = installTileKeyboard(root);
   let latestActivation = 0;
   // Keep the full action in reach even when the example adds several lines.
   // Scroll the minimum distance, never move focus away from the current control.
@@ -313,6 +313,7 @@ onMounted(() => {
   root.addEventListener('keyup', onConfirm, true);
   root.addEventListener('pointerdown', onPointer, true);
   removePracticeFocus = () => {
+    removeTileKeys();
     latestActivation++;
     root.removeEventListener('click', onClick, true);
     root.removeEventListener('keyup', onConfirm, true);
@@ -872,10 +873,13 @@ function back() {
 
 .tiles-box {display:grid;gap:10px;margin:14px auto 0;max-width:650px}
 .tile-answer {background:white;border:2px dashed #8ac8b2;color:#165b4b;border-radius:16px;min-height:50px;font-size:21px;line-height:1.4;font-weight:700;text-align:center;padding:10px;overflow-wrap:anywhere}
+.tile-count {font-size:14px;line-height:1.4;text-align:center;color:#356950;}
+.tile-answer:focus-visible{outline:3px solid #ae5b12;outline-offset:2px;}
 .tile-letters,.tile-edit {display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .tile-edit button,.tile-key {margin:0;padding:0 14px;min-height:44px;border:1px solid #badcd1;background:#f3fbf7;color:#185749;font-size:15px;font-weight:650;line-height:1.2;border-radius:12px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tile-key {width:46px;height:50px;padding:0;background:#fff;color:#153e4b;border-color:#a3cbbf;box-shadow:0 3px 0 #a9d5c5;font-size:23px}
 .tile-key:disabled,.tile-key[disabled],.tile-edit button:disabled,.tile-edit button[disabled]{opacity:.5;box-shadow:none}
+.tiles-box .tile-key.placed[disabled],.tiles-box .tile-key.placed:disabled{opacity:1;color:#516963;background:#e1eee7;border:1px dashed #7a9d90;box-shadow:none;text-decoration:line-through;text-decoration-thickness:1px;}
 .tile-key::after,.tile-edit button::after{border:0}
 .quiz.auditory {min-height:135px;padding-block:14px;grid-template-columns:minmax(0,1fr)}
 .quiz.auditory .spell.ghost {font-size:40px}

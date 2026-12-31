@@ -1,4 +1,5 @@
 import type { Word } from '../contracts/api';
+import { normalizeSpelling } from './learning-drills.ts';
 
 type ChoiceWord = Pick<Word, 'spelling' | 'meaning' | 'unitId'>;
 const support: ChoiceWord[] = [
@@ -23,13 +24,20 @@ const synonyms = [
   ['喜欢', '喜爱'], ['大', '大的', '巨大的'], ['小', '小的'], ['开始', '着手'], ['完成', '结束'],
   ['捡起', '拾起'], ['好的天气', '晴朗的'], ['红','红色','红色的'], ['蓝','蓝色','蓝色的'],
   ['黄色', '黄色的', '黄'], ['绿色','绿色的','绿'], ['白色','白色的','白'], ['黑色','黑色的','黑'],
+  // Conservative exclusions for alternatives only. These groups never
+  // grant credit or replace a precise, authored meaning in another task.
+  ['照看','照顾','照料'], ['注意','注意力','留心'], ['使失望','让失望'], ['匆忙','赶紧'],
+  ['打开','开启'], ['关闭','关掉'], ['吃早饭','吃早餐'], ['很多','许多','大量'],
+  ['大喊','喊叫'], ['奔跑','跑','跑步'], ['读','阅读'], ['说','说话'], ['听见','听到'],
+  ['担心','担忧'], ['发现','发觉'], ['帮忙','帮助'], ['挑选','选择'], ['丢失','遗失'],
+  ['要紧的','重要的'], ['迅速地','很快地'], ['有趣的','有意思的'], ['难过的','伤心的'],
   ['千米', '公里'], ['自行车', '单车'], ['电影', '影片'], ['例如','比如'], ['因为','由于'],
 ];
 const equivalents = new Map(synonyms.flatMap(group => group.map(token => [token, group[0]] as const)));
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 const cleanMeaning = (value: string) => value.replace(/[（(][^）)]*[）)]/g, '').trim() || value;
 const senses = (meaning: string) => cleanMeaning(meaning).split(/[；;、，,/｜|]+/).map(part => {
-  const normalized = normalize(part).replace(/[。！!]+$/, '');
+  const normalized = normalize(part).replace(/\.{3,}/g, '').replace(/[。！!]+$/, '');
   return equivalents.get(normalized) ?? normalized;
 }).filter(Boolean);
 // English recordings alone cannot distinguish these textbook targets.
@@ -73,7 +81,7 @@ export function soundContrast(input: string, answer: string) {
   return '';
 }
 function spellings(word: string) {
-  const names = word.split('/').map(s => normalize(s).replace(/\.{3}/g, '')).filter(Boolean);
+  const names = word.split('/').map(s => normalizeSpelling(s).replace(/[.\s]/g, '')).filter(Boolean);
   const groups = names.flatMap(name => sounds.has(name) ? ['sound:' + sounds.get(name)] : []);
   return names.concat(groups);
 }

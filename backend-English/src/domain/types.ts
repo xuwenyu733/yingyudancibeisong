@@ -145,6 +145,7 @@ export interface PublicChild {
   id: string;
   paceWithReviews: boolean;
   newWordsPerDay: number;
+  reviewLimitPerDay: number;
   nickname: string;
   grade: number;
   textbookId: string | null;
@@ -155,6 +156,7 @@ export function toPublicChild(child: ChildProfile): PublicChild {
     id: child.id,
     ...(child.previousBook && child.previousGrade ? {previousGrade:child.previousGrade,previousBook:child.previousBook}:{}),
     newWordsPerDay: child.newWordsPerDay,
+    reviewLimitPerDay: child.reviewLimitPerDay,
     paceWithReviews: child.paceWithReviews ?? false,
     nickname: child.nickname,
     grade: child.grade,

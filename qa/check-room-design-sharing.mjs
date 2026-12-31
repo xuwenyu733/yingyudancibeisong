@@ -131,6 +131,8 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       return state?.decoration && state.petState==='idle' && !state.seatId;
     },undefined,{polling:100});
     await room.locator('[data-strip-sku="sofa"]').click();
+    const panelToggle = room.locator('[data-room-control="toggle-decoration-panel"]');
+    if (await panelToggle.getAttribute('aria-expanded')==='false') await panelToggle.click();
     const groupTools = room.locator('.studio-group-tools');
     if (!(await groupTools.evaluate(details => details.open))) {
       await groupTools.locator('summary').click();
@@ -181,16 +183,26 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       assert.equal(author.publishes.length, baseline, 'Normal save published a design');
       const share = await openDesign(author);
       await share.getByText('尚未生成', { exact: true }).waitFor();
-      await share.getByText(/分享预览 · 森林伙伴/).waitFor();
-      await share.getByText(/仅当前好友持码/).waitFor();
+      await share.getByText(/对外署名 森林伙伴/).waitFor();
+      await share.getByText(/只有持码的当前好友/).waitFor();
+      const names=share.getByRole('checkbox',exact('附上这层的名字'));
+      const drawings=share.getByRole('checkbox',exact('附上墙面和家具上的手绘'));
+      assert.equal(await names.isChecked(),false);
+      assert.equal(await drawings.isChecked(),false);
+      if(label==='H5')await names.check();
       assert.equal(author.publishes.length, baseline, 'Opening the share dialog published a design');
       const publication = author.page.waitForResponse(response => matches(response.request(), 'POST', publishPath));
       await share.getByRole('button', exact('发布 / 更新装修码')).click();
       const response = await publication;
       assert(response.ok(), 'Explicit publication failed with HTTP ' + response.status());
       const published = await response.json();
+      const choices=response.request().postDataJSON();
+      assert.equal(choices.includeRoomName,label==='H5');
+      assert.equal(choices.includeDrawings,false);
+      assert(Number.isSafeInteger(choices.expectedRevision));
       assert.match(published.code, /^\d{4}$/);
       await share.getByText(published.code, { exact: true }).waitFor();
+      assert.equal(await names.isChecked(),false,'sharing choices do not carry over');
       await share.getByRole('button', exact('关闭装修码')).click();
       assert.equal(await author.room.evaluate(() => document.activeElement?.dataset.roomAction), 'more');
       assert.equal(author.publishes.length, baseline + 1);
@@ -208,6 +220,9 @@ export async function checkRoomDesignSharing(browser, { pcUrl, mobileUrl, mobile
       const shared=await result.json();
       assert.equal(shared.revision,published.revision);
       assert.equal(shared.authorName,author.identity.name);
+      assert.equal(shared.snapshot.companion.wallDrawing,null);
+      assert.equal(shared.snapshot.name,label==='PC'?'小屋布置':published.name);
+      if(label==='H5')assert.notEqual(shared.snapshot.name,'小屋布置');
       assert(!JSON.stringify(shared).includes(suffix+' · '));
       await lookup.getByText(/请核对后确认复制/).waitFor();
       await lookup.getByRole('button', exact('关闭装修码')).click();

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useSessionStore } from '../stores/session'
+import { staffPage } from '../staff-scope'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -85,18 +86,8 @@ router.beforeEach(async (to) => {
     return true
   }
   if (!session.isLoggedIn) return { path: '/login', query: { next: to.path } }
-  const allowed =
-    session.user?.role === 'EDITOR'
-      ? ['/dashboard', '/catalog']
-      : session.user?.role === 'SUPPORT'
-        ? ['/dashboard', '/users', '/orders']
-        : null
-  if (allowed && !allowed.includes(to.path)) {
+  if (!staffPage(session.user?.role, to.path)) {
     session.flash('该岗位无权打开此页面')
-    return '/dashboard'
-  }
-  if (to.meta.superOnly && !session.isSuper) {
-    session.flash('当前账号无权限访问该页面')
     return '/dashboard'
   }
   return true

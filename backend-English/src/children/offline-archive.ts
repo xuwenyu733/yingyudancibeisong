@@ -1,8 +1,9 @@
 import {createHash} from 'crypto';
 import {BadRequestException} from '@nestjs/common';
+import {nicknameIssue} from './nickname';
 
 type WordKey = { id:string; spelling:string; meaning:string };
-type Profile = { id:string; nickname:string; grade:number; textbookId:string|null; newWordsPerDay:number; paceWithReviews:boolean };
+type Profile = { id:string; nickname:string; grade:number; textbookId:string|null; newWordsPerDay:number; paceWithReviews:boolean; reviewLimitPerDay?:number };
 type Progress = { word:WordKey; box:number; createdAt:Date; nextReviewAt:Date };
 const width = 14; // 8-byte content key, memory box, pending errors, first day and due day.
 const maxWords = 5100; // Fits a whole current library within the existing 100 KiB request limit.
@@ -15,7 +16,7 @@ export const keyFor=(word:WordKey)=>sha([word.id,word.spelling,word.meaning]).sl
 
 export function makeOfflineArchive(child:Profile, progress:Progress[], wrongs:{wordId:string;wrongCount:number}[]) {
   if(!child.textbookId || !/^[\w.-]{1,128}$/.test(child.textbookId))throw new BadRequestException('请先选择可用词书再导出，原设备记录已保留。');
-  if(!child.nickname.trim() || child.nickname.length>12 || /[<>\p{Cc}]/u.test(child.nickname))throw new BadRequestException('请先改用 1–12 字的普通昵称再导出。');
+  if(nicknameIssue(child.nickname))throw new BadRequestException('请先改用 1–12 字的普通昵称再导出。');
   if(progress.length>maxWords)throw new BadRequestException('这份档案超过当前迁移容量，原进度已保留。');
   const mistakes = new Map(wrongs.map(w=>[w.wordId,w.wrongCount]));
   const bytes=Buffer.alloc(progress.length*width);
@@ -27,10 +28,13 @@ export function makeOfflineArchive(child:Profile, progress:Progress[], wrongs:{w
     bytes.writeUInt16BE(serialDay(row.createdAt),start+10);
     bytes.writeUInt16BE(serialDay(row.nextReviewAt),start+12);
   });
+  // Unchanged families retain the original wire format and receipt identity.
+  const limit=child.reviewLimitPerDay??40;
+  if(!Number.isInteger(limit)||limit<0||limit>40)invalid();
   const data={
-    format:'wordquest.review.v1',source:sha(['trial-archive',child.id]),nickname:child.nickname,
+    format:limit===40?'wordquest.review.v1':'wordquest.review.v2',source:sha(['trial-archive',child.id]),nickname:child.nickname,
     grade:child.grade,textbookId:child.textbookId,newWordsPerDay:child.newWordsPerDay,
-    paceWithReviews:child.paceWithReviews,count:progress.length,words:bytes.toString('base64'),
+    paceWithReviews:child.paceWithReviews,...(limit===40?{}:{reviewLimitPerDay:limit}),count:progress.length,words:bytes.toString('base64'),
   };
   return {...data,checksum:sha(data)};
 }
@@ -43,9 +47,12 @@ function invalid():never {throw new BadRequestException('这份学习文件不�
 export function offlineArchive(raw:string):Archive {
   let f:Archive;
   try{ f=JSON.parse(raw) as Archive; }catch{return invalid();}
-  if(!f||typeof f!=='object'||Object.keys(f).length!==10||f.format!=='wordquest.review.v1'||
+  const withLimit=f?.format==='wordquest.review.v2';
+  if(!f||typeof f!=='object'||Object.keys(f).length!==(withLimit?11:10)||
+    (!withLimit && f.format!=='wordquest.review.v1')||
+    (withLimit && (typeof f.reviewLimitPerDay!=='number'||!Number.isInteger(f.reviewLimitPerDay)||f.reviewLimitPerDay<0||f.reviewLimitPerDay>40))||
     typeof f.source!=='string'||!/^[0-9a-f]{64}$/.test(f.source)||
-    typeof f.nickname!=='string'||!f.nickname.trim()||f.nickname.length>12||Array.from(f.nickname).some(c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127 || c==='<' || c==='>')||
+    typeof f.nickname!=='string'||!!nicknameIssue(f.nickname)||
     !Number.isInteger(f.grade)||f.grade<1||f.grade>9||
     typeof f.textbookId!=='string'||!/^[\w.-]{1,128}$/.test(f.textbookId)||
     !Number.isInteger(f.newWordsPerDay)||f.newWordsPerDay<1||f.newWordsPerDay>30||
@@ -53,7 +60,8 @@ export function offlineArchive(raw:string):Archive {
     typeof f.words!=='string'||f.words.length!==4*Math.ceil(f.count*width/3)||
     typeof f.checksum!=='string'||!/^[0-9a-f]{64}$/.test(f.checksum))invalid();
   const {format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words,checksum}=f;
-  if(sha({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,count,words})!==checksum)invalid();
+  if(sha({format,source,nickname,grade,textbookId,newWordsPerDay,paceWithReviews,
+    ...(withLimit?{reviewLimitPerDay:f.reviewLimitPerDay}:{}),count,words})!==checksum)invalid();
   return f;
 }
 

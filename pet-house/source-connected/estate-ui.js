@@ -1,5 +1,6 @@
 /** Multiple rooms share an account; this view delegates every operation to the host API. */
 import {activeElementFor} from './dom.mjs';
+import {validRoomLabel} from './companion-extra.mjs';
 import {floorExpansionCost,MAX_ESTATE_ROOMS} from './estate-state.mjs';
 
 const MAX_ROOMS=MAX_ESTATE_ROOMS;
@@ -27,10 +28,10 @@ export function createEstatePanel({root,api}={}){
   const worldTitle=el('h3','','这一层的小世界',worldCard);
   el('p','estate-world-help','每层装修都会自动保存。给喜欢的布置留个存档点，以后可以单独读取这一层。',worldCard);
   const worldStatus=el('p','estate-world-state','',worldCard);worldStatus.setAttribute('role','status');
-  const worldNameLabel=el('label','estate-field',null,worldCard);el('span','','存档点名字',worldNameLabel);const worldName=el('input','',null,worldNameLabel);worldName.type='text';worldName.maxLength=40;worldName.placeholder='例如：花园午后、冬日书房';worldName.setAttribute('aria-label','这一层的存档点名字');
+  const worldNameLabel=el('label','estate-field',null,worldCard);el('span','','存档点名字',worldNameLabel);const worldName=el('input','',null,worldNameLabel);worldName.type='text';worldName.maxLength=80;worldName.placeholder='例如：花园午后、冬日书房';worldName.setAttribute('aria-label','这一层的存档点名字');
   const saveWorld=el('button','estate-primary','保存此层',worldCard);saveWorld.dataset.estateAction='world-save';
   const designCard=el('div','estate-world-new',null,worldCard);el('h4','','换一套新装修',designCard);el('p','estate-help','先给当前布置留一份备份，再从空房间开始自由搭建。家具会收进这一层的仓库，积分和收藏继续保留。',designCard);
-  const designNameLabel=el('label','estate-field',null,designCard);el('span','','新房间名字',designNameLabel);const designName=el('input','',null,designNameLabel);designName.maxLength=18;designName.placeholder='例如：森林书房、星空卧室';designName.setAttribute('aria-label','新房间名字');
+  const designNameLabel=el('label','estate-field',null,designCard);el('span','','新房间名字',designNameLabel);const designName=el('input','',null,designNameLabel);designName.maxLength=36;designName.placeholder='例如：森林书房、星空卧室';designName.setAttribute('aria-label','新房间名字');
   const designThemes=el('div','estate-templates',null,designCard);designThemes.setAttribute('role','group');designThemes.setAttribute('aria-label','新房间主题');const designThemeButtons=new Map();
   for(const[value,name]of TEMPLATES){const button=el('button','estate-template',name,designThemes);button.setAttribute('aria-label','新房间主题：'+name);button.addEventListener('click',()=>{if(locked()||worldLoading)return;worldTemplate=value;for(const [key,item]of designThemeButtons)item.setAttribute('aria-pressed',String(key===value));},listen);designThemeButtons.set(value,button);}
   const newDesign=el('button','estate-primary','备份并新建装修',designCard);newDesign.dataset.estateAction='world-new';
@@ -42,10 +43,20 @@ export function createEstatePanel({root,api}={}){
   const confirmTitle=el('strong','','',worldConfirm),confirmCopy=el('p','','',worldConfirm),confirmActions=el('div','estate-confirm-actions',null,worldConfirm);
   const confirmYes=el('button','estate-confirm-yes','确认读取这一层',confirmActions),confirmCancel=el('button','','先不读取',confirmActions);
   const newCard=el('section','estate-card estate-create-card',null,body);el('h3','','给城堡添下一层楼',newCard);const freeText=el('p','estate-free','一楼扩建二楼需 600 积分 · 最高 2 层',newCard);
-  const nameLabel=el('label','estate-field',null,newCard);el('span','','新楼层名字',nameLabel);const nameInput=el('input','',null,nameLabel);nameInput.type='text';nameInput.maxLength=18;nameInput.setAttribute('aria-label','新楼层名字');nameInput.placeholder='给下一层起个喜欢的名字';
+  const nameLabel=el('label','estate-field',null,newCard);el('span','','新楼层名字',nameLabel);const nameInput=el('input','',null,nameLabel);nameInput.type='text';nameInput.maxLength=36;nameInput.setAttribute('aria-label','新楼层名字');nameInput.placeholder='给下一层起个喜欢的名字';
   el('p','estate-field-label','选择新楼层的配色',newCard);const templateGroup=el('div','estate-templates',null,newCard);templateGroup.setAttribute('role','group');templateGroup.setAttribute('aria-label','新楼层主题');const templateButtons=new Map();
-  for(const[value,name,description]of TEMPLATES){const button=el('button','estate-template',null,templateGroup);button.dataset.estateTemplate=value;button.setAttribute('aria-label',name);button.title=description;el('span','estate-template-swatch','',button).setAttribute('aria-hidden','true');el('span','',name,button);button.addEventListener('click',()=>{if(busy)return;selectedTemplate=value;renderTemplateButtons();},listen);templateButtons.set(value,button);}
+  for(const[value,name,description]of TEMPLATES){const button=el('button','estate-template',null,templateGroup);button.dataset.estateTemplate=value;button.setAttribute('aria-label',name);button.title=description;el('span','estate-template-swatch','',button).setAttribute('aria-hidden','true');el('span','',name,button);button.addEventListener('click',()=>{if(busy)return;dismissExpansion();selectedTemplate=value;renderTemplateButtons();},listen);templateButtons.set(value,button);}
   const createButton=el('button','estate-primary','扩建二楼（600 积分）',newCard);createButton.dataset.estateAction='create';const capacity=el('p','estate-help','',newCard);
+  let proposal=null;
+  const expansion=el('section','estate-expand-confirm',null,newCard);
+  expansion.hidden=true;expansion.id=panel.id+'-expand';expansion.setAttribute('role','group');
+  expansion.setAttribute('aria-label','确认扩建二楼');
+  createButton.setAttribute('aria-controls',expansion.id);createButton.setAttribute('aria-expanded','false');
+  const quoteText=el('p','estate-expand-text','',expansion);
+  const expandButtons=el('div','estate-confirm-actions',null,expansion);
+  const cancelExpansion=el('button','','先不扩建',expandButtons);
+  const confirmExpansion=el('button','estate-expand-yes','确认扩建',expandButtons);
+  quoteText.id=panel.id+'-quote';confirmExpansion.setAttribute('aria-describedby',quoteText.id);
   const musicCard=el('section','estate-music',null,body);el('span','estate-music-label','♫ 设计者精选 · 曲目已锁定',musicCard);const musicTitle=el('strong','','小屋的陪伴旋律',musicCard),musicState=el('small','','',musicCard);el('p','','声音开关与音量，可以在「伙伴手册」里调整。',musicCard);
   const status=el('p','estate-status','选一层楼，推门去看看吧～',panel);status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const operational=[nameInput,createButton,...templateButtons.values()];
@@ -54,7 +65,20 @@ export function createEstatePanel({root,api}={}){
   const readableTime=value=>{const date=new Date(value);return value&&Number.isFinite(date.getTime())?date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):null;};
   function say(message,error=false){if(disposed)return;status.textContent=message;status.dataset.tone=error?'error':'happy';}
   function renderTemplateButtons(){for(const[value,button]of templateButtons)button.setAttribute('aria-pressed',String(value===selectedTemplate));}
-  function refreshControls(){const count=current?.rooms?.length||0,full=count>=MAX_ROOMS,cost=floorExpansionCost(count),blocked=!!locked();for(const node of operational)node.disabled=blocked;createButton.disabled=blocked||full;freeText.textContent=`一楼扩建二楼需 ${floorExpansionCost(1)} 积分 · 最高 ${MAX_ROOMS} 层`;createButton.textContent=full?'二楼已建成':'扩建二楼（'+cost+' 积分）';createButton.title=full?'每层都可以备份并新建不同装修':'扩建二楼消耗 '+cost+' 小屋积分';capacity.textContent=count>MAX_ROOMS?'旧版额外楼层已保留，当前版本不再增加楼层。':full?'两层已经建好。想换个风格，可以在当前层备份并新建装修。':'二楼与一楼独立布置，两层共用积分和收藏。';panel.setAttribute('aria-busy',String(busy||worldLoading));trigger.disabled=!ready;renderRooms();renderWorld();}
+  function refreshControls(){
+    const {count,cost,balance:points}=expansionQuote(),full=count>=MAX_ROOMS,short=cost>points,blocked=!!locked();
+    if(proposal&&JSON.stringify(proposal)!==JSON.stringify(expansionQuote()))dismissExpansion();
+    for(const control of operational)control.disabled=blocked||full;
+    createButton.disabled=blocked||full||short;
+    confirmExpansion.disabled=blocked||full||short;cancelExpansion.disabled=busy;
+    freeText.textContent='一楼扩建二楼需 '+floorExpansionCost(1)+' 积分 · 最高 '+MAX_ROOMS+' 层';
+    createButton.textContent=full?'二楼已建成':'扩建二楼（'+cost+' 积分）';
+    createButton.title=full?'每层都可以备份并新建不同装修':'扩建二楼消耗 '+cost+' 小屋积分';
+    capacity.textContent=count>MAX_ROOMS?'旧版额外楼层已保留，当前版本不再增加楼层。':
+      full?'两层已经建好。想换个风格，可以在当前层备份并新建装修。':
+      short?'还差 '+(cost-points)+' 积分。可以先在一楼布置喜欢的家具。':'二楼与一楼独立布置，两层共用积分和收藏。';
+    panel.setAttribute('aria-busy',String(busy||worldLoading));trigger.disabled=!ready;renderRooms();renderWorld();
+  }
   async function run(method,args,success){
     if(disposed||locked())return null;busy=true;refreshControls();
     try{
@@ -84,7 +108,10 @@ export function createEstatePanel({root,api}={}){
       const actions=el('div','estate-world-save-actions',null,row),restore=el('button','estate-world-button','读取',actions),remove=el('button','estate-world-button estate-world-remove','删除',actions);
       restore.dataset.estateWorldRestore=save.id;remove.dataset.estateWorldRemove=save.id;restore.disabled=disabled;remove.disabled=disabled;restore.setAttribute('aria-label',`读取存档点 ${save.name}`);remove.setAttribute('aria-label',`删除存档点 ${save.name}`);
       restore.addEventListener('click',()=>{if(locked()||worldLoading)return;showWorldConfirmation({method:'restoreRoomWorld',roomId:room.id,saveId:save.id,name:save.name});},listen);
-      remove.addEventListener('click',async()=>{if(activeRoom()?.id!==room.id||worldLoading)return;const result=await run('removeRoomWorldSave',[room.id,save.id],'存档点已删除，当前楼层的布置还在。');if(result?.ok!==false&&result)await loadWorldSaves();},listen);
+      remove.addEventListener('click',()=>{
+        if(locked()||worldLoading||activeRoom()?.id!==room.id)return;
+        showWorldConfirmation({method:'removeRoomWorldSave',roomId:room.id,saveId:save.id,name:save.name,source:remove});
+      },listen);
     }
   }
   async function loadWorldSaves(){
@@ -100,43 +127,115 @@ export function createEstatePanel({root,api}={}){
   }
   function showWorldConfirmation(action){
     const room=activeRoom();if(!room||room.id!==action.roomId||locked())return;pendingWorldAction=action;
+    dismissExpansion();
+    if(action.method==='removeRoomWorldSave'){
+      worldConfirm.setAttribute('aria-label','确认删除存档点');
+      confirmTitle.textContent='删除 '+(roomFloor(room)+1)+' 楼的「'+action.name+'」？';
+      confirmCopy.textContent='删除后找不回这个存档点，当前布置和其他楼层保持不变。';
+      confirmYes.textContent='确认删除存档点';confirmCancel.textContent='保留存档点';
+      worldConfirm.hidden=false;confirmCancel.focus();worldConfirm.scrollIntoView?.({block:'nearest'});return;
+    }
     if(action.method==='createRoomWorld'){
-      worldConfirm.setAttribute('aria-label','确认备份并新建装修');confirmTitle.textContent=`在 ${roomFloor(room)+1} 楼新建「${action.input.name||'新房间'}」？`;confirmCopy.textContent=`当前布置会备份为「${action.input.backupName||room.name+' · 新建前备份'}」，然后打开${templateName(action.input.template)}风格的空房间。家具收入仓库，已解锁房型、积分、收藏和其他楼层全部保留。`;confirmYes.textContent='确认备份并新建';confirmCancel.textContent='先不新建';worldConfirm.hidden=false;confirmYes.focus({preventScroll:true});return;
+      worldConfirm.setAttribute('aria-label','确认备份并新建装修');confirmTitle.textContent=`在 ${roomFloor(room)+1} 楼新建「${action.input.name||'新房间'}」？`;confirmCopy.textContent=`当前布置会备份为「${action.input.backupName||room.name+' · 新建前备份'}」，然后打开${templateName(action.input.template)}风格的空房间。家具收入仓库，已解锁房型、积分、收藏和其他楼层全部保留。`;confirmYes.textContent='确认备份并新建';confirmCancel.textContent='先不新建';worldConfirm.hidden=false;confirmCancel.focus();worldConfirm.scrollIntoView?.({block:'nearest'});return;
     }
     worldConfirm.setAttribute('aria-label','确认读取这一层');confirmYes.textContent='确认读取这一层';confirmCancel.textContent='先不读取';
     confirmTitle.textContent=`读取到 ${roomFloor(room)+1} 楼「${room.name}」？`;
     confirmCopy.textContent=`「${action.name||'导入的存档'}」将替换这一层当前的家具摆放、配色与作品。共享积分、收藏与其他楼层保留。想留下当前布置，请先取消并点「保存此层」。`;
-    worldConfirm.hidden=false;confirmYes.focus({preventScroll:true});
+    worldConfirm.hidden=false;confirmCancel.focus();worldConfirm.scrollIntoView?.({block:'nearest'});
   }
   saveWorld.addEventListener('click',async()=>{
     const room=activeRoom();if(!room||worldLoading||locked())return;
     if(Math.max(worldSaves.length,room.world?.checkpointCount||0)>=5){say('这一层已有 5 个存档点，请先删除不需要的存档点。',true);return;}
+    if(worldName.value.trim()&&!validRoomLabel(worldName.value,40)){say('存档点名字请用 1–40 个字或表情。',true);worldName.focus();return;}
     const result=await run('saveRoomWorld',[room.id,{name:worldName.value.trim()}],'这一层的小世界保存好啦。');
     if(!disposed&&result&&result.ok!==false){worldName.value='';await loadWorldSaves();}
   },listen);
-  newDesign.addEventListener('click',()=>{const room=activeRoom();if(!room||locked()||worldLoading)return;if(Math.max(worldSaves.length,room.world?.checkpointCount||0)>=5){say('备份位置已满，请先导出或删除一个旧备份。',true);return;}showWorldConfirmation({method:'createRoomWorld',roomId:room.id,input:{...(designName.value.trim()?{name:designName.value.trim()}:{}),template:worldTemplate,...(worldName.value.trim()?{backupName:worldName.value.trim()}:{})}});},listen);
-  confirmCancel.addEventListener('click',()=>{if(busy)return;clearWorldConfirmation();saveWorld.focus({preventScroll:true});},listen);
+  newDesign.addEventListener('click',()=>{const room=activeRoom();if(!room||locked()||worldLoading)return;if(Math.max(worldSaves.length,room.world?.checkpointCount||0)>=5){say('备份位置已满，请先导出或删除一个旧备份。',true);return;}if(designName.value.trim()&&!validRoomLabel(designName.value,18)){say('新房间名字请用 1–18 个字或表情。',true);designName.focus();return;}
+    if(worldName.value.trim()&&!validRoomLabel(worldName.value,40)){say('存档点名字请用 1–40 个字或表情。',true);worldName.focus();return;}
+    showWorldConfirmation({method:'createRoomWorld',roomId:room.id,input:{...(designName.value.trim()?{name:designName.value.trim()}:{}),template:worldTemplate,...(worldName.value.trim()?{backupName:worldName.value.trim()}:{})}});},listen);
+  confirmCancel.addEventListener('click',()=>{
+    if(busy)return;const source=pendingWorldAction?.source;clearWorldConfirmation();
+    (source?.isConnected?source:saveWorld).focus();
+  },listen);
   confirmYes.addEventListener('click',async()=>{
     const action=pendingWorldAction;if(!action||locked()||worldLoading||activeRoom()?.id!==action.roomId)return;
     const args=action.method==='createRoomWorld'?[action.roomId,action.input]:action.method==='importRoomWorld'?[action.roomId,action.json]:[action.roomId,action.saveId];
-    const result=await run(action.method,args,'这一层已读取，其他楼层和共享收藏都还在。');
-    if(!disposed&&result&&result.ok!==false){clearWorldConfirmation();await loadWorldSaves();}
+    const message=action.method==='removeRoomWorldSave'?'存档点已删除，当前楼层的布置还在。':'这一层已读取，其他楼层和共享收藏都还在。';
+    const result=await run(action.method,args,message);
+    if(!disposed&&result&&result.ok!==false){clearWorldConfirmation();await loadWorldSaves();if(opened&&!disposed)saveWorld.focus();}
   },listen);
   exportWorld.addEventListener('click',async()=>{
-    const room=activeRoom();if(!room||worldLoading)return;const result=await run('exportRoomWorld',[room.id],'这一层的存档已导出。');
+    const room=activeRoom();if(!room||worldLoading)return;const result=await run('exportRoomWorld',[room.id],'正在准备楼层存档。');
     if(disposed||!result||result.ok===false)return;
     let url;
-    try{const json=result.json||JSON.stringify(result.archive),urls=win.URL||globalThis.URL;url=urls.createObjectURL(new (win.Blob||globalThis.Blob)([json],{type:'application/json'}));const link=el('a','',null,doc.body);link.href=url;link.download=`${roomFloor(room)+1}楼-${room.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_')}-小世界.json`;link.click();link.remove();urls.revokeObjectURL(url);}
+    try{
+      const json=result.json||JSON.stringify(result.archive),urls=win.URL||globalThis.URL;
+      url=urls.createObjectURL(new (win.Blob||globalThis.Blob)([json],{type:'application/json'}));
+      const link=el('a','',null,doc.body);link.href=url;link.download=(roomFloor(room)+1)+'楼-小世界.json';
+      try{link.click();}finally{link.remove();}
+      if(win.setTimeout)win.setTimeout(()=>urls.revokeObjectURL(url),5000);else urls.revokeObjectURL(url);
+      say('已请求下载楼层存档，请和家长一起检查下载记录。');
+    }
     catch{if(url)try{(win.URL||globalThis.URL).revokeObjectURL(url);}catch{}say('存档已准备好，但下载未完成，请再试一次。',true);}
   },listen);
   importWorld.addEventListener('change',async()=>{
     const file=importWorld.files?.[0],room=activeRoom();if(!file||!room||locked()||worldLoading)return;
     clearWorldConfirmation();const request=++worldRequest,id=room.id;worldLoading=true;refreshControls();
-    try{const json=await file.text();if(disposed||request!==worldRequest||activeRoom()?.id!==id)return;JSON.parse(json);worldLoading=false;refreshControls();showWorldConfirmation({method:'importRoomWorld',roomId:id,json,name:file.name||'导入的存档'});}
+    try{
+      if(Number.isFinite(file.size)&&(file.size>8*1024*1024||file.size<=0)){
+        say('请选择有内容且不超过 8 MB 的楼层存档。',true);return;
+      }
+      const json=await file.text();if(disposed||!opened||request!==worldRequest||activeRoom()?.id!==id)return;
+      const parsed=JSON.parse(json);
+      if(parsed?.format!=='pet-room-world'||parsed.version!==1||!parsed.snapshot||typeof parsed.snapshot!=='object'||Array.isArray(parsed.snapshot)){
+        say('请选择“导出这一层”生成的楼层存档。整屋备份请从个人主页恢复。',true);return;
+      }
+      if(parsed.roomId!==id){say('这份存档属于其他楼层，请先切换到对应的楼层。',true);return;}
+      worldLoading=false;refreshControls();
+      showWorldConfirmation({method:'importRoomWorld',roomId:id,json,name:file.name||'导入的存档'});
+    }
     catch{if(!disposed&&request===worldRequest)say('这个文件暂时无法读取，请选择导出的小世界存档文件。',true);}
     finally{if(!disposed&&request===worldRequest){worldLoading=false;importWorld.value='';refreshControls();}}
   },listen);
-  createButton.addEventListener('click',async()=>{if((current?.rooms?.length||0)>=MAX_ROOMS){say('小屋最高两层，想换风格可以备份并新建装修。',true);return;}const result=await run('createEstateRoom',[{...(nameInput.value.trim()?{name:nameInput.value.trim()}:{}),template:selectedTemplate}],'城堡又长高一层啦，去给它一点你的颜色～');if(result&&result.ok!==false&&!disposed)nameInput.value='';},listen);
+  function expansionQuote(estate=current){
+    const count=estate?.rooms?.length||0,points=estate?.balance;
+    return {from:estate?.activeRoomId,count,cost:floorExpansionCost(count),
+      balance:Number.isSafeInteger(points)&&points>=0?points:0,name:nameInput.value.trim(),template:selectedTemplate};
+  }
+  function dismissExpansion(){
+    proposal=null;
+    expansion.hidden=true;
+    createButton.setAttribute('aria-expanded','false');
+  }
+  nameInput.addEventListener('input',dismissExpansion,listen);
+  cancelExpansion.addEventListener('click',()=>{
+    if(busy)return;dismissExpansion();createButton.focus({preventScroll:true});
+  },listen);
+  createButton.addEventListener('click',()=>{
+    if(locked()||disposed)return;
+    const offer=expansionQuote();
+    if(offer.count>=MAX_ROOMS){say('小屋最高两层，想换风格可以备份并新建装修。',true);return;}
+    if(offer.balance<offer.cost){say('扩建二楼还差 '+(offer.cost-offer.balance)+' 积分。',true);return;}
+    if(offer.name&&!validRoomLabel(offer.name,18)){say('新楼层名字请用 1–18 个字或表情。',true);nameInput.focus();return;}
+    clearWorldConfirmation();proposal=offer;
+    quoteText.textContent='为「'+(offer.name||'二楼')+'」选择'+templateName(offer.template)+'。使用 '+offer.cost+
+      ' 积分，剩余 '+(offer.balance-offer.cost)+' 积分。两层共用家具和同一只宠物。';
+    expansion.hidden=false;createButton.setAttribute('aria-expanded','true');
+    cancelExpansion.focus({preventScroll:true});expansion.scrollIntoView?.({block:'nearest'});
+  },listen);
+  confirmExpansion.addEventListener('click',async()=>{
+    if(locked()||disposed||!proposal)return;
+    const confirmed=proposal;
+    let latest;
+    try{const data=api.getEstate();if(data?.ok!==false)latest=data?.estate||data;}catch{}
+    dismissExpansion();
+    if(!latest||latest.busy||JSON.stringify(confirmed)!==JSON.stringify(expansionQuote(latest))){
+      refresh(true);say('小屋或积分有变化，请重新确认扩建。',true);return;
+    }
+    const {name,template}=confirmed;
+    const result=await run('createEstateRoom',[{...(name?{name}:{}),template}],'二楼已经建好啦。');
+    if(result&&result.ok!==false&&!disposed)nameInput.value='';
+  },listen);
   function roomCard(room){
     const button=el('button','estate-room-card',null,null);button.dataset.estateRoom=room.id;button.dataset.template=TEMPLATES.some(item=>item[0]===room.template)?room.template:'cream';const active=room.id===current.activeRoomId;button.setAttribute('aria-label',`${roomFloor(room)+1} 楼，${room.name}，${templateName(room.template)}，${active?'当前楼层':'进入楼层'}`);button.disabled=!!locked()||active;button.setAttribute('aria-current',active?'page':'false');
     const preview=el('span','estate-room-preview',null,button);preview.setAttribute('aria-hidden','true');el('i','estate-preview-window','',preview);el('i','estate-preview-sofa','',preview);el('i','estate-preview-plant','',preview);
@@ -158,9 +257,9 @@ export function createEstatePanel({root,api}={}){
     musicTitle.textContent=next.music?.title||'小屋的陪伴旋律';musicState.textContent=next.music?.enabled?'背景音乐 · 已开启':'背景音乐 · 已关闭';renderRooms(force);refreshControls();
   }
   function open(){if(disposed||opened)return;opened=true;returnFocus=activeElementFor(root);panel.hidden=false;trigger.setAttribute('aria-expanded','true');refresh(true);void loadWorldSaves();closeButton.focus({preventScroll:true});}
-  function close(){if(disposed||!opened)return;opened=false;clearWorldConfirmation();panel.hidden=true;trigger.setAttribute('aria-expanded','false');if(returnFocus?.isConnected)returnFocus.focus?.({preventScroll:true});else trigger.focus({preventScroll:true});returnFocus=null;}
+  function close(){if(disposed||!opened)return;opened=false;++worldRequest;worldLoading=false;importWorld.value='';dismissExpansion();clearWorldConfirmation();panel.hidden=true;trigger.setAttribute('aria-expanded','false');if(returnFocus?.isConnected)returnFocus.focus?.({preventScroll:true});else trigger.focus({preventScroll:true});returnFocus=null;}
   trigger.addEventListener('click',()=>opened?close():open(),listen);closeButton.addEventListener('click',close,listen);
-  doc.addEventListener('keydown',event=>{if(event.key!=='Escape'||!opened||!panel.contains(activeElementFor(root)))return;event.preventDefault();if(pendingWorldAction&&!busy){clearWorldConfirmation();saveWorld.focus({preventScroll:true});}else close();},listen);
+  doc.addEventListener('keydown',event=>{if(event.key!=='Escape'||!opened||!panel.contains(activeElementFor(root)))return;event.preventDefault();if(proposal&&!busy){dismissExpansion();createButton.focus();}else if(pendingWorldAction&&!busy){clearWorldConfirmation();saveWorld.focus({preventScroll:true});}else close();},listen);
   renderTemplateButtons();refresh(true);
   return {open,close,update(state){if(disposed)return;roomState=state;ready=state?.ready===true||state?.lifecycle==='ready';refresh();refreshControls();},dispose(){if(disposed)return;disposed=true;++worldRequest;pendingWorldAction=null;events.abort();panel.remove();trigger.remove();current=null;}};
 }

@@ -28,7 +28,7 @@
       <button class="btn btn-line" @click="goStudy">📚 去背单词赚积分</button>
     </view>
 
-    <PointLedger ref="ledger" />
+    <PointLedger ref="ledger" @wallet-read="board?.checkWallet($event)" />
     <TaskBoard ref="board" @balance-change="ledger?.refreshOpened()" />
     <BrandBar />
   </view>

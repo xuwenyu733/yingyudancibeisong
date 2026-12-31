@@ -1,4 +1,4 @@
-import {acquireStorageLock} from './storage.mjs';
+import {acquireStorageLock,writeVerified} from './storage.mjs';
 import {itemBaseSku} from './inventory-key.mjs';
 import {giftProduct} from './gift-catalog.mjs';
 
@@ -326,8 +326,7 @@ export function createProfile({ storageAdapter, storageKey = 'original-pet-room-
             // 多标签页并发写保护：落盘前重读一次，若外部已改过（版本号不同）则拒绝本次写入，
             // 避免后写的标签页用旧快照覆盖新数据（本版不自动合并，安全优先）。
             ensureCurrentArchive();
-            const saved = adapter.setItem(storageKey, encoded);
-            if (saved && typeof saved.then === 'function') { Promise.resolve(saved).catch(() => { }); throw new Error('需要同步存储适配器'); }
+            writeVerified(adapter,storageKey,encoded);
             lastPersisted = encoded;
           } catch { if (!writeError) writeError = { code: 'STORAGE_WRITE_FAILED', message: '个人主页保存失败，本次未变更' }; fail(writeError.code, writeError.message); }
         }

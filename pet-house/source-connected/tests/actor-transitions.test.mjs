@@ -46,6 +46,45 @@ function fixture(t,{angle=0,scale=1}={}) {
   return {actor,history,until,advance,obstacles,furniture,scene,bounds};
 }
 
+test('choosing a second seat during takeoff finishes at the last seat without sitting on the first',t=>{
+  const {actor,until,history}=fixture(t);
+  actor.toggleSeat('ottoman-a');until(()=>actor.state==='hopping-on');
+  actor.toggleSeat('ottoman-b');
+  until(()=>actor.state==='seated'&&actor.seatId==='ottoman-b');
+  assert.equal(actor.pendingSeatId,null);
+  assert.equal(history.some(event=>event.seatId==='ottoman-a'&&event.state==='sitting-down'),false);
+});
+
+test('manual movement supersedes queued watering while walking or leaving a seat',t=>{
+  for(const seated of [false,true]){
+    const {actor,until,history,advance}=fixture(t);
+    if(seated){actor.toggleSeat('ottoman-a');until(()=>actor.state==='seated');}
+    assert.equal(actor.requestWater('floor-pot'),true);
+    const manual=()=>actor.update(STEP,{x:-1,z:0});
+    for(let i=0;i<9;i++)manual();
+    advance(5);
+    assert.equal(history.some(e=>e.type==='water-start'),false);
+    assert.equal(actor.pendingWater,false);assert.equal(actor.waterTarget,null);
+  }
+});
+
+test('pressing a movement key during a hop cancels the seat after a safe landing',t=>{
+  const {actor,until,advance}=fixture(t);actor.toggleSeat('ottoman-a');
+  until(()=>actor.state==='hopping-on');actor.update(STEP,{x:1,z:0});
+  advance(4);assert.equal(actor.state,'idle');assert.equal(actor.seatId,null);
+  assert.equal(actor.desiredSeated,false);
+});
+
+test('a zero yaw for the planter is real, and completion clears the active watering target',t=>{
+  const {actor,until,history}=fixture(t);
+  assert(actor.requestWater('floor-pot'));
+  actor.waterTarget.fitted.facingYaw=0;
+  until(()=>actor.state==='watering');assert.equal(actor.ctrl.renderYaw,0);
+  until(()=>actor.state==='idle');
+  assert.equal(actor.waterTarget,null);
+  assert.equal(history.filter(e=>e.type==='water-done'&&e.targetId==='floor-pot').length,1);
+});
+
 test('a paused render loop can finish only a cancelled seat transition for editing',t=>{
   for(const state of ['hopping-on','sitting-down','seated','standing-up','hopping-off']){
     const {actor,until}=fixture(t);

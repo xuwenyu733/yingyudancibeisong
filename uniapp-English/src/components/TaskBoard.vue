@@ -11,7 +11,7 @@ const player = usePlayerStore();
 function createProfile(){uni.navigateTo({url:'/pages/child/create'})}
 const origin = props.full ? 'tasks' : 'partner';
 const { missions, stale, needsProfile, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
-  loadMissions, dismiss, watchBrowser, doCheckIn, claim, jump } = useHouseTasks(!!props.full,
+  loadMissions, checkWallet, dismiss, watchBrowser, doCheckIn, claim, jump } = useHouseTasks(!!props.full,
   target => new Promise<void>((resolve, reject) => {
     const query = Object.entries({ ...target, from: origin })
       .map(([key, value]) => key + '=' + encodeURIComponent(value)).join('&');
@@ -35,7 +35,7 @@ onUnmounted(() => {
   dismiss();
   stopWatching?.();
 });
-defineExpose({ reload: loadMissions, dismiss });
+defineExpose({ reload: loadMissions, checkWallet, dismiss });
 </script>
 
 <template>

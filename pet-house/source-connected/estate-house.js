@@ -125,7 +125,9 @@ export function mountPetEstate(options={}){
   }
   function setEstateMode(mode){if(disposed||busy)return unavailable();const result=estate.setMode(mode);if(result.ok){refresh();scheduleBackup();emit('estate-mode-changed',{mode});}return result;}
   const connected=()=>designService?null:{ok:false,code:'DESIGNS_OFFLINE',message:'装修码需要连接共享服务器；请联网后刷新小屋，当前装修已保存在本机'};
-  async function publishDesign(){if(!canTravel())return unavailable();const offline=connected();if(offline)return offline;busy=true;refresh();try{return await designService.publish(estate.getState().activeRoomId);}finally{busy=false;refresh();}}
+  async function publishDesign(options={}){if(!canTravel())return unavailable();const offline=connected();if(offline)return offline;busy=true;refresh();try{return await designService.publish(estate.getState().activeRoomId,{
+    includeRoomName:options.includeRoomName===true,includeDrawings:options.includeDrawings===true
+  });}finally{busy=false;refresh();}}
   async function findDesign(code){const offline=connected();return offline||designService.get(code);}
   function previewDesign(design){if(!canTravel())return unavailable();return estate.previewRoomDesign(estate.getState().activeRoomId,design.snapshot);}
   async function applyDesign(design,input){if(roomOptions.economyService)return roomOptions.economyService.execute({type:'apply-design',code:design.code,buyMissing:input.buyMissing,expectedFingerprint:design.quote.fingerprint});

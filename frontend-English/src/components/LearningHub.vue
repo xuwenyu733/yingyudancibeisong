@@ -6,7 +6,7 @@ import type { PracticeReturn } from '../utils/practice-storage';
 const props = defineProps<{ plan: TodayTask; books: Textbook[]; drafts?: PracticeReturn[]; mistakes?: number; mistakesFailed?:boolean; status: 'loading' | 'ready' | 'failed' }>();
 const emit = defineEmits<{ (event: 'start', query: HubQuery): void; (event: 'resume', draft: PracticeReturn): void; (event: 'retry'): void; (event:'retryMistakes'):void }>();
 const {missingOpen,picking,previousSelection,selectedCards,clearSelected,undoSelection,cardsNotice,retryCards,recheckCards,lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
-  search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong, dueLabel, wrongLabel,
+  search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, testJumps, due, wrong, dueLabel, wrongLabel,
   dueDraft, wrongDraft, unitDraft, drillLabel,
   reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
   flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,
@@ -102,6 +102,11 @@ defineExpose({ show });
         <input v-if="active === 'units'" class="hub-search" type="text" aria-label="搜索词书或单元" placeholder="搜索词书、出版社或单元" v-model="search" />
         <div v-if="!book" class="hub-tip" role="status">{{ search ? '没有找到，换个关键词试试。' : active === 'units' || active === 'unitTest' ? '这本词书暂时没有单元。' : '还没有学过的单词。先完成上面的新词任务，再来这里练习吧。' }}</div>
         <template v-else>
+          <div v-if="testJumps.length" class="test-jumps" role="group" aria-label="按单元测试状态定位">
+            <button v-for="jump in testJumps" :key="jump.label" class="hub-link test-jump" :class="{ selected: jump.selected }"
+              :aria-label="jump.hint" :aria-current="jump.selected ? 'true' : undefined" :disabled="jump.disabled"
+              @click="show('unitTest',jump.next)">{{ jump.label }} {{ jump.count }}</button>
+          </div>
           <div class="hub-selects">
             <label class="hub-field">词书
               <select aria-label="选择复习词书" :value="bookIndex" @change="pickBook(Number(($event.target as HTMLSelectElement).value))">

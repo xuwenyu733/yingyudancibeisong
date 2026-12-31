@@ -70,10 +70,11 @@ const evidenceTypes: Record<string, string> = {
   unknown: '其他',
 }
 async function refreshReviews(ticket?: string, outcome?: string, requested = page.value) {
-  if (!session.isSuper || busy.value) return
+  if (!session.isSuper || busy.value || (ticket && reviewError.value)) return
   busy.value = true
   reviewError.value = ''
   let wrote = false
+  status.value = ''
   try {
     if (ticket) {
       const ack = await acknowledge(ticket, outcome)
@@ -85,11 +86,18 @@ async function refreshReviews(ticket?: string, outcome?: string, requested = pag
         : '申请已由他人处理或状态已变化，请查看最新信息。'
     }
     const result = await reviews(requested, q.value.trim(), stage.value)
-    tickets.value = Array.isArray(result) ? result : []
+    if (!Array.isArray(result)) throw new Error('核对申请格式异常')
+    tickets.value = result
     needsSearch.value = false
     page.value = requested
     checked.value = shortTime(new Date().toISOString())
   } catch {
+    if(ticket){
+      // Once a write is sent these rows may refer to an obsolete decision.
+      tickets.value = []
+      checked.value = ''
+      needsSearch.value = true
+    }
     reviewError.value = wrote
       ? '操作已保存，但清单未更新。请重新读取。'
       : ticket
@@ -249,7 +257,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refresh))
       <div v-if="stats.learning" class="panel">
         <h2 class="panel-title">复习负担与作答方式</h2>
         <p>
-          到期 {{ stats.learning.duePeople }} 人 · 人均分布中位数 {{ stats.learning.median }} 词 · 最久逾期
+          到期 {{ stats.learning.duePeople }} 人 · 每人到期词数中位数 {{ stats.learning.median }} 词 · 最久逾期
           {{ stats.learning.oldest }} 天
         </p>
         <p>半小时未更新的练习 {{ stats.learning.quiet }} 组 · 暂无进度信息 {{ stats.learning.unseen }} 组</p>
@@ -258,15 +266,16 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refresh))
             >{{ evidenceTypes[m.name] || m.name }} {{ m.count }}　</span
           >
         </p>
-        <p>符合窗口条件的小测独立答对 {{ stats.learning.retained }} / {{ stats.learning.delayed }} 题</p>
+        <p v-if="stats.learning.delayed">符合窗口条件的小测独立答对 {{ stats.learning.retained }} / {{ stats.learning.delayed }} 题</p>
+        <p v-else>本期没有符合间隔条件的小测记录。</p>
       </div>
       <div class="stats">
-        <div class="stat">
+        <div v-if="session.user?.role !== 'EDITOR'" class="stat">
           <span>注册家长</span>
           <b>{{ stats.parents }}</b>
           <em>账号总量</em>
         </div>
-        <div class="stat">
+        <div v-if="session.user?.role !== 'EDITOR'" class="stat">
           <span>孩子档案</span>
           <b>{{ stats.children }}</b>
           <em>已建立的学习档案</em>
@@ -274,9 +283,9 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refresh))
         <div class="stat">
           <span>词库单词</span>
           <b>{{ stats.words.toLocaleString() }}</b>
-          <em>已收录的单词</em>
+          <em>使用中的词条</em>
         </div>
-        <div class="stat">
+        <div v-if="session.user?.role !== 'EDITOR'" class="stat">
           <span>历史订单</span>
           <b>{{ stats.paidOrders }}</b>
           <em>已支付 / 共 {{ stats.orders }}</em>
@@ -312,7 +321,7 @@ onUnmounted(() => document.removeEventListener('visibilitychange', refresh))
 
           <div class="panel">
             <h2 class="panel-title">订单状态分布</h2>
-            <div v-if="stats.orderByStatus.length" class="status-bars">
+            <div v-if="stats.orderByStatus?.length" class="status-bars">
               <div v-for="row in stats.orderByStatus" :key="row.status" class="status-row">
                 <span>{{ statusLabel(row.status) }}</span>
                 <div class="status-track">

@@ -1,7 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
+  ForbiddenException,
+  HttpCode,
   Get,
   Ip,
   Param,
@@ -11,6 +14,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { AuditLookupDto, LookupDto, OrderLookupDto, ReviewLookupDto } from './dto/lookup.dto';
 import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminGuard, Public, Roles } from './admin.guard';
@@ -18,6 +22,9 @@ import { AdminService } from './admin.service';
 import { CurrentAdmin } from './current-admin.decorator';
 import {
   AdminLoginDto,
+  AssignCreditDto,
+  CreditHistoryDto,
+  ReviewDecisionDto,
   CreateAdminDto,
   UpdateAdminDto,
   UpsertShopItemDto,
@@ -56,8 +63,11 @@ export class AdminController {
   }
 
   @Get('dashboard')
-  dashboard(@CurrentAdmin() actor: AdminUserRecord) {
-    return this.admin.dashboard(actor);
+  async dashboard(@CurrentAdmin() actor: AdminUserRecord) {
+    const data = await this.admin.dashboard(actor);
+    if (actor.role !== 'EDITOR') return data;
+    const { words, learning, recentAudits } = data;
+    return { words, learning, recentAudits };
   }
 
   @Get('audit-retention')
@@ -103,8 +113,8 @@ export class AdminController {
   }
 
   @Delete('textbooks/:id')
-  deleteTextbook(@Param('id') id: string) {
-    return this.admin.deleteTextbook(id);
+  deleteTextbook(@Param('id') id: string, @Query('expectedVersion') expectedVersion: string) {
+    return this.admin.deleteTextbook(id, expectedVersion);
   }
 
   @Get('units')
@@ -118,8 +128,8 @@ export class AdminController {
   }
 
   @Delete('units/:id')
-  deleteUnit(@Param('id') id: string) {
-    return this.admin.deleteUnit(id);
+  deleteUnit(@Param('id') id: string, @Query('expectedVersion') expectedVersion: string) {
+    return this.admin.deleteUnit(id, expectedVersion);
   }
 
   @Get('catalog-snapshot')
@@ -172,8 +182,42 @@ export class AdminController {
   }
 
   @Delete('words/:id')
-  deleteWord(@Param('id') id: string) {
-    return this.admin.deleteWord(id);
+  deleteWord(@Param('id') id: string, @Query('expectedVersion') expectedVersion: string) {
+    return this.admin.deleteWord(id, expectedVersion);
+  }
+
+  @Post('parents/lookup')
+  @HttpCode(200)
+  parentLookup(@Body() input: LookupDto) {
+    return this.admin.listParents(input);
+  }
+
+  @Post('children/lookup')
+  @HttpCode(200)
+  childLookup(@Body() input: LookupDto) {
+    return this.admin.listChildren(input);
+  }
+
+  @Post('orders/lookup')
+  @HttpCode(200)
+  orderLookup(@CurrentAdmin() actor: AdminUserRecord, @Body() input: OrderLookupDto) {
+    const full = actor.role === 'SUPER_ADMIN';
+    if (!full && input.parentId !== undefined) throw new ForbiddenException('需要核对申请权限。');
+    return this.admin.listOrders(input, full);
+  }
+
+  @Post('audits/lookup')
+  @HttpCode(200)
+  @Roles('SUPER_ADMIN')
+  auditLookup(@Body() input: AuditLookupDto) {
+    return this.admin.listAudits(input);
+  }
+
+  @Post('privacy-reviews/lookup')
+  @HttpCode(200)
+  @Roles('SUPER_ADMIN')
+  reviewLookup(@Body() input: ReviewLookupDto) {
+    return this.admin.privacyTickets(input.page ?? 1, input.q, input.stage);
   }
 
   @Get('parents')
@@ -208,6 +252,7 @@ export class AdminController {
 
   @Get('orders')
   orders(
+    @CurrentAdmin() actor: AdminUserRecord,
     @Query('until') until?: string,
     @Query('q') q?: string,
     @Query('status') status?: string,
@@ -220,7 +265,7 @@ export class AdminController {
       status,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
-    });
+    }, actor.role === 'SUPER_ADMIN');
   }
 
   @Get('shop')
@@ -236,8 +281,8 @@ export class AdminController {
 
   @Delete('shop/:id')
   @Roles('SUPER_ADMIN')
-  deleteShop(@Param('id') id: string) {
-    return this.admin.deleteShop(id);
+  deleteShop(@Param('id') id: string, @Query('expectedVersion') expectedVersion: string) {
+    return this.admin.deleteShop(id, expectedVersion);
   }
 
   @Get('tasks')
@@ -253,8 +298,8 @@ export class AdminController {
 
   @Delete('tasks/:id')
   @Roles('SUPER_ADMIN')
-  deleteTask(@Param('id') id: string) {
-    return this.admin.deleteTask(id);
+  deleteTask(@Param('id') id: string, @Query('expectedVersion') expectedVersion: string) {
+    return this.admin.deleteTask(id, expectedVersion);
   }
 
   @Get('admins')
@@ -275,6 +320,27 @@ export class AdminController {
     return this.admin.updateAdmin(id, dto, actor);
   }
 
+  @Post('wallets/manual')
+  @HttpCode(200)
+  @Roles('SUPER_ADMIN')
+  manualLookup(@Body() input: CreditHistoryDto) {
+    return this.admin.manualCredits(input.childId, input.eventId, input.before, input.amount, input.day);
+  }
+
+  @Post('wallets/credit')
+  @Roles('SUPER_ADMIN')
+  assignCredit(@Body() input: AssignCreditDto) {
+    if (!input.eventId?.trim()) throw new BadRequestException('请保留原操作编号后重试。');
+    return this.admin.creditWallet(input.childId, input);
+  }
+
+  @Post('privacy-reviews/acknowledge')
+  @Roles('SUPER_ADMIN')
+  reviewDecision(@Body() input: ReviewDecisionDto, @CurrentAdmin() actor: AdminUserRecord) {
+    return this.admin.acknowledgePrivacy(input.ticket, actor.username, input.outcome);
+  }
+
+  // Earlier builds may be checking an outstanding receipt.
   @Get('wallets/:childId/manual')
   @Roles('SUPER_ADMIN')
   manual(

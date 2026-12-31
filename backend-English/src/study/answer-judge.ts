@@ -96,6 +96,18 @@ export function caseMismatch(answer: string, expected: string): boolean {
   const tokens = answer.trim().split(/\s+/);
   return required.split(/\s+/).some((word, i) => /^[A-Z]/.test(word) && !/^[A-Z]/.test(tokens[i] || ''));
 }
+// An authored phrase may hide one ordinary word from the start of a
+// printed sentence ("Fill ..."), not a proper name. Compare it to the
+// matching lower-case dictionary token; keep the printed form for reading.
+export function contextTarget(word: { spelling: string; contextPrompt?: string; contextAnswer?: string }) {
+  const printed = word.contextAnswer;
+  if (!printed) return word.spelling;
+  const lower = printed.toLowerCase();
+  if (/^[A-Z][a-z]+$/.test(printed) && /^[\s"'“‘(]*_____/.test(word.contextPrompt ?? '') &&
+      word.spelling.split(/\s+/).includes(lower)) return lower;
+  return printed;
+}
+
 export function matchesPracticeSpelling(value: string, expected: string, meaning = '', allowPronouns = false, checkCase = false, contextPrompt?: string) {
   // 'practice' is also a US verb. 'practise' is never the noun.
   const typed = value.normalize('NFKC').trim();
@@ -119,7 +131,7 @@ export function matchesPracticeSpelling(value: string, expected: string, meaning
     const attempt = spellingForm(plain, form);
     return (!checkCase || !caseMismatch(plain, form)) &&
       (attempt === target || (allowPronouns && matchesPhrase(attempt, target)));
-  }) || (expected.includes('/') && input === normalizeSpelling(expected));
+  }) || (expected.includes('/') && typed === expected.normalize('NFKC').trim());
 }
 
 export function judgeZhToEn(userInput: string, word: string, alsoAccept: string[] = [], meaning = '', allowPronouns = false, checkCase = true, contextPrompt?: string): boolean {

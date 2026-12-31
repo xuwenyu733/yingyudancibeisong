@@ -57,6 +57,8 @@
 .pet-room-view .estate-field input{width:100%;min-width:0;padding:10px 11px;border:1px solid var(--room-line,#d9dfca);border-radius:11px;background:var(--room-bg,#fdfcf5);color:var(--room-text,#566b46);font:13px/1.4 system-ui,sans-serif;}
 .pet-room-view .estate-field-label{font-size:12px;margin:11px 0 7px;}
 .pet-room-view .estate-templates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
+.pet-room-view .estate-create-card .estate-templates{margin-bottom:12px}
+.pet-room-view .estate-panel .estate-primary{min-height:44px;line-height:1.45;font-size:13px}
 .pet-room-view .estate-template{display:flex;align-items:center;flex-direction:column;gap:5px;min-width:0;border:1px solid var(--room-line,#dce0d0);border-radius:12px;background:transparent;color:inherit;font-size:10px;padding:7px 3px;}
 .pet-room-view .estate-template[aria-pressed="true"]{outline:2px solid var(--room-accent,#789761);outline-offset:1px;}
 .pet-room-view .estate-template-swatch{display:block;width:42px;height:28px;border-radius:8px;background:linear-gradient(130deg,#fff2cb,#e7bc83);}
@@ -72,6 +74,10 @@
 .pet-room-view .estate-confirm strong{font-size:12px;}
 .pet-room-view .estate-confirm p{font-size:11px;line-height:1.75;margin:7px 0 11px;}
 .pet-room-view .estate-confirm-actions{display:flex;gap:7px;}
+.pet-room-view .estate-expand-confirm{background:var(--room-card);border:1px solid var(--room-line);border-radius:14px;padding:10px}
+.pet-room-view .estate-expand-text{margin:0 0 10px;font:600 14px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+.pet-room-view .estate-expand-confirm .estate-confirm-actions button,.pet-room-view .estate-world-confirm .estate-confirm-actions button{min-width:0;min-height:44px;white-space:normal;padding:8px}
+.pet-room-view .estate-expand-confirm .estate-confirm-actions .estate-expand-yes{background:var(--ui-button,#286752);color:var(--ui-on-button,#fff)}
 .pet-room-view .estate-confirm-actions button{flex:1;background:#fffdf6;}
 .pet-room-view .estate-confirm-actions .estate-confirm-yes{background:#977750;color:#fff;border-color:transparent;}
 .pet-room-view .estate-music{padding:4px 5px 8px;display:flex;flex-direction:column;gap:3px;}

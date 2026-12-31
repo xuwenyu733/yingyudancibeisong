@@ -234,12 +234,16 @@ describe('AppController (e2e)', () => {
     const post=(path:string)=>api.post('/api'+path).auth(auth.token,{type:'bearer'});
     const sibling=reply.child(await post('/children').send({nickname:'原有档案',grade:1,textbookId:'pep-g1a-v1'}).expect(201));
     const word=await db.word.findFirstOrThrow({where:{retired:false}});
-    const child={id:randomUUID(),grade:1,nickname:'原手机',textbookId:'pep-g1a-v1',newWordsPerDay:9,paceWithReviews:true};
+    const child={id:randomUUID(),grade:1,nickname:'原手机',textbookId:'pep-g1a-v1',newWordsPerDay:9,paceWithReviews:true,reviewLimitPerDay:12};
     const row={word,createdAt:new Date(Date.now()-86400000),nextReviewAt:new Date(),box:3};
     const file=makeOfflineArchive(child,[row],[{wordId:word.id,wrongCount:2}]);
+    expect(file).toMatchObject({format:'wordquest.review.v2',reviewLimitPerDay:12});
+    expect(makeOfflineArchive({...child,reviewLimitPerDay:40},[row],[]).format).toBe('wordquest.review.v1');
     const upload=(data:unknown,password=credentials.password)=>post('/children/offline-import').send({...credentials,password,archive:JSON.stringify(data)});
     await upload(file,'incorrect-phrase').expect(403);
     await upload({...file,points:300}).expect(400);
+    await upload({...file,reviewLimitPerDay:13}).expect(400);
+    await upload({...file,reviewLimitPerDay:41}).expect(400);
     await upload({...file,grade:8}).expect(400);
     await upload(makeOfflineArchive(child,[row,row],[])).expect(400);
     await upload(makeOfflineArchive(child,[{...row,word:{...word,spelling:word.spelling+'!'}}],[])).expect(400);
@@ -250,9 +254,11 @@ describe('AppController (e2e)', () => {
     expect(id).not.toEqual(sibling.id);
     await upload(file).expect(201,{...first,replayed:true});
     await upload(makeOfflineArchive({...child,newWordsPerDay:10},[row],[])).expect(409);
+    const conflict=await upload(makeOfflineArchive({...child,reviewLimitPerDay:0},[row],[])).expect(409);
+    expect(conflict.text).toMatch(/复习上限 12 题.*复习上限 0 题/);
     expect(await db.child.count({where:{parentId:auth.user.id}})).toBe(2);
     expect((await db.parent.findUniqueOrThrow({where:{id:auth.user.id}})).currentChildId).toBe(sibling.id);
-    expect(await db.child.findUniqueOrThrow({where:{id}})).toMatchObject({nickname:'原手机',newWordsPerDay:9,paceWithReviews:true});
+    expect(await db.child.findUniqueOrThrow({where:{id}})).toMatchObject({nickname:'原手机',newWordsPerDay:9,paceWithReviews:true,reviewLimitPerDay:12});
     expect(await db.reviewState.findMany({where:{childId:id}})).toMatchObject([{box:3,wordId:word.id}]);
     expect(await db.wrongWord.findMany({where:{childId:id}})).toMatchObject([{wrongCount:2,wordId:word.id}]);
     expect(await db.walletLedger.count({where:{childId:id}})).toBe(0);
@@ -1646,13 +1652,15 @@ describe('AppController (e2e)', () => {
     try{
       await db.inventoryItem.create({data:{childId,itemId,equipped:true}});
       await db.dailyTaskClaim.create({data:{childId,taskId,day:'2026-12-16',reward:6}});
-      const results=await Promise.allSettled([admin.deleteShop(itemId),admin.deleteTask(taskId)]);
+      const itemVersion=(await admin.listShop()).find(row=>row.id===itemId)!.expectedVersion;
+      const taskVersion=(await admin.listTasks()).find(row=>row.id===taskId)!.expectedVersion;
+      const results=await Promise.allSettled([admin.deleteShop(itemId,itemVersion),admin.deleteTask(taskId,taskVersion)]);
       expect(await db.inventoryItem.count({where:{childId,itemId,equipped:true}})).toBe(1);
       expect(await db.dailyTaskClaim.count({where:{childId,taskId}})).toBe(1);
       expect(results.every(r=>r.status==='rejected')).toBe(true);
       const row={id:randomUUID(),name:'草稿',category:'decor',price:10,desc:'测试',roomAction:'{}',active:false};
       await admin.upsertShop({...row,mode:'create'});
-      await admin.deleteShop(row.id);
+      await admin.deleteShop(row.id,(await admin.listShop()).find(i=>i.id===row.id)!.expectedVersion);
       await expect(admin.upsertShop({...row,mode:'edit'})).rejects.toHaveProperty('status',400);
       expect(await db.shopItem.count({where:{id:row.id}})).toBe(0);
     }finally{
@@ -1669,15 +1677,16 @@ describe('AppController (e2e)', () => {
     await db.unit.create({data:{id:unitId,textbookId:id,title:'测试',order:1,free:true}});
     await db.parent.create({data:{id:parentId,openid:parentId,nickname:'测试',children:{create:{id:childId,grade:1,textbookId:id,nickname:'测试'}}}});
     try{
-      await admin.upsertWord({id:word,unitId,spelling:'paper',meaning:'纸',phonetic:'',example:'Here is some paper.'});
-      await admin.deleteWord(word);
+      const unused=await admin.upsertWord({id:word,unitId,spelling:'paper',meaning:'纸',phonetic:'',example:'Here is some paper.'});
+      await admin.deleteWord(word,unused.expectedVersion);
+      const version=(await admin.listUnits(id))[0].expectedVersion;
       expect((await admin.listUnits(id))[0]._count.words).toBe(0);
       await db.reviewState.create({data:{wordId:word,childId,nextReviewAt:new Date(),box:1,intervalDays:1}});
-      await expect(admin.deleteUnit(unitId)).rejects.toHaveProperty('status',400);
+      await expect(admin.deleteUnit(unitId,version)).rejects.toHaveProperty('status',400);
       expect(await db.reviewState.count({where:{wordId:word,childId}})).toBe(1);
       await db.reviewState.deleteMany({where:{wordId:word,childId}});
-      await admin.deleteUnit(unitId);
-      await expect(admin.deleteTextbook(id)).rejects.toHaveProperty('status',400);
+      await admin.deleteUnit(unitId,version);
+      await expect(admin.deleteTextbook(id,(await admin.listTextbooks()).find(t=>t.id===id)!.expectedVersion)).rejects.toHaveProperty('status',400);
     }finally{
       await db.parent.delete({where:{id:parentId}});
       await db.textbook.deleteMany({where:{id}});
@@ -1754,7 +1763,10 @@ describe('AppController (e2e)', () => {
       await db.adminUser.create({data:{id,username:'r-'+id,role:'SUPER_ADMIN',passwordHash}});
     }
     try {
-      const update=(id:string,actor:string)=>admin.updateAdmin(id,{enabled:false},{id:actor,role:'SUPER_ADMIN'});
+      const listed=await admin.listAdmins();
+      const update=(id:string,actor:string)=>admin.updateAdmin(id,{
+        enabled:false,expectedVersion:listed.find(row=>row.id===id)!.expectedVersion,
+      },{id:actor,role:'SUPER_ADMIN'});
       const results=await Promise.allSettled([update(left,right),update(right,left)]);
       expect(results.filter(row=>row.status==='fulfilled')).toHaveLength(1);
       expect(await db.adminUser.count({where:{id:{in:[left,right]},enabled:true}})).toBe(1);
@@ -1847,8 +1859,9 @@ describe('AppController (e2e)', () => {
       const oldPayload = Buffer.from(JSON.stringify({ sub: configured.id, typ: 'admin', role: 'SUPER_ADMIN', exp: Date.now() + 60_000 })).toString('base64url');
       const oldSignature = createHmac('sha256', adminAuthSecret()).update(oldPayload).digest('base64url');
       await me(oldPayload + '.' + oldSignature).expect(401);
+      const version=(await app.get(AdminService).listAdmins()).find(row=>row.id===configured.id)!.expectedVersion;
       const rotate = (password: string) => api.patch('/api/admin/admins/' + configured.id)
-        .auth(before.token, { type: 'bearer' }).send({ password });
+        .auth(before.token, { type: 'bearer' }).send({ password, expectedVersion:version });
 
       for (const { password } of DEV_ADMIN_CREDENTIALS) {
         await api.post('/api/admin/admins').auth(before.token, { type: 'bearer' })
@@ -1972,6 +1985,39 @@ describe('AppController (e2e)', () => {
       expect(updated.meaning).toBe('银行机构');
     });
 
+    it('blocks invisible lesson content while preserving real IPA, apostrophes and quoted newlines',async()=>{
+      for (const [spelling,meaning] of [['leaf','\u200b\u200d'],['s\u200beed','种子'],['seed','[清空]'],['room','\u3164']]){
+        await admin('words/import/preview').send({unitId,rows:spelling+'\t'+meaning}).expect(400);
+        await admin('words').send({...word,id:undefined,spelling,meaning}).expect(400);
+      }
+      const draft=await app.get(AdminService).importPreview({unitId,rows:"bird’s nest\t鸟巢\t/bɜːdz nest/\t\"A bird’s nest\nin the tree.\""});
+      expect(draft.rows[0].after.example).toContain('\n');
+      expect((await app.get(AdminService).listWords({unitId})).total).toBe(1);
+    });
+    it('stops the same sense from entering twice through different spreadsheet choices',async()=>{
+      const service=app.get(AdminService);
+      const collision='cloud\t云\ncloud\t云\t\t\t新增';
+      await expect(service.importPreview({unitId,rows:collision})).rejects.toMatchObject({status:400});
+      const distinct='leaf\t叶子\t\t\t新增\nleaf\t书页\t\t\t新增';
+      const preview=await service.importPreview({unitId,rows:distinct});
+      expect((await service.publishImport({unitId,rows:distinct,previewId:preview.previewId})).count).toBe(2);
+      const items=(await service.listWords({unitId})).items;
+      const first=items.find(row=>row.meaning==='叶子')!;
+      await expect(service.upsertWord({...first,meaning:'书页'})).rejects.toMatchObject({status:400});
+      await expect(service.importPreview({unitId,rows:'leaf\t书页\t\t\t'+first.id})).rejects.toMatchObject({status:400});
+      const kept=(await service.listWords({unitId})).items;
+      expect(kept.map(row=>row.meaning).sort()).toEqual(['叶子','书页','树'].sort());
+    });
+    it('a rollback cannot create two copies of a sense added since publication',async()=>{
+      const service=app.get(AdminService);
+      const rows='tree\t植物';
+      const preview=await service.importPreview({unitId,rows});
+      const published=await service.publishImport({unitId,rows,previewId:preview.previewId});
+      await service.upsertWord({...word,id:'other-'+randomUUID(),meaning:'树'});
+      await expect(service.rollbackImport(unitId,published.revision!)).rejects.toMatchObject({status:400});
+      expect((await service.latestImport(unitId)).revision).toBe(published.revision);
+      expect((await service.listWords({unitId})).items.map(v=>v.meaning).sort()).toEqual(['树','植物'].sort());
+    });
     it('preserves spelling as a vocabulary word and skips only a real TSV header', async () => {
       const preview = (rows: string) => admin('words/import/preview').send({ unitId, rows }).expect(201);
       const lines = 'spelling\t拼写\nletter\t字母';
@@ -1980,10 +2026,30 @@ describe('AppController (e2e)', () => {
         expect(data.rows.map(row => row.after.spelling)).toEqual(['spelling', 'letter']);
       }
     });
+    it('requires the visible revision to remove an empty textbook, unit or unused word',async()=>{
+      const service=app.get(AdminService);
+      const remove=(resource:string,id:string,expectedVersion?:string)=>request(app.getHttpServer())
+        .delete('/api/admin/'+resource+'/'+id).query({expectedVersion}).auth(key,{type:'bearer'});
+      const tb=(await service.listTextbooks()).find(row=>row.id===altBook)!;
+      const chapter=(await service.listUnits(bookId)).find(row=>row.id===otherUnit)!;
+      const before=(await service.listWords({unitId})).items[0];
+      const after=await service.upsertWord({...before,meaning:'校订词义'});
+      const bookNow=await service.upsertTextbook({...tb,name:'校订教材'});
+      const unitNow=await service.upsertUnit({...chapter,title:'校订单元'});
+      for(const [resource,previous,next] of [
+        ['textbooks',tb,bookNow],['units',chapter,unitNow],['words',before,after],
+      ] as const){
+        await remove(resource,previous.id,previous.expectedVersion).expect(400);
+        await remove(resource,previous.id).expect(400);
+        await remove(resource,previous.id,next.expectedVersion).expect(200);
+      }
+    });
+
     it('rejects a stale editor for a retired item instead of reporting a successful invisible edit', async () => {
       const item = { ...word,spelling:'branch',meaning:'树枝', id: 'removed-' + randomUUID() };
       await admin('words').send(item).expect(201);
-      const remove = () => request(app.getHttpServer()).delete('/api/admin/words/' + item.id).auth(key, { type: 'bearer' });
+      const saved=(await app.get(AdminService).listWords({unitId})).items.find(r=>r.id===item.id)!;
+      const remove = () => request(app.getHttpServer()).delete('/api/admin/words/' + item.id).query({expectedVersion:saved.expectedVersion}).auth(key, { type: 'bearer' });
       await remove().expect(200);
       await admin('words').send({ ...item, meaning: '树木' }).expect(400);
       await remove().expect(404);
@@ -2014,6 +2080,8 @@ describe('AppController (e2e)', () => {
     const post = (path: string, auth = superToken) => api().post('/api/admin/' + path).auth(auth, { type: 'bearer' });
     const get = (path: string, auth = superToken) => api().get('/api/admin/' + path).auth(auth, { type: 'bearer' });
     const patch = (id: string) => api().patch('/api/admin/admins/' + id).auth(superToken, { type: 'bearer' });
+    const reviewed = async (id:string) =>
+      (await app.get(AdminService).listAdmins()).find(row=>row.id===id)!.expectedVersion;
     beforeEach(async () => {
       const password = randomUUID();
       await app.get(PrismaService).adminUser.create({ data: {
@@ -2025,6 +2093,77 @@ describe('AppController (e2e)', () => {
       await app.get(PrismaService).adminUser.deleteMany({ where: { id: operatorId } });
     });
 
+    it('limits merchant references by role and keeps a review on the exact household',async()=>{
+      const db=app.get(PrismaService),family=randomUUID(),other=randomUUID(),ref='QAREF-'+randomUUID();
+      const employee='support-'+randomUUID(),password=randomUUID();
+      await post('admins').send({username:employee,role:'SUPPORT',password}).expect(201);
+      const staff=reply.admin(await logIn(employee,password).expect(201)).token;
+      try {
+        for (const id of [family,other]) {
+          await db.parent.create({data:{id,openid:'openid-'+id,nickname:id===family?'甲户':'乙户'}});
+          await db.order.create({data:{id:randomUUID(),parentId:id,status:'paid',planId:id===family?'same':family,
+            outTradeNo:id===family?ref:'OTHER-'+randomUUID(),amount:1}});
+        }
+        const result=await get('orders?q='+ref,staff).expect(200);
+        expect(result.text).toContain('甲户');
+        expect(result.text).not.toContain(ref);
+        const found=await post('orders/lookup',staff).send({q:ref}).expect(200);
+        expect(found.text).toContain('甲户');
+        expect(found.text).not.toContain(ref);
+        await post('orders/lookup',staff).send({parentId:family}).expect(403);
+        await post('orders/lookup').send({parentId:''}).expect(400);
+        await post('orders/lookup').send({parentId:null}).expect(400);
+        const checked=await post('orders/lookup').send({parentId:family}).expect(200);
+        expect(checked.body).toMatchObject({total:1,items:[{parentNickname:'甲户',outTradeNo:ref}]});
+        expect(checked.text).not.toContain('乙户');
+        const combined=await post('orders/lookup').send({parentId:family,q:'乙户'}).expect(200);
+        expect(combined.body).toMatchObject({total:0,items:[]});
+        const unknown=await post('orders/lookup').send({parentId:randomUUID()}).expect(200);
+        expect(unknown.body).toMatchObject({total:0,items:[]});
+        const parents=await post('parents/lookup',staff).send({q:'openid-'+family}).expect(200);
+        expect(parents.text).not.toContain('openid-'+family);
+        expect(parents.text).not.toContain('memberUntil');
+        await post('children/lookup',staff).send({q:'甲户'}).expect(200);
+        await post('children/lookup',staff).send({q:['X']}).expect(400);
+        await post('privacy-reviews/lookup',staff).send({q:'X'}).expect(403);
+        await post('audits/lookup',staff).send({q:'X'}).expect(403);
+        const logs=await db.adminAuditLog.findMany({where:{username:employee}});
+        expect(logs.some(i=>i.action==='查阅历史订单'&&i.method==='POST')).toBe(true);
+        expect(JSON.stringify(logs)).not.toContain(family);
+        expect(JSON.stringify(logs)).not.toContain(ref);
+      }finally{
+        await db.order.deleteMany({where:{parentId:{in:[family,other]}}});
+        await db.parent.deleteMany({where:{id:{in:[family,other]}}});
+        await db.adminUser.deleteMany({where:{username:employee}});
+      }
+    });
+    it('requires a fresh staff card after a role change, reset or reactivation',async()=>{
+      const db=app.get(PrismaService),name='qa-'+randomUUID(),password=randomUUID();
+      await post('admins').send({username:name,role:'SUPPORT',password}).expect(201);
+      try{
+        const row=await db.adminUser.findUniqueOrThrow({where:{username:name}});
+        const latest=async()=>{
+          const list=await get('admins').expect(200);
+          expect(list.text).not.toContain('passwordHash');
+          expect(list.text).not.toContain('sessionRevision');
+          return (list.body as {id:string;expectedVersion:string}[]).find(i=>i.id===row.id)!.expectedVersion;
+        };
+        const original=await latest();
+        await patch(row.id).send({role:'ADMIN',expectedVersion:original}).expect(200);
+        await patch(row.id).send({role:'EDITOR',expectedVersion:original}).expect(409);
+        await patch(row.id).send({enabled:false}).expect(400);
+        const changed=await latest();
+        await patch(row.id).send({password:randomUUID(),expectedVersion:changed}).expect(200);
+        await patch(row.id).send({enabled:false,expectedVersion:changed}).expect(409);
+        await patch(row.id).send({enabled:false,expectedVersion:await latest()}).expect(200);
+        const disabled=await latest();
+        await patch(row.id).send({enabled:true,expectedVersion:disabled}).expect(200);
+        await patch(row.id).send({role:'EDITOR',expectedVersion:disabled}).expect(409);
+        expect(await db.adminUser.findUnique({where:{id:row.id}})).toMatchObject({enabled:true,role:'ADMIN'});
+      }finally{
+        await db.adminUser.deleteMany({where:{username:name}});
+      }
+    });
     it('limits editorial and family support duties, logs outcomes, and invalidates all sessions',async()=>{
       const db=app.get(PrismaService), name='edition-'+randomUUID(),password=randomUUID();
       await post('admins').send({username:name,role:'EDITOR',password}).expect(201);
@@ -2032,13 +2171,18 @@ describe('AppController (e2e)', () => {
         const row=await db.adminUser.findUniqueOrThrow({where:{username:name}});
         const editor=reply.admin(await logIn(name,password).expect(201)).token;
         await get('textbooks',editor).expect(200);
+        const metrics=await get('dashboard',editor).expect(200);
+        for (const name of ['parents','children','orders','paidOrders','orderByStatus','last7Days'])
+          expect(metrics.body).not.toHaveProperty(name);
+        for (const path of ['parents/lookup','children/lookup','orders/lookup'])
+          await post(path,editor).send({q:'示例'}).expect(403);
         await get('orders',editor).expect(403);
         await post('words/import/publish',editor).send({}).expect(403);
         const snapshot=await get('catalog-snapshot',editor).expect(200);
         const catalog=reply.snapshot(snapshot);
         expect(catalog.format).toBe('wq-catalog-v1');
         expect(catalog.items[0]).not.toHaveProperty('childId');
-        await patch(row.id).send({role:'SUPPORT'}).expect(200);
+        await patch(row.id).send({role:'SUPPORT',expectedVersion:await reviewed(row.id)}).expect(200);
         await get('me',editor).expect(401);
         const first=reply.admin(await logIn(name,password).expect(201)).token;
         const other=reply.admin(await logIn(name,password).expect(201)).token;
@@ -2064,6 +2208,10 @@ describe('AppController (e2e)', () => {
         const list=async(page:number)=>(await get('privacy-reviews?q='+tag+'&page='+page).expect(200)).body as {reviewTicket:string}[];
         const records=[...await list(1),...await list(2),...await list(3)];
         expect(new Set(records.map(r=>r.reviewTicket)).size).toBe(101);
+        const ticket=records[1].reviewTicket;
+        await post('privacy-reviews/acknowledge').send({ticket}).expect(201,{updated:1});
+        await post('privacy-reviews/acknowledge').send({ticket}).expect(201,{updated:0});
+        await post('privacy-reviews/acknowledge').send({ticket,outcome:'已核对，仍需保留历史订单'}).expect(201,{updated:1});
         const url='privacy-reviews/'+records[0].reviewTicket+'/acknowledge';
         await post(url).send({}).expect(201,{updated:1});
         await post(url).send({}).expect(201,{updated:0});
@@ -2072,6 +2220,30 @@ describe('AppController (e2e)', () => {
       }finally{await db.parent.deleteMany({where:{id:{in:people.map(p=>p.id)}}})}
     });
 
+    it('removes only a reviewed revision of an unclaimed task or unowned shop draft',async()=>{
+      const service=app.get(AdminService),db=app.get(PrismaService);
+      const id=randomUUID(),taskId=randomUUID();
+      const remove=(resource:string,id:string,expectedVersion?:string)=>api().delete('/api/admin/'+resource+'/'+id)
+        .query({expectedVersion}).auth(superToken,{type:'bearer'});
+      try {
+        await service.upsertShop({mode:'create',id,name:'小凳子',price:23,desc:'树下的小凳子',category:'furniture',active:false,roomAction:'{}'});
+        await service.upsertTask({mode:'create',id:taskId,key:taskId,title:'认一认',desc:'答题',metric:'attempts',target:1,reward:2,sort:3});
+        const item=(await service.listShop()).find(row=>row.id===id)!;
+        const task=(await service.listTasks()).find(row=>row.id===taskId)!;
+        await service.upsertShop({...item,mode:'edit',price:21});
+        await service.upsertTask({...task,mode:'edit',reward:4});
+        const items=(await service.listShop()).find(row=>row.id===id)!;
+        const tasks=(await service.listTasks()).find(row=>row.id===taskId)!;
+        for (const [resource,previous,next] of [['shop',item,items],['tasks',task,tasks]] as const) {
+          await remove(resource,previous.id,previous.expectedVersion).expect(400);
+          await remove(resource,previous.id).expect(400);
+          await remove(resource,previous.id,next.expectedVersion).expect(200);
+        }
+      } finally {
+        await db.shopItem.deleteMany({where:{id}});
+        await db.dailyTaskDef.deleteMany({where:{id:taskId}});
+      }
+    });
     it('rejects duplicate and out-of-range task settings without breaking the student task list', async () => {
       const task = { mode:'edit', id: 'view-' + randomUUID(), key: randomUUID(), title: '答题检查', desc: '练习', metric: 'attempts', target: 1, reward: 12, sort: 3 };
       const other = 'second-' + randomUUID();
@@ -2095,9 +2267,49 @@ describe('AppController (e2e)', () => {
           price: 2 ** 31, desc: '', roomAction: '{}', active: false }).expect(400);
         await get('tasks').expect(200);
         expect(await app.get(PrismaService).dailyTaskDef.findUnique({ where: { id: other } })).toBeNull();
-        await api().delete('/api/admin/tasks/' + task.id).auth(superToken, { type: 'bearer' }).expect(200);
+        await api().delete('/api/admin/tasks/' + task.id).query({expectedVersion:await version()}).auth(superToken, { type: 'bearer' }).expect(200);
       } finally {
         await app.get(PrismaService).dailyTaskDef.deleteMany({ where: { id: { in: [task.id, other] } } });
+      }
+    });
+
+    it('preserves a redeemed outfit when an operator unlists it and changes its category',async()=>{
+      const db=app.get(PrismaService),admin=app.get(AdminService),shop=app.get(ShopService);
+      const parentId=randomUUID(),childId=randomUUID(),id='outfit-mint';
+      const item=await db.shopItem.findUniqueOrThrow({where:{id}});
+      const live=async()=>({...item,mode:'edit',expectedVersion:(await admin.listShop()).find(i=>i.id===id)!.expectedVersion});
+      await db.parent.create({data:{id:parentId,openid:parentId,nickname:'测试',children:{create:{id:childId,grade:3,nickname:'测试'}}}});
+      try {
+        await db.inventoryItem.create({data:{childId,itemId:id,equipped:true}});
+        await post('shop').send({...await live(),category:'decor',active:false}).expect(400);
+        await post('shop').send({...await live(),active:false}).expect(201);
+        expect((await shop.listInventory(childId)).items[0]).toMatchObject({usable:true,equipped:true,category:'outfit'});
+        await db.shopItem.update({where:{id},data:{category:'decor'}});
+        expect((await admin.listShop()).find(i=>i.id===id)).toMatchObject({boundCategory:'outfit',supported:false});
+        await post('shop').send({...await live(),active:true}).expect(201);
+        expect((await shop.listInventory(childId)).items[0].usable).toBe(true);
+      } finally {
+        await db.parent.delete({where:{id:parentId}});
+        await db.shopItem.update({where:{id},data:item});
+      }
+    });
+
+    it('keeps invisible task and shop labels off a child’s screen',async()=>{
+      const id=randomUUID(),db=app.get(PrismaService);
+      try {
+        const task={mode:'create',id,key:id,metric:'attempts',title:'学习任务',desc:'',target:3,reward:0,sort:0};
+        await post('tasks').send({...task,title:'\u200b\u3164'}).expect(400);
+        await post('tasks').send({...task,id:'图/书'}).expect(400);
+        await post('tasks').send({...task,desc:'\u202e隐藏'}).expect(400);
+        await post('tasks').send({...task,title:'听一听 🌱'}).expect(201);
+        const item={mode:'create',id,active:false,name:'灯',desc:'',category:'decor',roomAction:'{}',price:8};
+        await post('shop').send({...item,name:'\u200c'}).expect(400);
+        await post('shop').send({...item,id:'灯\u200b'}).expect(400);
+        await post('shop').send({...item,category:'obsolete'}).expect(400);
+        await post('shop').send({...item,name:'萤火虫 🐞'}).expect(201);
+      } finally {
+        await db.dailyTaskDef.deleteMany({where:{key:id}});
+        await db.shopItem.deleteMany({where:{id:{in:[id,'灯\u200b']}}});
       }
     });
 
@@ -2128,10 +2340,10 @@ describe('AppController (e2e)', () => {
         const first=randomUUID().slice(0,15);
         await post('admins').send({...draft,password:first}).expect(201);
         const row=await db.adminUser.findUniqueOrThrow({where:{username:name}});
-        for (const password of invalid) await patch(row.id).send({password}).expect(400);
+        for (const password of invalid) await patch(row.id).send({password,expectedVersion:await reviewed(row.id)}).expect(400);
         await logIn(name,first).expect(201);
         const updated=randomUUID().repeat(4).slice(0,128);
-        await patch(row.id).send({password:updated}).expect(200);
+        await patch(row.id).send({password:updated,expectedVersion:await reviewed(row.id)}).expect(200);
         await logIn(name,updated).expect(201);
       } finally {
         await db.adminUser.deleteMany({where:{username:name}});
@@ -2142,6 +2354,8 @@ describe('AppController (e2e)', () => {
       const name = 'operator-' + randomUUID();
       const data = { username: name, role: 'ADMIN', password: randomUUID() };
       const empty = await post('admins').send({ ...data, username: '   ' });
+      for(const impossible of ['\u2800\u3164\u200b','运营\u202e部','讲师\u200c组'])
+        await post('admins').send({...data,username:impossible}).expect(400);
       const created = await Promise.all([post('admins').send(data), post('admins').send({ ...data, username: '  ' + name + '  ' })]);
       const duplicate = await post('admins').send({ ...data, username: ' ' + name });
       expect([empty.status, duplicate.status, ...created.map(r => r.status).sort()]).toEqual([400, 400, 201, 400]);
@@ -2160,8 +2374,8 @@ describe('AppController (e2e)', () => {
       await get('audits', agent).expect(403);
       await post('tasks', agent).send({}).expect(403);
       await post('shop', agent).send({}).expect(403);
-      await patch(operatorId).send({ enabled: false }).expect(400);
-      await patch(operatorId).send({ role: 'ADMIN' }).expect(400);
+      await patch(operatorId).send({ enabled: false,expectedVersion:await reviewed(operatorId) }).expect(400);
+      await patch(operatorId).send({ role: 'ADMIN',expectedVersion:await reviewed(operatorId) }).expect(400);
       const family = reply.browser(await api().post('/api/auth/browser').send({}).expect(201));
       const newChild = reply.child(await api().post('/api/children').auth(family.token, { type: 'bearer' })
         .send({ nickname: '积分核对', grade: 1 }).expect(201));
@@ -2169,6 +2383,15 @@ describe('AppController (e2e)', () => {
       const credit = { eventId: 'qa-' + randomUUID(), amount: 7, reason: '重复回执核对' };
       await post(path, agent).send(credit).expect(403);
       await post(path).send(credit).expect(201, { balance: 7, applied: true, delta: 7 });
+      const exact={...credit,childId:newChild.id};
+      await post('wallets/credit',agent).send(exact).expect(403);
+      await post('wallets/manual',agent).send(exact).expect(403);
+      await post('wallets/credit').send({...exact,eventId:undefined}).expect(400);
+      await post('wallets/credit').send({...exact,reason:'\u200b'}).expect(400);
+      await post('wallets/credit').send(exact).expect(201, { balance: 7, applied: false, delta: 7 });
+      const history=await post('wallets/manual').send(exact).expect(200);
+      expect(history.body).toMatchObject({items:[{delta:7,eventId:credit.eventId}]});
+      await post('wallets/manual').send({...exact,amount:2147483648}).expect(400);
       await post(path).send(credit).expect(201, { balance: 7, applied: false, delta: 7 });
       await post(path).send({ ...credit, amount: 8 }).expect(409);
       expect(await db.walletLedger.count({ where: { childId: newChild.id } })).toBe(1);
@@ -2181,7 +2404,7 @@ describe('AppController (e2e)', () => {
       await get('shop',agent).expect(200);
       const audit = await get('audits?q=' + encodeURIComponent(username)).expect(200);
       expect(audit.text).not.toContain(password);
-      await patch(operator.id).send({ enabled: false }).expect(200);
+      await patch(operator.id).send({ enabled: false,expectedVersion:await reviewed(operator.id) }).expect(200);
       await get('me', agent).expect(401);
       await logIn(name, password).expect(401);
     });

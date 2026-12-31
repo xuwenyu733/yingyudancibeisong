@@ -20,8 +20,8 @@ window.makeProfile=async({shadow=false}={})=>{
  const host=document.querySelector('#host'),container=shadow?host.attachShadow({mode:'open'}):host;
  const view=createRoomView(container);view.root.querySelector('[data-room-control="loading"]').hidden=true;
  const p={name:'原昵称',gender:'male',avatar:null,level:1,levelName:'小小学员',levelInfo:{progress:.25,need:100,intoLevel:25},badges:[{id:'first-checkin',name:'第一次签到',description:'签到一次',category:'checkin',unlocked:false},{id:'study-1h',name:'学习一小时',description:'学习一小时',category:'study',unlocked:false},{id:'level-3',name:'学有所成',description:'升到三级',category:'level',unlocked:false},{id:'streak-3',name:'坚持三天',description:'连续签到三天',category:'growth',unlocked:false}],checkInDates:[],calendar:{year:2026,month:10,days:[{date:'2026-10-28',day:28,isToday:true}]},todayChecked:true,todayReward:{exp:5,points:3},tomorrowReward:{day:1,exp:5,points:3},makeups:{count:0},balance:1000};
- const state={ready:true,lifecycle:'ready',shop:{balance:1000}},calls={reads:0};
- const api={getProfile:()=>{calls.reads++;return {ok:true,profile:structuredClone(p)};},setProfileGender:gender=>{p.gender=gender;return {ok:true};},setProfileName:name=>{p.name=name;return {ok:true};},setProfileAvatar:()=>({ok:true}),checkIn:()=>({ok:true}),makeUpCheckIn:()=>({ok:true})};
+ const state={ready:true,lifecycle:'ready',shop:{balance:1000}},calls={reads:0,makeups:[]};
+ const api={getProfile:()=>{calls.reads++;return {ok:true,profile:structuredClone(p)};},setProfileGender:gender=>{p.gender=gender;return {ok:true};},setProfileName:name=>{p.name=name;return {ok:true};},setProfileAvatar:()=>({ok:true}),checkIn:()=>({ok:true}),makeUpCheckIn:(target)=>{calls.makeups.push(target);return {ok:true};}};
  const panel=createProfilePanel({root:view.root,api});panel.update(state);await new Promise(resolve=>setTimeout(resolve,0));panel.open();await new Promise(resolve=>setTimeout(resolve,0));
  window.fixture={view,panel,p,state,calls,container,async change(patch){Object.assign(p,patch);await new Promise(resolve=>setTimeout(resolve,530));panel.update(state);await new Promise(resolve=>setTimeout(resolve,0));}};return true;
 };window.fixtureReady=true;
@@ -49,6 +49,32 @@ test('badge artwork and profile progression in Chromium',{skip:!playwright&&'Set
   const url=`http://127.0.0.1:${server.address().port}/`;
   async function pageFor(run){const page=await browser.newPage({viewport:{width:1280,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));try{await page.goto(url);await page.waitForFunction(()=>window.fixtureReady);await run(page);assert.deepEqual(errors,[],'no unhandled profile/art errors');}finally{await page.close();}}
 
+  await t.test('month rollover refreshes eligible days and a makeup stamp requires the displayed date and cost',()=>pageFor(async page=>{
+    await page.evaluate(()=>makeProfile());
+    const change=day=>page.evaluate(([date,month,dd])=>fixture.change({calendar:{year:2026,month,days:[{date,day:dd,isToday:true}]},todayChecked:false,checkInDates:['2026-10-26','2026-10-27'],makeupCost:100}),[day,Number(day.slice(5,7)),Number(day.slice(8))]);
+    await change('2026-11-01');
+    const makeup=page.locator('.room-profile-makeup button').first();
+    assert.match(await page.locator('.room-profile-calendar-title').innerText(),/11 月/);
+    assert.equal(await makeup.isVisible(),true);
+    await makeup.click();assert.equal(await page.evaluate(()=>fixture.calls.makeups.length),0);
+    const confirm=page.getByRole('button',{name:'确认补签',exact:true});
+    const cancel=page.getByRole('button',{name:'先不补签',exact:true});
+    assert.equal(await cancel.evaluate(el=>document.activeElement===el),true);
+    assert.match(await page.locator('.room-profile-makeup-confirm').innerText(),/10 月 31 日.*100.*900/s);
+    await cancel.click();assert.equal(await page.evaluate(()=>fixture.calls.makeups.length),0);
+    await makeup.click();await change('2026-11-02');
+    assert.equal(await confirm.isVisible(),false);
+    await makeup.click();await confirm.click();
+    assert.deepEqual(await page.evaluate(()=>fixture.calls.makeups),['2026-11-01']);
+    assert.doesNotMatch(await page.locator('.room-profile-checkin-result').innerText(),/undefined|null/);
+  }));
+  await t.test('level cap and legacy check-in receipts do not promise unearned XP',()=>pageFor(async page=>{
+    await page.evaluate(()=>makeProfile());
+    await page.evaluate(()=>fixture.change({todayChecked:false,level:20,levelInfo:{reached:true,progress:1,need:0,intoLevel:0}}));
+    assert.doesNotMatch(await page.locator('.room-profile-checkin-preview').innerText(),/经验 \+[1-9]/);
+    await page.getByRole('button',{name:'签到',exact:true}).last().click();
+    assert.doesNotMatch(await page.locator('.room-profile-checkin-result').innerText(),/undefined|null/);
+  }));
   await t.test('locked collections show artwork, requirements and the exact next tier progress',()=>pageFor(async page=>{
    await page.evaluate(()=>makeProfile());
    await page.evaluate(()=>fixture.change({xp:25,nextBadgeHint:{id:'study-1h',name:'学习一小时',hint:'再学 45 分钟'}}));

@@ -35,16 +35,44 @@ test('estate UI shows shared points, independent floors and locked music without
 
 test('creating the next floor submits only the trimmed name and theme; UI shows the expansion cost without spending points',async()=>{
   const f=fixture();f.state.rooms=f.state.rooms.slice(0,1);f.ui.update({ready:true});f.byLabel('新楼层名字').value='  糖果天空  ';await f.byLabel('糖果城堡').fire('click');
-  // v2.23：已有 2 层时，下一次扩建（第3层）需 600 积分，按钮展示费用。
+  // 只有确认本次费用与剩余积分后才通知宿主。
   assert.ok(f.byText('扩建二楼（600 积分）'));
   assert.ok(f.byText('一楼扩建二楼需 600 积分 · 最高 2 层'));
-  await f.byText('扩建二楼（600 积分）').fire('click');assert.deepEqual(f.calls,[['create',{name:'糖果天空',template:'candy'}]]);assert.equal(f.state.balance,1234);assert.equal(f.state.rooms.length,2);assert.equal(f.state.rooms[1].floor,1);assert.equal(f.byLabel('新楼层名字').value,'');assert.deepEqual(f.byClass('estate-floor-button').map(button=>button.textContent),['2 楼','1 楼']);assert.ok(f.byText('城堡楼层 · 2 / 2 层'));f.ui.dispose();
+  await f.byText('扩建二楼（600 积分）').fire('click');assert.equal(f.calls.length,0);
+  await f.byText('确认扩建').fire('click');assert.deepEqual(f.calls,[['create',{name:'糖果天空',template:'candy'}]]);assert.equal(f.state.balance,1234);assert.equal(f.state.rooms.length,2);assert.equal(f.state.rooms[1].floor,1);assert.equal(f.byLabel('新楼层名字').value,'');assert.deepEqual(f.byClass('estate-floor-button').map(button=>button.textContent),['2 楼','1 楼']);assert.ok(f.byText('城堡楼层 · 2 / 2 层'));f.ui.dispose();
 });
 
 test('只有一层时展示600积分费用，点击后创建二楼',async()=>{
   const f=fixture();f.state={...f.state,rooms:[{id:'a',name:'奶油的家',template:'cream',floor:0,createdAt:'2026-10-28'}]};f.ui.update({ready:true});
   assert.ok(f.byText('扩建二楼（600 积分）'));assert.ok(f.byText('一楼扩建二楼需 600 积分 · 最高 2 层'));
-  await f.byText('扩建二楼（600 积分）').fire('click');assert.deepEqual(f.calls,[['create',{template:'cream'}]]);f.ui.dispose();
+  await f.byText('扩建二楼（600 积分）').fire('click');assert.equal(f.calls.length,0);
+  await f.byText('确认扩建').fire('click');assert.deepEqual(f.calls,[['create',{template:'cream'}]]);f.ui.dispose();
+});
+
+test('an expansion quote is cancelable and is invalidated by a change in funds',async()=>{
+  const f=fixture();f.state.rooms=f.state.rooms.slice(0,1);f.ui.update({ready:true});
+  const create=f.byText('扩建二楼（600 积分）');
+  await create.fire('click');assert.match(f.byClass('estate-expand-text')[0].textContent,/600.*634/);
+  assert.equal(f.byText('先不扩建'),f.document.activeElement);
+  await f.byText('先不扩建').fire('click');assert.equal(f.calls.length,0);
+  await create.fire('click');f.state.balance=100;
+  await f.byText('确认扩建').fire('click');assert.equal(f.calls.length,0);
+  assert.equal(create.disabled,true);assert.match(f.byClass('estate-help').map(n=>n.textContent).join(''),/还差 500/);
+  f.ui.dispose();
+});
+
+test('a closed floor panel ignores a slow file and rejects an unrelated file before confirmation',async()=>{
+  const f=worldsFixture();f.ui.open();await settle();
+  const input=f.byLabel('导入这一层的存档文件'),confirm=f.byClass('estate-world-confirm')[0];
+  let read=false;
+  input.files=[{name:'big.json',size:10*1024*1024,text:async()=>{read=true;return '{}';}}];
+  await input.fire('change');assert.equal(read,false);assert.equal(confirm.hidden,true);
+  input.files=[{name:'other.json',size:45,text:async()=>JSON.stringify({format:'pet-room-world',version:1,roomId:'b',snapshot:{}})}];
+  await input.fire('change');assert.equal(confirm.hidden,true);
+  let done;input.files=[{name:'ok.json',text:()=>new Promise(r=>{done=r;})}];
+  const waiting=input.fire('change');f.ui.close();
+  done(JSON.stringify({format:'pet-room-world',version:1,roomId:'a',snapshot:{name:'布置'}}));
+  await waiting;assert.equal(confirm.hidden,true);assert.equal(f.calls.length,0);f.ui.dispose();
 });
 
 test('legacy extra floors cannot create another floor even with programmatic clicks',async()=>{
@@ -65,7 +93,8 @@ test('pending room selection rejects duplicate operations and disposal tolerates
 
 
 test('an empty optional floor name uses the store default instead of submitting an invalid blank name',async()=>{
-  const f=fixture();f.state.rooms=f.state.rooms.slice(0,1);f.ui.update({ready:true});f.byLabel('新楼层名字').value='  ';await f.byText('扩建二楼（600 积分）').fire('click');
+  const f=fixture();f.state.rooms=f.state.rooms.slice(0,1);f.ui.update({ready:true});f.byLabel('新楼层名字').value='  ';await f.byText('扩建二楼（600 积分）').fire('click');assert.equal(f.calls.length,0);
+  await f.byText('确认扩建').fire('click');
   assert.deepEqual(f.calls,[['create',{template:'cream'}]]);assert.equal(f.state.rooms.length,2);f.ui.dispose();
 });
 
@@ -125,6 +154,10 @@ test('reading a checkpoint requires a specific inline confirmation and can be ca
 
 test('deleting a checkpoint refreshes that floor list without reading or changing the layout',async()=>{
   const f=worldsFixture();f.ui.open();await settle();await f.byLabel('删除存档点 花园午后').fire('click');await settle();
+  assert.equal(f.calls.length,0);assert.equal(f.document.activeElement,f.byText('保留存档点'));
+  await f.byText('保留存档点').fire('click');assert.equal(f.saves.get('a').length,1);
+  await f.byLabel('删除存档点 花园午后').fire('click');
+  await f.byText('确认删除存档点').fire('click');await settle();
   assert.deepEqual(f.calls,[['world-remove','a','save-a']]);assert.equal(f.byText('花园午后'),undefined);assert.equal(f.saves.get('b').length,1);assert.equal(f.state.balance,1234);f.ui.dispose();
 });
 
@@ -136,8 +169,8 @@ test('five checkpoints disable saving and even a synthetic click cannot evict on
 
 test('one-floor file export downloads a file and import waits for inline confirmation',async()=>{
   const f=worldsFixture();f.ui.open();await settle();await f.byText('导出这一层').fire('click');
-  assert.deepEqual(f.calls,[['world-export','a']]);assert.equal(f.downloads.length,1);assert.match(f.downloads[0].name,/1楼-奶油的家.*\.json$/);
-  const input=f.byLabel('导入这一层的存档文件'),json=JSON.stringify({format:'pet-room-world',roomId:'a',snapshot:{name:'恢复的花园'}});
+  assert.deepEqual(f.calls,[['world-export','a']]);assert.equal(f.downloads.length,1);assert.match(f.downloads[0].name,/1楼-小世界\.json$/);
+  const input=f.byLabel('导入这一层的存档文件'),json=JSON.stringify({format:'pet-room-world',version:1,roomId:'a',snapshot:{name:'恢复的花园'}});
   input.files=[{name:'我的花园.json',text:async()=>json}];await input.fire('change');assert.equal(f.calls.length,1);
   assert.equal(f.byClass('estate-world-confirm')[0].hidden,false);assert.match(f.byClass('estate-world-confirm')[0].children[1].textContent,/我的花园.json/);
   await f.byText('确认读取这一层').fire('click');await settle();assert.deepEqual(f.calls[1],['world-import','a',json]);f.ui.dispose();

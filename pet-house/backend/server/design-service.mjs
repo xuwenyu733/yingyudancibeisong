@@ -5,10 +5,15 @@ import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 const fail=(status,code,message)=>Object.assign(new Error(message),{status,code});
 export async function createDesignService(pool,{repository,validate,sourceRoot,managedSharing=false,withGallery=false,extendedCodes=false,chooseCode=()=>String(randomInt(10000)).padStart(4,'0')}={}){
- const {snapshotRoom}=await import(pathToFileURL(resolve(sourceRoot,'room-world.mjs')).href),{createPublishedDesign}=await import(pathToFileURL(resolve(sourceRoot,'design-plan.mjs')).href);
+ const {snapshotRoom}=await import(pathToFileURL(resolve(sourceRoot,'room-world.mjs')).href),{createPublishedDesign,designForPublication}=await import(pathToFileURL(resolve(sourceRoot,'design-plan.mjs')).href);
  const limits=new Map();
  function limit(key,max){const now=Date.now();if(limits.size>10000)for(const [key,value]of limits)if(value.until<now)limits.delete(key);let value=limits.get(key);if(!value||value.until<now){value={count:0,until:now+60000};limits.set(key,value);}if(++value.count>max)throw fail(429,'RATE_LIMIT','查询装修码太频繁，请稍后重试');}
- async function publish(me,roomId){
+ async function publish(me,roomId,options={}){
+  const {includeRoomName,includeDrawings,expectedRevision}=options;
+  if([includeRoomName,includeDrawings].some(flag=>flag!==undefined&&typeof flag!=='boolean')||
+     expectedRevision!==undefined&&(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)){
+   throw fail(400,'INVALID_REQUEST','请重新核对分享选项');
+  }
   limit('publish:'+me.accountKey,20);if(typeof roomId!=='string'||!/^room-[1-6]$/.test(roomId))throw fail(400,'INVALID_ROOM','请选择自己的楼层');
   const connection=await pool.getConnection();
   try{
@@ -16,8 +21,13 @@ export async function createDesignService(pool,{repository,validate,sourceRoot,m
    if(!owners.length)throw fail(401,'NOT_SIGNED_IN','请重新登录小屋。');
    await requireSharing(connection,me.accountKey,managedSharing);
    const saved=await repository.load(me.accountKey,{connection});if(!saved.entries)throw fail(409,'SAVE_FIRST','请先完成装修并同步小屋');
+   if((expectedRevision!==undefined||includeDrawings||includeRoomName)&&expectedRevision!==saved.revision){
+     throw fail(409,'DESIGN_CHANGED','小屋刚刚有修改，请重新查看后再发布。');
+   }
    const valid=validate(me.accountKey,saved.entries),room=valid.archive.estate.rooms.find(item=>item.id===roomId);if(!room)throw fail(404,'ROOM_NOT_FOUND','这层楼还没有建好');
-   const snapshot=createPublishedDesign(snapshotRoom(room,{storageKey:me.accountKey,legacyLayout:roomId==='room-1'?saved.entries[me.accountKey]:undefined})),raw=JSON.stringify(snapshot);
+   const snapshot=designForPublication(snapshotRoom(room,{storageKey:me.accountKey,
+     legacyLayout:roomId==='room-1'?saved.entries[me.accountKey]:undefined}),{includeRoomName,includeDrawings});
+   const raw=JSON.stringify(snapshot);
    if(Buffer.byteLength(raw)>2*1024*1024)throw fail(413,'DESIGN_TOO_LARGE','装修内容太大，请减少手绘后再分享');
    const [existing]=await connection.execute('SELECT design_code,revision,updated_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) expired FROM social_room_designs WHERE owner_key=? AND room_id=?',[me.accountKey,roomId]);let code,revision;
    if(existing[0]?.expired)await withdrawDesign(connection,me.accountKey,roomId,{managed:managedSharing,life:withGallery});

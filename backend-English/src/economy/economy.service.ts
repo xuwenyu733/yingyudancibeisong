@@ -16,10 +16,11 @@ export class EconomyService {
 
   async getWallet(parent: ParentUser,cursor?:string) {
     const child = await this.requireChild(parent);
-    const {balance,rows}=await this.wallets.balanceAndLedger(child.id,cursor);
+    const {balance,rows,latestLedgerId}=await this.wallets.balanceAndLedger(child.id,cursor);
     return {
       childId: child.id,
       balance,
+      latestLedgerId,
       ledger: rows.slice(0,30),
       nextLedgerCursor: rows.length>30?rows[29].id:undefined,
       roomStyle: await this.shop.roomStyle(child.id),

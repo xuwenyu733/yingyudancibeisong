@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { bookLabel, streakMessage, activityHeight, studyMinutes } from '../utils/learning-copy'
-import { batchHint, dailyHeading, pacedGoal, studyAction } from '../utils/today-plan'
+import { batchHint, dailyHeading, homeWorkload, studyAction } from '../utils/today-plan'
 import { practiceHome } from '../utils/practice-home'
 import { gradeTheme } from '../../../packages/design-system/grade'
 import { changedPlan, createContinuityMonitor } from '../utils/continuity';
@@ -63,17 +63,7 @@ watch([hub, () => route.query.section], ([component, section]) => {
 const session = useSessionStore()
 
 const isJunior = computed(() => (task.value?.child?.grade || 0) >= 7)
-const newToday = computed(() => {
-  if (!task.value) return 0
-  if (task.value.introducedToday != null) return task.value.introducedToday
-  return task.value.newRemaining === undefined
-    ? task.value.studiedToday
-    : Math.max(0, task.value.dailyLimit - task.value.newRemaining)
-})
-const progress = computed(() => {
-  const limit = dailyGoal.value || 1
-  return Math.min(100, Math.round((newToday.value / limit) * 100))
-})
+const workload = computed(()=>homeWorkload(task.value,homePractice.value.current))
 const localDraft = ref(readPractice('normal||today|'))
 const localChoices = ref(localPracticeChoices())
 const lastRecap = ref(readPracticeRecap())
@@ -109,7 +99,6 @@ watch([routeUnits,()=>task.value?.unit?.id],async ([list,active],[previous,prior
     if(rect.bottom>box.bottom||rect.top<box.top)pane.scrollTop+=rect.top-box.top-(box.height-rect.height)/2
   }
 })
-const dailyGoal = computed(() => task.value?.suggestedNew ?? task.value?.dailyLimit ?? 0)
 const weeklyCount = computed(() => weekly.value?.studiedCount ?? 0)
 const greeting = computed(() => {
   const name = task.value?.child?.nickname || '小朋友'
@@ -361,16 +350,17 @@ function openRecap() {
             <span class="tag green">{{ homePractice.tag || (dueCount ? '今日任务' : task?.textbook ? bookLabel(task.textbook) : '今日任务') }}</span>
             <h2>
               {{
-                dailyHeading(task, canStart) || localDraft?.title || (isJunior
+                dailyHeading(task, canStart,homePractice.current) || localDraft?.title || (isJunior
                   ? task?.unit?.title || '今日单词练习'
                   : task?.unit?.title || '今天一起学单词')
               }}
             </h2>
-            <p class="muted">
-              {{ pacedGoal(task) ? '今日建议' : '今日新词目标' }} {{ dailyGoal }}{{ pacedGoal(task) ? ' 个新词' : ' 个' }}，已学 {{ newToday }} 个
-            </p>
-            <span class="muted" v-if="dueCount">新词进度，复习另外记录</span>
-            <div class="progress"><span class="wq-fill" :style="{ width: progress + '%' }" /></div>
+            <p class="muted">{{ workload.text }}</p>
+            <span class="muted" v-if="workload.review">{{ workload.review }}</span>
+            <div v-if="workload.goal" class="progress" role="progressbar" aria-label="今日新词进度"
+              aria-valuemin="0" :aria-valuenow="workload.value" :aria-valuemax="workload.goal">
+              <span class="wq-fill" :style="{ width: workload.progress }" />
+            </div>
             <p v-if="homePractice.current" class="muted batch-hint">{{ practiceReturnLabel(homePractice.current) }}</p>
             <p v-else-if="!localDraft && batchHint(task)" class="muted batch-hint">{{ batchHint(task) }}</p>
             <div class="hero-actions">
@@ -394,11 +384,11 @@ function openRecap() {
           <div class="route-scroll" tabindex="0" aria-label="单元列表" role="region">
             <ol>
               <li v-for="(unit, index) in routeUnits" :key="unit.id" :class="{ current: task?.unit?.id === unit.id }">
-                <button class="route-select" type="button" @click="showHub('units', unit.id)">
+                <button class="route-select" type="button" :aria-current="task?.unit?.id === unit.id ? 'step' : undefined" @click="showHub('units', unit.id)">
                   <span class="dot">{{ unit.order ?? index + 1 }}</span>
                   <span class="unit-details">
                     <strong>{{ unit.title }}</strong>
-                    <small>已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : '' }}</small>
+                    <small>已学 {{ unit.learnedCount || 0 }} / {{ unit.wordCount }} 词{{ unit.unitTest?.status === 'done' ? ' · 已测试' : unit.unitTest?.status === 'started' ? ' · 待交卷' : '' }}</small>
                   </span>
                   <span aria-hidden="true">›</span>
                 </button>

@@ -63,8 +63,8 @@ export function validateCompanion(value){
   result.ageMode=pick(value.ageMode||'kindergarten',['kindergarten','primary','junior']);
   result.voiceLanguage=pick(value.voiceLanguage||'zh-CN',['zh-CN','en-US','ja-JP']);
   result.voiceStyle=pick(value.voiceStyle||'gentle',['gentle','bright']);
-  if('homeFriendLimit'in value){if(!Number.isInteger(value.homeFriendLimit)||value.homeFriendLimit<1||value.homeFriendLimit>3)throw new TypeError('好朋友进家上限需为 1–3 位');result.homeFriendLimit=value.homeFriendLimit;}
-  if('friendNames'in value){if(!Array.isArray(value.friendNames)||value.friendNames.length>8)throw new TypeError('好朋友名单需为 8 位以内的名字列表');result.friendNames=normalizeFriendNames(value.friendNames);}
+  if('homeFriendLimit'in value){if(!Number.isInteger(value.homeFriendLimit)||value.homeFriendLimit<1||value.homeFriendLimit>3)throw new TypeError('每天自动播放 1–3 条故事');result.homeFriendLimit=value.homeFriendLimit;}
+  if('friendNames'in value){if(!Array.isArray(value.friendNames)||value.friendNames.length>8)throw new TypeError('请把故事角色名单控制在 8 位以内');result.friendNames=normalizeFriendNames(value.friendNames);}
   result.learningProgress=validateLearningProgress(value.learningProgress);
   result.weather=validateWeather(value.weather);
   result.wallDrawing=validateFurnitureDrawing(value.wallDrawing);
@@ -93,20 +93,34 @@ export function validateCompanion(value){
 }
 export function createCompanionStore({adapter=null,key='pet-room'+COMPANION_SUFFIX,now=()=>new Date(),random=Math.random}={}){
   let state=defaultCompanion(),invalid=null;
-  function read(){if(!adapter)return copy(state);const raw=adapter.getItem(key);if(raw===null)return defaultCompanion();if(typeof raw!=='string'||raw.length>450000)throw new TypeError('伙伴手册无法读取');return validateCompanion(JSON.parse(raw));}
+  let cachedRaw;
+  function decode(raw){
+    if(raw===null)return defaultCompanion();
+    if(typeof raw!=='string'||raw.length>450000)throw new TypeError('伙伴手册无法读取');
+    return validateCompanion(JSON.parse(raw));
+  }
+  function read(){return adapter?decode(adapter.getItem(key)):copy(state);}
+  function refresh(){
+    if(!adapter||invalid)return;
+    try{
+      const raw=adapter.getItem(key);
+      if(raw!==cachedRaw||typeof raw==='undefined'){state=decode(raw);cachedRaw=raw;}
+    }catch(error){invalid=error.message;}
+  }
   try{state=read();}catch(error){invalid=error.message;}
   function change(operation){
     if(invalid)return {ok:false,code:'COMPANION_INVALID',message:`伙伴手册暂时打不开：${invalid}`};
     const release=acquireStorageLock(adapter,[key]);if(!release)return {ok:false,code:'BUSY',message:'宝贝正在收拾手册，请稍等一下'};
-    try{const candidate=read(),detail=operation(candidate)||{},validated=validateCompanion(candidate);if(adapter){const raw=JSON.stringify(validated),result=adapter.setItem(key,raw);if(result?.then)throw new TypeError('伙伴手册需要同步存储');if(adapter.getItem(key)!==raw)throw new Error('存储没有保留写入');}state=validated;return {ok:true,...detail,companion:copy(state)};}catch(error){return {ok:false,code:'COMPANION_SAVE_FAILED',message:`这次还没记住：${error.message}`};}finally{release();}
+    try{const candidate=read(),detail=operation(candidate)||{},validated=validateCompanion(candidate);if(adapter){const raw=JSON.stringify(validated),result=adapter.setItem(key,raw);if(result?.then)throw new TypeError('伙伴手册需要同步存储');if(adapter.getItem(key)!==raw)throw new Error('存储没有保留写入');cachedRaw=raw;}state=validated;return {ok:true,...detail,companion:copy(state)};}catch(error){return {ok:false,code:'COMPANION_SAVE_FAILED',message:`这次还没记住：${error.message}`};}finally{release();}
   }
-  function update(patch){return change(candidate=>{assertJSON(patch);if(!plain(patch))throw new TypeError('设置内容有误');const allowed=['petName','roomName','sound','outfit','theme','roomArt','studioSteps','nightMode','surprises','tourDone','voiceEnabled','ageMode','voiceLanguage','voiceStyle','homeFriendLimit','friendNames','weather'];for(const k of Object.keys(patch)){if(!allowed.includes(k))throw new TypeError('这个设置不能直接修改');if(['sound','outfit','weather'].includes(k)&&!plain(patch[k]))throw new TypeError('设置内容有误');if(k==='homeFriendLimit'&&(!Number.isInteger(patch[k])||patch[k]<1||patch[k]>3))throw new TypeError('好朋友进家上限需为 1–3 位');if(k==='friendNames'){if(!Array.isArray(patch[k])||patch[k].length>8)throw new TypeError('好朋友名单需为 8 位以内的名字列表');candidate[k]=normalizeFriendNames(patch[k]);}else candidate[k]=['sound','outfit','weather'].includes(k)?{...candidate[k],...patch[k]}:patch[k];}return {message:'记住啦，这是我们的小秘密～'};});}
+  function update(patch){return change(candidate=>{assertJSON(patch);if(!plain(patch))throw new TypeError('设置内容有误');const allowed=['petName','roomName','sound','outfit','theme','roomArt','studioSteps','nightMode','surprises','tourDone','voiceEnabled','ageMode','voiceLanguage','voiceStyle','homeFriendLimit','friendNames','weather'];for(const k of Object.keys(patch)){if(!allowed.includes(k))throw new TypeError('这个设置不能直接修改');if(['sound','outfit','weather'].includes(k)&&!plain(patch[k]))throw new TypeError('设置内容有误');if(k==='homeFriendLimit'&&(!Number.isInteger(patch[k])||patch[k]<1||patch[k]>3))throw new TypeError('每天自动播放 1–3 条故事');if(k==='friendNames'){if(!Array.isArray(patch[k])||patch[k].length>8)throw new TypeError('请把故事角色名单控制在 8 位以内');candidate[k]=normalizeFriendNames(patch[k]);}else candidate[k]=['sound','outfit','weather'].includes(k)?{...candidate[k],...patch[k]}:patch[k];}return {message:'设置已保存。'};});}
   function grant(candidate,{id,name,kind,days=null},date){if(candidate.rewards.some(r=>r.id===id))return false;candidate.rewards.push({id,name,kind,at:date.toISOString(),expiresAt:days?new Date(date.getTime()+days*86400000).toISOString():null});return true;}
   return {
     savePhoto(photo){return change(candidate=>{const valid=validatePhoto(photo);if(candidate.photos.some(item=>item.id===valid.id))return {unchanged:true};if(candidate.photos.length>=6)throw new TypeError('相册最多留6张照片，请先导出或删除一张');candidate.photos.push(valid);return {photo:valid,message:'这一刻，收藏进相册啦！'};});},
     removePhoto(id){return change(candidate=>{if(!safeKey(id))throw new TypeError('照片编号有误');candidate.photos=candidate.photos.filter(item=>item.id!==id);return {message:'照片已移出相册'};});},
     saveWallDrawing(drawing){return change(candidate=>{candidate.wallDrawing=validateFurnitureDrawing(drawing);return {message:'小作品已经贴在涂鸦墙啦！'};});},
-    getState(){try{if(adapter&&!invalid)state=read();}catch(error){invalid=error.message;}return {...copy(state),valid:!invalid,error:invalid};},
+    getState(){refresh();return {...copy(state),valid:!invalid,error:invalid};},
+    getRewards(){refresh();return state.rewards.map(reward=>({...reward}));},
     update,
     replace(value){let valid;try{valid=validateCompanion(value);}catch(error){return {ok:false,message:error.message};}return change(candidate=>{for(const k of Object.keys(candidate))delete candidate[k];Object.assign(candidate,valid);});},
     customize(id,patch){if(!safeKey(id))return {ok:false,message:'这件家具还不能装扮哦'};return change(candidate=>{candidate.furnitureStyles[id]={...candidate.furnitureStyles[id],...furnitureStyle(patch)};return {message:'哇，是你设计的专属家具！'};});},

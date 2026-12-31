@@ -1,4 +1,16 @@
 const restrictions=new WeakMap();
+const lifeScopes=new WeakMap();
+
+// Only the real panel that owns the activity may advance its tutorial. Never
+// attach a household storage key to a window event's public detail object.
+export function notifyLifeSuccess(win,type,scope){
+ const event=new win.CustomEvent('room-life-success',{detail:{type}});
+ if(scope)lifeScopes.set(event,scope);
+ try{win.dispatchEvent(event);}finally{lifeScopes.delete(event);}
+}
+export function matchesLifeSuccess(event,scope){
+ return Boolean(scope)&&lifeScopes.get(event)===scope;
+}
 
 /** Coordinate room controls across foreground, overlays and async commands. */
 export function setRoomInteractivity(doc,api,source,restricted){

@@ -67,7 +67,7 @@ export class MissionService {
     const defs = await this.prisma.dailyTaskDef.findMany({
       where: { OR:[{active:true},{claims:{some:receiptScope}}] },
       include:{claims:{where:receiptScope, select:{snapshot:true,reward:true}}},
-      orderBy: { sort: 'asc' },
+      orderBy: [{ sort: 'asc' }, { id: 'asc' }],
     });
     const {progressMap, remainingReviews, picks} = await this.prisma.$transaction(async db=>{
       const progressMap=await this.computeProgress(childId,day,db);

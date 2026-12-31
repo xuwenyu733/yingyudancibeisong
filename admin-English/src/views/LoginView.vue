@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
+import { staffPage } from '../staff-scope'
 
 const session = useSessionStore()
 const router = useRouter()
@@ -40,7 +41,7 @@ async function submit() {
     await session.login(username.value.trim(), password.value, temporary.value)
     const next = String(route.query.next || '')
     await router.replace(
-      ['/dashboard', '/catalog', '/shop', '/tasks', '/users', '/orders', '/admins', '/audits'].includes(next)
+      staffPage(session.user?.role, next)
         ? next
         : '/dashboard',
     )

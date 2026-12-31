@@ -39,7 +39,7 @@ export interface ProfileState {
   levelInfo:{current:number;next:number;reached:boolean;intoLevel:number;need:number;progress:number};
   badges:ProfileBadge[];levelBadges:ProfileLevelBadge[];balance:number;valid:boolean;error:{code:string;message:string}|null;unlocked?:string[];
   /** 补签卡：本月已用次数与单次价格，v2.7/batch1 */
-  makeups:MakeupsState;makeupCost:number;
+  makeups:MakeupsState;makeupCost:number;calendarZone?:string;
 }
 export interface RoomAPI {
   playWithPet(kind:'nuzzle'|'cheer'|'ball'|'snack',options?:{recipe?:'cookies'|'juice'|'tea'}):{ok:boolean;message?:string};
@@ -101,7 +101,7 @@ export interface RoomAPI {
   importLayout(layout:LayoutData|string,options?:{persist?:boolean}):{ok:boolean;reason?:string};getFurniture(id:string):unknown;dispose():void;
   getProfile():{ok:boolean;code?:string;message?:string;profile?:ProfileState};
   /** 补签昨天（花 makeupCost 积分，每月限 3 次），v2.7/batch1 */
-  makeUpCheckIn():MaybeAsync<{ok:boolean;code?:string;message?:string;makeup?:string;streak?:number;totalCheckIns?:number;pointsApplied?:boolean;cost?:number;balance?:number;stretched?:boolean;unchanged?:boolean}>;
+  makeUpCheckIn(expectedDate?:string):MaybeAsync<{ok:boolean;code?:string;message?:string;makeup?:string;streak?:number;totalCheckIns?:number;pointsApplied?:boolean;cost?:number;balance?:number;stretched?:boolean;unchanged?:boolean}>;
   /** 导出存档快照 JSON（格式见 archive.mjs），v2.7/batch1 */
   exportArchive():{ok:boolean;code?:string;message?:string;archive?:{format:number;version:string;exportedAt:string;meta:Record<string,unknown>;profile:Record<string,unknown>;economy:Record<string,unknown>}};
   /** 校验并写入存档（重新挂载后生效），v2.7/batch1 */

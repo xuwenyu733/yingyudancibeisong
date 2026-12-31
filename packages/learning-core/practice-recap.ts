@@ -10,7 +10,7 @@ export const repeatedReviewNote =
 
 export type CorrectionSupport = 'independent' | 'choice' | 'hint' | 'reading';
 export interface PracticeCorrection { wordId: string; support: CorrectionSupport; exercise?: PracticeExercise }
-export interface RecapWord { unavailable?:boolean;audioUrl?:string;wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; usageCue?: string; answerCue?: string }
+export interface RecapWord { unavailable?:boolean;audioUrl?:string;wordId: string; spelling: string; meaning: string; exercise: PracticeExercise; userAnswer: string; contextAnswer?: string; usageCue?: string; answerCue?: string }
 
 export interface PracticeRecap {
   sessionId: string;
@@ -29,7 +29,7 @@ export interface PracticeRecap {
 
 export const validPracticeReceipt = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-import { matchesPracticeSpelling } from './learning-drills';
+import { contextTarget, matchesPracticeSpelling } from './learning-drills';
 export { matchesPracticeSpelling };
 
 import { spellingFeedback } from './spelling-feedback';
@@ -38,6 +38,10 @@ export { spellingFeedback };
 
 export function reviewMistake(item: RecapWord) {
   if (!['write', 'dictation', 'context', 'tiles'].includes(item.exercise)) return '';
+  if (item.exercise === 'context' && item.contextAnswer) {
+    const tip = spellingFeedback(item.userAnswer, item.contextAnswer, true, true);
+    return tip || '这道题只填「' + item.contextAnswer + '」，不用抄写整条短语。';
+  }
   const alternative = alternateFormHint({ ...item, id:item.wordId }, item.userAnswer);
   if (alternative) return alternative;
   if (item.usageCue && item.answerCue) {
@@ -76,7 +80,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
     const response = draft.answers[index];
     if (response?.wordId !== word.id || typeof response.answer !== 'string') continue;
     const correct = ['spell','write','context','dictation','tiles'].includes(word.exercise)
-      ? matchesPracticeSpelling(response.answer,word.exercise==='context'?(word.contextAnswer||word.spelling):word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles',
+      ? matchesPracticeSpelling(response.answer,word.exercise==='context'?contextTarget(word):word.spelling,word.meaning,word.exercise === 'write',word.exercise !== 'tiles',
         word.exercise === 'context' ? word.contextPrompt : undefined) : response.answer.trim() === word.meaning.trim();
     if (correct) {
       const evidence = practiceEvidence(word,response);
@@ -86,6 +90,7 @@ export function practiceRecap(draft: PracticeDraft, result: SessionResult): Prac
       const contrast = word.usageContrasts?.find(other => matchesPracticeSpelling(response.answer, other.spelling, word.meaning));
       wrongs.push({
         wordId:word.id, audioUrl:word.audioUrl,spelling:word.spelling, meaning:word.meaning+(word.contextAnswer?' · 本次填空 '+word.contextAnswer:''), exercise:word.exercise, userAnswer:response.answer,
+        ...(word.contextAnswer ? { contextAnswer:contextTarget(word) } : {}),
         ...(word.usageCue ? {usageCue:word.usageCue} : {}), ...(contrast ? {answerCue:contrast.cue} : {}),
       });
       wrongWords.set(word.id,word);

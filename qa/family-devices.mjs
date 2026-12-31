@@ -20,7 +20,7 @@ for(const mobile of [false,true])test((mobile?'H5':'PC')+' other logins: cursor,
     hasTouch:mobile,isMobile:mobile,storageState:{cookies:[],origins:[{origin,localStorage:[
       {name:'wq_token',value:token},{name:key,value:child.id}
     ]}]}});
-  let devices=[me,login('tail'),login('next'),login('last')];
+  let devices=[{...me,alias:'书房平板',lastSeenAt:'invalid'},login('tail'),login('next'),login('last')];
   let stamp='a'.repeat(64);
   const writes=[],pages=[];
   await context.route('**/*',async route=>{
@@ -74,7 +74,18 @@ for(const mobile of [false,true])test((mobile?'H5':'PC')+' other logins: cursor,
     await inputs.nth(1).fill('only-for-tests-123');
   };
   await press('查看登录设备');
+  await btn(/已显示 2 \/ 4 次登录/).waitFor();
+  assert.match(await page.locator('.device-row').first().innerText(),/设备类型\s*设备本机/);
+  assert.match(await page.locator('.device-row').first().innerText(),/时间待核对/);
+  assert.doesNotMatch(await page.locator('.device-row').first().innerText(),/NaN/);
   await press('让这次登录退出');
+  await fill();
+  await press('收起登录设备');
+  assert.equal(await page.locator('.device-row').count(),0);
+  assert.equal(await page.locator('.device-fields input:visible').count(),0);
+  await press('查看登录设备');
+  await press('让这次登录退出');
+  assert.equal(await page.locator('.device-fields:visible input').nth(1).inputValue(),'');
   await fill();await press('确认退出这次登录');
   await btn('设备next').waitFor();
   await press(/更多登录记录/);await btn('设备last').waitFor();
@@ -90,6 +101,7 @@ for(const mobile of [false,true])test((mobile?'H5':'PC')+' other logins: cursor,
   assert.equal(await page.locator('.device-fields:visible').count(),0);
   await press(/退出其他所有登录/);await fill();await press('确认只保留当前登录');
   await btn('已核对，只保留当前登录。').waitFor();
+  await btn(/目前只有这次登录/).waitFor();
   assert.deepEqual(writes,['tail','b'.repeat(64),'c'.repeat(64)]);
   assert.equal(await page.locator('.device-row').count(),1);
   assert.deepEqual(errors,[]);

@@ -1,9 +1,11 @@
-import {requireSharing,socialName} from './room-privacy.mjs';
+import {requireSharing,socialName,learner} from './room-privacy.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {requestWindow} from './request-window.mjs';
-import {databaseNow} from './database-clock.mjs';
+import {databaseNow,postCutoff,postLifetimeSeconds} from './database-clock.mjs';
+const civilMillis='UNIX_TIMESTAMP(created_at)*1000';
+const toInstant=value=>new Date(Number(value)).toISOString();
 const parse=value=>typeof value==='string'?JSON.parse(value):value;
 const fail=(status,message,code='LIFE_REJECTED')=>Object.assign(new Error(message),{status,code});
 const title=value=>{if(typeof value!=='string')throw fail(400,'请填写作品标题');const text=value.trim().replace(/[<>\u0000-\u001f]/g,'');if(!text||[...text].length>40)throw fail(400,'标题需要1至40个字');return text;};
@@ -12,41 +14,53 @@ const hash=value=>createHash('sha256').update(JSON.stringify(Object.fromEntries(
 const schema={
  'focus-challenge':['id'],'claim-challenge':['id'],'collect-stamp':['id'],'feed-pet':['id'],
  'starter-kit':[],'practice-craft':['id'],'accept-quest':['id'],'claim-quest':['id'],'claim-set':['id'],craft:['id'],'buy-material':['id','quantity'],plant:['slot','crop'],water:['slot'],harvest:['slot'],cook:['id'],deliver:['id'],'choose-job':['id'],'claim-career':['id'],'wear-career':['id'],'story-next':['choice','photoId'],
- 'photo-save':['title','image','draftId','phraseId'],'photo-delete':['id'],'publish':['photoId','title','theme'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
+ 'photo-save':['title','image','draftId','phraseId'],'photo-delete':['id'],'publish':['photoId','title','theme','designCode'],'post-delete':['id'],reaction:['id','reaction'],favorite:['id','enabled'],'restore-rewards':[],
 };
-export async function createRoomLifeService(pool,{repository,validate,sourceRoot,clock,managedSharing=false}={}){
+export async function createRoomLifeService(pool,{repository,validate,sourceRoot,clock,managedSharing=false,designCodes=true}={}){
  const load=name=>import(pathToFileURL(resolve(sourceRoot,name)).href);
- const [{LIFE_CATALOG:catalog},{newLifeState,validateLifeState,applyLifeAction},{createEstateStore},{createEconomy,SHOP_CATALOG,BUILTIN_STORAGE},{createCompanionStore,COMPANION_SUFFIX},{giftSku}]=await Promise.all(['life-catalog.mjs','life-engine.mjs','estate-state.mjs','economy.mjs','companion-state.mjs','gift-catalog.mjs'].map(load));
+ const [{LIFE_CATALOG:catalog},{newLifeState,validateLifeState,applyLifeAction},{createEstateStore},{createEconomy,placedFurnitureKinds},{createCompanionStore,COMPANION_SUFFIX},{giftSku}]=await Promise.all(['life-catalog.mjs','life-engine.mjs','estate-state.mjs','economy.mjs','companion-state.mjs','gift-catalog.mjs'].map(load));
  const {HOME_CHALLENGES,evaluateHomeChallenge}=await load('room-adventures.mjs');
- const movable=new Set(SHOP_CATALOG.filter(x=>x.category!=='flooring').map(x=>x.sku));
  const now=c=>clock?clock():databaseNow(c);
  async function initialize(c,account){await c.execute('INSERT IGNORE INTO room_life_accounts(account_key,state) VALUES(?,?)',[account,JSON.stringify(newLifeState())]);}
  function homeContext(account,home,roomId){
   if(!home.entries)throw fail(409,'请先打开仓鼠屋，等待装修同步完成');const saved=validate(account,home.entries).archive,estate=saved.estate;
   const room=estate.rooms.find(x=>x.id===(roomId||estate.activeRoomId));if(!room||room.id!==estate.activeRoomId)throw fail(409,'楼层已切换，请重新打开生活面板');
   const stored=new Set(room.scene.stored),owned=estate.bank.owned;
-  return {archive:saved,room,owned,placed:[...BUILTIN_STORAGE.map(x=>x.id),...owned.filter(x=>movable.has(x))].filter(x=>!stored.has(x)),hasDrawing:!!room.companion.wallDrawing?.strokes?.length};
+  return {archive:saved,room,owned,placed:placedFurnitureKinds(owned,stored),hasDrawing:!!room.companion.wallDrawing?.strokes?.length};
  }
  async function readState(account,{connection=pool,album=false,receipt}={}){
   if(receipt!=null&&!key(receipt))throw fail(400,'请核对操作编号。');
   await initialize(connection,account);
   const [rows]=await connection.execute('SELECT revision,state FROM room_life_accounts WHERE account_key=?',[account]),state=validateLifeState(parse(rows[0].state));
-  const [photos]=await connection.execute('SELECT photo_id id,room_id roomId'+(album?',title,image,created_at createdAt':'')+' FROM room_life_photos WHERE owner_key=? ORDER BY created_at DESC,photo_id DESC',[account]);
+  const [photos]=await connection.execute('SELECT photo_id id,room_id roomId'+(album?',title,image,'+civilMillis+' createdAt':'')+' FROM room_life_photos WHERE owner_key=? ORDER BY created_at DESC,photo_id DESC',[account]);
+  let sharingAllowed;
   if(album){
-   const [live]=await connection.execute('SELECT post_id postId,photo_id photoId, DATE_ADD(created_at,INTERVAL 7 DAY) expiresAt FROM room_life_posts WHERE owner_key=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 DAY)',[account]);
+   const [policy]=learner(account)&&managedSharing
+     ?await connection.execute('SELECT enabled FROM room_share_policy WHERE account_key=?',[account]):[[]];
+   sharingAllowed=!learner(account)||!!policy[0]?.enabled;
+   const [designs]=sharingAllowed&&designCodes&&photos.length
+     ?await connection.execute('SELECT room_id roomId,design_code code FROM social_room_designs WHERE owner_key=? AND updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)',[account]):[[]];
+   const [live]=await connection.execute(
+    'SELECT post_id postId,photo_id photoId,('+civilMillis+'+?) expiresAt FROM room_life_posts WHERE owner_key=? AND created_at>'+postCutoff+' AND created_at<=CURRENT_TIMESTAMP(3)',
+    [postLifetimeSeconds*1000,account]);
    for(const photo of photos){
      const post=live.find(p=>p.photoId===photo.id);
-     if(post)Object.assign(photo,{postId:post.postId,expiresAt:post.expiresAt});
+     photo.createdAt=toInstant(photo.createdAt);
+     if(post)Object.assign(photo,{postId:post.postId,expiresAt:toInstant(post.expiresAt)});
+     if(!post){
+       const design=designs.find(d=>d.roomId===photo.roomId);
+       if(design)photo.availableDesignCode=design.code;
+     }
      if(state.phrases?.[photo.id])photo.phraseId=state.phrases[photo.id];
    }
   }
   const [receipts]=receipt?await connection.execute('SELECT 1 FROM room_life_requests WHERE account_key=? AND request_id=?',[account,receipt]):[[]];
   const home=await repository.load(account,{connection});let context=null;if(home.entries)context=homeContext(account,home);
   const roomPhotoCount=context?photos.filter(p=>p.roomId===context.room.id).length:0;const challenges=HOME_CHALLENGES.map(c=>evaluateHomeChallenge(c.id,{state,placed:context?.placed||[],roomArt:context?.room.companion.roomArt,hasDrawing:context?.hasDrawing,roomPhotoCount}));
-  return {ok:true,catalog,state,photos,albumLoaded:album,...(receipt?{recorded:receipts.length>0}:{}),challenges,roomName:context?.room.name||'',roomArt:context?.room.companion.roomArt||'original',lifeRevision:Number(rows[0].revision),homeRevision:home.revision,activeRoomId:context?.room.id||null,ownedFurniture:context?.owned||[],placedFurniture:context?.placed||[],serverNow:await now(connection)};
+  return {ok:true,catalog,state,photos,albumLoaded:album,...(album?{sharingAllowed}:{}),...(receipt?{recorded:receipts.length>0}:{}),challenges,roomName:context?.room.name||'',roomArt:context?.room.companion.roomArt||'original',lifeRevision:Number(rows[0].revision),homeRevision:home.revision,activeRoomId:context?.room.id||null,ownedFurniture:context?.owned||[],placedFurniture:context?.placed||[],serverNow:await now(connection)};
  }
  const permittedOwner=managedSharing?"(p.owner_key NOT LIKE 'learner-%' OR EXISTS (SELECT 1 FROM room_share_policy ps WHERE ps.account_key=p.owner_key AND ps.enabled=1))":"p.owner_key NOT LIKE 'learner-%'";
- const visibleSql=`p.created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) AND ${permittedOwner} AND (p.owner_key=? OR (EXISTS(SELECT 1 FROM social_friendships f WHERE f.state='accepted' AND ((f.user_a=? AND f.user_b=p.owner_key) OR (f.user_b=? AND f.user_a=p.owner_key))) AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=? AND b.peer_key=p.owner_key) OR (b.peer_key=? AND b.owner_key=p.owner_key))))`;
+ const visibleSql=`p.created_at>${postCutoff} AND p.created_at<=CURRENT_TIMESTAMP(3) AND ${permittedOwner} AND (p.owner_key=? OR (EXISTS(SELECT 1 FROM social_friendships f WHERE f.state='accepted' AND ((f.user_a=? AND f.user_b=p.owner_key) OR (f.user_b=? AND f.user_a=p.owner_key))) AND NOT EXISTS(SELECT 1 FROM social_blocks b WHERE (b.owner_key=? AND b.peer_key=p.owner_key) OR (b.peer_key=? AND b.owner_key=p.owner_key))))`;
  const visibility=account=>[account,account,account,account,account];
  async function visiblePost(c,account,id){if(!/^[a-f0-9]{32}$/.test(id||''))throw fail(400,'作品编号无效');const [rows]=await c.execute(`SELECT p.* FROM room_life_posts p WHERE p.post_id=? AND ${visibleSql}`,[id,...visibility(account)]);if(!rows.length)throw fail(404,'作品已删除，或你与作者尚未互为好友');return rows[0];}
  async function gallery(account,{page=0,favorites=false,cursor}={}){
@@ -57,10 +71,10 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
   if(cursor&&!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}_[0-9a-f]{32}$/.test(cursor))throw fail(400,'请刷新作品列表');
   const seek=cursor?' AND (p.created_at,p.post_id) < (?,?)':'';
   const params=cursor?cursor.split('_'):[];
-  const [posts]=await pool.execute(`SELECT DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s.%f') marker,p.post_id id,p.title,p.theme,p.image,p.owner_key authorKey,(SELECT d.design_code FROM social_room_designs d WHERE d.design_code=p.design_code AND d.owner_key=p.owner_key AND d.room_id=p.room_id AND d.updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)) designCode,p.room_id roomId,p.created_at createdAt,a.public_id authorId,a.display_name authorName,p.owner_key=? mine,(SELECT COUNT(*) FROM room_life_reactions r WHERE r.post_id=p.post_id) reactions,(SELECT reaction FROM room_life_reactions r WHERE r.post_id=p.post_id AND r.account_key=?) reaction,EXISTS(SELECT 1 FROM room_life_favorites f WHERE f.post_id=p.post_id AND f.account_key=?) favorite FROM room_life_posts p JOIN social_accounts a ON a.account_key=p.owner_key WHERE ${visibleSql}${filter} ${seek} ORDER BY p.created_at DESC,p.post_id DESC LIMIT 13 OFFSET ${cursor?0:page*12}`,[account,account,account,...args,...params]);
+  const [posts]=await pool.execute(`SELECT DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s.%f') marker,p.post_id id,p.title,p.theme,p.image,p.owner_key authorKey,GREATEST(0,ROUND((UNIX_TIMESTAMP(p.created_at)+${postLifetimeSeconds}-UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)))*1000)) remainingMs,${designCodes?"(SELECT d.design_code FROM social_room_designs d WHERE d.design_code=p.design_code AND d.owner_key=p.owner_key AND d.room_id=p.room_id AND d.updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY))":"NULL"} designCode,UNIX_TIMESTAMP(p.created_at)*1000 createdAt,a.public_id authorId,a.display_name authorName,p.owner_key=? mine,(SELECT COUNT(*) FROM room_life_reactions r WHERE r.post_id=p.post_id) reactions,(SELECT reaction FROM room_life_reactions r WHERE r.post_id=p.post_id AND r.account_key=?) reaction,EXISTS(SELECT 1 FROM room_life_favorites f WHERE f.post_id=p.post_id AND f.account_key=?) favorite FROM room_life_posts p JOIN social_accounts a ON a.account_key=p.owner_key WHERE ${visibleSql}${filter} ${seek} ORDER BY p.created_at DESC,p.post_id DESC LIMIT 13 OFFSET ${cursor?0:page*12}`,[account,account,account,...args,...params]);
   const more=posts.length>12;if(more)posts.pop();
   const nextCursor=more?posts.at(-1).marker+'_'+posts.at(-1).id:null;
-  return {ok:true,nextCursor,posts:posts.map(({authorKey,marker,...post})=>({...post,authorName:socialName(authorKey,post.authorId,post.authorName)})),page,pages:Math.max(1,Math.ceil(Number(counts[0].count)/12)),total:Number(counts[0].count)};
+  return {ok:true,nextCursor,posts:posts.map(({authorKey,marker,authorId,...post})=>({...post,createdAt:toInstant(post.createdAt),remainingMs:Number(post.remainingMs),authorName:socialName(authorKey,authorId,post.authorName)})),page,pages:Math.max(1,Math.ceil(Number(counts[0].count)/12)),total:Number(counts[0].count)};
  }
  async function act(account,input){
   if(!input||Object.getPrototypeOf(input)!==Object.prototype||Object.keys(input).some(x=>!['requestId','baseRevision','roomId','issuedAt','action'].includes(x))||!key(input.requestId)||input.requestId.startsWith('economy:')||!Number.isSafeInteger(input.baseRevision)||input.baseRevision<0)throw fail(400,'生活操作格式无效');
@@ -105,13 +119,22 @@ export async function createRoomLifeService(pool,{repository,validate,sourceRoot
      if(state.phrases)delete state.phrases[action.id];result.message=posts.affectedRows?'照片已删除，好友展厅中的作品也已撤下':'照片已删除';
     }else if(action.type==='publish'){
      await requireSharing(c,account,managedSharing);
-     await c.execute('DELETE FROM room_life_posts WHERE owner_key=? AND created_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)',[account]);
+     await c.execute('DELETE FROM room_life_posts WHERE owner_key=? AND created_at<='+postCutoff,[account]);
      if(!catalog.themes.some(x=>x.id===action.theme))throw fail(400,'请选择作品主题');
      const [photos]=await c.execute('SELECT * FROM room_life_photos WHERE photo_id=? AND owner_key=?',[String(action.photoId),account]);if(!photos.length)throw fail(404,'请先保存自己的摄影作品');
      const [existing]=await c.execute('SELECT post_id FROM room_life_posts WHERE owner_key=? AND photo_id=?',[account,action.photoId]);if(existing.length)throw fail(409,'这张作品已经发布，可以在展厅里查看');
      const [count]=await c.execute('SELECT COUNT(*) count FROM room_life_posts WHERE owner_key=?',[account]);if(Number(count[0].count)>=8)throw fail(400,'展厅最多发布8件作品，请先整理旧作品');
-     const [codes]=await c.execute('SELECT design_code FROM social_room_designs WHERE owner_key=? AND room_id=? AND updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY)',[account,photos[0].room_id]);
-     await c.execute('INSERT INTO room_life_posts(post_id,owner_key,photo_id,room_id,title,theme,image,design_code) VALUES(?,?,?,?,?,?,?,?)',[randomBytes(16).toString('hex'),account,action.photoId,photos[0].room_id,title(action.title),action.theme,photos[0].image,codes[0]?.design_code||null]);state.stats.published++;result.message='作品已发布，好友可见 7 天，随时可以撤下';
+     // Publishing a photo is not permission to attach the latest room.
+     // Only accept the exact still-live code explicitly selected by its owner.
+     let designCode=null;
+     if(action.designCode!==undefined){
+      if(!designCodes || typeof action.designCode!=='string' || !/^(?:\d{4}|s[0-9a-f]{24})$/.test(action.designCode))
+        throw fail(400,'请重新选择可以附上的装修码。');
+      const [codes]=await c.execute('SELECT design_code FROM social_room_designs WHERE owner_key=? AND room_id=? AND design_code=? AND updated_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) FOR UPDATE',[account,photos[0].room_id,action.designCode]);
+      if(!codes.length)throw fail(409,'装修码已变化，作品还没有发布。请重新打开相册核对。','DESIGN_UPDATED');
+      designCode=codes[0].design_code;
+     }
+     await c.execute('INSERT INTO room_life_posts(post_id,owner_key,photo_id,room_id,title,theme,image,design_code) VALUES(?,?,?,?,?,?,?,?)',[randomBytes(16).toString('hex'),account,action.photoId,photos[0].room_id,title(action.title),action.theme,photos[0].image,designCode]);state.stats.published++;result.message='作品已发布，好友可见 7 天，随时可以撤下';
     }else if(action.type==='post-delete'){
      const [deleted]=await c.execute('DELETE FROM room_life_posts WHERE post_id=? AND owner_key=?',[String(action.id),account]);if(!deleted.affectedRows)throw fail(404,'这件作品不存在或不属于你');result.message='作品已从展厅移除';
     }else if(action.type==='reaction'||action.type==='favorite'){

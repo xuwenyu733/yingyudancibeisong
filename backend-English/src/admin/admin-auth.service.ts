@@ -11,7 +11,7 @@ import {
   clearLoginFailures,
   recordLoginFailure,
 } from './admin-rate-limit';
-import { AdminRole, AdminTokenPayload, AdminUserRecord } from './admin.types';
+import { AdminRole, AdminTokenPayload, AdminUserRecord, isAdminRole } from './admin.types';
 import { FamilyLoginLimit } from '../auth/family-login-limit';
 import { hashPassword, isPublishedAdminPassword, verifyPassword } from './password';
 import { adminAuthSecret } from '../common/env';
@@ -48,13 +48,13 @@ export class AdminAuthService {
     });
     const published = process.env.NODE_ENV === 'production' && isPublishedAdminPassword(password);
     const valid = verifyPassword(password, user?.passwordHash ?? this.missingAccountHash);
-    if (!user || !user.enabled || published || !valid) {
+    if (!user || !user.enabled || !isAdminRole(user.role) || published || !valid) {
       recordLoginFailure(name);
       throw new UnauthorizedException('账号或密码错误');
     }
     clearLoginFailures(name);
     return {
-      token: this.sign(user.id, user.role as AdminRole, user.passwordHash, user.sessionRevision),
+      token: this.sign(user.id, user.role, user.passwordHash, user.sessionRevision),
       user: this.toPublic(user),
     };
   }
@@ -64,7 +64,7 @@ export class AdminAuthService {
     const user = await this.prisma.adminUser.findUnique({
       where: { id: payload.sub },
     });
-    if (!user || !user.enabled || user.role !== payload.role || (user.sessionRevision??0)!==(payload.sessionRevision??0) ||
+    if (!user || !user.enabled || !isAdminRole(user.role) || user.role !== payload.role || (user.sessionRevision??0)!==(payload.sessionRevision??0) ||
         !matchesSignature(payload.credentialTag, this.credentialTag(user.id, user.passwordHash))) {
       throw new UnauthorizedException('登录已失效');
     }

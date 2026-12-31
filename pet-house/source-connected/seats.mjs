@@ -6,6 +6,7 @@
  */
 import { Box3,Vector3 } from './vendor/three/three.module.js';
 import {createPath} from './navigation.mjs';
+import {MAX_ITEM_COPIES} from './inventory-key.mjs';
 
 export const SEATS = Object.freeze({
   sofa: Object.freeze({
@@ -41,9 +42,15 @@ export function fitSeat(root, id) {
  * 可浇水目标（花盆）。floor-pot 是房间自带的盆栽；shop-clover-planter 是商店购买后可摆放的四叶草盆栽。
  * 与座位一样用“局部 approach/facing”：落点与朝向随家具矩阵自动换算，商店盆栽被拖动/旋转后依然正确。
  */
+// Placement and watering use the exact instance ID (including a second pot
+// on another floor), while each copy shares the original model's geometry.
+const cloverAnchor=Object.freeze({approach:Object.freeze([0,0,.62]),facing:Object.freeze([0,0,-1])});
 export const WATER_TARGETS = Object.freeze({
   'floor-pot': Object.freeze({ approach: [0, 0, .50], facing: [0, 0, -1] }),
-  'shop-clover-planter': Object.freeze({ approach: [0, 0, .62], facing: [0, 0, -1] }),
+  'shop-clover-planter':cloverAnchor,
+  ...Object.fromEntries(Array.from({length:MAX_ITEM_COPIES-1},(_,index)=>[
+    'shop-clover-planter--copy-'+(index+2),cloverAnchor
+  ])),
 });
 
 /** 浇水面朝盆栽的站立点与朝向（世界坐标）。 */
@@ -103,6 +110,10 @@ function resolveApproach(root, id, fitted, {obstacles=[],bounds,from,petRadius=.
 export function resolveSeatApproach(root,id,options={}) {
   const fitted=fitSeat(root,id);if(!fitted)return null;
   return resolveApproach(root,id,fitted,options);
+}
+export function waterFacing(root,approach){
+  const center=root.getWorldPosition(new Vector3());
+  return Math.atan2(center.x-approach.x,center.z-approach.z);
 }
 export function resolveWaterApproach(root,id,options={}) {
   const fitted=fitWater(root,id);if(!fitted)return null;

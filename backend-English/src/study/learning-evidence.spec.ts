@@ -56,6 +56,10 @@ describe('learning evidence boundaries', () => {
     );
     expect(makeContextPrompt('water', 'I watered the new plants.')).toBeUndefined();
     expect(makeContextPrompt('water', 'water')).toBeUndefined();
+    expect(makeContextPrompt('can', "I can't find that bag.")).toBeUndefined();
+    expect(makeContextPrompt('shirt', 'I wear a T-shirt.')).toBeUndefined();
+    expect(makeContextPrompt('water', 'Please _____ the water.')).toBeUndefined();
+    expect(makeContextPrompt('water', 'She says “water” slowly.')).toBe('She says “_____” slowly.');
   });
 });
 

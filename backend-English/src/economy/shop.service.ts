@@ -24,7 +24,7 @@ export class ShopService {
   async listCatalog(childId: string) {
     const items = await this.prisma.shopItem.findMany({
       where: { active: true },
-      orderBy: { price: 'asc' },
+      orderBy: [{ price: 'asc' }, { id: 'asc' }],
     });
     const owned = await this.prisma.inventoryItem.findMany({
       where: { childId },
@@ -77,13 +77,14 @@ export class ShopService {
     const rows = await this.prisma.inventoryItem.findMany({
       where: { childId },
       include: { item: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { itemId: 'asc' }],
     });
     return {
       balance: await this.wallet.getBalance(childId),
       items: rows.map((row) => ({
         ...this.toPublicItem(row.item, true),
         equipped: row.equipped,
+        usable:supported(row.item),
         acquiredAt: row.createdAt.toISOString(),
       })),
     };
@@ -98,6 +99,7 @@ export class ShopService {
     const where = { childId_itemId: { childId, itemId } };
     const row = await db.inventoryItem.findUnique({ where, include: { item: true } });
     if (!row) throw new BadRequestException('还没有这个物品，先去商城兑换吧');
+    if (!supported(row.item)) throw new BadRequestException('这件旧物品仍在背包，当前版本暂不能使用。');
     if (!enabled && itemId !== 'lamp-night') throw new BadRequestException('这个物品不能关闭');
     if (row.item.category === 'outfit') {
       await db.inventoryItem.updateMany({

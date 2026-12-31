@@ -1,6 +1,6 @@
 import { pepWords } from '../data/pep-catalog';
 import { WORDS } from '../data/seed';
-import { publishedPronunciation, toPublicWord } from './word';
+import { gradedUsage, publishedPronunciation, toPublicWord } from './word';
 
 describe('locally edited school material', () => {
   it('selects the indexed sense and tense without changing teacher corrections', () => {
@@ -57,6 +57,24 @@ describe('locally edited school material', () => {
     expect(toPublicWord({ ...sun, id: 'teacher' }).usageContrasts).toBeUndefined();
   });
 
+  it('keeps closely overlapping classroom glosses separate before and after a written answer',()=>{
+    for(const [s,m,rival] of [
+      ['look after','照看','take care of'], ['depend on','依靠……','depend'],
+      ['disappoint','使……失望（动词）','let down'], ['factory','工厂','plant'],
+      ['say','说','speak'],['measure','测量','measurement'],
+    ]){
+      const match=pepWords.find(w=>w.spelling===s&&w.meaning===m)!;
+      const target=toPublicWord(match);
+      expect(target.usageCue).toMatch(/\p{Script=Han}/u);
+      expect(target.usageContrasts?.some(row=>row.spelling===rival)).toBe(true);
+      const graded=gradedUsage(target,rival);
+      expect(graded).toHaveProperty('answerCue',expect.stringMatching(/\p{Script=Han}/u));
+      expect(graded).not.toHaveProperty('answerCue',target.usageCue);
+      expect(gradedUsage({...target,usageCue:'老师调整过的线索'},rival)).not.toHaveProperty('answerCue');
+      expect(toPublicWord({...match,example:'My own classroom sentence.'}).usageCue).toBeUndefined();
+      expect(toPublicWord({...match,id:'independent-word'}).usageContrasts).toBeUndefined();
+    }
+  });
   it('links the actual words in the example to the exact lesson and excludes other edits', () => {
     const words = pepWords.map(toPublicWord);
     const changed = words.filter(word => !word.example.toLowerCase().includes(word.spelling.toLowerCase()));

@@ -8,11 +8,26 @@ const angle=(a,b,t)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t;
 const KINDS=new Set(['seat','sit','water','read','tea','light','lamp','star-lamp','rocket','greet']);
 
 /** Transient public visitors. No account, inventory or furniture objects are changed. */
-export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedMotion=false,getOwner=()=>null,planPath,resolveAction,clock=Date.now,onAction=()=>{}}){
+export function createVisitorScene({scene,doc,labelHost=null,selfId=null,ownerPosition=()=>null,getSize,canStand=()=>true,reducedMotion=false,getOwner=()=>null,planPath,resolveAction,clock=Date.now,onAction=()=>{}}){
  const group=new THREE.Group();group.name='room-live-visitors';scene.add(group);
  const people=new Map();let disposed=false;
  function notify(phase,item,action=item.action){if(action)onAction(phase,action,item.guest);}
+ // Project screen text in CSS pixels. Canvas-only integrations retain
+ // their previous 3D labels when no visible container is supplied.
+ const point3=new THREE.Vector3(),occupied=[];
  function label(guest,pet){
+  if(labelHost){
+   const tag=doc.createElement('span');
+   tag.className='visitor-screen-label';
+   tag.hidden=true;
+   const mine=guest.publicId===selfId;
+   tag.textContent=(mine?'我 · ':'')+pet.petName;
+   tag.setAttribute('role','note');
+   tag.setAttribute('aria-label',(mine?'自己的伙伴':String(guest.name||'朋友')+'的伙伴')+' · '+pet.petName);
+   tag.dataset.self=String(mine);
+   labelHost.appendChild(tag);
+   return tag;
+  }
   const canvas=doc.createElement('canvas');canvas.width=512;canvas.height=96;const ctx=canvas.getContext('2d');
   if(ctx){ctx.fillStyle='#fff9ed';ctx.fillRect(0,0,512,96);ctx.fillStyle='#4d675d';ctx.font='600 26px sans-serif';ctx.textAlign='center';ctx.fillText(`${Array.from(String(guest.name||'朋友')).slice(0,10).join('')} · ${pet.petName}`,256,60);}
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false}));sprite.scale.set(1.85,.35,1);sprite.position.y=pet.growthStage==='adult'?1.8:1.65;return sprite;
@@ -24,10 +39,61 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
   if(item.root.position.y>FLOOR+.05&&item.plan?.approach){item.exit={from:item.root.position.clone(),to:{...item.plan.approach,y:FLOOR},elapsed:0};item.phase='leaving-seat';}
   item.plan=null;
  }
- function remove(item){cancel(item);item.avatar.dispose();item.label.material.map.dispose();item.label.material.dispose();item.root.removeFromParent();}
+ function releaseLabel(label){
+  if(labelHost){label.remove();return;}
+  label.material.map.dispose();label.material.dispose();label.removeFromParent();
+ }
+ function remove(item){cancel(item);item.avatar.dispose();releaseLabel(item.label);item.root.removeFromParent();}
+ function projectLabels(lens,view,owner){
+  if(!labelHost||!people.size)return;
+  occupied.length=0;
+  if(owner)occupied.push(owner);
+  function project(item){
+   const tag=item.label;
+   if(!view||!item.root.visible){if(!tag.hidden)tag.hidden=true;return;}
+   const {w,h}=view;
+   point3.set(0,item.pet.growthStage==='adult'?1.5:1.34,0).applyMatrix4(item.root.matrixWorld).project(lens);
+   if(Math.abs(point3.x)>1||Math.abs(point3.y)>1||Math.abs(point3.z)>1){if(!tag.hidden)tag.hidden=true;return;}
+   const half=item.half;
+   let x=Math.round(Math.max(half+4,Math.min(w-half-4,(1+point3.x)*w/2)));
+   const initial=Math.round((1-point3.y)*h/2-3);
+   let y=initial;
+   // Keep the owner's and local player's tags first. Prefer a small
+   // horizontal nudge over stacking a name far from its own pet.
+   const conflict=()=>occupied.find(b=>Math.abs(b.x-x)<b.half+half+4&&Math.abs(b.y-y)<31);
+   let other=conflict();
+   if(other){
+    const next=other.x+(other.x>x?-1:1)*(half+other.half+5);
+    if(next>=half+4&&next<=w-half-4&&Math.abs(x-next)<=half+16)x=next;
+    other=conflict();
+    if(other)y=other.y-32;
+   }
+   if(y<25||y>h-4||initial-y>60||conflict()){if(!tag.hidden)tag.hidden=true;return;}
+   if(tag.hidden)tag.hidden=false;
+   if(item.labelX!==x||item.labelY!==y){
+    item.labelX=x;item.labelY=y;
+    tag.style.transform='translate('+x+'px,'+y+'px) translate(-50%,-100%)';
+   }
+   occupied.push({x,y,half});
+  }
+  const self=people.get(selfId);
+  if(self)project(self);
+  for(const item of people.values())if(item!==self)project(item);
+ }
+ function attachLabel(root,node){
+  if(!labelHost){root.add(node);return 0;}
+  // A bounded width independent of layout reads in the animation loop.
+  const half=Math.max(22,Math.min(64,Math.ceil(Array.from(node.textContent).length*7.5)+9));
+  node.style.maxWidth=2*half+'px';
+  return half;
+ }
+ function withoutVisitors(draw){
+  const visible=group.visible;group.visible=false;
+  try{return draw();}finally{group.visible=visible;}
+ }
  function create(guest,pet){
   const root=new THREE.Group();root.name='visitor-'+guest.publicId;root.userData.visitorId=guest.publicId;group.add(root);
-  const sprite=label(guest,pet);root.add(sprite);return {root,label:sprite,avatar:createVisitorAvatar({root,scene,doc,pet,reducedMotion}),pet,guest,visual:JSON.stringify([pet,guest.name]),phase:'idle',action:null,lastActionId:null,route:[],exit:null,plan:null,lastFrameAt:clock()};
+  const sprite=label(guest,pet),half=attachLabel(root,sprite);return {root,label:sprite,half,avatar:createVisitorAvatar({root,scene,doc,pet,reducedMotion}),pet,guest,visual:JSON.stringify([pet,guest.name]),phase:'idle',action:null,lastActionId:null,route:[],exit:null,plan:null,lastFrameAt:clock()};
  }
  function changeAppearance(item,guest,pet){
   // A public name change updates just the label. A new avatar uses the same
@@ -36,8 +102,8 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
    cancel(item);item.avatar.dispose();
    item.avatar=createVisitorAvatar({root:item.root,scene,doc,pet,reducedMotion});
   }
-  item.label.material.map.dispose();item.label.material.dispose();item.label.removeFromParent();
-  item.label=label(guest,pet);item.root.add(item.label);item.pet=pet;item.visual=JSON.stringify([pet,guest.name]);
+  releaseLabel(item.label);
+  item.label=label(guest,pet);item.half=attachLabel(item.root,item.label);item.labelX=item.labelY=null;item.pet=pet;item.visual=JSON.stringify([pet,guest.name]);
  }
  function safe(p,size){return Math.abs(p.x)<=size.width/2-.25&&Math.abs(p.z)<=size.depth/2-.25&&canStand(p.x,p.z);}
  function route(from,to,action,guest){
@@ -78,10 +144,20 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
     retained.add(item);used.push(item.root.position);
    }
   }
+  const host=ownerPosition();
+  if(point(host))used.push(host);
   for(const[index,{guest,item}]of activeGuests.entries()){
    if(!retained.has(item)){
     if(item.action)cancel(item);let p;
-    for(let row=0;row<9&&!p;row++)for(let col=0;col<9;col++){const candidate={x:(col-4)*Math.min(.7,(size.width-1)/9),z:size.depth/2-.7-row*.65};if(safe(candidate,size)&&used.every(o=>Math.hypot(candidate.x-o.x,candidate.z-o.z)>.6)){p=candidate;break;}}
+    // A free entry area is usually wider than the actors. Spread the
+    // first few arrivals out before trying tighter gaps in a crowded room.
+    for(const gap of [1.3,.85,.6]){
+     for(let row=0;row<9&&!p;row++)for(let col=0;col<9;col++){
+      const candidate={x:(col-4)*Math.min(.7,(size.width-1)/9),z:size.depth/2-.7-row*.65};
+      if(safe(candidate,size)&&used.every(o=>Math.hypot(candidate.x-o.x,candidate.z-o.z)>gap)){p=candidate;break;}
+     }
+     if(p)break;
+    }
     p||={x:Math.max(-size.width/2+.3,Math.min(size.width/2-.3,(index-(guests.length-1)/2)*.55)),z:size.depth/2-.3};item.root.position.set(p.x,FLOOR,p.z);item.root.rotation.y=.25;item.placed=true;
     used.push(item.root.position);
    }
@@ -125,5 +201,5 @@ export function createVisitorScene({scene,doc,getSize,canStand=()=>true,reducedM
   reducedMotion=value;
   for(const item of people.values())item.avatar.setReducedMotion(value);
  }
- return {set,frame,setReducedMotion,get count(){return people.size;},get active(){return [...people.values()].some(i=>i.action||i.exit);},getState(){return [...people.values()].map(i=>({publicId:i.guest.publicId,pet:structuredClone(i.pet),position:{x:i.root.position.x,y:i.root.position.y,z:i.root.position.z},yaw:i.root.rotation.y,phase:i.phase,actionId:i.action?.id||null,kind:i.action?.kind||null,lastFailure:i.lastFailure||null}));},dispose(){if(disposed)return;disposed=true;for(const item of people.values())remove(item);people.clear();group.removeFromParent();}};
+ return {set,frame,setReducedMotion,projectLabels,withoutVisitors,get count(){return people.size;},get active(){return [...people.values()].some(i=>i.action||i.exit);},getState(){return [...people.values()].map(i=>({publicId:i.guest.publicId,pet:structuredClone(i.pet),position:{x:i.root.position.x,y:i.root.position.y,z:i.root.position.z},yaw:i.root.rotation.y,phase:i.phase,actionId:i.action?.id||null,kind:i.action?.kind||null,lastFailure:i.lastFailure||null}));},dispose(){if(disposed)return;disposed=true;for(const item of people.values())remove(item);people.clear();group.removeFromParent();}};
 }

@@ -63,14 +63,78 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
 
   let blueprint=null;
   function previewBlocked(){if(!blueprint)return false;say('请先确认或取消组合预览。');return true;}
-  const collection=doc.createElement('details');collection.className='studio-group-library';collection.innerHTML='<summary>我的家具组合</summary><p>勾选几件家具，收藏成阅读角、茶点角。其他楼层也能使用。</p><input maxlength="18" aria-label="家具组合名字" placeholder="例如：我的阅读角"><button type="button" data-group-save>收藏选中家具</button><div data-group-list></div><div data-group-preview hidden><button type="button" data-group-apply>确认摆成这样</button><button type="button" data-group-cancel>取消预览</button></div>';groupTools.after(collection);collection.hidden=!groups;
+  const collection=doc.createElement('details');collection.className='studio-group-library';collection.innerHTML='<summary>我的家具组合</summary><p>勾选几件家具，收藏成阅读角、茶点角。其他楼层也能使用。</p><input maxlength="36" aria-label="家具组合名字" placeholder="例如：我的阅读角"><button type="button" data-group-save>收藏选中家具</button><div data-group-list></div><div data-group-preview hidden><button type="button" data-group-apply>确认摆成这样</button><button type="button" data-group-cancel>取消预览</button></div>';groupTools.after(collection);collection.hidden=!groups;
   const groupList=collection.querySelector('[data-group-list]'),groupPreview=collection.querySelector('[data-group-preview]');
   function cancelBlueprint(){if(blueprint){manager.restore(blueprint.before);blueprint=null;}groupPreview.hidden=true;}
-  function refreshGroups(){if(!groups)return;groupList.replaceChildren();try{for(const group of groups.list()){const row=doc.createElement('div'),use=doc.createElement('button'),remove=doc.createElement('button');use.type=remove.type='button';use.disabled=remove.disabled=trading||Boolean(blueprint);use.textContent=group.name+' · '+group.items.length+'件';remove.textContent='删除';remove.setAttribute('aria-label','删除组合'+group.name);row.append(use,remove);groupList.append(row);
-   use.addEventListener('click',()=>{if(previewBlocked()||!active||trading||drag||gestureSession||dockDrag)return;clearSuggestion();if(group.items.some(item=>!furniture.has(item.id))){say('先从仓库取出组合需要的家具，再点这个组合预览。',true);return;}if(group.items.some(item=>locked(item.id))){say('组合中有家具已固定，请先解除固定。',true);return;}const before=manager.snapshot();let ok=true;for(const item of group.items){const {id,...patch}=item;if(!manager.previewTransform(id,patch)){ok=false;break;}}if(ok)ok=manager.validate().valid;if(!ok){manager.restore(before);say('组合位置与当前家具重叠或挡路，先腾出原来的位置再试。',true);return;}blueprint={before,trigger:use};groupPreview.hidden=false;fillInspector();groupPreview.querySelector('[data-group-cancel]').focus();say('这是组合预览，确认后才保存。');},options);
-   remove.addEventListener('click',()=>{if(previewBlocked()||trading)return;try{groups.remove(group.id);refreshGroups();say('已删除组合收藏，房间里的家具保留。');}catch(error){say(error.message,true);}},options);
-  }}catch(error){say(error.message,true);}}
-  collection.querySelector('[data-group-save]').addEventListener('click',()=>{if(!active||trading||drag||gestureSession)return;try{if(blueprint)throw new Error('请先确认或取消组合预览');if(!selection.size)throw new Error('先在“组合与精确摆放”中勾选家具');groups.save(collection.querySelector('input').value,manager.snapshot(),[...selection]);refreshGroups();say('组合已收藏，两层楼都可以使用。');}catch(error){say(error.message,true);}},options);
+  let groupEvents=null,groupRemoval=null;
+  function cancelRemoval(returnFocus=false){
+    const remove=groupRemoval?.trigger;
+    groupRemoval?.box.remove();groupRemoval=null;
+    if(returnFocus)returnToAction(collection,remove);
+  }
+  function refreshGroups(){
+    if(!groups)return;
+    cancelRemoval();groupEvents?.abort();groupEvents=new win.AbortController();
+    const untilRefresh={signal:groupEvents.signal};
+    groupList.replaceChildren();
+    try{
+      for(const group of groups.list()){
+        const row=doc.createElement('div'),use=doc.createElement('button'),remove=doc.createElement('button');
+        use.type=remove.type='button';use.disabled=remove.disabled=trading||Boolean(blueprint);
+        use.textContent=group.name+' · '+group.items.length+'件';remove.textContent='删除';
+        remove.setAttribute('aria-label','删除组合'+group.name);row.append(use,remove);groupList.append(row);
+        use.addEventListener('click',()=>{
+          if(previewBlocked()||!active||trading||drag||gestureSession||dockDrag)return;
+          cancelRemoval();clearSuggestion();
+          const missing=group.items.filter(item=>!furniture.has(item.id));
+          if(missing.length){
+            say('这一层还缺 '+missing.length+' 件。请先从仓库摆出'+missing.slice(0,3).map(item=>furnitureLabel(item.id)).join('、')+(missing.length>3?'等家具':'')+'。',true);
+            return;
+          }
+          const fixed=group.items.find(item=>locked(item.id));
+          if(fixed){say(furnitureLabel(fixed.id)+'已固定，请先解除固定。',true);return;}
+          const before=manager.snapshot();let ok=true;
+          for(const item of group.items){
+            const {id,...patch}=item;if(!manager.previewTransform(id,patch)){ok=false;break;}
+          }
+          if(ok)ok=manager.validate().valid;
+          if(!ok){manager.restore(before);say('组合位置与当前家具重叠或挡路，先腾出原来的位置再试。',true);return;}
+          blueprint={before,trigger:use};groupPreview.hidden=false;fillInspector();
+          groupPreview.querySelector('[data-group-cancel]').focus();
+          say('这是组合预览，确认后才会摆放。');
+        },untilRefresh);
+        remove.addEventListener('click',()=>{
+          if(previewBlocked()||!active||trading||drag||gestureSession||dockDrag)return;
+          cancelRemoval();
+          const box=doc.createElement('div'),prompt=doc.createElement('p'),yes=doc.createElement('button'),no=doc.createElement('button');
+          yes.type=no.type='button';no.textContent='保留组合';yes.textContent='确认删除组合';
+          prompt.textContent='删除两层共用的「'+group.name+'」收藏？已摆好的家具不会改变。';
+          box.className='group-removal';box.append(prompt,no,yes);row.append(box);groupRemoval={box,trigger:remove};
+          no.onclick=()=>cancelRemoval(true);
+          yes.onclick=()=>{
+            if(groupRemoval?.box!==box||!active||trading||previewBlocked())return;
+            try{
+              groups.remove(group.id);refreshGroups();
+              collection.querySelector('[data-group-save]').focus();say('已删除组合收藏，房间里的家具保留。');
+            }catch{say('组合没有删掉，请重新打开列表后再试。',true);}
+          };
+          no.focus();
+        },untilRefresh);
+      }
+    }catch{say('组合列表暂时打不开，已保留原记录。',true);}
+  }
+  collection.querySelector('[data-group-save]').addEventListener('click',()=>{
+    if(!active||trading||drag||gestureSession||dockDrag)return;
+    try{
+      if(blueprint)throw new Error('请先确认或取消组合预览。');
+      if(!selection.size)throw new Error('先在“组合与精确摆放”中勾选家具。');
+      const input=collection.querySelector('input');
+      groups.save(input.value,manager.snapshot(),[...selection]);input.value='';
+      refreshGroups();say('组合已收藏，两层楼都可以使用。');
+    }catch(error){
+      say(error.name==='Error'&&/[\u4e00-\u9fff]/.test(error.message)?error.message:'组合暂时没有存好，请检查设备空间。',true);
+    }
+  },options);
   function returnToAction(section,trigger){
     const control=section?.open&&trigger?.isConnected&&!trigger.disabled?trigger:section?.querySelector('summary');
     control?.focus({preventScroll:true});
@@ -83,7 +147,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   }
   collection.querySelector('[data-group-apply]').addEventListener('click',()=>{if(!blueprint||trading)return;const {before,trigger}=blueprint;blueprint=null;groupPreview.hidden=true;const ok=manager.commit(before);if(ok)history.push(cloneForHistory(before));else manager.restore(before);fillInspector();returnToAction(collection,trigger);say(ok?'组合已摆好，可以撤销。':'当前位置不可用，已恢复原样。',!ok);},options);
   collection.querySelector('[data-group-cancel]').addEventListener('click',dismissPreview,options);
-  collection.addEventListener('toggle',()=>{if(collection.open)refreshGroups();},options);
+  collection.addEventListener('toggle',()=>{if(collection.open)refreshGroups();else cancelRemoval();},options);
   const markers=createPlacementMarkers(scene,furniture);let suggestion=null,assistEpoch=0;
   const assist=doc.createElement('div');assist.className='placement-assist';const findSpot=doc.createElement('button'),applySpot=doc.createElement('button'),discardSpot=doc.createElement('button');findSpot.type=applySpot.type=discardSpot.type='button';findSpot.textContent='帮我找个空位';applySpot.textContent='放到绿色位置';discardSpot.textContent='取消建议';applySpot.hidden=discardSpot.hidden=true;assist.append(findSpot,applySpot,discardSpot);(panelBody||panel).append(assist);
   function clearSuggestion(){cancelBlueprint();++assistEpoch;suggestion=null;markers.clear();applySpot.hidden=discardSpot.hidden=true;}
@@ -269,9 +333,22 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     const before=manager.snapshot();let ok=false;try{const patches=groupTransforms(before,ids,action);for(const [id,patch]of Object.entries(patches))if(!manager.previewTransform(id,patch))throw new Error('摆放数据无效');ok=manager.commit(before);}catch{manager.restore(before);}
     if(ok){history.push(cloneForHistory(before));onEvent('furniture-landed',{ids,source:'group'});}else manager.restore(before);invalid=false;fillInspector();const message=ok?'组合位置已调整，可撤销':'位置重叠或挡住通道，已全部回到原位';say(message,!ok);return {ok,message};
   }
+  // On a phone the full inspector and tray can cover the entire floor. Begin
+  // with the essentials, preserving an explicit choice until the editor closes.
+  let manualPanel=false;
+  function compactDefaults(){
+    const {clientWidth:w,clientHeight:h}=uiRoot;
+    return w>0&&w<740&&(w<480||h>510);
+  }
+  uiRoot.addEventListener?.('room-viewport-change',()=>{
+    if(!active||manualPanel||disposed||trading||drag||dockDrag||gestureSession||blueprint||organizerAction||suggestion)return;
+    if(panelBody?.contains(activeElementFor(uiRoot)))return;
+    setCollapsed(compactDefaults());
+  },options);
   function setCollapsed(value) {
     if(!togglePanel||!panelBody)return;
     collapsed=Boolean(value);panel.dataset.collapsed=String(collapsed);panelBody.hidden=collapsed;
+    togglePanel.title=collapsed?'打开配色、组合和精确摆放设置':'收起设置，让出房间视野';
     togglePanel.setAttribute('aria-expanded',String(!collapsed));togglePanel.textContent=collapsed?'展开设置':'收起设置';
     togglePanel.setAttribute('aria-label',collapsed?'展开装修设置':'收起装修设置');
   }
@@ -295,7 +372,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if(!ready){entry.disabled=false;entry.textContent='装修';if(timedOut)say('伙伴暂时没有就位，请重试装修',true);else feedback.hidden=true;restoreKeyFocus(opener,visibleEntry());return false;}
     try{session=manager.snapshot();if(manager.beginEdit&&manager.beginEdit()===false)throw new Error('装修会话暂时不可用');}
     catch{session=null;entry.disabled=false;entry.textContent='装修';say('暂时无法进入装修，请稍后重试',true);restoreKeyFocus(opener,visibleEntry());return false;}
-    persistedChanges=false;active=true;entry.hidden=true;panel.hidden=false;uiRoot.dataset.roomDecorating='true';setCollapsed(collapsed);
+    persistedChanges=false;active=true;entry.hidden=true;panel.hidden=false;uiRoot.dataset.roomDecorating='true';manualPanel=false;setCollapsed(compactDefaults());
     canvas.setAttribute('aria-label','装修中的房间。双指缩放视野，单指拖动家具。底部家具栏可点击选中或向上拖入。R旋转，Esc取消当前拖动或装修。');
     refreshStorageStrip(); // v2.8.2 进入装修即显示底部「我的仓库」卡片条
     // The persistent inspector and gallery already explain the gesture.
@@ -321,7 +398,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if(valid&&current.moved)history.push(cloneForHistory(current.before));
     if(valid&&current.moved)onEvent('furniture-landed',{id:current.id,source:'drag'});
     invalid=false;fillInspector();canvas.style.cursor='default';
-    say(valid?(current.moved?'咚！安顿好啦，还可以拖一拖、转一转～':'选中啦！拖动换位置，长按转一圈～'):'这里有点挤，宝贝先回原来的位置啦',!valid);
+    say(valid?(current.moved?'咚！安顿好啦，还可以拖一拖、转一转～':'已选中。拖动换位置，点旋转可转 90°。'):'这里有点挤，宝贝先回原来的位置啦',!valid);
   }
   function exit(save=true) {
     if(disposed)return false;
@@ -330,6 +407,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
     if(!active)return false;
     const from=keyboardControl();
     const returnToEntry=from&&(from===canvas||panel.contains(from)||storageStrip?.contains(from));
+    cancelRemoval();
     if(blueprint&&save){say('请先确认或取消组合预览，再保存装修。');return false;}if(blueprint)cancelBlueprint();
     cancelGestures();
     cancelDockDrag(false);
@@ -622,7 +700,9 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
   if($('wall-colors')&&typeof onWallColor==='function')for(const paint of WALL_PAINTS){const button=doc.createElement('button');button.type='button';button.dataset.wallColor=paint.id;button.style.background=`#${paint.color.toString(16).padStart(6,'0')}`;button.title=paint.name;button.setAttribute('aria-label',paint.name);button.addEventListener('click',()=>changeFinish(()=>onWallColor(paint.id)),options);$('wall-colors').append(button);}
   $('custom-wall-color')?.addEventListener('change',e=>{if(typeof onWallColor==='function')void changeFinish(()=>onWallColor(e.target.value));},options);
   $('reset-flooring')?.addEventListener('click',()=>{if(typeof onFlooring==='function')void changeFinish(()=>onFlooring(null));},options);
-  togglePanel?.addEventListener('click',()=>{setCollapsed(!collapsed);onPanelResize();},options);
+  togglePanel?.addEventListener('click',()=>{
+    manualPanel=true;setCollapsed(!collapsed);onPanelResize();
+  },options);
   storageRow?.addEventListener('wheel',event=>{
     const {deltaMode,deltaX,deltaY}=event;
     if(event.ctrlKey||event.metaKey||Math.abs(deltaX)>=Math.abs(deltaY))return;
@@ -663,6 +743,7 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
       if(gestureSession)cancelGestures();
       else if(dockDrag)cancelDockDrag();
       else if(drag)cancelDrag();
+      else if(groupRemoval)cancelRemoval(true);
       else if(blueprint)dismissPreview();
       else if(organizerAction)dismissOrganizer();
       else if(suggestion)discardSpot.click();
@@ -685,6 +766,6 @@ export function createDecoration({canvas,scene,camera,furniture,manager,prepare,
       return true;},
     enter,exit,refresh:()=>{fillInspector();refreshStorageStrip();},
     cancelCanvasDrag(){cancelGestures();cancelDrag('双指缩放视野，家具已回到原位');},
-    dispose(){if(disposed)return;cancelBlueprint();cancelGestures();cancelDockDrag(false);disposed=true;generation++;pending=false;trading=false;cancelPending?.(false);cancelPending=null;if(drag)cancelDrag();if(active&&manager.finishEdit)manager.finishEdit({save:false,persist:false});active=false;selected=null;session=null;history.clear();selection.clear();updatePlacementState();clearSuggestion();assist.remove();markers.dispose();groupTools.remove();abort.abort();win.clearTimeout(feedbackTimer);entry.disabled=true;entry.hidden=false;entry.textContent='装修';panel.hidden=true;if(storageStrip)storageStrip.hidden=true;feedback.hidden=true;canvas.style.cursor='';if(canvasLabel===null)canvas.removeAttribute('aria-label');else canvas.setAttribute('aria-label',canvasLabel);delete uiRoot.dataset.roomDecorating;delete canvas.dataset.placementValid;stripCards.clear();storageMeta.clear();},
+    dispose(){if(disposed)return;groupEvents?.abort();cancelRemoval();cancelBlueprint();cancelGestures();cancelDockDrag(false);disposed=true;generation++;pending=false;trading=false;cancelPending?.(false);cancelPending=null;if(drag)cancelDrag();if(active&&manager.finishEdit)manager.finishEdit({save:false,persist:false});active=false;selected=null;session=null;history.clear();selection.clear();updatePlacementState();clearSuggestion();assist.remove();markers.dispose();groupTools.remove();abort.abort();win.clearTimeout(feedbackTimer);entry.disabled=true;entry.hidden=false;entry.textContent='装修';panel.hidden=true;if(storageStrip)storageStrip.hidden=true;feedback.hidden=true;canvas.style.cursor='';if(canvasLabel===null)canvas.removeAttribute('aria-label');else canvas.setAttribute('aria-label',canvasLabel);delete uiRoot.dataset.roomDecorating;delete canvas.dataset.placementValid;stripCards.clear();storageMeta.clear();},
   };
 }

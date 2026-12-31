@@ -36,10 +36,10 @@ export async function registerRoomOutbox(check, { child, older }) {
     assert.deepEqual(attempted,mixed.map(item => [item.attemptId,item.childId]));
     const rejections = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]'), rejectionLog);
     assert.deepEqual(rejections,[
-      {attemptId:invalid.attemptId,status:400,reason:'invalid-evidence'},
-      {attemptId:invalidField.attemptId,status:400,reason:'invalid-evidence'},
-      {attemptId:superseded.attemptId,status:409,reason:'superseded'},
-      {attemptId:missing.attemptId,status:404,reason:'missing-child'},
+      {status:400,reason:'invalid-evidence'},
+      {status:400,reason:'invalid-evidence'},
+      {status:409,reason:'superseded'},
+      {status:404,reason:'missing-child'},
     ]);
   }, { intercept:(key,_current,request) => {
     if (key !== endpoint) return undefined;

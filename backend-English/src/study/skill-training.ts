@@ -63,7 +63,10 @@ const freshPrompts = new Map([
   ['explain|解释','Can you _____ the rules of the game?'],
 ]);
 
-export function editorialPrompt(word:{spelling:string;meaning:string}) {
+export function editorialPrompt(word:{spelling:string;meaning:string;id?:string;exampleAudioUrl?:string}) {
+  // Only material paired to the original example can use its other classroom
+  // context. A teacher's own example remains authoritative for that word.
+  if (word.id && !word.exampleAudioUrl) return;
   return freshPrompts.get(word.spelling + '|' + word.meaning) ?? transferPrompt(word);
 }
 

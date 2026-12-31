@@ -24,7 +24,7 @@ export function decorateCoursePacket(packet: PracticePacket, pack: CoursePack): 
     ...packet,
     words: packet.words.map((word): PracticeWord => {
       const item = pack.words.find(entry => entry.id === word.id);
-      if (!item) return word;
+      if (!item || item.spelling!==word.spelling || item.meaning!==word.meaning) return word;
       return {
         ...word,
         audioUrl: courseAssetUrl(item.audio),

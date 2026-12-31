@@ -65,6 +65,7 @@ export function createRoomGraphicsRecovery({doc=document,getApi,getTransport,ret
  }
 
  function closeLesson(){
+  if(lesson?.canLeave?.()===false)return;
   lesson?.dispose();lesson=null;render();
   if(reason)start.focus({preventScroll:true});
   else restoreFocus();
@@ -108,6 +109,7 @@ export function createRoomGraphicsRecovery({doc=document,getApi,getTransport,ret
  }
 
  function askToLeave(){
+  if(lesson?.canLeave?.()===false)return;
   if(unconfirmed()){
    confirming=true;render();cancel.focus();
   }else leave();

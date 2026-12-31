@@ -70,6 +70,7 @@ test('v2.17/F4: 心愿目标读写持久化，坏数据自动归一化', () => {
   assert.deepEqual(readWishTargets(key, null), normalizeWishTargets(null));
   // 无适配器时静默不写
   assert.equal(writeWishTargets(key, { pets: 'cat' }, null), false);
+  assert.equal(writeWishTargets(key,{furniture:'cloud-table'},{getItem:()=>null,setItem(){}}),false);
 });
 
 test('v2.17/F4: 心愿目标与商品目录联动——真实商品 sku 都可通过愿望定位', () => {

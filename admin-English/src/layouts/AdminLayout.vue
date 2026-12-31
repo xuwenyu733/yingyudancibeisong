@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { request } from '../api/http'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
+import { roleLabels, staffPage } from '../staff-scope'
 
 const session = useSessionStore()
 const router = useRouter()
@@ -15,15 +16,7 @@ watch(
   },
 )
 
-const roleLabel = computed(() =>
-  session.isSuper
-    ? '超级管理员'
-    : session.user?.role === 'EDITOR'
-      ? '教研校对'
-      : session.user?.role === 'SUPPORT'
-        ? '家长服务'
-        : '运营',
-)
+const roleLabel = computed(() => session.user ? roleLabels[session.user.role] : '未登录')
 
 const menus = computed(() => {
   const base = [
@@ -37,27 +30,26 @@ const menus = computed(() => {
   if (session.isSuper) {
     base.push({ to: '/audits', label: '操作审计', ico: '☰' }, { to: '/admins', label: '系统设置', ico: '⚙' })
   }
-  const scope =
-    session.user?.role === 'EDITOR'
-      ? ['/dashboard', '/catalog']
-      : session.user?.role === 'SUPPORT'
-        ? ['/dashboard', '/users', '/orders']
-        : null
-  return scope ? base.filter((i) => scope.includes(i.to)) : base
+  return base.filter(item => staffPage(session.user?.role, item.to))
 })
 
+const revoking = ref(false)
 async function revoke() {
-  if (!confirm('确定退出当前管理账号的所有设备？')) return
+  if (revoking.value || !session.approveLogout() || !confirm('确定退出当前管理账号的所有设备？')) return
+  revoking.value = true
   try {
     await request('/admin/auth/end-sessions', { method: 'POST' })
-    logout()
+    finishLogout()
   } catch {
     session.flash('没有收到服务器确认，请重新核对登录状态。')
-  }
+  } finally { revoking.value = false }
+}
+function finishLogout() {
+  session.logout()
+  void router.replace('/login')
 }
 function logout() {
-  session.logout()
-  router.push('/login')
+  if (!revoking.value && session.approveLogout()) finishLogout()
 }
 </script>
 
@@ -94,8 +86,8 @@ function logout() {
         <span class="topbar-user">
           {{ roleLabel }} · <b>{{ session.user?.username }}</b>
         </span>
-        <button class="link-btn" type="button" @click="logout">退出</button
-        ><button class="link-btn" type="button" @click="revoke">退出全部设备</button>
+        <button class="link-btn" type="button" :disabled="revoking" @click="logout">退出</button
+        ><button class="link-btn" type="button" :disabled="revoking" @click="revoke">退出全部设备</button>
         <button v-if="session.isSuper" class="chip-btn" type="button" @click="router.push('/admins')">
           管理员账号
         </button>

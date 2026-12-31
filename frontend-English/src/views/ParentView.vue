@@ -20,8 +20,6 @@ import {
   issueFamilyRecoveryCode,
   previewReminder,
   selectChild,
-  setReminderEnabled,
-  setReminderTime,
   updateChildTextbook,
 } from '../api'
 import { request } from '../api/http'
@@ -92,6 +90,7 @@ onUnmounted(() => {
 })
 // #endif
 let previewTurn = 0
+watch(() => reminder.value?.version, changedReminder)
 function changedReminder() {
   previewTurn++
   reminderPreview.value = ''
@@ -174,7 +173,7 @@ function barHeight(count: number) {
 
 const { lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened, deviceSelection, devicePasswordVersion,
-  closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
+  closeDevices, collapseDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
   privacyPanel.value?.resetProfile()
@@ -199,7 +198,7 @@ const scope = useGuardianPage(() => {
   textbookId.value = current.value?.textbookId || ''
   avatar.value = resolveAvatar(current.value?.nickname, current.value?.id)
 }, profile => { void panels.revisit(profile) })
-const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
+const { goal, goalLabels, reviewLimit, reviewLabels, pickReviewLimit, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
   goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, changedElsewhere, applyRemoteGoal, confirmLeave, askingLeave, decideLeave,
   watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
 const panels = useFamilyPanels(scope, children, () => current.value, books, reminder, report,
@@ -222,7 +221,7 @@ watch([askingLeave,guardianOpen],async ([open,verifying])=>{
 })
 onUnmounted(()=>syncGoalDialog(false,()=>{}))
 // #endif
-const { subtitle, bookError, reminderError, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels
+const { subtitle, bookError, reminderError, reminderNotice, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels
 const { loading, loadError, load } = scope
 function protectDraft(event: BeforeUnloadEvent) {
   if (goalChanged.value && scope.start()) { event.preventDefault(); event.returnValue = true }
@@ -280,49 +279,26 @@ async function onTextbookChange(event: Event) {
   } finally { if (scope.current(profile)) busy.value = false }
 }
 
-async function onToggle(event: Event) {
-  const profile = scope.start()
-  const target = event.target as HTMLInputElement
-  if (!profile || busy.value || !reminder.value) return
-  if (promoting.value) return
-  panels.invalidate(true)
-  busy.value = true
-  errorText.value = ''
+async function saveFamilyReminder(choice:boolean|string) {
+  const profile=scope.start()
+  if (!profile || busy.value || promoting.value || !reminder.value) return
+  busy.value=true
+  errorText.value=''
+  changedReminder()
   try {
-    changedReminder()
-    const result = await setReminderEnabled(target.checked, reminder.value?.version)
-    if (!scope.current(profile)) return
-    reminder.value = result
-    notice.value = result.enabled ? '已开启每日提醒' : '已关闭每日提醒'
-  } catch (error) {
-    if (!scope.current(profile)) return
-    target.checked = !!reminder.value?.enabled
-    errorText.value = errorMessage(error)
-  } finally { if (scope.current(profile)) busy.value = false }
+    await panels.saveReminder(choice)
+    return scope.current(profile) ? reminder.value : undefined
+  } finally { if (scope.current(profile)) busy.value=false }
 }
-
-async function onTime(event: Event) {
-  const profile = scope.start()
-  const picker = event.target as HTMLSelectElement
-  const time = picker.value
-  if (!profile || busy.value || !reminder.value) return
-  if (promoting.value) return
-  panels.invalidate(true)
-  busy.value = true
-  reminderPreview.value = ''
-  errorText.value = ''
-  try {
-    changedReminder()
-    const saved = await setReminderTime(time, reminder.value?.version)
-    if (!scope.current(profile)) return
-    if ((saved.reminderTime ?? '') !== time) throw new Error('提醒时间未确认，请稍后重试。')
-    reminder.value = saved
-    reminderPreview.value = '已保存全家提醒时间。' + (saved.enabled ? '' : '每日提醒仍处于关闭状态。')
-  } catch (error) {
-    if (!scope.current(profile)) return
-    picker.value = reminder.value?.reminderTime ?? ''
-    reminderPreview.value = errorMessage(error)
-  } finally { if (scope.current(profile)) busy.value = false }
+async function onToggle(event:Event) {
+  const target=event.target as HTMLInputElement
+  const saved=await saveFamilyReminder(target.checked)
+  if (saved) target.checked=saved.enabled
+}
+async function onTime(event:Event) {
+  const picker=event.target as HTMLSelectElement
+  const saved=await saveFamilyReminder(picker.value)
+  if (saved) picker.value=saved.reminderTime || ''
 }
 
 async function testSend() {
@@ -367,6 +343,7 @@ function finishLogout() {
         <span v-if="goalMessage" role="status">{{goalMessage}}</span>
         <h3>目标尚未保存</h3>
         <p>当前选择每天 {{goal}} 个新词，{{ pacing ? '已开启' : '已关闭' }}复习预留。</p>
+        <p v-if="current?.reviewLimitPerDay != null && current?.paceWithReviews != null">{{reviewLimit ? '每天最多计入 '+reviewLimit+' 道复习题。' : '复习只做自由巩固，不再计分。'}}</p>
         <p v-if="goalConflict">目标已在别处更新，请继续编辑并核对。</p>
         <button type="button" class="btn" :disabled="goalSaving || goalConflict" @click="decideLeave('save')">保存后离开</button>
         <button type="button" class="btn line" :disabled="goalSaving" @click="decideLeave('discard')">放弃修改</button>
@@ -452,7 +429,20 @@ function finishLogout() {
           </select>
           <button type="button" :disabled="goalSaving || goal >= 30" aria-label="增加一个新词" @click="pickGoal(goal + 1)">＋</button>
         </div>
-        <button class="btn goal-save" type="button" :disabled="goalSaving || goalConflict || !goalChanged" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+      </div>
+      <div v-if="current.reviewLimitPerDay != null && current.paceWithReviews != null" class="review-goal">
+        <div class="review-description">
+          <span class="pace-name">每日复习上限</span>
+          <span class="pace-summary">已保存 {{ current.reviewLimitPerDay }} 题 · 超出后可自由巩固</span>
+        </div>
+        <div class="review-count">
+          <button type="button" aria-label="少计入一道复习题" :disabled="goalSaving || reviewLimit<=0" @click="pickReviewLimit(reviewLimit-1)">−</button>
+          <select aria-label="每日计入的复习题数" :value="reviewLimit" :disabled="goalSaving" @change="pickReviewLimit(Number(($event.target as HTMLSelectElement).value))">
+            <option v-for="(label,i) in reviewLabels" :key="i" :value="i">{{ label }}</option>
+          </select>
+          <button type="button" aria-label="多计入一道复习题" :disabled="goalSaving || reviewLimit>=40" @click="pickReviewLimit(reviewLimit+1)">＋</button>
+        </div>
+        <span class="review-explain" aria-live="polite">{{ reviewLimit===0 ? '选 0 题后，只做自由巩固。复习不再计入任务、周报或积分。' : '可选 0–40 题。调低上限不会扣回今天的成绩和积分。' }}</span>
       </div>
       <div v-if="current.paceWithReviews != null" class="pace-setting">
         <div class="pace-copy">
@@ -465,15 +455,20 @@ function finishLogout() {
         </button>
         <div class="pace-info" aria-live="polite">
           <span v-if="pacing && goalPreview" class="pace-preview">{{ goalPreview }}</span>
-          <span>{{ pacing ? "" : "开启后，" }}首页按复习量推荐{{ goal === 1 ? " 1" : " 1–" + (goal > 10 ? 10 : goal) }} 个新词。自选单元可学到原目标。</span>
+          <span v-if="reviewLimit===0">{{ pacing ? "" : "开启后，" }}只巩固期间，首页先建议 1 个新词。仍可按单元学到原目标。</span>
+          <span v-else>{{ pacing ? "" : "开启后，" }}首页会按复习量调整新词建议。复习较多时可先只复习，自选单元仍可学到原目标。</span>
         </div>
+      </div>
+      <div class="plan-actions">
+        <span class="plan-summary">{{ goalChanged ? '待保存' : '当前计划' }} · 新词 {{ goal }} 个{{ current.reviewLimitPerDay==null ? '' : ' · 复习最多 '+reviewLimit+' 题' }}</span>
+        <button class="btn goal-save" type="button" :disabled="goalSaving || goalConflict || !goalChanged" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
       </div>
       <div v-if="goalConflict" class="goal-result goal-conflict" role="status">
         <span>目标已在别处更新。{{changedElsewhere}}重新读取后，再调整这里的设置。</span>
         <button type="button" class="goal-reload" @click="panels.revisit(undefined,true)">重新读取目标</button>
         <span v-if="goalMessage">{{ goalMessage }}</span>
       </div>
-      <div v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</div>
+      <div v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '每日新词可选 1–30 个。保存后影响当前孩子，已完成的练习保留。' }}</div>
     </section>
 
     <div v-if="weeklyError" class="card" role="alert">周报暂不可用。{{ weeklyError }} <button class="pill" @click="panels.reloadWeekly()">重新加载</button></div>
@@ -527,11 +522,15 @@ function finishLogout() {
 
         <label class="toggle reminder-time">提醒时间（北京时间）
           <select class="field compact" aria-label="提醒时间" :disabled="promoting || busy || !reminder" :value="reminder?.reminderTime || ''" @change="onTime">
-            <option value="">按系统安排</option>
+            <option value="">系统默认 20:00</option>
             <option v-for="time in ['19:00','19:30','20:00','20:30','21:00']" :key="time" :value="time">{{ time }}</option>
           </select>
         </label>
-        <p class="muted">全家共用。到点后还有孩子未练习，每天最多提醒一次。</p><p class="muted">{{!reminder.enabled ? "当前提醒关闭" : reminder.reminderTime ? "提醒按北京时间 "+reminder.reminderTime : "按服务器定时安排，具体时间由管理员设置"}}{{reminder.latestState ? "。"+reminder.latestState : ""}}{{reminder.nextGrantDay ? "。下个可用日期 "+reminder.nextGrantDay : ""}}</p><p v-if="reminder.refreshPending" role="status">设置已保存，状态需重读。请点刷新档案。</p>
+        <p class="muted">全家共用。北京时间 {{reminder.reminderTime || "20:00"}} 起检查，22:00 后不再发送。还有孩子未练习时，每天最多提醒一次。</p>
+        <p class="muted" v-if="!reminder.enabled || reminder.latestState || reminder.nextGrantDay">{{reminder.enabled ? "" : "当前提醒关闭。"}}{{reminder.latestState || ""}}{{reminder.nextGrantDay ? " 下个可用日期 "+reminder.nextGrantDay : ""}}</p>
+        <p v-if="reminderNotice" role="status" class="muted reminder-notice">{{ reminderNotice }}</p>
+        <p v-if="reminder.refreshPending" role="status">设置已保存，提醒状态需要重新读取。</p>
+        <button v-if="reminder.refreshPending" class="btn line small" :disabled="promoting || busy" @click="panels.reloadReminder()">更新提醒状态</button>
         <p class="muted">{{ reminder?.mode === 'mock' ? '当前仅支持预览，不会发送微信消息。' : '需在小程序授权并由服务端定时检查。' }}</p>
         <div class="row auth">
           <span v-if="reminder?.mode === 'wechat'" class="muted">微信通知{{ reminder?.accepted ? '已授权' : '待授权' }}</span>
@@ -558,6 +557,10 @@ function finishLogout() {
       <span class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</span>
       <button type="button" class="btn line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
       <span class="muted" v-if="opened">退出登录不会远程删除已下载的内容。设备丢失时，请同时在家庭电脑解除配对。</span>
+      <span v-if="opened && devices.length" class="muted device-list-summary" role="status">
+        {{deviceCount===1 ? '目前只有这次登录。' : '已显示 '+devices.length+' / '+deviceCount+' 次登录。'}}同一台设备可以有多次登录，最近使用时间包含同步活动。
+      </span>
+      <button type="button" class="btn line" v-if="opened" :disabled="loadingDevices" @click="collapseDevices">收起登录设备</button>
       <button type="button" v-if="deviceSelection && deviceCount > 1 && selectedDevice !== 'others'" class="btn line" :disabled="loadingDevices" @click="selectDevice('others')">退出其他所有登录（{{ deviceCount - 1 }}）</button>
       <div v-if="selectedDevice === 'others'" class="device-fields">
         <span>保留当前登录，退出本家庭其他 {{ deviceCount - 1 }} 次登录（包括未展开的记录）。这些设备重新连接时需要登录，未同步练习仍留在原设备。</span>
@@ -568,6 +571,7 @@ function finishLogout() {
       </div>
       <div v-for="device in devices" :key="device.id" class="device-row">
         <strong class="device-name">{{ device.alias || device.name }}{{ device.current ? ' · 当前登录' : '' }}</strong>
+        <span v-if="device.alias && device.alias!==device.name" class="muted">设备类型 {{ device.name }}</span>
         <span class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</span>
         <button v-if="renaming!==device.id" type="button" class="btn line" :disabled="loadingDevices" @click="editAlias(device)">设置设备别称</button>
         <template v-if="renaming===device.id">
@@ -577,7 +581,7 @@ function finishLogout() {
         </template>
         <button v-if="!device.current && selectedDevice !== device.id" type="button" class="btn line" :disabled="loadingDevices" @click="selectDevice(device.id)">让这次登录退出</button>
         <div v-if="selectedDevice === device.id" class="device-fields">
-          <span>仅退出选中的登录。原设备上还没同步的内容不会传过来。</span>
+          <span>仅退出「{{device.alias || device.name}}」的这次登录。原设备上还没同步的内容不会传过来。</span>
           <input v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
           <input :key="devicePasswordVersion" v-model="devicePassword" class="field" type="password" autocomplete="current-password" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
           <button type="button" class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>

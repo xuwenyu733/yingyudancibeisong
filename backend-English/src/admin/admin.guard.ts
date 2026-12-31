@@ -53,7 +53,7 @@ export class AdminGuard implements CanActivate {
       request.admin.role === 'EDITOR'
         ? [...shared, 'textbooks', 'units', 'words', 'previewImport', 'latestImport', 'snapshot']
         : request.admin.role === 'SUPPORT'
-          ? [...shared, 'parents', 'children', 'orders']
+          ? [...shared, 'parents', 'children', 'orders', 'parentLookup', 'childLookup', 'orderLookup']
           : undefined;
     if ((canUse && !canUse.includes(name)) || (roles?.length && !roles.includes(request.admin.role))) {
       await this.audit.record(request, '拒绝 403');

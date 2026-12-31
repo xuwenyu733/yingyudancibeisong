@@ -4,7 +4,7 @@ import {furnitureMemoryAge} from './furniture-memory.mjs';
 import {acquisitionCaption} from './acquisition-time.mjs';
 import {createFurnitureDrawingEditor} from './drawing-editor.js';
 import {createCompanionTutorial} from './companion-tutorial.js';
-import {addFriend,removeFriend} from './companion-extra.mjs';
+import {addFriend,removeFriend,guestNote,validRoomLabel} from './companion-extra.mjs';
 
 const VOLUMES=[['quiet','轻声 · 课堂'],['standard','标准'],['loud','响亮']];
 const THEMES=[['light','奶油亮色'],['eye-care','温柔护眼'],['candy','糖果乐园']];
@@ -67,16 +67,33 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
 
   const home=sections.get('home'),nameCard=card(home);title(nameCard,'你好呀，我的小主人','你起的名字，会陪我们一起长大。');
   const ownerName=labelField(nameCard,'主人昵称','text',40);ownerName.placeholder='伙伴该怎么叫你呢？';
-  const petName=labelField(nameCard,'宠物名字','text',12);petName.placeholder='给宝贝起个名字';
-  const roomName=labelField(nameCard,'房间名字','text',18);roomName.placeholder='给门口的小名牌写个名字';
+  const petName=labelField(nameCard,'宠物名字','text',24);petName.placeholder='给宝贝起个名字';
+  const roomName=labelField(nameCard,'房间名字','text',36);roomName.placeholder='给门口的小名牌写个名字';
   const saveNames=create('button','companion-primary','把名字记下来',nameCard);
   saveNames.addEventListener('click',async()=>{
     if(busy)return;
-    if(ownerName.value.trim()!==(companion?.ownerName||'')){
-      const result=await perform('setProfileName',[ownerName.value.trim()],'伙伴记住你的名字啦～');if(!result||result.ok===false)return;dirty.delete(ownerName);
+    const owner=ownerName.value.trim(),pet=petName.value.trim(),room=roomName.value.trim();
+    const ownerChanged=owner!==(companion?.ownerName||'');
+    const reject=(field,message)=>{say(message,true);field.focus();};
+    if(ownerChanged&&owner&&!validRoomLabel(owner,40))return reject(ownerName,'昵称里要有看得见的字或表情，请去掉特殊控制符和尖括号。');
+    if(!validRoomLabel(pet,12))return reject(petName,'宠物名字请用 1–12 个字或表情，去掉特殊控制符和尖括号。');
+    if(!validRoomLabel(room,18))return reject(roomName,'房间名字请用 1–18 个字或表情，去掉特殊控制符和尖括号。');
+    if(ownerChanged){
+      const result=await perform('setProfileName',[owner],'伙伴记住你的名字啦～');
+      if(!result||result.ok===false||disposed)return;
     }
-    const result=await perform('updateCompanion',[{petName:petName.value.trim(),roomName:roomName.value.trim()}],'名字写上小名牌啦，欢迎回家～');
-    if(result&&result.ok!==false){dirty.delete(petName);dirty.delete(roomName);refresh(true);}
+    const result=await perform('updateCompanion',[{petName:pet,roomName:room}],'名字写上小名牌啦，欢迎回家～');
+    if(!result||result.ok===false||disposed){
+      if(ownerChanged)say('主人昵称已保存，宠物和房间名字还没保存。请再试一次。',true);
+      return;
+    }
+    let edited=false;
+    for(const [field,sent] of [[ownerName,owner],[petName,pet],[roomName,room]]){
+      if(field.value.trim()===sent)dirty.delete(field);
+      else edited=true;
+    }
+    if(edited)say('刚才的名字已经保存，新输入的名字还没保存。');
+    refresh(true);
   },listen);
   const dress=sections.get('dress'),outfitCard=card(dress);title(outfitCard,'今天穿什么呀？','帽子、围巾、小书包，选一套喜欢的出门装。');
   const hat=selectField(outfitCard,'宠物帽子',HATS),scarf=selectField(outfitCard,'宠物围巾',SCARVES),backpack=selectField(outfitCard,'宠物书包',BAGS);
@@ -100,14 +117,16 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
   // 每日一物（清单58）：今天想认识的一件宝贝，未拥有时提醒去商店看看。
   const featureCard=card(collection);create('strong','','今天想认识谁呀？',featureCard);const featureText=create('p','companion-daily-feature','',featureCard);featureText.setAttribute('role','status');
   function renderCollection(force=false){
-    const items=companion?.collection?.[collectionKind]||[],next=JSON.stringify([collectionKind,items,companion?.memories]);if(!force&&next===collectionSignature)return;collectionSignature=next;
+    const items=companion?.collection?.[collectionKind]||[],next=JSON.stringify([collectionKind,items,companion?.memories,companion?.daily?.feature]);if(!force&&next===collectionSignature)return;collectionSignature=next;
     petCollectionButton.setAttribute('aria-pressed',String(collectionKind==='pets'));furnitureCollectionButton.setAttribute('aria-pressed',String(collectionKind==='furniture'));
     const owned=items.filter(item=>item.owned).length;
-    const pct=companion?.daily?.collection?.[collectionKind]?.percent;
+    const pct=items.length?Math.round(100*owned/items.length):null;
+    memoryText.textContent='点一格亮起来的宝贝，看看它哪天来到我们身边～';
     collectionSummary.textContent=`${collectionKind==='pets'?'小伙伴':'家具宝贝'} · 已点亮 ${owned} / ${items.length}${Number.isFinite(pct)?`（收集 ${pct}%）`:''}`;collectionGrid.replaceChildren();
     const feature=companion?.daily?.feature;
+    featureCard.hidden=!feature;
     if(feature)featureText.textContent=`${feature.name}：${feature.hint}`;
-    if(!items.length){create('p','companion-empty','图鉴正在翻开新一页，等伙伴准备一下呀～',collectionGrid);return;}
+    if(!items.length){collectionSummary.textContent='还没有可展示的图鉴。';create('p','companion-empty','图鉴正在翻开新一页，等伙伴准备一下呀～',collectionGrid);return;}
     for(const item of items){
       const cell=create('button',`companion-collection-cell${item.owned?' owned':' locked'}`,null,collectionGrid);cell.setAttribute('aria-label',`${item.name}，${item.owned?'已点亮，查看获得时间与来历':'未拥有'}`);
       const image=create('img','',null,cell);image.alt=item.name;image.loading='lazy';image.decoding='async';if(item.image)image.src=new URL(item.image,import.meta.url).href;
@@ -119,25 +138,33 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
 
   const garden=sections.get('garden'),gardenCard=card(garden);title(gardenCard,'学习长成小花园','每一份认真，都会被小花记得。');
   const gardenArt=create('div','companion-garden-art','🌱',gardenCard);gardenArt.setAttribute('aria-hidden','true');
-  const gardenSummary=create('p','companion-garden-summary','',gardenCard),growthSummary=create('p','companion-help','',gardenCard),growthTasks=create('div','companion-growth-tasks',null,gardenCard),rewardsList=create('div','companion-rewards',null,garden);
+  const gardenSummary=create('p','companion-garden-summary','',gardenCard),growthSummary=create('p','companion-help companion-growth-summary','',gardenCard),growthTasks=create('div','companion-growth-tasks',null,gardenCard),rewardsList=create('div','companion-rewards',null,garden);
   growthTasks.setAttribute('aria-label','伙伴成长任务');
   // 成长缩略图（清单76）：把成长阶段画成一排小点，已到达的亮起，当前阶段脉动，让进度一眼可见。
   const growthThumb=create('div','companion-growth-thumb',null,gardenCard);growthThumb.setAttribute('aria-label','成长阶段缩略图');
-  const GROWTH_STAGES=['幼年','小芽','学步','懂事','暖暖','能手','小大人','伙伴星'];
-  function renderGrowthThumb(stage){
-    growthThumb.replaceChildren();
-    const current=(typeof stage==='string'&&GROWTH_STAGES.includes(stage))?GROWTH_STAGES.indexOf(stage):0;
-    GROWTH_STAGES.forEach((name,i)=>{const dot=create('span','companion-growth-dot',name==='幼年'?'🌱':name==='伙伴星'?'⭐':'🔵',growthThumb);dot.title=name;dot.dataset.index=String(i);dot.dataset.reached=String(i<=current);dot.dataset.current=String(i===current);});
+  const GROWTH_STAGES=[['baby','幼年'],['young','少年'],['adult','成年']];
+  function renderGrowthThumb(growth){
+    const current=Math.max(0,GROWTH_STAGES.findIndex(([id,name])=>growth?.id===id||growth?.stage?.startsWith(name)));
+    if(growthThumb.dataset.stage===String(current))return;
+    growthThumb.dataset.stage=String(current);growthThumb.replaceChildren();
+    GROWTH_STAGES.forEach(([,name],index)=>{
+      const isCurrent=index===current;
+      const dot=create('span','companion-growth-dot',(index<current?'✓ ':'')+name,growthThumb);
+      dot.dataset.reached=String(index<=current);dot.dataset.current=String(isCurrent);
+      if(isCurrent)dot.setAttribute('aria-current','step');
+    });
   }
   // 节日倒计时（清单59）与今日心情（清单50）：纯信息卡，零交互依赖。
   const holidayCard=card(garden);create('strong','','接下来有什么节日？',holidayCard);const holidayText=create('p','companion-holiday-countdown','',holidayCard);
   const moodCard=card(garden);create('strong','','现在小屋的心情',moodCard);const moodText=create('p','companion-room-mood','',moodCard);
   // 今天的心情日记（清单73）：点一个表情记下今天的心情，攒成一周的心情小点点。本机保存，不上传、不改存档。
-  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);create('p','companion-help','选一个表情，心情只记在这台设备上。',diaryCard);
+  const diaryCard=card(garden);create('strong','','今天的心情日记',diaryCard);create('p','companion-help','心情只记在这台设备上。这里显示最近七天，以前的记录也能一起清空。',diaryCard);
   const diaryRow=create('div','companion-mood-row',null,diaryCard);const diaryStatus=create('p','companion-mood-today','',diaryCard);diaryStatus.setAttribute('role','status');
   const diaryCurve=create('div','companion-mood-curve',null,diaryCard);
   const diaryKey=moodDiaryKey(diaryOwner);
   const diaryButtons=new Map();
+  const clearDiary=create('button','companion-clear-diary','清空我的本机心情',diaryCard);
+  clearDiary.hidden=true;
   let unsavedMood=null;
   diaryCurve.setAttribute('role','list');
   diaryCurve.setAttribute('aria-label','最近七天的心情');
@@ -149,9 +176,10 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
     if(!saved || typeof saved!=='object' || Array.isArray(saved))throw new Error('心情记录暂时无法读取');
     return saved;
   }
-  function renderDiaryCurve(){
-    let map={};
-    try{map=readDiary();}catch{}
+  function renderDiaryCurve(message=''){
+    let map={},unreadable=false;
+    try{map=readDiary();}catch{unreadable=true;}
+    clearDiary.hidden=!diaryKey||(!unreadable&&!unsavedMood&&!Object.keys(map).length);
     const now=new Date(),today=diaryDate(now);
     if(unsavedMood?.date===today)map[today]=unsavedMood.face;
     diaryCurve.replaceChildren();
@@ -167,7 +195,11 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
     }
     const choice=DIARY_FACES.find(item=>item[0]===map[today]);
     for(const [id,b]of diaryButtons)b.setAttribute('aria-pressed',String(id===choice?.[0]));
-    diaryStatus.textContent=choice?'今天：'+choice[2]+'。'+(unsavedMood?.date===today?'暂时没能存到设备上，点表情可以再试一次。':''):'今天还没记心情呢，来点一个吧。';
+    const label=choice?'今天是“'+choice[2]+'”。':'今天还没有记心情。';
+    const hint=!diaryKey?'这里只能临时看看，离开小屋就会消失。'
+      :unreadable?'没能读取本机心情，原记录没有改动。'
+      :unsavedMood?.date===today?'暂时没能存到设备上，点表情可以再试一次。':'';
+    diaryStatus.textContent=message||label+hint;
   }
   for(const [face,emoji,label] of DIARY_FACES){
     const b=create('button','companion-mood-face',emoji,diaryRow);
@@ -177,12 +209,28 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
       unsavedMood={date,face};
       if(diaryKey)try{
         const map=readDiary();map[date]=face;
-        win.localStorage.setItem(diaryKey,JSON.stringify(map));
-        unsavedMood=null;
+        const json=JSON.stringify(map);
+        win.localStorage.setItem(diaryKey,json);
+        if(win.localStorage.getItem(diaryKey)===json)unsavedMood=null;
       }catch{}
       renderDiaryCurve();
     },listen);
   }
+  clearDiary.addEventListener('click',()=>{
+    if(!diaryKey||!win.confirm?.('要清空你在这台设备上的全部心情记录吗？包括七天前的心情，清空后无法找回。'))return;
+    try{
+      const storage=win.localStorage;
+      storage.removeItem(diaryKey);
+      if(storage.getItem(diaryKey)!=null)throw new Error('仍有记录');
+      unsavedMood=null;renderDiaryCurve('已清空你的本机心情记录。');
+      diaryButtons.values().next().value?.focus({preventScroll:true});
+    }catch{renderDiaryCurve('没能清空本机心情，请稍后再试。');}
+  },listen);
+  if(diaryKey)win.addEventListener?.('storage',event=>{
+    if(event.key!==null&&event.key!==diaryKey)return;
+    if(event.newValue==null)unsavedMood=null;
+    renderDiaryCurve();
+  },listen);
   renderDiaryCurve();
   const activityCard=card(garden);title(activityCard,'一起做点真正的小事','收获作物、制作点心，分享给唯一的伙伴；成长纪念会自动保存。');
   for(const [tab,label]of [['pet','陪伙伴玩一会儿'],['garden','去我的小花园'],['memories','翻开成长纪念册']]){const b=create('button','companion-primary',label,activityCard);b.addEventListener('click',()=>{close();api.openLife?.(tab);},listen);}
@@ -204,17 +252,33 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
   // v2.23：回房间欢迎语不再朗读语音，保留文字小气泡；原语音设置改为文字说明。
   create('p','companion-help','欢迎语以文字小气泡显示，安静又温柔，不再播放语音朗读。',soundCard);
   const welcomePreview=create('button','','看看欢迎语',soundCard);welcomePreview.addEventListener('click',()=>void perform('speakPetGreeting',[],'欢迎语已换成文字气泡啦～'),listen);
-  const friendLimit=selectField(soundCard,'好友每日留言上限',[['1','1 条'],['2','2 条'],['3','3 条']]);
-  friendLimit.addEventListener('change',()=>void perform('updateCompanion',[{homeFriendLimit:Number(friendLimit.value)}],'好友每日留言上限记好啦～'),listen);
-  create('p','companion-help','小屋里的好友留言来自下面登记的名单。每天收到的留言条数可以在这里设置。',soundCard);
-  // v2.24 · 好友白名单：只有登记的好朋友能进，陌生人被拦在门口。
+  const friendLimit=selectField(soundCard,'每日自动故事上限',[['1','1 条'],['2','2 条'],['3','3 条']]);
+  friendLimit.addEventListener('change',()=>void perform('updateCompanion',[{homeFriendLimit:Number(friendLimit.value)}],'每天的小屋故事数量已记好。'),listen);
+  create('p','companion-help','这里是虚构的双语故事。给角色起个小名，别用真实姓名。删除全部角色会暂停自动故事，不影响真正的好友和参观邀请。',soundCard);
+  let storyIndex=0;
+  const sample=create('button','companion-primary','读一张小屋故事',soundCard);
+  const story=create('p','companion-help companion-story-example',null,soundCard);
+  story.setAttribute('role','status');
+  sample.addEventListener('click',()=>{
+    const roles=companion?.friendNames||[];
+    story.textContent=guestNote(storyIndex,roles[storyIndex%Math.max(1,roles.length)]||'故事伙伴');
+    storyIndex++;
+  },listen);
   const friendRow=create('div','companion-friend-row',null,soundCard);
-  const friendInput=labelField(friendRow,'好朋友名字','text',8);friendInput.placeholder='写个名字，比如：小桃子';
-  const friendAdd=create('button','companion-primary','加入名单',friendRow);
-  friendAdd.addEventListener('click',()=>{const name=friendInput.value.trim();if(!name){say('先写一个好朋友的名字再添加哦～',true);return;}const next=addFriend(companion?.friendNames||[],name);if(next.ok===false){say(next.message,true);return;}void perform('updateCompanion',[{friendNames:next.friendNames}],next.message);friendInput.value='';dirty.delete(friendInput);},listen);
+  const friendInput=labelField(friendRow,'故事角色名','text',16);friendInput.placeholder='比如小桃子，不填真实姓名';
+  const friendAdd=create('button','companion-primary','添加角色',friendRow);
+  friendAdd.addEventListener('click',async()=>{
+    if(busy)return;
+    const name=friendInput.value.trim();
+    if(!name){say('先给故事角色起个小名吧。',true);return;}
+    const next=addFriend(companion?.friendNames||[],name);
+    if(!next.ok){say(next.message,true);return;}
+    const result=await perform('updateCompanion',[{friendNames:next.friendNames}],next.message);
+    if(result?.ok&&!disposed&&friendInput.value.trim()===name){friendInput.value='';dirty.delete(friendInput);}
+  },listen);
   friendInput.addEventListener('keydown',event=>{if(event.key==='Enter'&&!typingCandidate(event)&&!event.repeat){event.preventDefault();friendAdd.click();}},listen);
   const friendChips=create('div','companion-friend-chips',null,soundCard);
-  create('p','companion-help','名单最多 8 位；全部移出后就先不接待客人啦。',soundCard);
+  create('p','companion-help','最多添加 8 位角色。想暂停自动故事，可以移除全部角色。',soundCard);
   const ageCard=card(settings);title(ageCard,'适龄显示','幼儿园模式使用更大的按钮，减少花园信息卡；小学模式显示完整内容。');
   const availableAgeModes=api.getAvailableAgeModes?.()||['kindergarten','primary','junior'];
   const ageMode=selectField(ageCard,'适龄模式',[['kindergarten','幼儿园 · 轻松大按钮'],['primary','小学 · 完整探索'],['junior','初中 · 简洁创作']].filter(([id])=>availableAgeModes.includes(id)));
@@ -239,7 +303,24 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
     root.dataset.ageMode=next.ageMode||'kindergarten';ageMode.value=next.ageMode||'kindergarten';friendLimit.value=String(next.homeFriendLimit||2);
     const friends=Array.isArray(next.friendNames)?next.friendNames:[];
     const friendSignature=JSON.stringify(friends);
-    if(friendSignature!==friendChips.dataset.signature){friendChips.dataset.signature=friendSignature;friendChips.replaceChildren();if(!friends.length){const empty=create('span','companion-friend-chip','名单是空的 · 先不接待客人',friendChips);empty.dataset.empty='true';}for(const name of friends){const chip=create('span','companion-friend-chip',name,friendChips);const remove=create('button','companion-friend-remove','✕',chip);remove.type='button';remove.setAttribute('aria-label',`把${name}移出名单`);remove.addEventListener('click',()=>{const next=removeFriend(friends,name);void perform('updateCompanion',[{friendNames:next.friendNames}],next.message);},listen);}}
+    if(friendSignature!==friendChips.dataset.signature){
+      const hadFocus=friendChips.contains(activeElementFor(root));
+      friendChips.dataset.signature=friendSignature;friendChips.replaceChildren();
+      story.textContent='';
+      if(!friends.length){
+        const empty=create('span','companion-friend-chip','暂无故事角色 · 自动故事已暂停',friendChips);empty.dataset.empty='true';
+      }
+      for(const name of friends){
+        const chip=create('span','companion-friend-chip',name,friendChips);
+        const remove=create('button','companion-friend-remove','✕',chip);
+        remove.setAttribute('aria-label','移除故事角色'+name);
+        remove.addEventListener('click',()=>{
+          const next=removeFriend(friends,name);
+          void perform('updateCompanion',[{friendNames:next.friendNames}],next.message);
+        },listen);
+      }
+      if(hadFocus)friendInput.focus({preventScroll:true});
+    }
     const muted=!!next.sound?.muted;
     for(const option of hat.children)if(['designer','gardener','chef'].includes(option.value))option.disabled=!(api.getLifeState?.()?.state?.outfits||[]).includes(option.value)&&next.outfit?.hat!==option.value;
     fill(ownerName,next.ownerName);fill(petName,next.petName);fill(roomName,next.roomName);hat.value=next.outfit?.hat||'none';scarf.value=next.outfit?.scarf||'none';backpack.value=next.outfit?.backpack||'none';soundMuted.checked=muted;volume.value=next.sound?.volume||'quiet';theme.value=next.theme==='eye'?'eye-care':next.theme||'light';night.checked=next.nightMode!==false;surprises.checked=next.surprises!==false;
@@ -247,10 +328,18 @@ export function createCompanionPanel({root,api,diaryOwner}={}){
     const available=Array.isArray(next.furniture)?next.furniture:[];const furnitureSignature=JSON.stringify(available);if(furniture.dataset.signature!==furnitureSignature){furniture.dataset.signature=furnitureSignature;furniture.replaceChildren();for(const item of available){const option=create('option','',item.name,furniture);option.value=item.id;}furniture.value=available.some(item=>item.id===selectedFurniture)?selectedFurniture:available[0]?.id||'';selectedFurniture=furniture.value;renderFurnitureStyle();}
     paintControls.hidden=available.length===0;furnitureEmpty.hidden=available.length>0;furniture.disabled=available.length===0;
     if(activeElementFor(root)!==color&&activeElementFor(root)!==sticker&&activeElementFor(root)!==doodle&&activeElementFor(root)!==achievementSkin&&activeElementFor(root)!==skin&&!dirty.has(color))renderFurnitureStyle();
-    const flowers=finite(next.garden?.flowers),days=finite(next.growth?.days);gardenArt.textContent=flowers>=10?'🌳🌸🦋':flowers>=3?'🌷🌼🌷':flowers?'🌷':'🌱';gardenSummary.textContent=`认真开出了 ${flowers} 朵小花 · ${next.garden?.stage||'嫩芽小花园'}`;growthSummary.textContent=`${next.petName||'伙伴'}陪你度过 ${days} 天 · ${next.growth?.stage||'幼年'}。${next.growth?.next?`下一站：${next.growth.next.stage}，需要 ${next.growth.next.daysRequired} 个活跃日${next.growth.next.learningSecondsRequired?`和累计 ${Math.ceil(next.growth.next.learningSecondsRequired/60)} 分钟学习`:''}。`:'今天玩一小会儿，也记得休息哦。'}`;
-    if(typeof renderGrowthThumb==='function')renderGrowthThumb(next.growth?.stage);
+    const flowers=finite(next.garden?.flowers),growth=next.growth,days=finite(growth?.days);
+    gardenArt.textContent=flowers>=10?'🌳🌸🦋':flowers>=3?'🌷🌼🌷':flowers?'🌷':'🌱';
+    gardenSummary.textContent=flowers?'学习开出了 '+flowers+' 朵小花。':'小芽正在长大。每累计学习 10 分钟会开一朵花。';
+    const leftDays=Math.max(0,finite(growth?.next?.daysRequired)-days);
+    const leftMinutes=Math.max(0,Math.ceil((finite(growth?.next?.learningSecondsRequired)-finite(growth?.learningSeconds))/60));
+    const left=[leftDays&&leftDays+' 个活跃日',leftMinutes&&leftMinutes+' 分钟学习'].filter(Boolean);
+    const label=next.petName||'伙伴';
+    growthSummary.textContent=(days?'你和'+label+'已经一起回家 '+days+' 天。':'欢迎和'+label+'一起回家。')+
+      (left.length?'成为'+growth.next.stage+'还差 '+left.join('和 ')+'。':'今天也记得休息哦。');
+    renderGrowthThumb(growth);
     const holiday=next.daily?.holiday,mood=next.daily?.mood;
-    if(holiday)holidayText.textContent=holiday.leftDays===0?`今天就是${holiday.name}！欢迎回家看看～`:`还有 ${holiday.leftDays} 天就是${holiday.name}啦，到时候小屋会有小惊喜。`;
+    if(holiday)holidayText.textContent=holiday.leftDays===0?`今天就是${holiday.name}！欢迎回家看看～`:`还有 ${holiday.leftDays} 天就是${holiday.name}啦，一起期待吧。`;
     if(mood)moodText.textContent=mood.text;
     if(next.daily?.fable)fableText.textContent=next.daily.fable;
     if(next.daily?.seasonWindow)windowText.textContent=`${next.daily.seasonWindow.emoji} ${next.daily.seasonWindow.scene}`;

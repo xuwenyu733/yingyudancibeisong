@@ -54,6 +54,8 @@ for(const [client,folder,url] of [
   await sibling.goto(source+'/other');
   await sibling.evaluate(({token,key,title,answer,family})=>{
     localStorage.setItem('wq_token',token);
+    localStorage.setItem('wq_nickname','old-display-name');
+    localStorage.setItem('wq_last_session_wrongs','old-session-answers');
     localStorage.setItem(key,'one');
     localStorage.setItem('wq-practice-conflict:'+family+':one:copy1:1',JSON.stringify({
       childId:'one',sessionId:'copy1',title,answers:[{answer}]
@@ -67,6 +69,7 @@ for(const [client,folder,url] of [
   const open=()=>page.getByText('隐私与数据管理',{exact:true}).click();
   const activeName=page.locator(client==='PC'?'.name-row h2':'.child-card .profile-name');
   await activeName.filter({hasText:childA.nickname}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>['wq_nickname','wq_last_session_wrongs'].map(k=>localStorage.getItem(k))),[null,null]);
   try {
     const pending=page.waitForRequest(r=>r.url().endsWith('/guardian/privacy'));
     await open();

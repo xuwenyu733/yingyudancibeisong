@@ -9,6 +9,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { catchError, concatMap, defer, Observable, throwError } from 'rxjs';
 import { PrismaService } from '../prisma/prisma.service';
+import { auditRoute, auditDetail } from './audit-view';
 import type { AdminUserRecord } from './admin.types';
 
 type Input = {
@@ -26,7 +27,8 @@ function compactDetail(req: Input, outcome: string, result?: unknown) {
   const output = (result && typeof result === 'object' ? result : {}) as Record<string, unknown>;
   const body = req.body || {};
   const params = req.params ?? {};
-  const id = params.childId ?? params.id ?? params.ticket ?? params.unitId ?? body.id ?? body.unitId;
+  const id = params.childId ?? params.id ?? params.ticket ?? params.unitId ??
+    body.childId ?? body.ticket ?? body.id ?? body.unitId;
   if (typeof id === 'string') row.target = '…' + id.slice(-6);
   for (const key of [
     'mode',
@@ -52,8 +54,10 @@ function compactDetail(req: Input, outcome: string, result?: unknown) {
   return JSON.stringify(row);
 }
 const actionFor = (method: string, path: string) => {
-  if (path.includes('/wallets/')) return method === 'GET' ? '查阅人工加分' : '调积分';
-  if (path.includes('/privacy-reviews')) return method === 'GET' ? '查阅核对申请' : '处理核对申请';
+  const reading = method === 'GET' || path.endsWith('/lookup');
+  if (path.endsWith('/audits/lookup')) return '查阅审计';
+  if (path.includes('/wallets/')) return reading || path.endsWith('/manual') ? '查阅人工加分' : '调积分';
+  if (path.includes('/privacy-reviews')) return reading ? '查阅核对申请' : '处理核对申请';
   if (path.includes('/admins')) return method === 'POST' ? '创建管理员' : '更新管理员';
   if (path.includes('/end-sessions')) return '退出全部设备';
   if (path.includes('/words/import/preview')) return '预览词表';
@@ -70,7 +74,7 @@ const actionFor = (method: string, path: string) => {
     ['/units', '单元'],
     ['/words', '单词'],
   ].find(([k]) => path.includes(k));
-  return (method === 'GET' ? '查阅' : method === 'DELETE' ? '删除' : '维护') + (kind?.[1] || '管理资料');
+  return (reading ? '查阅' : method === 'DELETE' ? '删除' : '维护') + (kind?.[1] || '管理资料');
 };
 type EventRow = {
   id: string;
@@ -159,9 +163,9 @@ export class AdminAuditInterceptor implements NestInterceptor, OnModuleInit {
       username: req.admin?.username ?? 'unknown',
       role: req.admin?.role ?? '',
       method,
-      path: (req.route?.path || path.replace(/\/[a-zA-Z0-9_-]{16,}(?=\/|$)/g, '/:id')).slice(0, 200),
+      path: auditRoute(req.route?.path || path),
       action: actionFor(method, path),
-      detail: compactDetail(req, outcome, result),
+      detail: auditDetail(compactDetail(req, outcome, result)),
       ip: process.env.ADMIN_AUDIT_RECORD_IP === '1' ? (req.ip || '').slice(0, 64) : '',
       createdAt: new Date(),
     };

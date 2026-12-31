@@ -279,8 +279,8 @@ export class DataStore implements OnModuleInit {
   // field being changed so a late response can't undo the other edit.
   async updateLearningPlan(
     parentId: string, id: string,
-    data: { newWordsPerDay: number; paceWithReviews?: boolean } | { textbookId: string; fromTextbookId?:string },
-    expected?: { newWordsPerDay: number; paceWithReviews?: boolean },
+    data: { newWordsPerDay: number; paceWithReviews?: boolean; reviewLimitPerDay?:number } | { textbookId: string; fromTextbookId?:string },
+    expected?: { newWordsPerDay: number; paceWithReviews?: boolean; reviewLimitPerDay?:number },
   ) {
     if ('textbookId' in data) {
       return this.prisma.$transaction(async db => {
@@ -328,7 +328,7 @@ export class DataStore implements OnModuleInit {
     return this.prisma.$transaction(async tx=>{
       await this.requireActiveLearning(parentId, id, tx);
       const current=await tx.child.findFirst({where:{parentId,id}});
-      const valid=current && current.previousBook===bookId && current.previousGrade===current.grade-1 &&
+      const valid=current && currentCatalogId(current.previousBook)===bookId && current.previousGrade===current.grade-1 &&
         currentCatalogId(current.textbookId)===expectedBook && !!current.promotedAt;
       if(!valid || !await tx.textbook.findFirst({where:{id:bookId,grade:current.grade-1,units:{some:{words:{some:{retired:false}}}}}}))
         throw new ConflictException('未找到可恢复的上次升级，请刷新并核对原教材。');
@@ -811,16 +811,28 @@ export class DataStore implements OnModuleInit {
     });
   }
 
-  async reminderBatch(day:string,now:string) {
+  async reminderBatch(day:string, now:string, after?:string) {
+    // Count at the beginning. Page by the immutable primary key, never by
+    // 'lastSentDay', which the delivery workers update while scanning.
     const base={enabled:true};
-    const [checked,rows]=await Promise.all([
-      this.prisma.reminderSetting.count({where:base}),
-      this.prisma.reminderSetting.findMany({where:{...base,AND:[
-        {OR:[{lastSentDay:null},{lastSentDay:{not:day}}]},
-        {OR:[{reminderTime:{lte:now}},...(now>='20:00'?[{reminderTime:null}]:[])]}
-      ]},orderBy:[{reminderTime:'asc'},{parentId:'asc'}]}),
+    if(now<'19:00'||now>='22:00') {
+      return {checked:await this.prisma.reminderSetting.count({where:base}),due:0,rows:[],next:undefined};
+    }
+    const filter={...base,AND:[
+      {OR:[{lastSentDay:null},{lastSentDay:{not:day}}]},
+      {OR:[{reminderTime:{lte:now}},...(now>='20:00'?[{reminderTime:null}]:[])]}
+    ]};
+    const size=128;
+    const [checked,due,rows]=await Promise.all([
+      after ? 0 : this.prisma.reminderSetting.count({where:base}),
+      after ? 0 : this.prisma.reminderSetting.count({where:filter}),
+      this.prisma.reminderSetting.findMany({
+        where:{...filter,...(after ? {parentId:{gt:after}} : {})},
+        select:{parentId:true},orderBy:{parentId:'asc'},take:size+1,
+      }),
     ]);
-    return {checked:Math.max(checked,rows.length),rows:rows.map(r=>this.toReminder(r))};
+    const next=rows.length>size ? rows[size-1].parentId : undefined;
+    return {checked,due,rows:rows.slice(0,size),next};
   }
 
   async listEnabledReminders(): Promise<ReminderSettingRecord[]> {
@@ -904,7 +916,7 @@ export class DataStore implements OnModuleInit {
       nickname: child.nickname,
       grade: child.grade,
       textbookId: currentCatalogId(child.textbookId),
-      previousGrade:child.previousGrade,previousBook:child.previousBook,
+      previousGrade:child.previousGrade,previousBook:currentCatalogId(child.previousBook ?? null),
       newWordsPerDay: child.newWordsPerDay ?? 10,
       reviewLimitPerDay: child.reviewLimitPerDay ?? 40,
       paceWithReviews: child.paceWithReviews ?? false,

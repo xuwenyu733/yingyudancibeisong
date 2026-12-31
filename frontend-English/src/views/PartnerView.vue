@@ -223,7 +223,7 @@ onUnmounted(() => {
       <article><img alt="" src="/illustrations/story-book.svg" /><div><h3>陪伴伙伴</h3><p class="muted">点「找互动」，看看这层楼有哪些家具能用。</p></div></article>
       <article><img alt="" src="/illustrations/trail.svg" /><div><h3>邀请朋友</h3><p class="muted">点「邀好友」，邀请已经添加的朋友来参观。</p></div></article>
     </div>
-    <LearningShop ref="catalog" @purchase="dashboard?.reload()" />
+    <LearningShop ref="catalog" @purchase="dashboard?.reload()" @wallet-read="dashboard?.checkWallet($event)" />
     <TaskBoard ref="dashboard" v-if="!loading" @balance-change="catalog?.onBalanceChange($event)" />
   </section>
   <section v-else class="room-stage" aria-label="我的伙伴小屋">

@@ -83,7 +83,7 @@ function failureMessage(reason,draft){
    '手机相册保存未完成，请稍后重试。';
  return hint+(draft?'草稿仍在本页，也可以先保存到小屋相册。':'');
 }
-export async function exportLifePhoto({image,title='我的小屋作品',doc=document,draft=false}={}){
+export async function exportLifePhoto({image,doc=document,draft=false}={}){
  const win=doc.defaultView,plus=win.plus;
  const cancelled={ok:false,cancelled:true,message:draft?'已取消，草稿仍在本页。':'已取消，原作品仍保留。'};
  if(typeof win.DevicePhotos?.save==='function' &&
@@ -115,5 +115,11 @@ export async function exportLifePhoto({image,title='我的小屋作品',doc=docu
      inProgress.delete(id);
    }
  }
- const link=doc.createElement('a');link.href=image;link.download=title.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'').slice(0,40)+'.jpg';doc.body.append(link);link.click();link.remove();return {ok:true,message:'已开始下载作品。若浏览器显示图片，可长按或右键保存。'};
+ // Keep free-form captions and children's names out of the download history.
+ const link=doc.createElement('a');
+ link.href=image;
+ link.download='WordQuest-postcard-'+new Date().toISOString().replace(/\D/g,'').slice(0,17)+'.jpg';
+ try{doc.body.append(link);link.click();}
+ finally{link.remove();}
+ return {ok:true,message:'已开始下载作品。若浏览器显示图片，可长按或右键保存。'};
 }

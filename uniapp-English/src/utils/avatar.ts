@@ -1,3 +1,5 @@
+import {nicknameInitial} from './child-creation-request'
+
 export interface AvatarOption {
   id: string;
   label: string;
@@ -13,7 +15,7 @@ export const AVATAR_OPTIONS: AvatarOption[] = [
 ];
 
 export function avatarLetter(name?: string) {
-  return (Array.from(name?.trim() || "")[0] || "词").toUpperCase();
+  return nicknameInitial(name) || "词";
 }
 
 export function resolveAvatarOption() {

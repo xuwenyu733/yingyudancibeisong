@@ -5,7 +5,7 @@ import { localPracticeChoices } from './practice-storage';
 import { request } from '../api/http';
 import type { useGuardianPage } from '../utils/use-guardian-page';
 
-type Archive = { format: 'wordquest.review.v1'; count: number; nickname: string };
+type Archive = { reviewLimitPerDay?:number; newWordsPerDay?:number; format: 'wordquest.review.v1'|'wordquest.review.v2'; count: number; nickname: string };
 
 // Pass the snapshot only to an explicit OS file-creation dialog or the
 // browser download action. Never send it to a remote service from this build.
@@ -58,7 +58,7 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
     let error='未读到学习记录，请核对当前孩子并重试。';
     try{
       const data=await request<Archive & {grade:number;textbookId:string}>('/children/offline-export',{learningChildId:profile.childId});
-      if(!page.current(profile)||data?.format!=='wordquest.review.v1')throw Error();
+      if(!page.current(profile)||!data||!['wordquest.review.v1','wordquest.review.v2'].includes(data.format))throw Error();
       const pending=localWorkKinds(profile.childId);
       unfinished.value=localPracticeChoices().filter(p=>!p.fresh||p.waiting).length;
       if(unfinished.value)exportMessage.value='有 '+unfinished.value+' 组练习未完成或待提交。可先回首页继续。'
@@ -66,6 +66,7 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
         title:'导出已结算的学习记录？',
         content:data.nickname+' · '+data.grade+' 年级 · '+bookName(data.textbookId)+' · 已学 '+data.count+' 词。'+
           (unfinished.value?'未完成或待提交 '+unfinished.value+' 组。':'')+(pending.length?'当前还有'+pending.join('、')+'，不会随文件迁移。可先取消，完成或保存手头练习后再导出。':'')+
+          (data.newWordsPerDay?'每天 '+data.newWordsPerDay+' 个新词，复习上限 '+(data.reviewLimitPerDay??40)+' 题。':'')+
           '请把迁移文件与口令分开保管。遗忘口令需回到本机重新导出。',
         confirmText:'确认导出',cancelText:'取消',fail:()=>done(false),success:r=>done(r.confirm)
       }));
@@ -76,7 +77,7 @@ export function useTrialExport(guardian: () => ReturnType<typeof useGuardianPage
       if(!page.current(profile))return;
       error='系统没有打开保存位置，请检查手机存储后重试。';
       const stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
-      const name='WordQuest-'+profile.childId.slice(-6)+'-'+stamp+'.json';
+      const name='WordQuest-study-'+stamp+'.json';
       const nickname=data.nickname;
       savedName.value=name
       retry=()=>{

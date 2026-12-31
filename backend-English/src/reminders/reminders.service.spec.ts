@@ -53,7 +53,7 @@ describe('family reminder delivery with a synthetic provider', () => {
     });
     const service = new RemindersService(store as unknown as DataStore);
     return { sent, claim, receipts, issued: () => issued,
-      run: (id: string) => { next = id; return service.runDailyCheck(clock); } };
+      run: (id: string, time=clock) => { next = id; return service.runDailyCheck(time); } };
   }
 
   it.each([40001, 40014, 42001])('discards rejected credential %i without repeating the first delivery', async errcode => {
@@ -95,6 +95,29 @@ describe('family reminder delivery with a synthetic provider', () => {
     expect((await f.run('next')).sent).toBe(1);
     expect(f.issued()).toBe(1);
     expect(f.sent).toHaveLength(4);
+  });
+
+  it('checks the selected hour again if the system clock moves before the credential reply', async()=>{
+    let current=clock();
+    const f=fixture(()=>Response.json({errcode:0}),()=>{
+      current=new Date('2026-12-29T19:55:00+08:00');
+      return Response.json({access_token:'early'});
+    });
+    expect(await f.run('one',()=>current)).toMatchObject({skipped:1,sent:0});
+    expect(f.claim).not.toHaveBeenCalled();
+    expect(f.sent).toHaveLength(0);
+  });
+
+  it('stops on closing time without reading the next page of family ids',async()=>{
+    let now=clock();
+    const reminderBatch=jest.fn(()=>({checked:200,due:192,rows:[{parentId:'one'}],next:'one'}));
+    const store={ reminderBatch,findParent:()=>{
+      now=new Date('2026-12-29T22:00:00+08:00');
+      return null;
+    } };
+    const service=new RemindersService(store as unknown as DataStore);
+    expect(await service.runDailyCheck(()=>now)).toMatchObject({checked:200,skipped:9,unscanned:191,sent:0});
+    expect(reminderBatch).toHaveBeenCalledTimes(1);
   });
 
   it('does not consume consent when the credential endpoint is unavailable', async () => {

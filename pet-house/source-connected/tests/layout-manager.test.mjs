@@ -450,6 +450,15 @@ test('edit imports defer persistence and cancel restores both the visible layout
   assert.deepEqual(manager.snapshot(),before);assert.equal(adapter.data.get(manager.storageKey),stored);
 });
 
+test('a discarded write keeps an edit recoverable, without a false saved event',()=>{
+  const adapter=memoryStorage(),{manager}=fixture({storageAdapter:adapter});
+  const save=adapter.setItem;adapter.setItem=()=>{};
+  assert.equal(manager.beginEdit(),true);
+  assert.equal(manager.finishEdit({save:true,persist:true}),false);assert.equal(manager.editing,true);
+  adapter.setItem=save;assert.equal(manager.finishEdit({save:true,persist:true}),true);
+  assert.equal(manager.editing,false);
+});
+
 test('edit completion persists exactly once and a failed write keeps the session cancelable',()=>{
   const adapter=memoryStorage(),{manager}=fixture({storageAdapter:adapter});let writes=0;
   const write=adapter.setItem;adapter.setItem=(...args)=>{writes++;return write(...args);};
@@ -526,7 +535,7 @@ test('a blocked study placement names the conflicting item, preserves the layout
   const writes=[];
   const {manager}=fixture({
     navBounds:petNavigationBounds(ROOM.width,ROOM.depth),
-    storageAdapter:{getItem:()=>null,setItem:(_key,value)=>writes.push(value)},
+    storageAdapter:{getItem:()=>writes.at(-1)??null,setItem:(_key,value)=>writes.push(value)},
     getSeatApproaches:(obstacles,bounds,items)=>Object.keys(SEATS).filter(id=>items.has(id)).map(id=>({
       id,point:resolveSeatApproach(items.get(id),id,{obstacles,bounds,from:{x:.65,z:2.83},petRadius:PET_BODY_RADIUS}),
     })),
@@ -540,4 +549,5 @@ test('a blocked study placement names the conflicting item, preserves the layout
   assert.equal(place([.1,0,.2]),'矮桌已摆好。');
   assert.equal(writes.length,1);
   assert.deepEqual(manager.snapshot().furniture.table.position,[.1,0,.2]);
+  assert.deepEqual(JSON.parse(writes[0]).furniture.table.position,[.1,0,.2]);
 });

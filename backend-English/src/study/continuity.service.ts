@@ -31,7 +31,7 @@ export class ContinuityService {
       }),
       this.db.child.findFirst({
         where: { id: session.childId, parentId: parent.id },
-        select: { textbookId: true, newWordsPerDay: true, paceWithReviews: true },
+        select: { textbookId: true, newWordsPerDay: true, paceWithReviews: true, reviewLimitPerDay:true },
       }),
     ]);
     if (!plan) throw missing();

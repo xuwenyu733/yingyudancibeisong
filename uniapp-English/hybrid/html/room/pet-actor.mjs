@@ -2,7 +2,7 @@ import * as THREE from './vendor/three/three.module.js';
 import {ROOM} from './layout.js';
 import {MovementController} from './movement.mjs';
 import {createPath} from './navigation.mjs';
-import {SEATS,fitSeat,resolveSeatApproach,WATER_TARGETS,fitWater,resolveWaterApproach} from './seats.mjs';
+import {SEATS,fitSeat,resolveSeatApproach,WATER_TARGETS,fitWater,resolveWaterApproach,waterFacing} from './seats.mjs';
 import {PET_BODY_RADIUS,insidePetBounds} from './pet-boundary.mjs';
 
 export function pointBlocked(obstacles,x,z) { return obstacles.some(o=>x>=o.minX&&x<=o.maxX&&z>=o.minZ&&z<=o.maxZ); }
@@ -89,7 +89,7 @@ class PetActor {
     const fitted=fitWater(root,targetId);if(!fitted)return false;
     const approach=resolveWaterApproach(root,targetId,{obstacles:world.obstacles,bounds,from:{x:this.ctrl.x,z:this.ctrl.z},petRadius:PET_BODY_RADIUS});
     if(!approach){notify('water-blocked',{targetId});return false;}
-    this.waterTarget={id:targetId,fitted:{approachWorld:approach,facingYaw:fitted.facingYaw}};
+    this.waterTarget={id:targetId,fitted:{approachWorld:approach,facingYaw:waterFacing(root,approach)}};
     this.pendingPoint=null;this.pendingSeatId=null;this.pendingWater=true;this.desiredSeated=false;
     let started=true;
     if(['idle','walking'].includes(this.state))started=this.goToWater();
@@ -109,7 +109,7 @@ class PetActor {
   }
   startWatering() {
     this.pendingWater=false;
-    const yaw=this.waterTarget?.fitted.facingYaw||this.ctrl.renderYaw;
+    const yaw=this.waterTarget?.fitted.facingYaw??this.ctrl.renderYaw;
     this.ctrl.yaw=this.ctrl.renderYaw=yaw;this.root.rotation.y=yaw;
     this.waterT=0;this.setState('watering');notify('water-start',{targetId:this.waterTarget?.id||null});
   }
@@ -176,8 +176,14 @@ class PetActor {
     this.elapsed+=dt; this.pose.update(dt);
     const mobile=['idle','walking','approaching'].includes(this.state);
     const keyboard=Math.hypot(axis.x,axis.z)>.01;
+    if(keyboard){
+      // Movement is newer than a queued walk, seat or watering request, even
+      // while the current hop must finish safely. Don't act on an old target.
+      this.pendingWater=false;this.waterTarget=null;this.pendingPoint=null;
+      this.pendingSeatId=null;this.desiredSeated=false;this.guideSeat=null;
+    }
     if(mobile) {
-      if(keyboard) {this.desiredSeated=false;this.seatId=null;this.pendingSeatId=null;this.path=[];if(this.state!=='walking')this.setState('walking');}
+      if(keyboard) {this.seatId=null;this.path=[];if(this.state!=='walking')this.setState('walking');}
       const before={x:this.ctrl.x,z:this.ctrl.z}; this.ctrl.update(dt,axis);
       if(!clearSegment(before,{x:this.ctrl.x,z:this.ctrl.z})) {
         this.ctrl.x=before.x;this.ctrl.z=before.z;this.ctrl.stop();this.path=[];
@@ -197,7 +203,11 @@ class PetActor {
       this.root.position.y+=Math.sin(Math.PI*t)*.43;
       this.root.rotation.y=angleLerp(tr.fromYaw,tr.toYaw,s);
       if(t===1) {
-        if(tr.on) {if(this.desiredSeated)this.sitDown();else this.standUp();}
+        if(tr.on) {
+          if(this.desiredSeated&&(!this.pendingSeatId||this.pendingSeatId===this.seatId)){
+            this.pendingSeatId=null;this.sitDown();
+          }else this.standUp();
+        }
         else {
           this.ctrl.x=tr.to.x;this.ctrl.z=tr.to.z;this.ctrl.yaw=this.ctrl.renderYaw=tr.toYaw;
           this.seatId=null;this.setState('idle');
@@ -209,14 +219,14 @@ class PetActor {
       }
     } else if(this.state==='sitting-down'||this.state==='standing-up'||this.state==='seated') {
       // 无论坐在哪件家具上，一按移动键就自动起立；起立完成并落地后由 idle 分支接管行走。
-      if(keyboard&&this.state!=='standing-up'){this.desiredSeated=false;this.pendingSeatId=null;this.pendingWater=false;this.standUp();}
+      if(keyboard&&this.state!=='standing-up')this.standUp();
       this.root.position.copy(this.seatWorld);
       this.root.position.y+=.008-this.pose.contactY*ROOM.petHeight*this.pose.amount;
       if(this.state==='sitting-down'&&this.elapsed>=(this.pose.duration?.sit||.70)+.05) {this.setState('seated');if(!this.desiredSeated)this.standUp();else if(this.guideSeat===this.seatId){this.guideSeat=null;notify('studio-step',{step:'interact'});}}
       else if(this.state==='standing-up'&&this.elapsed>=(this.pose.duration?.stand||.55)+.05)this.hop(false);
     } else if(this.state==='watering') {
       // 站在盆栽前弯腰两次（面向盆栽），模拟浇水；一按移动键立刻取消并恢复行走。
-      if(keyboard){this.pendingWater=false;this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');}
+      if(keyboard){this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');}
       else {
         this.waterT+=dt;
         const total=this.waterDuration,t=Math.min(1,this.waterT/total);
@@ -224,7 +234,11 @@ class PetActor {
         // 手臂随浇水节奏抬起/收回（端着水壶前伸），与整体前倾叠加。
         this.pose.setWatering?.(Math.sin(Math.PI*Math.min(1,this.waterT/(total*.9))));
         this.root.position.y=.09-Math.abs(Math.sin(t*Math.PI*3))*.05;
-        if(t>=1){this.facing.rotation.x=0;this.root.position.y=.09;this.pose.setWatering?.(0);this.setState('idle');notify('water-done',{targetId:this.waterTarget?.id||null});}
+        if(t>=1){
+          const targetId=this.waterTarget?.id||null;
+          this.waterTarget=null;this.facing.rotation.x=0;this.root.position.y=.09;
+          this.pose.setWatering?.(0);this.setState('idle');notify('water-done',{targetId});
+        }
       }
     }
     // 按实际路程驱动起伏，停止时渐隐；脸的朝向始终来自实际位移方向。

@@ -1,4 +1,8 @@
-export type AdminRole = 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT';
+const adminRoles = ['ADMIN', 'SUPER_ADMIN', 'EDITOR', 'SUPPORT'] as const;
+export type AdminRole = typeof adminRoles[number];
+export function isAdminRole(value: unknown): value is AdminRole {
+  return adminRoles.some(role => role === value);
+}
 
 export interface AdminUserRecord {
   id: string;

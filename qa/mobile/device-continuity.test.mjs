@@ -198,6 +198,44 @@ test('clearing one child removes only that child’s same-origin image and edito
   assert.deepEqual([...state.keys()],guard)
 })
 
+test('a partial local cleanup reports a silent refusal, still cleans other records, and never touches a sibling with a matching suffix',async()=>{
+  const {stripTypeScriptTypes}=await import('node:module');
+  const code=stripTypeScriptTypes(read('packages/learning-core/child-privacy.ts')).replace(/^import .*$/gm,'').replace(/^export /gm,'');
+  const key='wq-practice-v1:alpha:a:practice';
+  const sibling='wq-practice-v1:alpha:b:review:a';
+  const peer='wq-practice-v1:beta:a:practice';
+  const queue='wq-context-outbox-v1:alpha';
+  const state=new Map([
+    [key,JSON.stringify({picked:'flower'})],
+    ['wq-practice-recap-v1:alpha:a','personal recap'],
+    [sibling,'sibling answer'],[peer,'other account'],[queue,JSON.stringify([{childId:'a'},{childId:'b'}])],
+    ['wq_avatar_id:a','mint'],['wq_avatar_id:b','sky'],['wq_token','test-token'],
+    ['wq-practice-v1:alpha:a:review','draft'],
+  ]);
+  let fail=true;
+  const api=new Function('capturePracticeProfile','keys','read','remove','write',code+'\nreturn {clearPrivateCopies,localWorkKinds}')(
+    ()=>({account:'alpha',childId:'a'}),()=>[...state.keys()],k=>state.get(k)??'',
+    k=>{if(fail && k===key)return;state.delete(k)},(k,v)=>{if(!fail)state.set(k,v)}
+  );
+  assert.throws(()=>api.clearPrivateCopies('alpha',['a','b'],'a'),/清理/);
+  for(const k of ['wq-practice-recap-v1:alpha:a','wq_avatar_id:a','wq-practice-v1:alpha:a:review'])assert(!state.has(k));
+  assert(state.has(key));
+  assert(api.localWorkKinds('a').includes('未完成或待同步的练习'));
+  fail=false;
+  api.clearPrivateCopies('alpha',['a','b'],'a');
+  assert(!state.has(key));
+  assert.deepEqual(JSON.parse(state.get(queue)),[{childId:'b'}]);
+  assert.equal(state.get(sibling),'sibling answer');
+  assert.equal(state.get(peer),'other account');
+  assert.equal(state.get('wq_token'),'test-token');
+  assert.equal(state.get('wq_avatar_id:b'),'sky');
+  state.set(queue,JSON.stringify({unrecognized:true}));
+  assert.throws(()=>api.clearPrivateCopies('alpha',['a','b'],'a'),/清理/);
+  assert.equal(state.get(queue),JSON.stringify({unrecognized:true}));
+  api.clearPrivateCopies('alpha',['a','b']);
+  assert.deepEqual([...state.keys()].sort(),[peer,'wq_token'].sort());
+})
+
 async function loadTrial(file,args,expose){
   const {stripTypeScriptTypes}=await import('node:module')
   const code=stripTypeScriptTypes(read('tools/device-trial/mobile/'+file+'.ts')).replace(/^import .*$/gm,'').replace(/^export /gm,'')
@@ -283,7 +321,7 @@ test('trial export shows the selected child, textbook and excluded work, then re
   assert.match(text,/示例学生 · 5 年级 · 五年级下册 · 已学 14 词/)
   assert.match(text,/未完成或待提交 2 组/)
   assert.equal(adapter.passcode.value,'')
-  assert.match(files[0][1],/^WordQuest-111111-\d{14}\.json$/)
+  assert.match(files[0][1],/^WordQuest-study-\d{14}\.json$/)
   adapter.saveAgain()
   assert.equal(files.length,1)
   assert.equal(adapter.sharingStudy(),true)
@@ -328,6 +366,7 @@ test('trial export shows the selected child, textbook and excluded work, then re
 
 test('trial album keeps the eight photos and bilingual metadata outside ordinary life writes',async()=>{
   const file=read('tools/device-trial/mobile/on-device.js')
+  const {placedFurnitureKinds}=await import('../../pet-house/source-connected/economy.mjs')
   const slot=new Map(),writes=[]
   const vault={
     revision:name=>Number((slot.get(name)||'').split('\n')[0]),
@@ -339,17 +378,18 @@ test('trial album keeps the eight photos and bilingual metadata outside ordinary
       slot.set(name,(version+1)+'\n'+value);return true
     }
   }
-  const bind=()=>new Function('window','location','newLifeState','room','BUILTIN_STORAGE','SHOP_CATALOG','validateLifeState','HOME_CHALLENGES','LIFE_CATALOG',
+  const bind=()=>new Function('window','location','newLifeState','room','placedFurnitureKinds','validateLifeState','HOME_CHALLENGES','LIFE_CATALOG',
     "const childId='alpha',key='local-alpha';\n"+file.slice(file.indexOf('const storageId='),file.indexOf('async function start()'))+'\nreturn {album,service}')(
       {QuestVault:vault},{hostname:'appassets.androidplatform.net'},()=>({ticks:0}),
-      {api:{getEstate:()=>({estate:{rooms:[{id:'room'}],activeRoomId:'room'}}),getShop:()=>({owned:[]}),getCompanion:()=>({})}},
-      [],[],v=>v,[],{}
+      {api:{getEstate:()=>({estate:{rooms:[{id:'room'}],activeRoomId:'room'}}),getShop:()=>({owned:['clover-planter','clover-planter--copy-2'],stored:['clover-planter']}),getCompanion:()=>({})}},
+      placedFurnitureKinds,v=>v,[],{}
     )
   slot.set('album-alpha','1\n'+JSON.stringify({photos:[],state:{ticks:0},version:1}))
   const client=bind()
   for(let i=0;i<8;i++)await client.service.act({type:'photo-save',draftId:'pic'+i,title:'相册'+i,caption:'花园',phraseId:'garden',frame:'star',image:'data:image/jpeg;base64,'+'X'.repeat(5800)})
   await assert.rejects(client.service.act({type:'photo-save',draftId:'ninth'}),/8 张/)
   const again=bind(),page=await again.service.refresh()
+  assert.equal(page.placedFurniture.filter(sku=>sku==='clover-planter').length,1)
   assert.equal(page.photos.length,8)
   assert.deepEqual(page.photos.map(photo=>photo.frame+':'+photo.phraseId+':'+photo.caption),Array(8).fill('star:garden:花园'))
   const original=vault.read('album-alpha')

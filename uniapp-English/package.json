@@ -81,11 +81,11 @@
     "postcss-selector-parser@^6": "6.1.6",
     "postcss-selector-parser@^7": "7.1.8",
     "source-map-js": "1.2.4",
-    "ws@^8": "8.23.0",
+    "ws@^8": "8.23.4",
     "vue": "$vue",
     "@vue/server-renderer": "3.5.43",
     "cross-spawn@7": "7.1.1",
-    "ws@7": "7.5.14",
+    "ws@7": "7.5.16",
     "express@4": {
       ".": "4.22.3",
       "body-parser": "1.20.9",

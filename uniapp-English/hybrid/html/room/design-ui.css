@@ -13,3 +13,23 @@
 .design-layout-compare button{font-size:14px;padding-inline:9px;min-height:44px}
 .design-layout-compare small{color:#625137}
 .design-code{font-size:clamp(24px,8vw,44px);letter-spacing:.09em}
+.design-overlay{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.design-box{min-width:0;max-height:min(90dvh,100%);overflow-wrap:anywhere}
+.design-box nav button{margin:0;flex:1 1 auto}
+.design-consent{min-width:0;margin:12px 0 8px;border:1px solid #ddd0ae;border-radius:16px;background:#fffdf6;padding:6px 12px 10px}
+.design-consent legend{font-size:14px;font-weight:700}
+.design-consent label{min-height:44px;display:flex;align-items:center;gap:10px;cursor:pointer}
+.design-consent input[type=checkbox]{width:21px;height:21px;flex:none;margin:0;accent-color:#19674f}
+.design-consent small{display:block;font-size:13px;color:#685a42}
+.design-consent-summary{font-size:14px;color:#245645;margin:8px 0}
+.design-box input.design-share-link{letter-spacing:normal;font:500 14px/1.6 system-ui;text-align:left}
+.design-box button:focus-visible,.design-box input:focus-visible{outline:3px solid #24654e;outline-offset:2px}
+@media(max-width:420px),(max-height:420px){
+ .design-overlay{padding:8px}
+ .design-box{padding:13px;font-size:14px}
+ .design-box button{min-height:44px;margin-block:3px;padding:7px 9px}
+ .design-box nav{gap:6px}
+ .design-box h2{font-size:20px}
+ .design-box p{margin:6px 0}
+ .design-consent{padding-inline:9px}
+}

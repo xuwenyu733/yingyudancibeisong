@@ -161,7 +161,10 @@ export class WalletService {
     return this.prisma.$transaction(async db=>{
       const wallet=await db.wallet.findUnique({where:{childId},select:{balance:true}});
       const rows=await this.listLedger(childId,31,before,db);
-      return {balance:wallet?.balance??0,rows};
+      // A credit and a debit may cancel out while the child reads page one.
+      // Carry only the newest public row id, from this same wallet snapshot.
+      const latestLedgerId=before===undefined ? rows[0]?.id : (await this.listLedger(childId,1,undefined,db))[0]?.id;
+      return {balance:wallet?.balance??0,rows,latestLedgerId};
     });
   }
 

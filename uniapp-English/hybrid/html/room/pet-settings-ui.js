@@ -1,5 +1,6 @@
 import {createPetPreview} from './pet-preview.js';
 import {typingCandidate} from './dom.mjs';
+import {validRoomLabel} from './companion-extra.mjs';
 /** Rename and replace the single current pet through the existing atomic account APIs. */
 export function createPetSettings({container,api,perform,requestId}){
  const doc=container.ownerDocument,win=doc.defaultView,events=new win.AbortController(),listen={signal:events.signal};
@@ -37,7 +38,7 @@ export function createPetSettings({container,api,perform,requestId}){
  }
  rename.addEventListener('click',()=>{if(blocked)return;closePicker();renameBox.hidden=false;input.value=nickname();say('');input.focus();input.select();},listen);
  cancelName.addEventListener('click',()=>{renameBox.hidden=true;say('');rename.focus();},listen);
- function save(){if(blocked)return;const name=input.value.trim();if(!name||[...name].length>12||/[<>\u0000-\u001f]/.test(name)){say('请输入1到12个字的名字，不使用尖括号或控制字符。');input.focus();return;}
+ function save(){if(blocked)return;const name=input.value.trim();if(!validRoomLabel(name,12)){say('宠物名字请用 1–12 个字或表情，去掉特殊控制符和尖括号。');input.focus();return;}
   void perform(()=>api.updateCompanion({petName:name}),result=>{if(!disposed&&result.ok){renameBox.hidden=true;heading.textContent='我的宠物 · '+nickname();say('名字已保存。');rename.focus({preventScroll:true});}});
  }
  saveName.addEventListener('click',save,listen);input.addEventListener('keydown',event=>{if(typingCandidate(event)||event.repeat)return;if(event.key==='Enter'){event.preventDefault();save();}if(event.key==='Escape'){event.preventDefault();cancelName.click();}},listen);

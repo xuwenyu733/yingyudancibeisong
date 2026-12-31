@@ -34,9 +34,9 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
   let stopped = false;
   let timeout = false;
   const pending=new Set(items);
-  const tasks = new Set<UniApp.RequestTask>();
+  const tasks = new Set<() => void>();
   function stopRequests() {
-    for (const task of tasks) task.abort();
+    for (const abort of tasks) abort();
     tasks.clear();
   }
   const deadline = setTimeout(() => { timeout = true; stopRequests(); }, 20000);
@@ -45,14 +45,31 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
     return new Promise<ArrayBuffer | undefined>(resolve => {
       let handle: UniApp.RequestTask | undefined;
       let finished = false;
-      handle = uni.request({
-        url: base.replace(/\/+$/, '') + '/' + name,
-        method: 'GET', responseType: 'arraybuffer', timeout: 6000,
-        success: result => resolve(result.statusCode === 200 ? result.data as ArrayBuffer : undefined),
-        fail: () => resolve(undefined),
-        complete: () => { finished = true; if (handle) tasks.delete(handle); },
-      });
-      if (!finished) tasks.add(handle);
+      function finish(value?:ArrayBuffer) {
+        if(finished)return;
+        finished=true;
+        clearTimeout(timer);
+        tasks.delete(abort);
+        resolve(value);
+      }
+      function abort(){
+        if(finished)return;
+        // A device may acknowledge neither abort nor timeout. Settle the
+        // local task first, so a later callback cannot announce success twice.
+        finish();
+        try { handle?.abort(); } catch { /* Already inactive. */ }
+      }
+      const timer=setTimeout(abort,6500);
+      tasks.add(abort);
+      try {
+        handle = uni.request({
+          url: base.replace(/\/+$/, '') + '/' + name,
+          method: 'GET', responseType: 'arraybuffer', timeout: 6000,
+          success: result => finish(result.statusCode===200 ? result.data as ArrayBuffer : undefined),
+          fail: () => finish(),
+          complete: () => finish(),
+        });
+      } catch { finish(); }
     });
   }
   async function prepare() {
@@ -88,10 +105,16 @@ export function prepareMiniVoice(names: string[], base: string, report?: VoiceLi
         const bytes = await getBytes(name);
         if (!stopped && !timeout && !full && valid(bytes,file)) {
           try {
-          fs.writeFileSync(dir + '/' + file, bytes);
-          pending.delete(name);lastRead.set(file,Date.now());
-          if(!files.includes(file))count++;
-          while(count>limit && old.length){const key=old.shift()!;fs.unlinkSync(dir+'/'+key);lastRead.delete(key);count--;}
+            fs.writeFileSync(dir + '/' + file, bytes);
+            if (!cachedMiniVoice(name)) { full = true;return; }
+            pending.delete(name);
+            if(!files.includes(file))count++;
+            while(count>limit && old.length){
+              const key=old.shift()!;
+              fs.unlinkSync(dir+'/'+key);
+              lastRead.delete(key);
+              count--;
+            }
             saved++;
           } catch { full = true; }
         }

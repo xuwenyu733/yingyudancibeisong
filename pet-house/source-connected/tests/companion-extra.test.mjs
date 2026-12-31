@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   humMelody, xylophoneNote, nextHoliday, dailyFeature, roomMood,
   comfortAfterFails, petApology, gentleMissedMessage, collectionProgress, isFreshThisWeek, furnitureLine,
-  bedtimeStory, guestNote, moodDiary, seasonalWish, weeklyChallenge, hiddenAchievements,
+  bedtimeStory, guestNote,readFriendsNotesToday,markFriendNote, moodDiary, seasonalWish, weeklyChallenge, hiddenAchievements,
   previewCalendar, monthlyFable, spinWheelResult, feedMood, cheerLine,
   fadeOutNotes, attachmentLevel, potGrowth, seasonWindow, achievementStory, hiddenCritter, milestoneMoments, growthPage,
   normalizeFriendNames, isKnownFriend, addFriend, removeFriend, friendEntrance, FRIEND_LIST_MAX, DEFAULT_FRIEND_NAMES,
@@ -98,6 +98,21 @@ test('bedtimeStory 返回三段温馨晚安短句', () => {
   }
 });
 
+test('故事标注为虚构并按档案、北京时间独立计数，不携带孩子名字',()=>{
+ const day=Date.parse('2026-12-31T15:58:00Z');
+ const data=new Map(),storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ assert.equal(markFriendNote(storage,'first',day),true);
+ assert.equal(readFriendsNotesToday(storage,'first',day),1);
+ assert.equal(readFriendsNotesToday(storage,'other',day),0);
+ assert.equal(readFriendsNotesToday(storage,'first',day+120000),0);
+ assert.equal(markFriendNote({getItem:()=>null,setItem(){}},'qa',day),false);
+ assert.equal(addFriend([],'\u200b').ok,false);
+ for(let i=0;i<8;i++){
+  const note=guestNote(i,'小桃子');
+  assert.match(note,/^小屋故事 · 小桃子说 .*[a-z]/);
+  assert.doesNotMatch(note,/来过|来访|好友申请/);
+ }
+});
 test('guestNote 返回一条温柔纸条', () => {
   const note = guestNote(5);
   assert.ok(typeof note === 'string' && note.length > 4);
@@ -249,16 +264,16 @@ test('v2.24: addFriend/removeFriend 维护 8 位上限与去重', () => {
   assert.deepEqual(removeFriend(['小桃子'],'小桃子').friendNames,[]);
 });
 
-test('v2.24: 好友白名单——只有登记的好朋友能进，陌生人被拦在门口', () => {
+test('旧档案名单只决定故事的出场角色，不冒充真实访客', () => {
   const friends=['小桃子','小石头'];
   const stranger=friendEntrance(2,{notesToday:0,visitor:'阿乐',friendNames:friends});
-  assert.equal(stranger.allowed,false);assert.equal(stranger.stranger,true);assert.match(stranger.message,/只有登记的好朋友/);
+  assert.equal(stranger.allowed,false);assert.equal(stranger.stranger,true);assert.match(stranger.message,/角色还没有加入故事/);
   const friend=friendEntrance(2,{notesToday:0,visitor:'小桃子',friendNames:friends});
   assert.equal(friend.allowed,true);assert.equal(friend.stranger,undefined);
-  // 好友照常受上限约束：家里已有 2 位（伙伴1+今日留言1）时，第三位好友在门口等一等。
+  // 兼容旧版计数方法，故事角色也受每日条数限制。
   const full=friendEntrance(2,{notesToday:1,visitor:'小石头',friendNames:friends});
-  assert.equal(full.allowed,false);assert.equal(full.stranger,undefined);assert.match(full.message,/等一等/);
-  // 名单为空（白名单开启）：暂不接待任何客人。
+  assert.equal(full.allowed,false);assert.equal(full.stranger,undefined);assert.match(full.message,/自动故事讲完/);
+  // 角色清空后不再自动讲故事。
   const none=friendEntrance(2,{notesToday:0,visitor:'小桃子',friendNames:[]});
   assert.equal(none.allowed,false);assert.equal(none.noFriends,true);
   // 未启用白名单（不传 friendNames）：保持 v2.23 的数量上限行为。

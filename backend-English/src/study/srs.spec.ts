@@ -69,6 +69,7 @@ describe('typing classroom words and phrases', () => {
   });
 
   it.each([
+    ['us/uk','US/UK',false], ['US/UK','US/UK',true], ['UK','US/UK',true],
     ['can’t', "can't", true], ['cant', "can't", false], ['its', "it's", false],
     ['T‑shirt','T-shirt',true], ['cafe','café',true], ['COLOR','colour',true],
     ['too...to...','too … to …',true], ['from…to…', 'from … to …', true],

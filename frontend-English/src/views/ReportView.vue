@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { weeklyAccuracy } from '../utils/weekly-poster';
+import { weeklyAccuracy, weeklyWordNote } from '../utils/weekly-poster';
 import LearningEvidence from '../components/LearningEvidence.vue';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useWeeklySnapshot } from '../utils/weekly-snapshot'
@@ -17,6 +17,15 @@ const posterUrl = ref('')
 const familyPoster = ref(false)
 const making = ref(false)
 const snapshot = useWeeklySnapshot(report, () => { posterUrl.value = '' })
+async function dismissPoster() {
+  const profile=scope.start()
+  if(!profile)return
+  const family=familyPoster.value
+  posterUrl.value=''
+  errorText.value=''
+  await nextTick()
+  if(scope.current(profile))document.getElementById(family?'make-family-poster':'make-public-poster')?.focus()
+}
 const { checkedAt, stale, checking } = snapshot
 const previewPanel = ref<HTMLElement>()
 const title = computed(() =>
@@ -28,7 +37,7 @@ function barHeight(count: number) {
   return `${count ? Math.max(3, Math.round((count / maxCount.value) * 120)) : 0}px`
 }
 
-const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && item.id?[item.id]:[]).slice(0,20)??[])
+const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && !item.revised && item.id?[item.id]:[]).slice(0,20)??[])
 function reviewWeekly(){
   const owner=scope.start()
   if(!owner || stale.value || checking.value || !wrongSelection.value.length || report.value?.child?.id!==owner.childId)return
@@ -116,15 +125,16 @@ onUnmounted(scope.hide)
       </div>
       <p class="muted poster-note">分享版只展示练习量和天数。家庭版含昵称、正确率和错词，请留给家人查看。</p>
       <div class="poster-options">
-        <button class="btn" :disabled="making" @click="makePoster(false)">生成分享海报</button>
-        <button class="btn line" :disabled="making" @click="makePoster(true)">生成家庭海报</button>
+        <button id="make-public-poster" class="btn" :disabled="making" @click="makePoster(false)">生成分享海报</button>
+        <button id="make-family-poster" class="btn line" :disabled="making" @click="makePoster(true)">生成家庭海报</button>
       </div>
       <p v-if="making" role="status">正在生成海报…</p>
       <p v-if="errorText" role="alert">{{ errorText }}</p>
     </div>
     <section v-if="posterUrl" ref="previewPanel" class="card preview" tabindex="-1" aria-label="海报预览">
       <div class="preview-head">
-        <h2>海报预览</h2>
+        <h2>{{familyPoster?'家庭海报':'分享海报'}}</h2>
+        <button class="btn line" @click="dismissPoster">收起海报</button>
         <button class="btn" :disabled="checking || stale" @click="downloadPoster">下载 PNG</button>
       </div>
       <p class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}下载后不会自动分享。</p>
@@ -139,7 +149,7 @@ onUnmounted(scope.hide)
         按答错次数列出{{ report.wrongWordCount != null && report.wrongWordCount > report.wrongTop.length ? '前' : '以下' }} {{ report.wrongTop.length }} 个，本页可直接练 {{ wrongSelection.length }} 个。
       </p>
       <div v-for="(word, index) in report.wrongTop" :key="index" class="row weak">
-        <span>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</span>
+        <span>{{ word.spelling }} · {{ word.meaning }}{{ weeklyWordNote(word) }}</span>
         <span class="lock">答错 {{ word.wrongCount }} 次</span>
       </div>
       <p class="muted">在「今日冒险」里点「复习学过的单词」，还可以查看当前错词本。</p>
@@ -192,6 +202,8 @@ onUnmounted(scope.hide)
 .preview {scroll-margin-top:12px;}
 .preview-head {display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;}
 .preview-head > * {margin:0;}
+.preview-head .btn {min-height:44px;white-space:nowrap;}
+@media(max-width:480px){.preview-head > :first-child {flex-basis:100%;}.preview-head .btn{flex:1;min-width:0;padding:8px 6px;font-size:15px;}}
 .poster {
   display: block;
   height: auto;

@@ -2,7 +2,7 @@
 import { onMounted, watch } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import type { CoursePack } from '../utils/course-packs';
-import { selectedPracticeChild } from '../utils/practice-storage';
+import { rememberWordSelection, selectedPracticeChild } from '../utils/practice-storage';
 import { useCourseShelf } from '../utils/course-shelf';
 
 import type { TodayTask } from '../types/api';
@@ -15,6 +15,18 @@ onShow(() => { opening.value = false; void refresh(); });
 watch(() => props.childId, reset);
 watch(() => props.receipt, () => { void refresh(); });
 
+function reviewThisCourse(pack:CoursePack) {
+  const offer=offers.value[pack.id];
+  if(props.locked || opening.value || changing.value || !offer?.blocked || !offer.knownIds.length ||
+      !props.childId || props.childId!==selectedPracticeChild())return;
+  let selection:string;
+  try { selection=rememberWordSelection(offer.knownIds); }
+  catch { failed(pack,'本课选词未能保存，请检查设备空间后重试。');return; }
+  opening.value=true;
+  const fail=()=>failed(pack,'暂时无法打开巩固练习，请再试一次。');
+  uni.navigateTo({url:'/pages/study/play?mode=review&from=tasks&selection='+encodeURIComponent(selection),
+    fail,complete:()=>{opening.value=false}});
+}
 function start(pack: CoursePack) {
   if (props.locked || opening.value || blockedByPreparation(pack) || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
   opening.value = true;
@@ -52,6 +64,7 @@ defineExpose({ suggested, startSuggestion });
         <text v-else-if="ready.includes(pack.id)" class="pack-ready">可离线学习 · 答案联网后补交</text>
       <text v-else-if="prepared.includes(pack.id)" class="muted" role="status">{{ checking ? '正在检查离线课…' : '进度已保存，联网后可以补齐音频和图片。' }}</text>
       <view v-if="offers[pack.id]?.blocked" class="course-actions">
+        <button class="btn course-review" v-if="offers[pack.id]?.known" :disabled="locked || opening || !!changing" @click="reviewThisCourse(pack)">只练本课已学的 {{ offers[pack.id]?.known }} 个词</button>
         <button class="btn btn-line" @click="goReview" :disabled="locked || opening || !!changing">回顾学过的词（不限本课）</button>
       </view>
       <view v-else class="course-actions">
@@ -90,7 +103,11 @@ defineExpose({ suggested, startSuggestion });
 .course-copy .muted {font-size:13px;line-height:1.55;}
 .course-copy .course-size {font-weight:600; color:#316758;}
 .course-actions {gap:8px;}
-.course-actions .btn {font-size:14px;margin:0;padding:7px 6px;flex:1 1 112px;}
+.course-actions .btn {font-size:14px;margin:0;padding:8px;flex:1 1 166px;line-height:1.45;white-space:normal}
+.course-row .course-intro[disabled] {background:transparent;opacity:1;color:#18364b}
+.course-row .course-intro[disabled] .course-name {color:#18364b}
+.course-row .course-intro[disabled] .course-copy .muted {color:#415f65}
+@media(max-width:360px){.course-row .course-actions .btn{flex-basis:100%;font-size:15px;}}
 .course-packs .offer { display:block; color:#386658; margin-top:5px; line-height:1.5; }
 .course-cover { display:block; position:relative; overflow:hidden; flex:none; background:#f8f4df; width:clamp(64px,16vw,92px);height:clamp(64px,16vw,92px);border-radius:16px; }
 .course-cover image { display:block; position:absolute; top:0; left:0; width:100%; height:100%; max-width:none; object-fit:cover; }

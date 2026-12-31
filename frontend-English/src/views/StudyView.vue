@@ -2,7 +2,7 @@
 import RecallCard from "../components/RecallCard.vue"
 import SenseReview from "../components/SenseReview.vue"
 import { targetMeaning } from "../utils/sense-review"
-import { practiceFocus, practiceGroup } from '../utils/learning-drills';
+import { practiceFocus, practiceGroup, installTileKeyboard } from '../utils/learning-drills';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { isCourseId } from '../utils/course-packs';
@@ -27,7 +27,7 @@ const practice = usePractice((_result, recap, alreadyCompleted) => {
     query: { receipt: recap.sessionId, from: origin, alreadyCompleted: alreadyCompleted ? '1' : undefined },
   })
 })
-const { speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
+const { reviewNotice, speaking, speakingLabel, speakAlong, stopSpeaking, completedContext, voiceStatus, voiceLabel, voiceRetry, preview, canPreview, revealed, togglePreview, isTiles, tileAnswer, hearing, audioSpelling, tiles, addLetter, removeLetter, paused, canResume, progressChanged, elsewhere, newerOnDevice, syncNotice, draft, word, progress, currentStep, typed, title, exercise, prompt, options, expected, error, audioNotice, audioWaiting, loading, saving, saveFailed, storageFailed, spellingHint, cloze, usageCue, soundCue, inputCue, hasGap, wordLengths, exampleParts, expression, answerFeedback, typedExercise, listeningReady, assessment, canShowHint, memoryPicture, pictureStyle, choose, next, replay, replaySlow, replayExample, useReading, restoreListening, canRestoreListening, showHint, picture, persist } = practice
 const recalling = ref(false)
 const extraKey = computed(() => {
   const group = draft.value
@@ -123,7 +123,10 @@ function onStudyStorage(event: StorageEvent) {
   if (event.key?.startsWith('wq-practice-')) practice.checkProgress()
   else practice.checkProfile()
 }
+const studyRoot = ref<HTMLElement>()
+let removeTileKeys:(()=>void)|undefined
 onMounted(() => {
+  if (studyRoot.value)removeTileKeys=installTileKeyboard(studyRoot.value)
   window.addEventListener('keydown', onKey)
   window.addEventListener('online', practice.reconnect)
   window.addEventListener('storage', onStudyStorage)
@@ -150,6 +153,7 @@ onMounted(() => {
 })
 onBeforeRouteLeave(() => complete || (!saving.value && (!unsaved() || window.confirm('这组答案还在当前页面，离开后可能丢失。确定离开？'))))
 onUnmounted(() => {
+  removeTileKeys?.()
   window.removeEventListener('pageshow', practice.checkOnReturn)
   document.removeEventListener('visibilitychange', practice.visibilityChanged)
   window.removeEventListener('keydown', onKey); window.removeEventListener('online', practice.reconnect); window.removeEventListener('storage', onStudyStorage); window.removeEventListener('focus', practice.checkOnReturn); window.removeEventListener('beforeunload', beforeUnload); practice.dispose() })
@@ -165,7 +169,7 @@ function back() {
 </script>
 
 <template>
-  <div class="study">
+  <div class="study" ref="studyRoot">
     <header class="bar">
       <button class="exit" :disabled="saving" type="button" @click="back">← {{ recalling ? '返回本题' : '返回' }}</button>
       <div v-if="!paused && !progressChanged && draft" class="track">
@@ -200,9 +204,7 @@ function back() {
       <div v-else-if="!word || !draft" class="card">{{ error || '这一组暂时没有单词' }} <button v-if="error" class="btn line" @click="practice.reload">重试</button></div>
       <template v-else>
       <div v-show="!recalling" class="study-source">
-      <p v-if="draft.creditableReviews != null && draft.creditableReviews < draft.words.length" class="review-notice" role="status">
-        预计本组 {{ draft.creditableReviews }} 题计入复习，另 {{ draft.words.length - draft.creditableReviews }} 题只作巩固，不增加积分或周报词次。
-      </p>
+      <p v-if="reviewNotice" class="review-notice" role="status">{{reviewNotice}}</p>
         <h1 ref="promptHeading" class="prompt" tabindex="-1" :aria-label="progress.label + '。' + (currentStep?.retry ? '再试一次。' : '') + prompt">{{ currentStep?.retry ? '再试一次 · ' : '' }}{{ prompt }}</h1>
         <div class="card quiz" :class="{ auditory: audioSpelling }">
           <div class="quiz-body"><div>
@@ -239,9 +241,10 @@ function back() {
         </div>
 
         <div v-if="isTiles && !draft.picked" class="tiles-box">
-          <div class="tile-answer" aria-live="polite">{{ tileAnswer || (listeningReady ? '点字母，拼出单词' : '先点「听发音」') }}</div>
+          <div class="tile-answer" tabindex="0" role="group" aria-label="拼词区，可输入字母，退格撤回，回车提交" aria-live="polite">{{ tileAnswer || (listeningReady ? '点字母，拼出单词' : '先点「听发音」') }}</div>
+          <span class="tile-count" aria-live="polite">{{ tiles.length===typed.length ? '字母已拼完，检查后提交' : '还剩 '+(tiles.length-typed.length)+' 个字母' }}</span>
           <div class="tile-letters">
-            <button type="button" v-for="tile in tiles" :key="tile.id" class="tile-key"
+            <button type="button" v-for="tile in tiles" :key="tile.id" class="tile-key" :class="{ placed: tile.used }" :data-letter="tile.letter" :aria-label="tile.letter + '，第 ' + (tile.id+1) + ' 块'"
               :disabled="tile.used || !listeningReady" @click="addLetter(tile.id)">{{ tile.letter }}</button>
           </div>
           <div class="tile-edit">
@@ -591,10 +594,13 @@ function back() {
 
 .tiles-box {display:grid;gap:10px;margin:14px auto 0;max-width:650px}
 .tile-answer {background:white;border:2px dashed #8ac8b2;color:#165b4b;border-radius:16px;min-height:50px;font-size:21px;line-height:1.4;font-weight:700;text-align:center;padding:10px;overflow-wrap:anywhere}
+.tile-count {font-size:14px;line-height:1.4;text-align:center;color:#356950;}
+.tile-answer:focus-visible{outline:3px solid #ae5b12;outline-offset:2px;}
 .tile-letters,.tile-edit {display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .tile-edit button,.tile-key {margin:0;padding:0 14px;min-height:44px;border:1px solid #badcd1;background:#f3fbf7;color:#185749;font-size:15px;font-weight:650;line-height:1.2;border-radius:12px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tile-key {width:46px;height:50px;padding:0;background:#fff;color:#153e4b;border-color:#a3cbbf;box-shadow:0 3px 0 #a9d5c5;font-size:23px}
 .tile-key:disabled,.tile-key[disabled],.tile-edit button:disabled,.tile-edit button[disabled]{opacity:.5;box-shadow:none}
+.tiles-box .tile-key.placed[disabled],.tiles-box .tile-key.placed:disabled{opacity:1;color:#516963;background:#e1eee7;border:1px dashed #7a9d90;box-shadow:none;text-decoration:line-through;text-decoration-thickness:1px;}
 .tile-key::after,.tile-edit button::after{border:0}
 .quiz.auditory {min-height:135px;padding-block:14px;grid-template-columns:minmax(0,1fr)}
 .quiz.auditory .spell.ghost {font-size:40px}

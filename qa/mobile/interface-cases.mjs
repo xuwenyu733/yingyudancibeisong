@@ -130,6 +130,32 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
     await page.waitForFunction(()=>document.querySelector('.avatars .avatar.active .letter')?.textContent.trim()==='🌿');
   },size);
 
+  let sentNames=0;
+  await check('child-name-rejects-invisible-or-overlong-values-without-creating-a-record',async(page,go)=>{
+    await page.addInitScript(()=>{
+      localStorage.setItem('wq_stage','unavailable');
+      localStorage.setItem('wq_daily_goal','not-a-number');
+      localStorage.setItem('wq_avatar_id','removed');
+    });
+    await go(desktop?'child?from=parent':'child/create?from=parent');
+    const field=page.locator(desktop?'#child-nickname':'#child-nickname input');
+    const submit=page.getByText('创建档案，开始冒险',{exact:true}).filter({visible:true}).first();
+    await field.fill('\u200b\u200d');
+    await activate(submit);
+    await page.getByText(/至少要有一个看得见/).first().waitFor();
+    await field.fill('🌱'.repeat(13));
+    await page.getByText(/昵称最多 12 个字/).first().waitFor();
+    await activate(submit);
+    assert.ok(await page.getByText(/昵称最多 12 个字/).first().isVisible());
+    await field.fill('\u200b小树');
+    await page.waitForFunction(()=>document.querySelector('.avatars .avatar.active .letter')?.textContent.trim()==='小');
+    assert.equal(await page.getByText(/昵称最多 12 个字/).count(),0);
+    assert.equal(sentNames,0);
+  },{...size,intercept:(key,_child,r)=>{
+    if(key==='/children'&&r.method()==='POST')sentNames++;
+    if(key==='/textbooks')return {json:{items:[{...book,id:'pep-g3a-v1',grade:3,name:'三年级上册'}]}};
+  }});
+
   await check('choice-symbols-fit-inside-badges', async(page,go)=>{
     await go(desktop ? 'study' : 'study/play?unitId='+unit.id);
     const choices = page.locator('.choice');
@@ -298,6 +324,55 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
       {...review,progress:3,complete:true,claimable:true}:review]}};
     if(key==='/study/practice')issuedAfterFinish++;
   }});
+  let reviewAfterClaim;
+  await check('claimed-review-still-opens-voluntary-practice-after-cap',async(page,go)=>{
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const card=page.locator('[data-mission="custom-review"] .task-link');
+    await card.waitFor();
+    assert.match(await card.innerText(),/再复习/);
+    await activate(card);
+    await page.locator('.choice:visible').first().waitFor({timeout:3000});
+    assert.equal(reviewAfterClaim?.mode,'review');
+    assert.equal(reviewAfterClaim?.focus,'learned');
+  },{...size,intercept:(key,current,request)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,tasks:[{...review,claimed:true,complete:true,claimable:false}]}};
+    if(key==='/study/today')return {json:{...api[key],reviewLimit:0,reviewRemaining:0,reviewDue:0}};
+    if(key==='/study/practice')reviewAfterClaim=request.postDataJSON();
+  }});
+
+  let claimAcrossMidnight=0;
+  await check('new-day-claim-cannot-confirm-an-unacknowledged-previous-day-reward',async(page,go)=>{
+    await go(desktop?'partner/tasks':'pet/tasks');
+    const card=page.locator('[data-mission="study"] .task-link');
+    await card.waitFor();
+    await activate(card);
+    await page.getByText(/日期已更新.*上次.*积分明细/).waitFor({timeout:3200});
+    assert.equal(claimAcrossMidnight,1);
+    assert(!await page.getByText('任务奖励已领取，积分已更新。',{exact:true}).count());
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,day:claimAcrossMidnight?'2026-12-12':'2026-12-11',
+      tasks:[{...mission,progress:3,complete:true,claimable:claimAcrossMidnight===0,claimed:claimAcrossMidnight>0}]}};
+    if(key==='/economy/tasks/study/claim'){claimAcrossMidnight++;return {abort:'internetdisconnected'}}
+  }});
+
+  let checkedNewDay=false;
+  await check('confirmation-on-another-day-replaces-yesterdays-tasks-too',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    await page.locator('[data-mission="study"]').waitFor();
+    await activate(page.locator('.checkin-row .btn'));
+    await page.getByText('已签到',{exact:true}).waitFor();
+    await page.locator('[data-mission="custom-review"]').waitFor({timeout:3200});
+    assert.equal(await page.locator('[data-mission="study"]').count(),0);
+    assert.match(await page.locator('.house-board .balance').innerText(),/46/);
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/missions')return {json:{...api[key],childId:current.id,day:checkedNewDay?'2026-12-12':'2026-12-11',
+      balance:checkedNewDay?46:36,checkIn:{...api[key].checkIn,done:checkedNewDay},tasks:[checkedNewDay?review:mission]}};
+    if(key==='/economy/check-in'){
+      checkedNewDay=true;
+      return {json:{already:false,day:'2026-12-12',balance:46,reward:10,streak:2}};
+    }
+  }});
+
   let freeRequest;
   await check('completed-daily-allowance-can-still-open-free-practice-without-a-points-promise',async(page,go)=>{
     await go(desktop?'partner/tasks':'pet/tasks');
@@ -332,6 +407,100 @@ export async function registerInterfaceChecks(check, { desktop, api, book, unit,
     }
     if(key==='/economy/wallet')return {json:{childId:current.id,balance:signed?46:36,ledger:signed?
       [{id:'just-claimed',reason:'每日签到',delta:10,balanceAfter:46,createdAt:'2026-12-11T00:00:00Z'}]:[]}};
+  }});
+
+  for(const owned of [true,false]){
+    let writes=0,reads=0;
+    const chair={id:'sofa-left',name:'靠墙沙发',desc:'摆放方案',price:10,category:'furniture',owned:false};
+    await check('lost-redemption-reply-checks-inventory-once-'+(owned?'owned':'unknown'),async(page,go)=>{
+      await go(desktop?'partner':'shop/index');
+      if(desktop)await activate(page.getByText('积分商城',{exact:true}));
+      const buy=desktop?page.locator('#catalog-item-sofa-left').getByRole('button',{name:/兑换/}):page.getByText('兑换 · 10',{exact:true});
+      await buy.waitFor();
+      await activate(buy);
+      await activate(page.getByText('确认兑换',{exact:true}));
+      const status=page.getByText(owned?/已核对.*已在背包/:/未确认兑换.*先查看背包/).filter({visible:true}).first();
+      await status.waitFor({timeout:3600});
+      assert.equal(writes,1);
+      assert.equal(reads,1);
+      if(owned){
+        if(desktop)await page.getByText('应用到小屋',{exact:true}).waitFor();
+        else await page.getByText('已拥有 · 去背包',{exact:true}).waitFor();
+        assert(await buy.isHidden());
+      }else assert.equal(await page.getByText(/兑换成功|已核对.*已在背包/).count(),0);
+    },{...size,intercept:(key,current,request)=>{
+      if(key==='/economy/missions')return {json:{...api[key],balance:owned&&writes?26:36}};
+      if(key==='/economy/shop')return {json:{balance:36,items:[chair]}};
+      if(key==='/economy/shop/sofa-left/buy'){
+        assert.equal(request.postDataJSON().expectedPrice,10);
+        writes++;
+        return {abort:'internetdisconnected'};
+      }
+      if(key==='/economy/inventory' && writes){
+        reads++;
+        return {json:{balance:owned?26:36,items:owned?[{...chair,owned:true}]:[]}};
+      }
+    }});
+  }
+
+  let remoteReward=false, walletStatusChecks=0;
+  await check('opening-a-newer-wallet-updates-the-current-childs-visible-board',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    await page.locator('.house-board .balance').filter({hasText:'36 商城积分'}).waitFor();
+    remoteReward=true;
+    await activate(page.getByText('商城积分明细',{exact:true}));
+    await page.locator('.ledger-content').filter({hasText:'余额 51 分'}).waitFor();
+    await page.locator('.house-board .balance').filter({hasText:'51 商城积分'}).waitFor({timeout:3200});
+    if(!desktop)await page.locator('.points-row .num').filter({hasText:'51'}).waitFor();
+    assert.equal(walletStatusChecks,1);
+  },{...size,intercept:(key,current)=>{
+    if(key==='/economy/missions'){
+      if(remoteReward)walletStatusChecks++;
+      return {json:{...api[key],childId:current.id,balance:remoteReward?51:36}};
+    }
+    if(key==='/economy/wallet')return {json:{childId:current.id,balance:remoteReward?51:36,ledger:remoteReward?
+      [{id:'other-device',reason:'任务奖励',delta:15,balanceAfter:51,createdAt:'2026-12-11T01:00:00Z'}]:[]}};
+  }});
+
+  let movement=false, anchored=0;
+  await check('wallet-rereads-head-on-equal-balance-movement-between-pages',async(page,go)=>{
+    await go(desktop?'partner':'pet/index');
+    await activate(page.getByText('商城积分明细',{exact:true}));
+    const panel=page.locator('.ledger-content');
+    const earlier=panel.getByText('较早记录',{exact:true});
+    await earlier.waitFor();
+    movement=true;
+    await activate(earlier);
+    await panel.getByText(/已更新到最新记录/).waitFor({timeout:3200});
+    assert.equal(anchored,1);
+    assert.match(await panel.innerText(),/刚刚兑换/);
+    assert.match(await panel.innerText(),/刚刚完成/);
+    assert.doesNotMatch(await panel.innerText(),/过期列表|NaN|Invalid Date/);
+    assert.equal(await panel.locator('.ledger-line').count(),2);
+    assert.equal(await panel.locator('.ledger-line').first().innerText().then(s=>s.includes('刚刚兑换')),true);
+    await activate(panel.getByText('较早记录',{exact:true}));
+    await panel.locator('.ledger-line').nth(2).waitFor();
+    assert.match(await panel.innerText(),/早先/);
+    assert.equal(anchored,2);
+    await panel.getByText(/已加载 3 笔.*收入 20 分.*支出 10 分/).waitFor();
+    await activate(panel.getByText('支出',{exact:true}));
+    assert.equal(await panel.locator('.ledger-line').count(),1);
+    assert.match(await panel.innerText(),/刚刚兑换/);
+    assert.doesNotMatch(await panel.innerText(),/刚刚完成/);
+    await activate(panel.getByText('收入',{exact:true}));
+    assert.equal(await panel.locator('.ledger-line').count(),2);
+    await activate(panel.getByText('全部',{exact:true}));
+    assert.equal(await panel.locator('.ledger-line').count(),3);
+    assert.equal(anchored,2);
+  },{...size,intercept:(key,current,request)=>{
+    if(key!=='/economy/wallet')return;
+    const cursor=new URL(request.url()).searchParams.get('cursor');
+    if(cursor)anchored++;
+    const base={id:'first',reason:'原先学习',delta:10,balanceAfter:36,createdAt:'2026-12-11T00:00:00Z'};
+    return {json:{childId:current.id,balance:36,latestLedgerId:movement?'spent':'first',
+      ledger:cursor?[{...base,id:'oldest',reason:cursor==='first'?'过期列表':'早先'}]:movement?
+        [{...base,id:'spent',reason:'刚刚兑换',delta:-10},{...base,id:'earned',reason:'刚刚完成',balanceAfter:46}]:[base],
+      nextLedgerCursor:cursor?undefined:movement?'earned':'first'}};
   }});
 
   let pageAttempts=0,firstPageReads=0;

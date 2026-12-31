@@ -2,7 +2,7 @@
 import { onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import type { CoursePack } from '../utils/course-packs';
-import { selectedPracticeChild } from '../utils/practice-storage';
+import { rememberWordSelection, selectedPracticeChild } from '../utils/practice-storage';
 import { useCourseShelf } from '../utils/course-shelf';
 
 import type { TodayTask } from '../types/api';
@@ -15,6 +15,18 @@ onMounted(load);
 watch(() => props.childId, reset);
 watch(() => props.receipt, () => { void refresh(); });
 
+function reviewThisCourse(pack:CoursePack) {
+  const offer=offers.value[pack.id];
+  if(props.locked || opening.value || changing.value || !offer?.blocked || !offer.knownIds.length ||
+      !props.childId || props.childId!==selectedPracticeChild())return;
+  let selection:string;
+  try { selection=rememberWordSelection(offer.knownIds); }
+  catch { failed(pack,'本课选词未能保存，请检查设备空间后重试。');return; }
+  opening.value=true;
+  const fail=()=>failed(pack,'暂时无法打开巩固练习，请再试一次。');
+  void router.push({path:'/study',query:{mode:'review',from:'tasks',selection}})
+    .then(result=>{if(result)fail()}).catch(fail).finally(()=>{opening.value=false});
+}
 function start(pack: CoursePack) {
   if (props.locked || opening.value || blockedByPreparation(pack) || offers.value[pack.id]?.blocked || props.childId !== selectedPracticeChild()) return;
   opening.value = true;
@@ -50,6 +62,7 @@ defineExpose({ suggested, startSuggestion });
         </span>
       </button>
       <div v-if="offers[pack.id]?.blocked" class="course-actions">
+        <button type="button" class="btn course-review" v-if="offers[pack.id]?.known" :disabled="locked || opening || !!changing" @click="reviewThisCourse(pack)">只练本课已学的 {{ offers[pack.id]?.known }} 个词</button>
         <button class="btn line" type="button" @click="emit('review')" :disabled="locked || opening || !!changing">回顾学过的词（不限本课）</button>
       </div>
       <div v-else class="course-actions">

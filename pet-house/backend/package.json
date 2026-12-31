@@ -9,6 +9,7 @@
     "init": "node server/init.mjs",
     "migrate:worlds": "node server/migrate-worlds.mjs",
     "test": "node --test server/*.test.mjs",
+    "test:source": "npm run build:rules && node --test --test-concurrency=1 server/*.test.mjs",
     "check": "node server/check-connection.mjs",
     "migrate:friendly": "node server/migrate-friendly.mjs",
     "migrate:social": "node server/migrate-social.mjs",
@@ -26,6 +27,6 @@
   "dependencies": {
     "mysql2": "^3.25.0",
     "qrcode": "1.5.4",
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   }
 }

@@ -7,7 +7,9 @@ import { installDragScroll } from '../../pet-house/source-connected/drag-scroll.
 import { syncPendingPractice } from './utils/practice-submission'
 import { syncRoomEvidence } from './utils/room-lesson'
 import { startLearningShell } from './utils/learning-shell'
+import { discardLegacyIdentity } from './utils/child-privacy'
 
+discardLegacyIdentity()
 startLearningShell()
 const stopPageDrag = installDragScroll(document, { mobileOnly: true })
 if (import.meta.hot) import.meta.hot.dispose(stopPageDrag)

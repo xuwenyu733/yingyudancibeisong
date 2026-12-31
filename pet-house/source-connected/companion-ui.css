@@ -33,6 +33,10 @@
 .pet-room-view .companion-drawing-actions button{padding:6px 8px;font-size:11px;min-height:34px;}
 .pet-room-view .companion-drawing-status{font-size:11px;line-height:1.6;min-height:2.5em;margin:7px 0;color:var(--room-text-soft,#7a866f);}
 .pet-room-view .companion-growth-task{padding:7px 9px;margin:5px 0;border-radius:9px;background:var(--room-bg,#f5f6ec);font-size:11px;}
+.pet-room-view .companion-growth-thumb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-block-start:12px}
+.pet-room-view .companion-growth-dot{padding:8px 2px;text-align:center;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;background:var(--room-bg);color:var(--room-text-soft)}
+.pet-room-view .companion-growth-dot[data-reached=true]{color:var(--room-accent);background:var(--ui-soft)}
+.pet-room-view .companion-growth-dot[data-current=true]{border:1px solid var(--room-accent);color:var(--ui-on-button,#fff);background:var(--ui-button,#2a694b)}
 .pet-room-view .companion-growth-task[data-done=true]{color:var(--room-accent,#59764e);font-weight:650;}
 .pet-room-view .companion-check{display:grid;grid-template-columns:18px 1fr;column-gap:8px;row-gap:3px;align-items:center;font-size:12px;margin:15px 0;cursor:pointer;}
 .pet-room-view .companion-check input{grid-column:1;grid-row:1;width:16px;height:16px;margin:0;accent-color:var(--room-accent,#59764e);}

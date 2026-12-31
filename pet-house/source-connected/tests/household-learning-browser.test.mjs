@@ -13,7 +13,7 @@ try {
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='http://word-quest-house.test';
 const fixture=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="stylesheet" href="/life-ui.css">
+  <link rel="stylesheet" href="/life-ui.css"><link rel="stylesheet" href="/responsive-layout.css">
   <div id="app" style="width:100vw;height:100dvh"></div>
   <script type="module">
     import {mountPetHouse} from '/pet-house.js';
@@ -82,6 +82,77 @@ test('phone-size real household actions reuse the one pet, actual pot, and priva
     const baseline=await page.evaluate(()=>({points:room.api.getShop().balance,
       owned:room.api.getShop().pets.owned,active:room.api.getShop().pets.active}));
 
+    const editBadge=await page.locator('.room-profile-entry>svg').evaluate(node=>{
+      const box=node.getBoundingClientRect(),avatar=node.parentElement.getBoundingClientRect();
+      return {width:box.width,height:box.height,top:box.top-avatar.top};
+    });
+    assert(editBadge.width<=20&&editBadge.height<=20&&editBadge.top>14,'profile edit badge must not displace the picture');
+    const captured=await page.evaluate(()=>{
+      const guest={publicId:'PET-BBBBBBBBBB',name:'森林朋友',pet:{sku:'apricot-fox',petName:'小叶'}};
+      const original=room.api.captureRoomPhoto();
+      room.api.setRoomVisitors([guest]);
+      const visit=room.api.captureRoomPhoto();
+      const present=room.api.getVisitSceneState().visitors.length;
+      return {original:original.ok,withGuest:visit.ok,present,same:original.image===visit.image};
+    });
+    assert.deepEqual(captured,{original:true,withGuest:true,present:1,same:true});
+    const tag=page.locator('.visitor-screen-label');
+    await tag.waitFor({timeout:3800});
+    assert.match(await tag.innerText(),/小叶/);
+    assert(await tag.evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      return parseFloat(getComputedStyle(node).fontSize)>=13 && getComputedStyle(node).pointerEvents==='none' &&
+        rect.x>=0 && rect.right<=innerWidth+1 && rect.y>=0 && rect.bottom<=innerHeight+1;
+    }));
+    await page.evaluate(()=>room.api.setRoomVisitors(['A','B','C'].map((v,i)=>({
+      publicId:'PET-'+v.repeat(10),name:'来客'+i,pet:{petName:'云朵'+i},
+    }))));
+    await page.waitForFunction(()=>document.querySelectorAll('.visitor-screen-label:not([hidden])').length>=2);
+    const boxes=await page.locator('.visitor-screen-label:visible,.pet-screen-label:visible').evaluateAll(tags=>tags.map(label=>label.getBoundingClientRect().toJSON()));
+    for(const [i,a]of boxes.entries())for(const b of boxes.slice(i+1)){
+      assert(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top);
+    }
+    assert.equal(await page.locator('.visitor-screen-label').count(),3);
+    await page.evaluate(()=>room.api.setRoomVisitors([]));
+    await tag.waitFor({state:'detached'});
+    await page.setViewportSize({width:1360,height:820});
+    await page.locator('.creative-dock button').waitFor();
+    assert(await page.evaluate(()=>{
+      const tool=document.querySelector('.creative-dock button'),bounds=tool.getBoundingClientRect();
+      const camera=document.querySelector('.room-camera-tools').getBoundingClientRect();
+      return camera.right<bounds.left && document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+5)===tool;
+    }),'drawing shortcut must not be covered by camera tools');
+    await page.setViewportSize({width:390,height:844});
+    const gardenTrial=page.locator('.room-language[data-activity="garden"]');
+    await page.evaluate(()=>{
+      const native=Storage.prototype.setItem;
+      window.failDraft=true;window.leaveCount=0;
+      window.restorePicker=()=>{Storage.prototype.setItem=native;};
+      window.nativeConfirm=window.confirm;
+      window.confirm=()=>{window.leaveCount++;return false;};
+      Storage.prototype.setItem=function(key,...args){
+        if(window.failDraft&&String(key).startsWith('word-quest-room-lesson:'))return;
+        return native.call(this,key,...args);
+      };
+      panel.openLesson('garden');
+    });
+    await gardenTrial.getByRole('button',{name:'轻量场景'}).click();
+    await gardenTrial.getByRole('button',{name:'看中文提示'}).click();
+    await gardenTrial.locator('[data-choice="can"]').click();
+    const retry=gardenTrial.getByRole('button',{name:'再次保存进度'});
+    assert(await retry.isVisible(),'a silent write failure must leave an in-place retry');
+    await page.getByRole('button',{name:'关闭小屋生活'}).click();
+    assert(await gardenTrial.isVisible());assert.equal(await page.evaluate(()=>window.leaveCount),1);
+    await page.getByRole('tab',{name:'小花园'}).click();assert(await gardenTrial.isVisible());
+    assert.equal(await page.evaluate(()=>window.leaveCount),2);
+    await page.evaluate(()=>{window.failDraft=false;});
+    await retry.click();assert(await retry.isHidden());
+    await page.getByRole('button',{name:'关闭小屋生活'}).click();
+    assert.equal(await page.evaluate(()=>window.leaveCount),2);
+    await page.evaluate(()=>panel.openLesson('garden'));
+    assert.match(await gardenTrial.locator('.room-language-prompt').innerText(),/水壶选好了/);
+    await page.getByRole('button',{name:'关闭小屋生活'}).click();
+    await page.evaluate(()=>{window.confirm=window.nativeConfirm;window.restorePicker();});
     const water=await complete(page,'room-water',['can','plant']);
     await water.getByRole('button',{name:'给这一层的盆栽浇水'}).click();
     await page.locator('.room-life-shade').waitFor({state:'hidden'});
@@ -126,9 +197,10 @@ test('phone-size real household actions reuse the one pet, actual pot, and priva
     assert(painted.includes('Share the strawberries with your pet.'));
     assert(painted.includes('和你的伙伴分享草莓。'));
     await page.getByRole('combobox',{name:'摄影室页面'}).selectOption('album');
-    const dismiss=new Promise(resolve=>page.once('dialog',dialog=>{void dialog.dismiss().then(resolve);}));
-    await page.getByRole('button',{name:'发布展厅'}).click();
-    await dismiss;
+    await Promise.all([
+      page.waitForEvent('dialog',{timeout:7500}).then(dialog=>dialog.dismiss()),
+      page.getByRole('button',{name:'发布展厅'}).click(),
+    ]);
     assert.equal(await page.evaluate(()=>actions.length),1);
 
     await page.evaluate(()=>mountRoom());
@@ -159,6 +231,7 @@ test('phone-size real household actions reuse the one pet, actual pot, and priva
     assert.equal(await page.evaluate(()=>evidence.filter(record=>record.activity==='home-lounge').length),1);
 
     await page.evaluate(()=>mountRoom(true));
+    assert.equal(await page.evaluate(()=>room.api.captureRoomPhoto().ok),false);
     assert.deepEqual(await page.evaluate(()=>['water','share','read','bedtime','lamp','cheer'].map(kind=>[
       room.api.hasHouseholdPractice(kind),room.api.previewHouseholdPractice(kind),
     ])),Array.from({length:6},()=>[false,false]));

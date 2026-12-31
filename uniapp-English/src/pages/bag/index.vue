@@ -30,7 +30,8 @@
             <text class="muted">{{ CATEGORY_LABEL[item.category as keyof typeof CATEGORY_LABEL] || item.category }} · {{ shopDescription(item.id, item.desc) }}</text>
           </view>
         </view>
-        <view class="actions">
+        <text v-if="item.usable===false" class="muted">这件旧物品仍在背包，当前版本暂不能使用。</text>
+        <view v-else class="actions">
           <button
             v-if="item.category === 'outfit'"
             class="btn"

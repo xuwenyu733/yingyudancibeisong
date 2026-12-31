@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  ValidateIf,
   Min,
   MinLength,
   Max,
@@ -110,6 +111,14 @@ export class UpsertWordDto {
   example!: string;
 }
 
+// Names and descriptions go straight onto a child's task or shop card.
+// Keep combining marks and joined emoji. Reject invisible labels and bidi overrides.
+const label = /^(?=.*[^\s\p{Cf}\p{M}\u2800\u3164\uffa0])[^\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]+$/u;
+const optionalLabel = new RegExp('^$|' + label.source, 'u');
+const labelHint = { message: '请填写可读的文字，不要含有控制字符。' };
+const itemId = /^(?!\.{1,2}$)[^\s?#/\\\p{C}\u2800\u3164\uffa0]{1,128}$/u;
+const itemIdHint = { message: '请用 1 至 128 个可见字符作为编号，不要包含空白或网址分隔符。' };
+
 export class UpsertShopItemDto {
   @IsOptional()
   @Matches(/^[a-f0-9]{64}$/)
@@ -118,14 +127,16 @@ export class UpsertShopItemDto {
   mode!: 'edit' | 'create';
 
   @IsString()
-  @Matches(/^(?!\.{1,2}$)\S+$/, { message: '商品编号不能为空或含有空白字符。' })
+  @Matches(itemId, itemIdHint)
   id!: string;
 
   @IsString()
-  @Matches(/\S/)
+  @Matches(label, labelHint)
+  @MaxLength(120)
   name!: string;
 
   @IsString()
+  @IsIn(['decor','furniture','outfit'], { message: '请选择可用的商品分类。' })
   category!: string;
 
   @Type(() => Number)
@@ -135,6 +146,8 @@ export class UpsertShopItemDto {
   price!: number;
 
   @IsString()
+  @Matches(optionalLabel, labelHint)
+  @MaxLength(500)
   desc!: string;
 
   @IsString()
@@ -153,18 +166,23 @@ export class UpsertTaskDto {
   mode!: 'edit' | 'create';
 
   @IsString()
-  @Matches(/^(?!\.{1,2}$)\S+$/, { message: '任务编号不能为空或含有空白字符。' })
+  @Matches(itemId, itemIdHint)
   id!: string;
 
   @IsString()
-  @Matches(/\S/)
+  @Matches(label, labelHint)
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
+  @MaxLength(128)
   key!: string;
 
   @IsString()
-  @Matches(/\S/)
+  @Matches(label, labelHint)
+  @MaxLength(120)
   title!: string;
 
   @IsString()
+  @Matches(optionalLabel, labelHint)
+  @MaxLength(500)
   desc!: string;
 
   @IsIn(['attempts','correct','review_correct'], { message: '请选择答题次数、答对次数或复习答对次数。' })
@@ -223,6 +241,8 @@ export class CreateAdminDto {
   @IsString()
   @MinLength(3)
   @MaxLength(128)
+  @Matches(/^(?=.*[^\s\p{Cf}\p{M}\u2800\u3164\uffa0])[^\p{Cc}\p{Cf}\p{Cs}]+$/u,
+    { message: '请用可见的文字或工号作为用户名。' })
   username!: string;
 
   @IsString()
@@ -235,6 +255,9 @@ export class CreateAdminDto {
 }
 
 export class UpdateAdminDto {
+  @Matches(/^[a-f0-9]{64}$/, { message: '请重新读取账号列表再修改。' })
+  expectedVersion!: string;
+
   @IsOptional()
   @IsString()
   @MinLength(15, { message: '管理员新密码至少要有 15 个字符' })
@@ -258,7 +281,7 @@ export class WalletCreditDto {
   amount!: number;
 
   @IsString()
-  @Matches(/\S/)
+  @Matches(label, labelHint)
   @MaxLength(200)
   reason!: string;
 
@@ -267,4 +290,45 @@ export class WalletCreditDto {
   @Matches(/\S/)
   @MaxLength(200)
   eventId?: string;
+}
+
+export class AssignCreditDto extends WalletCreditDto {
+  @Matches(itemId, itemIdHint)
+  childId!: string;
+}
+
+export class CreditHistoryDto {
+  @Matches(itemId, itemIdHint)
+  childId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  eventId?: string;
+
+  @IsOptional()
+  @Matches(itemId, itemIdHint)
+  before?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  amount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  day?: string;
+}
+
+export class ReviewDecisionDto {
+  @Matches(itemId, itemIdHint)
+  ticket!: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @Matches(label, labelHint)
+  @MaxLength(100)
+  outcome?: string;
 }

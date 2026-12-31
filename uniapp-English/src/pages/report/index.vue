@@ -45,21 +45,22 @@
       </view>
       <view class="muted poster-note">分享版只展示练习量和天数。家庭版含昵称、正确率和错词，请留给家人查看。</view>
       <view class="poster-options">
-        <button class="btn" :disabled="making" @click="makePoster(false)">生成分享海报</button>
-        <button class="btn btn-line" :disabled="making" @click="makePoster(true)">生成家庭海报</button>
+        <button id="make-public-poster" class="btn" :disabled="making || savingPoster" @click="makePoster(false)">生成分享海报</button>
+        <button id="make-family-poster" class="btn btn-line" :disabled="making || savingPoster" @click="makePoster(true)">生成家庭海报</button>
       </view>
       <view v-if="making" role="status">正在生成海报…</view>
       <view v-if="posterError" class="poster-error" role="alert">{{ posterError }}</view>
     </view>
     <view v-if="posterPath" id="weekly-poster-preview" class="card preview" tabindex="-1" aria-label="海报预览">
       <view class="preview-head">
-        <view class="heading" role="heading" aria-level="1">海报预览</view>
+        <view class="heading" role="heading" aria-level="2">{{familyPoster?'家庭海报':'分享海报'}}</view>
+        <button class="btn btn-line" @click="dismissPoster">收起海报</button>
         <button class="btn" :disabled="checking || stale || savingPoster" @click="savePoster">{{ savingPoster ? '正在保存…' : '保存海报' }}</button>
       </view>
       <text class="muted">{{ familyPoster ? '家庭版含昵称和练习记录，请妥善保管。' : '分享版已隐藏昵称、正确率和错词。' }}保存后不会自动分享。</text>
       <image class="poster" :src="posterPath" :alt="familyPoster ? title : '单词成长周记'" mode="widthFix" @click="preview" />
       <!-- #ifdef MP-WEIXIN -->
-      <button v-if="!familyPoster" class="btn btn-line" open-type="share">分享给好友</button>
+      <button v-if="!familyPoster && !checking && !stale" class="btn btn-line" open-type="share">分享给好友</button>
       <!-- #endif -->
     </view>
 
@@ -72,7 +73,7 @@
         按答错次数列出{{ report.wrongWordCount != null && report.wrongWordCount > report.wrongTop.length ? '前' : '以下' }} {{ report.wrongTop.length }} 个，本页可直接练 {{ wrongSelection.length }} 个。
       </text>
       <view v-for="(word, index) in report.wrongTop" :key="index" class="weak">
-        <text>{{ word.spelling }} · {{ word.meaning }}{{ word.retired ? '（历史词条，暂不可练）' : '' }}</text>
+        <text>{{ word.spelling }} · {{ word.meaning }}{{ weeklyWordNote(word) }}</text>
         <text class="count">答错 {{ word.wrongCount }} 次</text>
       </view>
       <text class="muted">在「今日冒险」里点「复习学过的单词」，还可以查看当前错词本。</text>
@@ -89,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { posterSaveFailure, weeklyAccuracy } from '../../utils/weekly-poster';
+import { posterSaveFailure, weeklyAccuracy, weeklyWordNote } from '../../utils/weekly-poster';
 import LearningEvidence from '../../components/LearningEvidence.vue';
 import { computed, nextTick, ref } from "vue";
 import { onHide, onShareAppMessage, onShow, onUnload } from "@dcloudio/uni-app";
@@ -108,7 +109,31 @@ const making = ref(false);
 const savingPoster = ref(false);
 let saveTurn = 0;
 const posterError = ref("");
-const snapshot = useWeeklySnapshot(report, () => { posterPath.value = ""; });
+const snapshot = useWeeklySnapshot(report, removePoster);
+function removePoster() {
+  // The platform preview and hidden drawing surface may survive v-if removal.
+  saveTurn++;
+  savingPoster.value=false;
+  posterVersion.value++;
+  // #ifdef H5
+  if (posterPath.value) uni.closePreviewImage({ fail: () => { /* Already closed. */ } });
+  // #endif
+  posterPath.value='';
+  posterError.value='';
+}
+async function dismissPoster() {
+  const profile=scope.start();
+  if (!profile) return;
+  const family=familyPoster.value;
+  removePoster();
+  // #ifdef H5
+  await nextTick();
+  if(scope.current(profile)){
+    const trigger=document.getElementById(family ? 'make-family-poster' : 'make-public-poster');
+    if(trigger){trigger.tabIndex=0;trigger.focus();}
+  }
+  // #endif
+}
 const { checkedAt, stale, checking } = snapshot;
 let exportTimer: ReturnType<typeof setTimeout> | undefined;
 let exportNumber = 0;
@@ -139,7 +164,7 @@ function goBack() {
   uni.switchTab({ url: "/pages/home/index" });
 }
 
-const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && item.id?[item.id]:[]).slice(0,20)??[])
+const wrongSelection=computed(()=>report.value?.wrongTop.flatMap(item=>!item.retired && !item.revised && item.id?[item.id]:[]).slice(0,20)??[])
 function reviewWeekly(){
   const owner=scope.start()
   if(!owner || stale.value || checking.value || !wrongSelection.value.length || report.value?.child?.id!==owner.childId)return
@@ -152,13 +177,15 @@ async function makePoster(familyOnly = false) {
   const profile = scope.start();
   if (!profile || !report.value || making.value || savingPoster.value) return;
   posterError.value = "";
-  posterPath.value = "";
+  if (posterPath.value) removePoster();
   familyPoster.value = familyOnly;
   making.value = true;
   if (!await snapshot.refresh(profile.childId, () => scope.current(profile)) || !scope.current(profile)) {
     if (scope.current(profile)) making.value = false;
     return;
   }
+  await nextTick();
+  if (!scope.current(profile)) return;
   const generation = ++exportNumber;
   const live = () => scope.current(profile) && generation === exportNumber;
   function fail() {
@@ -238,7 +265,7 @@ function localPosterSaver() {
 // #endif
 
 function preview() {
-  if (!scope.start() || !posterPath.value) return;
+  if (!scope.start() || !posterPath.value || stale.value || checking.value) return;
   uni.previewImage({ urls: [posterPath.value] });
 }
 
@@ -296,20 +323,13 @@ function savePoster() {
   // #endif
 }
 
-onShareAppMessage(() => scope.start() && posterPath.value && !familyPoster.value ? {
+onShareAppMessage(() => scope.start() && !stale.value && !checking.value && posterPath.value && !familyPoster.value ? {
   title: '我的单词成长周记',
   path: "/pages/home/index",
   imageUrl: posterPath.value,
 } : { title: "单词闯关", path: "/pages/home/index", imageUrl: '/static/illustrations/xiaoyu-avatar-sq.png' });
 
 const scope = useGuardianPage(() => {
-  // #ifdef H5
-  // The fullscreen preview lives outside this page, even when its image is unmounted.
-  if (posterPath.value) uni.closePreviewImage({ fail: () => { /* Already closed. */ } });
-  // #endif
-  posterVersion.value++;
-  saveTurn++;
-  savingPoster.value=false;
   snapshot.clear();
   stopExport();
   posterPath.value = "";
@@ -398,6 +418,8 @@ onUnload(scope.hide);
 .preview {scroll-margin-top:12px;}
 .preview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;}
 .preview-head .heading {margin:0;}
+.preview-head .btn {min-height:44px;white-space:nowrap;}
+@media(max-width:480px){.preview-head > :first-child {flex-basis:100%;}.preview-head .btn{flex:1;min-width:0;padding:8px 6px;font-size:15px;}}
 .preview-head .btn {width:auto;min-width:96px;margin:0;}
 .preview .poster {
   display: block;

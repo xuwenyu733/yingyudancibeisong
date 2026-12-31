@@ -24,6 +24,14 @@ function qs(params: Record<string, string | number | undefined>) {
   return text ? `?${text}` : ''
 }
 
+// Family and case searches stay out of request URLs and proxy access logs.
+function lookup<T>(resource: string, params: Record<string, string | number | undefined>) {
+  if (params.q || params.parentId !== undefined) {
+    return request<T>(resource + '/lookup', { method: 'POST', data: params })
+  }
+  return request<T>(resource + qs(params))
+}
+
 export function login(username: string, password: string) {
   return request<{ token: string; user: AdminUser }>('/admin/auth/login', {
     method: 'POST',
@@ -63,7 +71,7 @@ export function fetchAudits(
     pageSize?: number
   } = {},
 ) {
-  return request<PageResult<AuditRow>>(`/admin/audits${qs(params)}`)
+  return lookup<PageResult<AuditRow>>('/admin/audits', params)
 }
 
 export function fetchTextbooks() {
@@ -74,8 +82,9 @@ export function upsertTextbook(data: Omit<Textbook, '_count'>) {
   return request<Textbook>('/admin/textbooks', { method: 'POST', data })
 }
 
-export function deleteTextbook(id: string) {
-  return request<{ ok: boolean }>(`/admin/textbooks/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export function deleteTextbook(id: string, expectedVersion?: string) {
+  if (!expectedVersion) throw new Error('请先重新读取列表，核对最新内容后再删除。')
+  return request<{ ok: boolean }>(`/admin/textbooks/${encodeURIComponent(id)}${qs({ expectedVersion })}`, { method: 'DELETE' })
 }
 
 export function fetchUnits(textbookId?: string) {
@@ -87,8 +96,9 @@ export function upsertUnit(data: Omit<Unit, '_count'>) {
   return request<Unit>('/admin/units', { method: 'POST', data })
 }
 
-export function deleteUnit(id: string) {
-  return request<{ ok: boolean }>(`/admin/units/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export function deleteUnit(id: string, expectedVersion?: string) {
+  if (!expectedVersion) throw new Error('请先重新读取列表，核对最新内容后再删除。')
+  return request<{ ok: boolean }>(`/admin/units/${encodeURIComponent(id)}${qs({ expectedVersion })}`, { method: 'DELETE' })
 }
 
 export function fetchWords(
@@ -159,8 +169,9 @@ export function publishWordImport(unitId: string, rows: string, previewId: strin
   })
 }
 
-export function deleteWord(id: string) {
-  return request<{ ok: boolean }>(`/admin/words/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export function deleteWord(id: string, expectedVersion?: string) {
+  if (!expectedVersion) throw new Error('请先重新读取列表，核对最新内容后再删除。')
+  return request<{ ok: boolean }>(`/admin/words/${encodeURIComponent(id)}${qs({ expectedVersion })}`, { method: 'DELETE' })
 }
 
 export function fetchParents(
@@ -171,7 +182,7 @@ export function fetchParents(
     pageSize?: number
   } = {},
 ) {
-  return request<PageResult<ParentRow>>(`/admin/parents${qs(params)}`)
+  return lookup<PageResult<ParentRow>>('/admin/parents', params)
 }
 
 export function fetchChildren(
@@ -182,11 +193,12 @@ export function fetchChildren(
     pageSize?: number
   } = {},
 ) {
-  return request<PageResult<ChildRow>>(`/admin/children${qs(params)}`)
+  return lookup<PageResult<ChildRow>>('/admin/children', params)
 }
 
 export function fetchOrders(
   params: {
+    parentId?: string
     until?: string
     q?: string
     status?: string
@@ -194,7 +206,7 @@ export function fetchOrders(
     pageSize?: number
   } = {},
 ) {
-  return request<PageResult<OrderRow>>(`/admin/orders${qs(params)}`)
+  return lookup<PageResult<OrderRow>>('/admin/orders', params)
 }
 
 export function fetchShop() {
@@ -205,8 +217,9 @@ export function upsertShop(data: ShopItem & { mode: 'edit' | 'create' }) {
   return request<ShopItem>('/admin/shop', { method: 'POST', data })
 }
 
-export function deleteShop(id: string) {
-  return request<{ ok: boolean }>(`/admin/shop/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export function deleteShop(id: string, expectedVersion?: string) {
+  if (!expectedVersion) throw new Error('请先重新读取列表，核对最新内容后再删除。')
+  return request<{ ok: boolean }>(`/admin/shop/${encodeURIComponent(id)}${qs({ expectedVersion })}`, { method: 'DELETE' })
 }
 
 export function fetchTasks() {
@@ -217,8 +230,9 @@ export function upsertTask(data: TaskDef & { mode: 'edit' | 'create' }) {
   return request<TaskDef>('/admin/tasks', { method: 'POST', data })
 }
 
-export function deleteTask(id: string) {
-  return request<{ ok: boolean }>(`/admin/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export function deleteTask(id: string, expectedVersion?: string) {
+  if (!expectedVersion) throw new Error('请先重新读取列表，核对最新内容后再删除。')
+  return request<{ ok: boolean }>(`/admin/tasks/${encodeURIComponent(id)}${qs({ expectedVersion })}`, { method: 'DELETE' })
 }
 
 export function fetchAdmins() {
@@ -235,7 +249,7 @@ export function createAdmin(data: {
 
 export function updateAdmin(
   id: string,
-  data: { password?: string; role?: 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT'; enabled?: boolean },
+  data: { expectedVersion?: string; password?: string; role?: 'ADMIN' | 'SUPER_ADMIN' | 'EDITOR' | 'SUPPORT'; enabled?: boolean },
 ) {
   return request<AdminUser>(`/admin/admins/${id}`, { method: 'PATCH', data })
 }
@@ -250,12 +264,12 @@ export interface ReviewTicket {
   reviewSeenAt: string | null
 }
 export function reviews(page = 1, q = '', stage = '') {
-  return request<ReviewTicket[]>('/admin/privacy-reviews' + qs({ page, q, stage }))
+  return lookup<ReviewTicket[]>('/admin/privacy-reviews', { page, q, stage })
 }
 export function acknowledge(ticket: string, outcome?: string) {
-  return request<{ updated: number }>('/admin/privacy-reviews/' + encodeURIComponent(ticket) + '/acknowledge', {
+  return request<{ updated: number }>('/admin/privacy-reviews/acknowledge', {
     method: 'POST',
-    data: { outcome },
+    data: { ticket, outcome },
   })
 }
 export function manualCredits(
@@ -268,11 +282,11 @@ export function manualCredits(
   return request<{
     next?: string
     items: { eventId: string; delta: number; balanceAfter: number; createdAt: string }[]
-  }>('/admin/wallets/' + encodeURIComponent(childId) + '/manual' + qs({ eventId, before, amount, day }))
+  }>('/admin/wallets/manual', { method: 'POST', data: { childId, eventId, before, amount, day } })
 }
 export function creditWallet(childId: string, data: { amount: number; reason: string; eventId?: string }) {
   return request<{ applied: boolean; balance: number; delta: number }>(
-    `/admin/wallets/${encodeURIComponent(childId)}/credit`,
-    { method: 'POST', data },
+    '/admin/wallets/credit',
+    { method: 'POST', data: { ...data, childId } },
   )
 }

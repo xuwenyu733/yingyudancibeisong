@@ -18,6 +18,7 @@
         <text v-if="goalMessage" role="status">{{goalMessage}}</text>
         <text class="section-title" role="heading" aria-level="2">目标尚未保存</text>
         <text>当前选择每天 {{goal}} 个新词，{{ pacing ? '已开启' : '已关闭' }}复习预留。</text>
+        <text v-if="current?.reviewLimitPerDay != null && current?.paceWithReviews != null">{{reviewLimit ? '每天最多计入 '+reviewLimit+' 道复习题。' : '复习只做自由巩固，不再计分。'}}</text>
         <text v-if="goalConflict">目标已在别处更新，请继续编辑并核对。</text>
         <button class="btn" :disabled="goalSaving || goalConflict" @click="decideLeave('save')">保存后离开</button>
         <button class="btn btn-line" :disabled="goalSaving" @click="decideLeave('discard')">放弃修改</button>
@@ -94,7 +95,20 @@
           </OptionPicker>
           <button :disabled="goalSaving || goal >= 30" aria-label="增加一个新词" @click="pickGoal(goal + 1)">＋</button>
         </view>
-        <button class="btn goal-save" :disabled="goalSaving || goalConflict || !goalChanged" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+      </view>
+      <view v-if="current.reviewLimitPerDay != null && current.paceWithReviews != null" class="review-goal">
+        <view class="review-description">
+          <text class="pace-name">每日复习上限</text>
+          <text class="pace-summary">已保存 {{ current.reviewLimitPerDay }} 题 · 超出后可自由巩固</text>
+        </view>
+        <view class="review-count">
+          <button aria-label="少计入一道复习题" :disabled="goalSaving || reviewLimit<=0" @click="pickReviewLimit(reviewLimit-1)">−</button>
+          <OptionPicker label="每日计入的复习题数" :disabled="goalSaving" :range="reviewLabels" :value="reviewLimit" @change="pickReviewLimit(Number($event.detail.value))">
+            <view class="goal-select">{{ reviewLimit }} 题 ▾</view>
+          </OptionPicker>
+          <button aria-label="多计入一道复习题" :disabled="goalSaving || reviewLimit>=40" @click="pickReviewLimit(reviewLimit+1)">＋</button>
+        </view>
+        <text class="review-explain" aria-live="polite">{{ reviewLimit===0 ? '选 0 题后，只做自由巩固。复习不再计入任务、周报或积分。' : '可选 0–40 题。调低上限不会扣回今天的成绩和积分。' }}</text>
       </view>
       <view v-if="current.paceWithReviews != null" class="pace-setting">
         <view class="pace-copy">
@@ -107,15 +121,20 @@
         </button>
         <view class="pace-info" aria-live="polite">
           <text v-if="pacing && goalPreview" class="pace-preview">{{ goalPreview }}</text>
-          <text>{{ pacing ? "" : "开启后，" }}首页按复习量推荐{{ goal === 1 ? " 1" : " 1–" + (goal > 10 ? 10 : goal) }} 个新词。自选单元可学到原目标。</text>
+          <text v-if="reviewLimit===0">{{ pacing ? "" : "开启后，" }}只巩固期间，首页先建议 1 个新词。仍可按单元学到原目标。</text>
+          <text v-else>{{ pacing ? "" : "开启后，" }}首页会按复习量调整新词建议。复习较多时可先只复习，自选单元仍可学到原目标。</text>
         </view>
+      </view>
+      <view class="plan-actions">
+        <text class="plan-summary">{{ goalChanged ? '待保存' : '当前计划' }} · 新词 {{ goal }} 个{{ current.reviewLimitPerDay==null ? '' : ' · 复习最多 '+reviewLimit+' 题' }}</text>
+        <button class="btn goal-save" :disabled="goalSaving || goalConflict || !goalChanged" @click="saveGoal">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
       </view>
       <view v-if="goalConflict" class="goal-result goal-conflict" role="status">
         <text>目标已在别处更新。{{changedElsewhere}}重新读取后，再调整这里的设置。</text>
         <button class="goal-reload" @click="panels.revisit(undefined,true)">重新读取目标</button>
         <text v-if="goalMessage">{{ goalMessage }}</text>
       </view>
-      <view v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '可选 1–30 个。保存后从下一组开始调整，今天学过的词会保留。' }}</view>
+      <view v-else class="goal-result" role="status" aria-live="polite">{{ goalMessage || '每日新词可选 1–30 个。保存后影响当前孩子，已完成的练习保留。' }}</view>
     </view>
 
     <view v-if="childSheetOpen" class="sheet-mask" @click="closeChildSheet">
@@ -213,7 +232,7 @@
       </view>
       <view class="time-row">
         <text class="switch-label">提醒时间（北京时间）</text>
-        <OptionPicker label="提醒时间" :disabled="promoting || updating || !reminder" :range="timeOptions" :value="timeIndex" @change="onTime">
+        <OptionPicker :key="'time-'+reminderReset" label="提醒时间" :disabled="promoting || updating || !reminder" :range="timeOptions" :value="timeIndex" @change="onTime">
           <view class="select-field time-select">
             <text class="select-text">{{ timeOptions[timeIndex] }}</text>
             <text class="chevron">▾</text>
@@ -221,7 +240,11 @@
         </OptionPicker>
       </view>
       <text v-if="legacyTime && !reminder?.reminderTime" class="muted tip-line">旧版曾在本机记录 {{ legacyTime }}，重新选择后保存到家庭。</text>
-      <text class="muted tip-line">全家共用。到点后还有孩子未练习，每天最多提醒一次。</text><text class="muted">{{!reminder.enabled ? "当前提醒关闭" : reminder.reminderTime ? "提醒按北京时间 "+reminder.reminderTime : "按服务器定时安排，具体时间由管理员设置"}}{{reminder.latestState ? "。"+reminder.latestState : ""}}{{reminder.nextGrantDay ? "。下个可用日期 "+reminder.nextGrantDay : ""}}</text><text v-if="reminder.refreshPending" role="status">设置已保存，状态需重读。请点刷新档案。</text>
+      <text class="muted tip-line">全家共用。北京时间 {{reminder.reminderTime || "20:00"}} 起检查，22:00 后不再发送。还有孩子未练习时，每天最多提醒一次。</text>
+      <text class="muted" v-if="!reminder.enabled || reminder.latestState || reminder.nextGrantDay">{{reminder.enabled ? "" : "当前提醒关闭。"}}{{reminder.latestState || ""}}{{reminder.nextGrantDay ? " 下个可用日期 "+reminder.nextGrantDay : ""}}</text>
+      <text v-if="reminderNotice" role="status" class="muted reminder-notice">{{ reminderNotice }}</text>
+      <text v-if="reminder.refreshPending" role="status">设置已保存，提醒状态需要重新读取。</text>
+      <button v-if="reminder.refreshPending" class="btn btn-line" :disabled="promoting || updating" @click="panels.reloadReminder()">更新提醒状态</button>
       <text class="muted tip-line">{{ reminder?.mode === 'mock' ? '当前仅支持预览，不会发送微信消息。' : '需在小程序授权并由服务端定时检查。' }}</text>
       <view class="auth-row">
           <!-- #ifndef MP-WEIXIN -->
@@ -259,6 +282,10 @@
       <text class="muted">用相同家庭账号登录，选择同一个孩子，就能接着学习。离线答案请在原设备联网后再同步。</text>
       <button class="btn btn-line" :disabled="loadingDevices" @click="listDevices">{{ loadingDevices ? '请稍候…' : opened ? '刷新登录设备' : '查看登录设备' }}</button>
       <text class="muted" v-if="opened">退出登录不会远程删除已下载的内容。设备丢失时，请同时在家庭电脑解除配对。</text>
+      <text v-if="opened && devices.length" class="muted device-list-summary" role="status">
+        {{deviceCount===1 ? '目前只有这次登录。' : '已显示 '+devices.length+' / '+deviceCount+' 次登录。'}}同一台设备可以有多次登录，最近使用时间包含同步活动。
+      </text>
+      <button class="btn btn-line" v-if="opened" :disabled="loadingDevices" @click="collapseDevices">收起登录设备</button>
       <button v-if="deviceSelection && deviceCount > 1 && selectedDevice !== 'others'" class="btn btn-line" :disabled="loadingDevices" @click="selectDevice('others')">退出其他所有登录（{{ deviceCount - 1 }}）</button>
       <view v-if="selectedDevice === 'others'" class="device-fields">
         <text>保留当前登录，退出本家庭其他 {{ deviceCount - 1 }} 次登录（包括未展开的记录）。这些设备重新连接时需要登录，未同步练习仍留在原设备。</text>
@@ -269,6 +296,7 @@
       </view>
       <view v-for="device in devices" :key="device.id" class="device-row">
         <text class="device-name">{{ device.alias || device.name }}{{ device.current ? ' · 当前登录' : '' }}</text>
+        <text v-if="device.alias && device.alias!==device.name" class="muted">设备类型 {{ device.name }}</text>
         <text class="muted">登录于 {{ deviceTime(device.createdAt) }} · 最近使用 {{ deviceTime(device.lastSeenAt) }}</text>
         <button v-if="renaming!==device.id" class="btn btn-line" :disabled="loadingDevices" @click="editAlias(device)">设置设备别称</button>
         <template v-if="renaming===device.id">
@@ -278,7 +306,7 @@
         </template>
         <button v-if="!device.current && selectedDevice !== device.id" class="btn btn-line" :disabled="loadingDevices" @click="selectDevice(device.id)">让这次登录退出</button>
         <view v-if="selectedDevice === device.id" class="device-fields">
-          <text>仅退出选中的登录。原设备上还没同步的内容不会传过来。</text>
+          <text>仅退出「{{device.alias || device.name}}」的这次登录。原设备上还没同步的内容不会传过来。</text>
           <input id="device-account" v-model.trim="deviceAccount" class="field" aria-label="确认家庭账号" placeholder="家庭账号" maxlength="32" />
           <input :key="devicePasswordVersion" id="device-password" v-model="devicePassword" class="field" :password="true" aria-label="验证家庭密码" placeholder="输入密码确认" maxlength="128" />
           <button class="btn" :disabled="loadingDevices || !deviceAccount || devicePassword.length < 10" @click="revokeDevice">确认退出这次登录</button>
@@ -374,11 +402,8 @@ import { onShow, onHide, onUnload, onBackPress } from "@dcloudio/uni-app";
 import {
   bindFamily,
   issueFamilyRecoveryCode,
-  fetchReminder,
   previewReminder,
   selectChild,
-  setReminderEnabled,
-  setReminderTime,
   updateChildTextbook,
 } from "../../api";
 import { useSessionStore } from "../../stores/session";
@@ -444,6 +469,7 @@ onUnmounted(() => {
 })
 // #endif
 let previewTurn = 0
+watch(() => reminder.value?.version, changedReminder)
 function changedReminder() {
   previewTurn++
 
@@ -508,7 +534,7 @@ async function connectFamily() {
 }
 
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
-const timeOptions = ["按系统安排", "19:00", "19:30", "20:00", "20:30", "21:00"];
+const timeOptions = ["系统默认 20:00", "19:00", "19:30", "20:00", "20:30", "21:00"];
 const reminderReset = ref(0);
 const legacyTime = ref("");
 // Never silently turn an older local note into a family-wide notification.
@@ -552,7 +578,7 @@ function barHeight(count: number) {
 
 const { choosingArchive, lockedFile, filePassword, credentialRevision, unlockArchive, chooseArchive, restoreArchive, clearTransfer, transfer, transferMessage, importing, importAccount, importPassword,
   connected, devices, selectedDevice, deviceAccount, devicePassword, deviceNotice, loadingDevices, opened, deviceSelection, devicePasswordVersion,
-  closeDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
+  closeDevices, collapseDevices, deviceCursor, deviceCount, renaming, aliasText, editAlias, saveAlias, deviceTime, listDevices, selectDevice, cancelRevoke, revokeDevice } = useFamilyDevices(() => scope);
 
 const scope = useGuardianPage(() => {
   privacyPanel.value?.resetProfile()
@@ -577,7 +603,7 @@ const scope = useGuardianPage(() => {
   legacyTime.value = readTime(profile.account);
   panels.start(profile);
 }, profile => { void panels.revisit(profile); });
-const { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
+const { goal, goalLabels, reviewLimit, reviewLabels, pickReviewLimit, pacing, goalSaving, goalMessage, goalChanged, reviewSummary,
   goalPreview, resetGoal, pickGoal, togglePacing, saveGoal, goalConflict, changedElsewhere, applyRemoteGoal, confirmLeave, askingLeave, decideLeave,
   watchGoal, unwatchGoal } = useDailyGoal(scope, () => current.value, report);
 const panels = useFamilyPanels(scope, children, () => current.value, books, reminder, report, applyRemoteGoal, () => updating.value || switching.value || goalSaving.value);
@@ -596,12 +622,15 @@ watch([askingLeave,guardianOpen],async ([open,verifying])=>{
 })
 onUnmounted(()=>syncGoalDialog(false,()=>{}))
 // #endif
-const { subtitle, hasDuplicate, bookError, reminderError, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels;
+const { subtitle, hasDuplicate, bookError, reminderError, reminderNotice, weeklyError, planError, promotion, promoting, promotionNotice, nextBooks } = panels;
 const promotionLabels = computed(() => ['请选择下一年级教材',...nextBooks.value.map(b=>bookLabel(b))]);
 const promotionIndex = computed(() => Math.max(0,1+nextBooks.value.findIndex(b=>b.id===promotion.value)));
 function pickPromotion(e:{detail:{value:number|string}}) {
-  const book=nextBooks.value[Number(e.detail.value)-1];
-  if(book && !promoting.value) promotion.value=book.id;
+  if(promoting.value)return;
+  const index=Number(e.detail.value);
+  if(index===0){promotion.value='select:';return;}
+  const book=nextBooks.value[index-1];
+  if(book)promotion.value=book.id;
 }
 const { loading, loadError, load } = scope;
 
@@ -661,7 +690,6 @@ async function pickChild(id: string) {
     currentId.value = result.currentChildId;
     report.value = null;
     try {
-      uni.setStorageSync("wq_nickname",result.child.nickname);
       uni.setStorageSync("wq_avatar_id",uni.getStorageSync("wq_avatar_"+id) || "mint");
       uni.setStorageSync("wq_stage",result.child.grade >= 7 ? "junior":"primary");
     } catch { /* Display preferences are not the selected identity. */ }
@@ -699,42 +727,28 @@ async function onTextbook(event: { detail: { value: string | number } }) {
 async function onToggle(event: Event | {detail:{value:boolean}}) {
   const detail = (event as {detail?:{value?:boolean}}).detail;
   const profile = scope.start();
-  if (!profile || updating.value || typeof detail?.value !== "boolean") return;
-  if (promoting.value) return;
-  panels.invalidate(true);
+  if (!profile || updating.value || promoting.value || !reminder.value || typeof detail?.value !== 'boolean') return;
   updating.value = true;
+  changedReminder();
   try {
-    changedReminder()
-    const result = await setReminderEnabled(detail.value, reminder.value?.version);
-    if (scope.current(profile)) reminder.value = result;
-  } catch (error) {
-    if (!scope.current(profile)) return;
-    uni.showToast({ title: errorMessage(error), icon: "none" });
-    reminderReset.value++;
-    const latest = await fetchReminder().catch(() => undefined);
-    if (latest && scope.current(profile)) reminder.value = latest;
+    const confirmed=await panels.saveReminder(detail.value);
+    if (!confirmed && scope.current(profile)) reminderReset.value++;
   } finally { if (scope.current(profile)) updating.value = false; }
 }
 
 async function onTime(event: { detail: { value: string | number } }) {
   const profile = scope.start();
   const index = Number(event.detail.value);
-  if (!profile || updating.value || !reminder.value || !timeOptions[index]) return;
+  if (!profile || updating.value || promoting.value || !reminder.value || !timeOptions[index]) return;
   const time = index ? timeOptions[index] : '';
-  if (promoting.value) return;
-  panels.invalidate(true);
   updating.value = true;
+  changedReminder();
   try {
-    changedReminder()
-    const saved = await setReminderTime(time, reminder.value?.version);
+    const confirmed=await panels.saveReminder(time);
     if (!scope.current(profile)) return;
-    if ((saved.reminderTime ?? '') !== time) throw new Error("提醒时间未确认，请稍后重试。");
-    reminder.value = saved;
-    legacyTime.value = "";
-    try { uni.removeStorageSync("wq_reminder_time:" + profile.account); } catch { /* Optional old preference. */ }
-    uni.showToast({ title:saved.enabled ? "全家提醒时间已保存" : "时间已保存，提醒尚未开启", icon:"none" });
-  } catch (error) {
-    if (scope.current(profile)) uni.showToast({ title:errorMessage(error), icon:"none" });
+    if (!confirmed) { reminderReset.value++;return; }
+    legacyTime.value = '';
+    try { uni.removeStorageSync('wq_reminder_time:' + profile.account); } catch { /* Optional old preference. */ }
   } finally { if (scope.current(profile)) updating.value = false; }
 }
 
@@ -779,12 +793,12 @@ async function subscribe() {
 
 async function testSend() {
   if (promoting.value) return
-  if (testing.value) return;
+  if (testing.value || updating.value) return;
   const startedFor = scope.start();
   if (!startedFor) return;
   testing.value = true;
+  const turn = ++previewTurn
   try {
-    const turn = ++previewTurn
     const result = await previewReminder()
     if (turn !== previewTurn) return;
     if (!scope.current(startedFor)) return;
@@ -794,7 +808,7 @@ async function testSend() {
       showCancel: false,
     });
   } catch (error) {
-    if (scope.current(startedFor)) uni.showToast({ title: errorMessage(error), icon: "none" });
+    if (scope.current(startedFor) && turn===previewTurn) uni.showToast({ title: errorMessage(error), icon: "none" });
   } finally {
     if (scope.current(startedFor)) testing.value = false;
   }

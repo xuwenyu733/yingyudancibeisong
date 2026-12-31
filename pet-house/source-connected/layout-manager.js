@@ -1,6 +1,7 @@
 import { Matrix4, Quaternion, Vector3, Euler } from './vendor/three/three.module.js';
 import { createFurnitureCollider, collidersOverlap, isColliderWithinBounds, toPathObstacles } from './colliders.mjs';
 import { createPath } from './navigation.mjs';
+import { writeVerified } from './storage.mjs';
 
 const VERSION = 3;
 const DEFAULT_STORAGE_KEY = 'hamster-room-layout-v3';
@@ -416,7 +417,7 @@ export function createLayoutManager({ furniture, definitions: initialDefinitions
       if (!storage || typeof storage.setItem !== 'function') throw new Error('当前环境不支持本地存储');
       const serialized=JSON.stringify(value);
       if (serialized.length > MAX_LAYOUT_JSON_BYTES || encoder.encode(serialized).length > MAX_LAYOUT_JSON_BYTES) throw new RangeError('布局存档超过 256 KB');
-      storage.setItem(storageKey,serialized);
+      writeVerified(storage,storageKey,serialized);
       emit('layout-saved'); return true;
     } catch (error) {storageFailure=messageOf(error);emit('layout-save-failed',{reason:storageFailure});return false;}
   }

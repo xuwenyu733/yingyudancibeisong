@@ -122,6 +122,15 @@ export function useHouseTasks(
   }
 
   const loadMissions = () => load(false);
+  function checkWallet(summary:{childId:string;balance:number}){
+    if(!active || busy.value || !current(generation) || shown.childId!==summary.childId ||
+        missions.value?.balance===summary.balance)return;
+    // The ledger read is newer but has no mission progress. Show its confirmed
+    // balance, then re-check claims without crediting any reward a second time.
+    if(missions.value)missions.value={...missions.value,balance:summary.balance};
+    balance(summary.balance,0,false);
+    void load(true);
+  }
   function refreshVisible() {
     if (active && !document.hidden) void load(true);
   }
@@ -165,12 +174,18 @@ export function useHouseTasks(
 
   // A missing POST response is ambiguous. Reconcile once, never repeat a payment
   // of points or report success without this child's confirmed record.
-  async function recoverReward(id: number, error: unknown, taskId?: string) {
+  async function recoverReward(id: number, error: unknown, requestedDay?:string,taskId?: string) {
     if (!current(id)) return;
     const status = await fetchMissions().catch(() => null);
     if (!current(id)) return;
     if (!status) throw error;
     applyStatus(status);
+    if(requestedDay && requestedDay!==status.day){
+      // Today's copy of the task cannot vouch for yesterday's lost reply.
+      notice.value='日期已更新。上次的奖励请在商城积分明细里核对。';
+      if(full)refreshPlan(id);
+      return;
+    }
     const confirmed = taskId ? status.tasks.some(t => t.id === taskId && t.claimed) : status.checkIn.done;
     if (!confirmed) throw error;
     notice.value = taskId ? '任务奖励已领取，积分已更新。' : '今天已签到，积分已更新。';
@@ -182,10 +197,23 @@ export function useHouseTasks(
     await perform('check', async id => {
       let result;
       try { result = await postCheckIn(); }
-      catch (error) { return recoverReward(id, error); }
+      catch (error) { return recoverReward(id, error, before.day); }
       if (!current(id)) return;
       const { day, balance, reward, streak, already } = result;
-      applyStatus({ ...before, day, balance, checkIn: { ...before.checkIn, done: true, streak, reward } }, already ? 0 : reward);
+      const rolled=!!day && day!==before.day;
+      applyStatus({ ...before, day, balance, tasks:rolled?[]:before.tasks,
+        checkIn: { ...before.checkIn, done: true, streak, reward } }, already ? 0 : reward);
+      if(rolled) {
+        if(full)refreshPlan(id);
+        const fresh=await fetchMissions().catch(()=>null);
+        if(!current(id))return;
+        if(!fresh || fresh.day!==day){
+          stale.value=true;
+          notice.value='已确认签到，今天的任务还在等更新，请刷新任务。';
+          return;
+        }
+        applyStatus(fresh);
+      }
       notice.value = already ? '今天已经签过啦' : '签到成功 +' + reward + ' 分 · 连续 ' + streak + ' 天';
     });
   }
@@ -194,8 +222,9 @@ export function useHouseTasks(
     if (!task.claimable) return;
     return perform('claim:' + task.id, async id => {
       let result;
-      try { result = await claimDailyTask(task.id,missions.value?.day); }
-      catch (error) { return recoverReward(id, error, task.id); }
+      const requestedDay=missions.value?.day;
+      try { result = await claimDailyTask(task.id,requestedDay); }
+      catch (error) { return recoverReward(id, error, requestedDay, task.id); }
       if (!current(id)) return;
       if(!result.status){
         if(missions.value) applyStatus({...missions.value,balance:result.balance,tasks:missions.value.tasks.map(t=>t.id===task.id?{...t,claimed:true,claimable:false}:t)},result.already?0:result.reward);
@@ -264,8 +293,10 @@ export function useHouseTasks(
           return;
         }
       }
-      if(data.reviewRemaining===0 && (review || !data.newBatchSize)){
-        notice.value='今天可计入的复习已完成。明天可再做任务，今天仍可从首页自由巩固。';
+      // The course shelf explicitly offers a free review of learned words.
+      // Its button has no mission to complete, so keep this path open.
+      if(task && !task.claimed && !task.complete && data.reviewRemaining===0 && (review || !data.newBatchSize)){
+        notice.value=data.reviewLimit===0?'现在只做自由巩固，不计入复习任务。请刷新任务列表。':'今天可计入的复习已完成。还可以从首页自由巩固。';
         return;
       }
       const target = taskStudy(data, review) ??
@@ -281,5 +312,5 @@ export function useHouseTasks(
   }
 
   return { missions, stale,needsProfile, plan, planUnavailable, offerFirstLesson, childId, missionLoading, missionError, notice, pending, busy,
-    loadMissions, dismiss, watchBrowser, doCheckIn, claim, jump };
+    loadMissions, checkWallet, dismiss, watchBrowser, doCheckIn, claim, jump };
 }

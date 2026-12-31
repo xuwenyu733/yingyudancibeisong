@@ -32,6 +32,19 @@ test('unconfirmed furniture combinations are isolated from editing and commerce,
  await page.locator('.studio-group-library summary').click();
  await page.getByLabel('家具组合名字',{exact:true}).fill('预览隔离检查');
  await page.getByRole('button',{name:'收藏选中家具',exact:true}).click();
+ const saveGroup=page.getByRole('button',{name:'收藏选中家具',exact:true});
+ const title=page.getByLabel('家具组合名字',{exact:true});
+ await title.fill('预览隔离检查');await saveGroup.click();
+ const group=page.getByRole('button',{name:'预览隔离检查 · 1件',exact:true});
+ assert.equal(await group.count(),1,'an accidental second press cannot consume a second group slot');
+ const remove=page.getByRole('button',{name:'删除组合预览隔离检查',exact:true});
+ await remove.click();
+ assert.equal(await group.count(),1);
+ const leave=page.getByRole('button',{name:'保留组合',exact:true});
+ assert(await leave.evaluate(el=>el===document.activeElement));
+ await page.keyboard.press('Escape');
+ assert(await remove.evaluate(el=>el===document.activeElement));
+ assert((await page.evaluate(()=>HamsterRoom.getState())).decoration);
  let moved=false;
  for(const action of [{dx:.8},{dx:-.8},{dz:.8},{dz:-.8}]){
   if((await page.evaluate(action=>HamsterRoom.transformFurnitureGroup(action),action)).ok){moved=true;break;}
@@ -58,6 +71,8 @@ test('unconfirmed furniture combinations are isolated from editing and commerce,
  await page.locator('[data-room-control="redo-decoration"]').click();assert.deepEqual((await state()).layout,edited.layout);
  await preview();await page.getByRole('button',{name:'确认摆成这样',exact:true}).click();assert.deepEqual((await state()).layout.furniture[key],bought.layout.furniture[key]);
  await page.locator('[data-room-control="undo-decoration"]').click();assert.deepEqual((await state()).layout,edited.layout);
+ await remove.click();await page.getByRole('button',{name:'确认删除组合',exact:true}).click();
+ assert.equal(await group.count(),0);assert.deepEqual((await state()).layout,edited.layout);
  assert(await page.evaluate(()=>HamsterRoom.setDecorationMode(false)));
  assert.equal((await state()).shop.balance,bought.shop.balance);assert.equal((await state()).shop.pets.active,bought.shop.pets.active);
  await page.reload();await ready();assert.deepEqual((await state()).layout,edited.layout);

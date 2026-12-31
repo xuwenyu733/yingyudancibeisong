@@ -1,7 +1,12 @@
 /** 商店工具（v2.17/F4）：自选心愿目标 + 搜索/价格排序/只看未拥有。
  * 纯函数、Node 可测；读写心愿目标走 localStorage（适配器可注入，缺失时降级为内存）。
  */
+// Retain the old address for reading existing favorites. The v2 key is
+// device-only and is deliberately outside the cloud save namespace.
 export const WISH_KEY_SUFFIX = '-wish-v1';
+export function localWishKey(storageKey){
+  return typeof storageKey==='string'&&storageKey.trim()?'wq:wish:v2:'+encodeURIComponent(storageKey):null;
+}
 export const WISH_CATEGORIES = ['pets', 'furniture', 'flooring', 'wall'];
 export const SORT_OPTIONS = Object.freeze([
   { value: 'default', label: '默认排序' },
@@ -35,7 +40,11 @@ export function readWishTargets(wishKey, adapter) {
 /** 保存心愿目标；失败静默（不影响购买流程）。 */
 export function writeWishTargets(wishKey, targets, adapter) {
   if (!wishKey || !adapter || typeof adapter.setItem !== 'function') return false;
-  try { adapter.setItem(wishKey, JSON.stringify(normalizeWishTargets(targets))); return true; } catch { return false; }
+  try {
+    const raw=JSON.stringify(normalizeWishTargets(targets));
+    adapter.setItem(wishKey,raw);
+    return adapter.getItem(wishKey)===raw;
+  }catch{return false;}
 }
 
 export function categoryOf(product) {

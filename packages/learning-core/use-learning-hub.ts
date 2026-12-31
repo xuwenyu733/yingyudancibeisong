@@ -112,13 +112,14 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   const allUnits = computed(() => props.books.flatMap(item => item.units));
   const total = computed(() => allUnits.value.reduce((sum, unit) => sum + learned(unit), 0));
   const lastTest = computed(() => allUnits.value.find(unit => unit.unitTest?.status === 'done'));
+  const unfinishedTests = computed(()=>allUnits.value.filter(item=>item.unitTest?.status==='started').length);
   const availableTests = computed(() => allUnits.value.filter(unit => ready(unit) && unit.unitTest?.status !== 'done').length);
   const actions = computed(() => [
     { id: 'learned' as const, name: '复习学过的单词', note: props.plan.reviewDue
-      ? '今天到期 ' + props.plan.reviewDue + ' 词' : total.value ? '已学 ' + total.value + ' 词' : '按单元回顾' },
+      ? (props.plan.reviewBacklog ? '今天安排 ' : '今天到期 ') + props.plan.reviewDue + ' 词' : total.value ? '已学 ' + total.value + ' 词' : '按单元回顾' },
     { id: 'dictation' as const, name: '单词听写', note: '听发音，写单词' },
     { id: 'tiles' as const, name: '听音拼词', note: '点字母，拼单词' },
-    { id: 'unitTest' as const, name: '单元测试', note: availableTests.value ? availableTests.value + ' 个单元可测' : lastTest.value ? '回看测试成绩' : '每个单元一次' },
+    { id: 'unitTest' as const, name: '单元测试', note: unfinishedTests.value ? unfinishedTests.value+' 份待交卷' : availableTests.value ? availableTests.value + ' 个单元可测' : lastTest.value ? '回看测试成绩' : '每个单元一次' },
   ]);
   const title = computed(() => actions.value.find(item => item.id === active.value)?.name || '按单元选词');
   const books = computed(() => props.books.filter(book =>
@@ -324,6 +325,25 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
   });
   const nextCount = computed(() => Math.min(remaining.value, props.plan.newRemaining ?? props.plan.dailyLimit, batchLimit.value));
   const test = computed(() => unit.value?.unitTest);
+  const testJumps = computed(()=>{
+    if (active.value!=='unitTest')return [];
+    const list=books.value.flatMap(item=>item.units);
+    return [
+      {label:'待交卷',items:list.filter(item=>item.unitTest?.status==='started')},
+      {label:'可开卷',items:list.filter(item=>ready(item)&&!item.unitTest)},
+      {label:'已交卷',items:list.filter(item=>item.unitTest?.status==='done')},
+    ].flatMap(({label,items})=>{
+      if(!items.length)return [];
+      const current=items.findIndex(item=>item.id===unit.value?.id);
+      const selected=current>=0;
+      const next=items[(current+1)%items.length];
+      return [{
+        label,selected,next:next.id,disabled:selected && items.length===1,
+        count:selected && items.length>1 ? (current+1)+'/'+items.length : String(items.length),
+        hint:selected && items.length===1?'当前单元'+label:label+'，定位到'+next.title+'，不会自动开卷',
+      }];
+    });
+  });
   const canTest = computed(() => !!unit.value && ready(unit.value));
   const testLabel = computed(() => test.value?.status === 'done' ? '查看测试成绩'
     : test.value?.status === 'started' ? '继续单元测试' : '开始单元测试');
@@ -515,7 +535,7 @@ export function useLearningHub(props: HubProps, start: (query: HubQuery) => void
     }
   }
   return { missingOpen,picking,previousSelection,selectedCards,clearSelected,undoSelection,lookup,matches,chosen,located,selectWord,locate,selectedReview,pickNotice,excluded,lastMissed,absent,showStorage,cacheNote,cardPack, packLabel, packRetry, prepareCards, reconnectCards, cardsNotice,retryCards,recheckCards, active, title, actions, book, unit, bookIndex, unitIndex, bookLabels, unitLabels,
-    search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, due, wrong, dueLabel, wrongLabel,
+    search, group, groupLabels, remaining, nextCount, test, canTest, testLabel, testJumps, due, wrong, dueLabel, wrongLabel,
     dueDraft, wrongDraft, unitDraft, drillLabel,
     reviewLeft, batch, error, loading, cover, revealed, show, pickBook, pickUnit, pickGroup,
     flip, load, clear, launch, reverse, toggleCover, hidden, cardDue, cardSound, voice, feedback, stopCardVoice,

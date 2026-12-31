@@ -37,13 +37,19 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       body: options.data === undefined ? undefined : JSON.stringify(options.data),
     })
   } catch {
-    throw new Error('网络异常，请确认后端已启动')
+    assertAdminPage(token)
+    throw new Error((options.method ?? 'GET') === 'GET'
+      ? '暂时无法连接服务，请检查网络后重试。'
+      : '没有收到确认，请先核对当前状态，再决定是否重试。')
   }
 
   assertAdminPage(token)
   if (response.ok) {
     if (response.status === 204) return undefined as T
-    const result: T = await response.json()
+    const result: T = await response.json().catch(() => {
+      assertAdminPage(token)
+      throw new AdminRequestError('未能读取服务回复，请核对结果后重试。', response.status)
+    })
     assertAdminPage(token)
     return result
   }
@@ -52,19 +58,29 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     message?: string | string[]
   }
   assertAdminPage(token)
-  const message = Array.isArray(body.message) ? body.message[0] : body.message
+  const detail = Array.isArray(body?.message) ? body.message[0] : body?.message
+  const briefNotice = response.status === 503 && typeof detail === 'string' &&
+    /^[\p{Script=Han}，。！、 ]{1,64}$/u.test(detail)
+  const message = (response.status < 500 || briefNotice) && typeof detail === 'string' &&
+    detail.length <= 240 && !/[\r\n]|https?:\/\/|\b(?:token|authorization|password|bearer)\b/i.test(detail) ? detail : ''
 
   if (auth && response.status === 401) {
-    endLogin(token)
-    if (!window.location.pathname.startsWith('/login')) {
-      window.location.assign('/login')
+    const cleared = endLogin(token)
+    document.documentElement.style.visibility = 'hidden'
+    if (!cleared) {
+      window.location.replace('/login?clear=failed')
+    } else if (!window.location.pathname.startsWith('/login')) {
+      window.location.replace('/login')
+    } else {
+      window.location.reload()
     }
     throw new AdminRequestError(message || '登录已失效，请重新登录', 401)
   }
 
   if (response.status === 403) {
-    throw new AdminRequestError(message || '权限不足，需要超级管理员', 403)
+    throw new AdminRequestError(message || '当前岗位无权执行这项操作。', 403)
   }
 
-  throw new AdminRequestError(message || `请求失败 (${response.status})`, response.status)
+  const fallback = response.status >= 500 ? '服务暂时不可用，请稍后核对并重试。' : '请求失败 (' + response.status + ')'
+  throw new AdminRequestError(message || fallback, response.status)
 }

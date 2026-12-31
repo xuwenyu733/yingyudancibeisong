@@ -1,4 +1,5 @@
 import {buildGardenScenery} from './garden-scenery.js';
+import {activeElementFor} from './dom.mjs';
 import {HOME_COLORS as HC,HOME_LIGHT} from './visual-style.mjs';
 import {createDish} from './cozy-props.mjs';
 import * as THREE from './vendor/three/three.module.js';
@@ -23,13 +24,29 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
  };
  if(motion?.addEventListener)motion.addEventListener('change',updateMotion,listen);
  else motion?.addListener?.(updateMotion);
- const cookedAvailable=recentCook&&data.state.inventory[recentCook]>0;const suggestedCrop=kind==='garden'&&C.crops.some(c=>c.id===selection.crop)?selection.crop:null;if(suggestedCrop){const matching=data.state.plots.findIndex(p=>p?.crop===suggestedCrop),empty=data.state.plots.findIndex(p=>!p);if(matching>=0||empty>=0)selected=selection.slot=matching>=0?matching:empty;delete selection.crop;}
+ const cookedAvailable=recentCook&&data.state.inventory[recentCook]>0;const suggestedCrop=kind==='garden'&&C.crops.some(c=>c.id===selection.crop)?selection.crop:null;if(suggestedCrop){
+   const at=data.serverNow+(Number.isFinite(data._receivedAt)?win.performance.now()-data._receivedAt:0);
+   const ready=data.state.plots.findIndex(p=>p?.crop===suggestedCrop&&p.readyAt<=at);
+   const growing=data.state.plots.findIndex(p=>p?.crop===suggestedCrop);
+   const empty=data.state.plots.findIndex(p=>!p);
+   const target=[ready,growing,empty].find(slot=>slot>=0);
+   if(target!==undefined)selected=selection.slot=target;
+   delete selection.crop;
+ }
  const node=(tag,text,parent,cls)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;if(tag==='button')n.type='button';if(cls)n.className=cls;parent?.append(n);return n;};
  const palette=artById(art),shell=node('section',null,container,'life-stage');shell.dataset.stage=kind;shell.dataset.art=palette.id;shell.style.setProperty('--life-paper',palette.colors[0]);shell.style.setProperty('--life-accent',palette.ink);
  const heading=node('div',null,shell,'life-stage-heading');node('small',palette.icon+' '+palette.name,heading);node('h3',kind==='garden'?'我的阳光花园':'今天的小小料理家',heading);
  if(kind==='garden')node('p','种下一点期待，收获一份小快乐。',heading,'garden-heading-copy');
  const grid=node('div',null,shell,'life-stage-grid'),viewport=node('div',null,grid,'life-stage-viewport'),canvas=node('canvas',null,viewport);canvas.setAttribute('aria-label',kind==='garden'?'3D种植园，点击种植格，也可用旁边按钮操作':'3D厨房，拖动食材到碗中，也可用旁边按钮操作');canvas.tabIndex=0;
  const controls=node('div',null,grid,'life-stage-controls'),status=node('output','',shell,'life-stage-status');status.setAttribute('role','status');
+ status.tabIndex=-1;
+ const preparationNote=node('p','准备进度只在本页保留。可以继续制作，或者腾出空间再保存。',shell,'life-preparation-warning');
+ preparationNote.hidden=true;preparationNote.setAttribute('role','status');
+ const retryPreparation=node('button','再存一次准备进度',preparationNote);
+ retryPreparation.addEventListener('click',()=>{
+   keepPreparation();
+   if(preparationNote.hidden){status.textContent='已保存这份料理的准备进度。';status.focus();}
+ },listen);
  const scene=new THREE.Scene();scene.background=new THREE.Color(palette.background);
  const camera=new THREE.PerspectiveCamera(35,1,.1,70);camera.position.set(7,8,10);camera.lookAt(0,.4,0);
  scene.add(new THREE.HemisphereLight(HOME_LIGHT.sky,HOME_LIGHT.ground,1.7));const sun=new THREE.DirectionalLight(palette.sun||HOME_LIGHT.key,2.1);sun.position.set(-3,7,5);scene.add(sun);const fill=new THREE.DirectionalLight(HOME_LIGHT.fill,.55);fill.position.set(5,3,-2);scene.add(fill);
@@ -40,7 +57,7 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
  function sphere(r,color,x,y,z,parent=props){return add(new THREE.SphereGeometry(r,12,8),color,x,y,z,parent);}
  function label(text,x,y,z){const c=doc.createElement('canvas');c.width=256;c.height=96;const ctx=c.getContext('2d');ctx.fillStyle='#fffaf0';ctx.fillRect(0,0,256,96);ctx.fillStyle='#465746';ctx.textAlign='center';ctx.font='bold 38px sans-serif';ctx.fillText(text,128,61);const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false}));sprite.scale.set(1.05,.39,1);sprite.position.set(x,y,z);props.add(sprite);return sprite;}
  function resetControls(){controlsEvents.abort();controlsEvents=new win.AbortController();controls.replaceChildren();}
- function button(text,fn,parent=controls){const b=node('button',text,parent);b.addEventListener('click',()=>{if(!isBusy())void fn();},controls.contains(b)?{signal:controlsEvents.signal}:listen);return b;}
+ function button(text,fn,parent=controls){const b=node('button',text,parent);b.addEventListener('click',event=>{if(!isBusy())void fn(event.detail===0&&activeElementFor(controls)===b);},controls.contains(b)?{signal:controlsEvents.signal}:listen);return b;}
  function removeGeometry(group){group.traverse(n=>n.geometry?.dispose());group.clear();}
  const receivedAt=Number.isFinite(data._receivedAt)?data._receivedAt:win.performance.now();
  function now(){return data.serverNow+win.performance.now()-receivedAt;}
@@ -48,7 +65,7 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
  function cropModel(id,x,z,parent){const group=new THREE.Group();group.position.set(x,.48,z);parent.add(group);for(let i=0;i<3;i++){const leaf=sphere(.2,id==='mint'?'#74a48a':'#77a35b',Math.sin(i*2.1)*.13,.35,Math.cos(i*2.1)*.13,group);leaf.scale.set(.5,1.5,.8);leaf.rotation.z=(i-1)*.6;}if(id==='carrot'){add(new THREE.ConeGeometry(.18,.45,10),'#df984d',0,.05,0,group).rotation.x=Math.PI;}if(id==='berry')for(let i=0;i<3;i++)sphere(.13,'#ce787b',Math.sin(i*2.1)*.2,.23,Math.cos(i*2.1)*.2,group);return group;}
  function renderGardenControls(){
   resetControls();const row=node('div',null,controls,'life-stage-tabs');
-  for(let i=0;i<3;i++){const b=button('种植格 '+(i+1),()=>{selected=selection.slot=i;renderGardenControls();},row);b.setAttribute('aria-pressed',String(i===selected));}
+  for(let i=0;i<3;i++){const b=button('种植格 '+(i+1),focus=>{selected=selection.slot=i;renderGardenControls();if(focus)controls.querySelector('.life-stage-tabs [aria-pressed=true]')?.focus();},row);b.setAttribute('aria-pressed',String(i===selected));}
   const p=data.state.plots[selected];
   if(suggestedCrop)node('p','',controls,'life-crop-goal');
   node('strong','第 '+(selected+1)+' 格 · '+(p?C.crops.find(c=>c.id===p.crop)?.name:'等待播种'),controls);
@@ -110,7 +127,7 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
  function keepPreparation(){
   selection.preparations ||= {};
   selection.preparations[recipe.id]={added:{...added},mixed};
-  onPreparation();
+  preparationNote.hidden=onPreparation()!==false;
  }
  function restoreRecipe(){
   const saved=selection.preparations?.[recipe.id];
@@ -118,16 +135,20 @@ export function createLifeStage({container,kind,data,perform,isBusy=()=>false,re
   mixed=!!saved?.mixed&&allAdded();
  }
  function allAdded(){return Object.entries(recipe.cost).every(([id,n])=>(added[id]||0)>=n);}
- function put(id){if(isBusy()||mixed||mixing)return;if(!(id in recipe.cost))return;const count=added[id]||0;if(count>=recipe.cost[id]){status.textContent='这份食材已经放够啦';return;}if(data.state.inventory[id]<recipe.cost[id]){status.textContent=lifeItemName(id)+'不够，先去种植园或材料铺补充';return;}added[id]=count+1;keepPreparation();pendingIngredient=id;renderKitchenControls();renderBowl();}
- function resetPreparation(){win.clearTimeout(mixTimer);mixTimer=0;mixing=mixed=false;added={};keepPreparation();falling=[];pendingIngredient=null;clearDrag();renderBowl();renderKitchenControls();}
+ function focusIngredient(){
+   const next=controls.querySelector('[data-ingredient]:enabled,[data-stir]:enabled,[data-plate]:enabled')||controls.querySelector('button:enabled');
+   next?.focus();
+ }
+ function put(id,focus=false){if(isBusy()||mixed||mixing)return;if(!(id in recipe.cost))return;const count=added[id]||0;if(count>=recipe.cost[id]){status.textContent='这份食材已经放够啦';return;}if(data.state.inventory[id]<recipe.cost[id]){status.textContent=lifeItemName(id)+'不够，先去种植园或材料铺补充';return;}added[id]=count+1;keepPreparation();pendingIngredient=id;renderKitchenControls();renderBowl();if(focus)focusIngredient();}
+ function resetPreparation(focus=false){win.clearTimeout(mixTimer);mixTimer=0;mixing=mixed=false;added={};keepPreparation();falling=[];pendingIngredient=null;clearDrag();renderBowl();renderKitchenControls();if(focus)focusIngredient();}
  function renderBowl(){removeGeometry(bowlContents);falling=[];let n=0;for(const [id,count]of Object.entries(added))for(let i=0;i<count;i++){const piece=sphere(.095,({carrot:'#e9a15e',berry:'#cb7181',mint:'#7eae83',flour:'#f5ead4',water:'#9ac7d2'})[id],Math.sin(n*2.4)*.2,1.16,Math.cos(n++*2.4)*.2,bowlContents);piece.scale.y=.65;if(!reducedMotion&&id===pendingIngredient&&i===count-1){piece.userData.dropAt=t;falling.push(piece);}}pendingIngredient=null;if(mixed||mixing)add(new THREE.CylinderGeometry(.35,.35,.04,24),recipe.id==='juice'?'#d8949c':recipe.id==='tea'?'#aac2a0':'#e7c99d',0,1.17,0,bowlContents);}
- function stirRecipe(){if(!allAdded()||mixing||mixed)return;mixing=true;mixStarted=t;renderBowl();renderKitchenControls();status.textContent='轻轻搅拌，让食材混合在一起…';mixTimer=win.setTimeout(finishMixing,reducedMotion?0:750);}
- function finishMixing(){if(disposed||!mixing)return;mixing=false;mixed=true;keepPreparation();mixTimer=0;renderBowl();renderKitchenControls();status.textContent='混合好啦，确认后扣除食材并保存料理';}
+ function stirRecipe(focus=false){if(!allAdded()||mixing||mixed)return;mixing=true;mixStarted=t;renderBowl();renderKitchenControls();status.textContent='轻轻搅拌，让食材混合在一起…';if(focus)status.focus();mixTimer=win.setTimeout(finishMixing,reducedMotion?0:750);}
+ function finishMixing(){if(disposed||!mixing)return;mixing=false;mixed=true;keepPreparation();mixTimer=0;renderBowl();renderKitchenControls();status.textContent='混合好啦，确认后扣除食材并保存料理';if(activeElementFor(shell)===status)focusIngredient();}
  function renderKitchenControls(){resetControls();const picker=node('select',null,controls);picker.setAttribute('aria-label','选择料理');for(const r of C.recipes){const op=node('option',r.emoji+' '+r.name,picker);op.value=r.id;}picker.value=recipe.id;picker.disabled=mixing;picker.addEventListener('change',()=>{recipe=C.recipes.find(x=>x.id===picker.value);selection.recipe=recipe.id;restoreRecipe();keepPreparation();renderBowl();renderKitchenControls();controls.querySelector('select')?.focus({preventScroll:true});},{signal:controlsEvents.signal});
   const missing=recipeNeeds(recipe,data.state).filter(x=>x.missing);if(missing.length){node('p','还缺：'+missing.map(x=>lifeItemName(x.id)+' × '+x.missing).join('、'),controls,'life-missing');for(const item of missing){const crop=C.crops.find(c=>c.id===item.id);button(crop?'去种植'+crop.name:'去材料铺购买'+lifeItemName(item.id),()=>navigate('garden',{sub:crop?'plots':'market',crop:crop?.id,product:crop?undefined:item.id}));}}
-  node('p','① 放入食材 → ② 搅拌 → ③ 确认制作',controls);for(const [id,n]of Object.entries(recipe.cost)){const b=button(`${lifeItemName(id)} ${(added[id]||0)} / ${n} · 库存 ${data.state.inventory[id]}`,()=>put(id));b.dataset.ingredient=id;const blocked=mixed||mixing||(added[id]||0)>=n||data.state.inventory[id]<n;b.dataset.unavailable=String(blocked);b.disabled=blocked;}
-  const stir=button(mixing?'正在轻轻搅拌…':mixed?'已经搅拌好啦':'搅拌食材',stirRecipe);stir.dataset.unavailable=String(!allAdded()||mixed||mixing);stir.disabled=!allAdded()||mixed||mixing;
-  const finish=button('装盘并制作 · '+recipe.name,()=>{if(mixed)void perform({type:'cook',id:recipe.id});});finish.dataset.unavailable=String(!mixed);finish.disabled=!mixed;
+  node('p','① 放入食材 → ② 搅拌 → ③ 确认制作',controls);for(const [id,n]of Object.entries(recipe.cost)){const b=button(`${lifeItemName(id)} ${(added[id]||0)} / ${n} · 库存 ${data.state.inventory[id]}`,focus=>put(id,focus));b.dataset.ingredient=id;const blocked=mixed||mixing||(added[id]||0)>=n||data.state.inventory[id]<n;b.dataset.unavailable=String(blocked);b.disabled=blocked;}
+  const stir=button(mixing?'正在轻轻搅拌…':mixed?'已经搅拌好啦':'搅拌食材',stirRecipe);stir.dataset.stir='true';stir.dataset.unavailable=String(!allAdded()||mixed||mixing);stir.disabled=!allAdded()||mixed||mixing;
+  const finish=button('装盘并制作 · '+recipe.name,()=>{if(mixed)void perform({type:'cook',id:recipe.id});});finish.dataset.plate='true';finish.dataset.unavailable=String(!mixed);finish.disabled=!mixed;
   button('重新准备',resetPreparation);node('small','准备和搅拌不扣材料；只有确认制作成功才扣除。',controls);
   
   status.textContent=cookedAvailable?'刚刚做好 '+C.recipes.find(r=>r.id===recentCook)?.name+'，已放入食材包。':'可以拖食材到碗里，也可以点击食材按钮。';}

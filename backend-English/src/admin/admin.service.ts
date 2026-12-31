@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { addDays, shanghaiDate } from '../common/day';
 import { WalletService } from '../economy/wallet.service';
@@ -25,11 +25,19 @@ import {
   revision as withVersion,
   parseTable,
   spellingKey,
+  senseKey,
   validateContent,
 } from './content-review';
 import { mediaPreview } from './content-review';
 import { pepBooks, pepUnits, currentCatalogId } from '../data/pep-catalog';
 import { WordImportDto } from './dto/word-import.dto';
+import { auditRoute, auditDetail, retentionThreshold } from './audit-view';
+
+// Use public status and the revocation counter only. Never derive an editor
+// identifier from a password, password hash or authorization token.
+function staffVersion(row: { id: string; role: string; enabled: boolean; sessionRevision: number }) {
+  return digest([row.id, row.role, row.enabled, row.sessionRevision]);
+}
 
 // Some families still store a demo ID that the study screens resolve to
 // its replacement book. Protect those readers as well as direct references.
@@ -145,16 +153,17 @@ export class AdminService {
           },
         }),
       ]);
+      const includeFamilies = actor.role !== 'EDITOR';
       const [parents, children, words, orders, paid, statusGroups, recentAudits] = await Promise.all([
-        tx.parent.count(),
-        tx.child.count(),
+        includeFamilies ? tx.parent.count() : 0,
+        includeFamilies ? tx.child.count() : 0,
         tx.word.count({ where: { retired: false } }),
-        tx.order.count(),
-        tx.order.count({ where: { status: 'paid' } }),
-        tx.order.groupBy({
+        includeFamilies ? tx.order.count() : 0,
+        includeFamilies ? tx.order.count({ where: { status: 'paid' } }) : 0,
+        includeFamilies ? tx.order.groupBy({
           by: ['status'],
           _count: { _all: true },
-        }),
+        }) : [],
 
         tx.adminAuditLog.findMany({
           where: actor.role === 'SUPER_ADMIN' ? {} : { adminId: actor.id },
@@ -176,6 +185,7 @@ export class AdminService {
       }
       // Aggregate in the database, using explicit Shanghai day boundaries even for older ISO timestamps.
       for (const [day, bucket] of dayMap) {
+        if (!includeFamilies) break;
         const start = new Date(day + 'T00:00:00+08:00');
         const where = { createdAt: { gte: start, lt: new Date(start.getTime() + 86400000), lte: now } };
         const daily = await tx.order.groupBy({ by: ['status'], where, _count: { _all: true } });
@@ -225,7 +235,7 @@ export class AdminService {
           id: row.id,
           username: row.username,
           action: row.action,
-          path: row.path,
+          path: auditRoute(row.path),
           createdAt: row.createdAt.toISOString(),
         })),
       };
@@ -235,10 +245,7 @@ export class AdminService {
   async auditRetention() {
     const days = Number(process.env.ADMIN_AUDIT_RETENTION_DAYS);
     const ipDays = Number(process.env.ADMIN_IP_RETENTION_DAYS);
-    const scope = (day: number) =>
-      Number.isSafeInteger(day) && day > 0 && day < 36501 ? new Date(Date.now() - day * 86400000) : null;
-    const limit = scope(days),
-      ipLimit = scope(ipDays);
+    const limit = retentionThreshold(days), ipLimit = retentionThreshold(ipDays);
     const [pending, expired, addresses] = await Promise.all([
       this.prisma.adminAuditQueue.count(),
       limit ? this.prisma.adminAuditLog.count({ where: { createdAt: { lt: limit } } }) : 0,
@@ -289,6 +296,7 @@ export class AdminService {
           }
         : {}),
     };
+    const ipLimit = retentionThreshold(Number(process.env.ADMIN_IP_RETENTION_DAYS));
     const [total, rows] = await Promise.all([
       this.prisma.adminAuditLog.count({ where }),
       this.prisma.adminAuditLog.findMany({
@@ -309,10 +317,10 @@ export class AdminService {
         username: row.username,
         role: row.role,
         method: row.method,
-        path: row.path,
+        path: auditRoute(row.path),
         action: row.action,
-        detail: row.detail,
-        ip: row.ip,
+        detail: auditDetail(row.detail),
+        ip: ipLimit && row.createdAt < ipLimit ? '' : row.ip,
         createdAt: row.createdAt.toISOString(),
       })),
     };
@@ -355,10 +363,13 @@ export class AdminService {
     });
   }
 
-  async deleteTextbook(id: string) {
+  async deleteTextbook(id: string, expectedVersion: string) {
     if ([...pepBooks, ...TEXTBOOKS].some((t) => t.id === id))
       throw new BadRequestException('内置教材不能删除，请调整在用词条。');
     return this.prisma.$transaction(async (db) => {
+      const current = await db.textbook.findUnique({ where: { id } });
+      if (!current) throw new NotFoundException('教材已移除，请刷新。');
+      checkVersion(current, expectedVersion);
       if (await db.unit.count({ where: { textbookId: id } })) {
         throw new BadRequestException('请先移除教材中的单元。');
       }
@@ -404,10 +415,13 @@ export class AdminService {
     });
   }
 
-  async deleteUnit(id: string) {
+  async deleteUnit(id: string, expectedVersion: string) {
     if ([...pepUnits, ...UNITS].some((t) => t.id === id))
       throw new BadRequestException('内置单元不能直接删除，请停用其中的单词。');
     return this.prisma.$transaction(async (db) => {
+      const current = await db.unit.findUnique({ where: { id } });
+      if (!current) throw new NotFoundException('单元已移除，请刷新。');
+      checkVersion(current, expectedVersion);
       if (await db.word.count({ where: { unitId: id, retired: false } })) {
         throw new BadRequestException('该单元还有在用单词，请先移除单词。');
       }
@@ -501,7 +515,9 @@ export class AdminService {
       const needsChoice = !choice && matches.length > 1 && !before;
       if (choice === '新增' && sameMeaning.length)
         throw new BadRequestException('第 ' + number + ' 行已存在同义项。');
-      const rowKey = JSON.stringify([spelling, choice || '']);
+      // Two explicitly added senses may have the same spelling but must
+      // remain different meanings. Ambiguous automatic matches stay blocked.
+      const rowKey = JSON.stringify([spelling, choice || '', choice === '新增' ? meaning : '']);
       if (seen.has(rowKey) || (before && seen.has('id:' + before.id)))
         throw new BadRequestException('第 ' + number + ' 行目标重复，请检查拼写和空格。');
       seen.add(rowKey);
@@ -531,6 +547,16 @@ export class AdminService {
         candidates: needsChoice ? matches.map((w) => ({ id: w.id, meaning: w.meaning })) : [],
       };
     });
+    const replaced = new Set(rows.filter(row => row.changed && row.before).map(row => row.before!.id));
+    const occupied = new Set(existing.filter(word => !replaced.has(word.id)).map(senseKey));
+    for (const row of rows) {
+      if (!row.changed || row.needsChoice) continue;
+      const key = senseKey(row.after);
+      if (occupied.has(key)) {
+        throw new BadRequestException('第 ' + row.number + ' 行的拼写与释义重复，请核对本单元和本批词表。');
+      }
+      occupied.add(key);
+    }
     const previewId = digest({ unit, rows });
     return { unitId: unit.id, title: unit.textbook.name + ' · ' + unit.title, previewId, rows };
   }
@@ -635,6 +661,7 @@ export class AdminService {
         after: Content;
       }[];
       const preserved: string[] = [];
+      const restored = new Set<string>();
       for (const item of changes) {
         const changed = await db.word.updateMany({
           where: { id: item.id, unitId, retired: false, ...item.after },
@@ -643,6 +670,20 @@ export class AdminService {
         if (!changed.count) {
           if (!keepEdited) throw new BadRequestException('发布后已有其他修改，请选择保留这些编辑再撤销。');
           preserved.push(item.after.spelling);
+        } else if (item.before) restored.add(senseKey(item.before));
+      }
+      // Compare the final transaction state, not an intermediate row in a
+      // multi-row correction. A collision must leave the whole batch intact.
+      if (restored.size) {
+        const active = await db.word.findMany({
+          where: {unitId, retired:false},select:{spelling:true,meaning:true},
+        });
+        const matched = new Set<string>();
+        for (const current of active) {
+          const key = senseKey(current);
+          if (!restored.has(key)) continue;
+          if (matched.has(key)) throw new BadRequestException('撤销会产生重复词义，请先核对后续新增的词条。本批次仍保留。');
+          matched.add(key);
         }
       }
       return { count: changes.length - preserved.length, revision: revision.sequence, preserved };
@@ -679,6 +720,15 @@ export class AdminService {
         if (versioned(previous).expectedVersion !== dto.expectedVersion) {
           throw new BadRequestException('单词已更新或编号已占用，请在列表重新选择、核对后再保存。');
         }
+        if (previous.meaning !== content.meaning) {
+          const peers = await db.word.findMany({
+            where: { unitId: dto.unitId, retired: false, spelling: content.spelling, id: { not: id } },
+            select: { meaning: true },
+          });
+          if (peers.some(peer => peer.meaning.trim().normalize('NFC') === content.meaning.normalize('NFC'))) {
+            throw new BadRequestException('本单元另有相同拼写和释义，请核对原词条。');
+          }
+        }
         return versioned(await db.word.update({ where: { id }, data: content }));
       }
       if (dto.expectedVersion) throw new BadRequestException('原词条不存在，请重新检查。');
@@ -708,15 +758,17 @@ export class AdminService {
     });
   }
 
-  async deleteWord(id: string) {
+  async deleteWord(id: string, expectedVersion: string) {
     return this.prisma.$transaction(async (db) => {
       const word = await db.word.findFirst({
         where: { id, retired: false },
-        select: {
+        include: {
           _count: { select: { wrongWords: true, reviewStates: true, attempts: true, skills: true } },
         },
       });
       if (!word) throw new NotFoundException('单词已移除，请刷新词表。');
+      if (versioned(word).expectedVersion !== expectedVersion)
+        throw new BadRequestException('单词内容已经变更，请重新查看拼写与释义后再决定是否删除。');
       const related = Object.values(word._count).reduce((a, b) => a + b, 0);
       if (related) throw new BadRequestException(`该单词已有 ${related} 条学习相关记录，暂不可删除`);
       await db.word.update({ where: { id }, data: { retired: true } });
@@ -756,9 +808,9 @@ export class AdminService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: pageSize,
-        include: {
+        select: {
+          id: true, nickname: true, openid: true, createdAt: true,
           _count: { select: { children: true, orders: true } },
-          membership: true,
         },
       }),
     ]);
@@ -773,7 +825,6 @@ export class AdminService {
         openid: row.openid.length > 6 ? '••••' + row.openid.slice(-4) : '••••',
         childrenCount: row._count.children,
         ordersCount: row._count.orders,
-        memberUntil: row.membership?.endAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
       })),
     };
@@ -800,9 +851,10 @@ export class AdminService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: pageSize,
-        include: {
+        select: {
+          id: true, nickname: true, grade: true, createdAt: true,
           parent: { select: { nickname: true } },
-          wallet: true,
+          wallet: { select: { balance: true } },
           _count: { select: { attempts: { where: { diagnosticOnly: false } } } },
         },
       }),
@@ -840,12 +892,13 @@ export class AdminService {
   }
 
   async listOrders(params: {
+    parentId?: string;
     until?: string;
     q?: string;
     status?: string;
     page?: number;
     pageSize?: number;
-  }) {
+  }, includeMerchantReference = false) {
     const { page, pageSize, skip } = this.pageOf(params.page, params.pageSize);
     const q = params.q?.trim();
     const until = this.cutoff(params.until);
@@ -853,11 +906,12 @@ export class AdminService {
     const where = {
       createdAt: { lte: until },
       ...(status ? { status } : {}),
+      ...(params.parentId !== undefined ? { parentId: params.parentId } : {}),
       ...(q
         ? {
             OR: [
               { planId: { contains: q } },
-              { outTradeNo: { contains: q } },
+              { outTradeNo: includeMerchantReference ? { contains: q } : { equals: q } },
               { parentId: { equals: q } },
               { id: { contains: q } },
               { parent: { nickname: { contains: q } } },
@@ -872,7 +926,11 @@ export class AdminService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: pageSize,
-        include: { parent: { select: { nickname: true } } },
+        select: {
+          id: true, planId: true, amount: true, status: true, channel: true,
+          paidAt: true, createdAt: true, outTradeNo: includeMerchantReference,
+          parent: { select: { nickname: true } },
+        },
       }),
     ]);
     return {
@@ -887,7 +945,7 @@ export class AdminService {
         amount: row.amount,
         status: row.status,
         channel: row.channel,
-        outTradeNo: row.outTradeNo,
+        outTradeNo: includeMerchantReference ? row.outTradeNo : null,
         paidAt: row.paidAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
       })),
@@ -900,11 +958,15 @@ export class AdminService {
       orderBy: [{ price: 'asc' }, { id: 'asc' }],
       include: { _count: { select: { inventory: true } } },
     });
-    return data.map((row) => ({
-      ...withVersion(row),
-      supported: SHOP_CATALOG.some((x) => x.id === row.id && x.category === row.category),
-      locked: SHOP_CATALOG.some((x) => x.id === row.id) || row._count.inventory > 0,
-    }));
+    return data.map((row) => {
+      const slot = SHOP_CATALOG.find(x => x.id === row.id);
+      return {
+        ...withVersion(row),
+        boundCategory: slot?.category,
+        supported: slot?.category === row.category,
+        locked: !!slot || row._count.inventory > 0,
+      };
+    });
   }
 
   async upsertShop(dto: UpsertShopItemDto) {
@@ -922,6 +984,10 @@ export class AdminService {
           const row = await tx.shopItem.findUnique({ where: { id } });
           if (!row) throw new BadRequestException('商品已下架或移除，请刷新。');
           checkVersion(row, dto.expectedVersion);
+          if (slot && slot.category !== category && row.category !== category &&
+              await tx.inventoryItem.findFirst({ where: { itemId: id }, select: { itemId: true } })) {
+            throw new BadRequestException('这件商品已被兑换，请保留原小屋分类。下架不影响孩子继续使用。');
+          }
           return withVersion(await tx.shopItem.update({ where: { id }, data: fields }));
         });
       if (dto.mode === 'create') return await this.prisma.shopItem.create({ data: { id, ...fields } });
@@ -933,10 +999,15 @@ export class AdminService {
     }
   }
 
-  async deleteShop(id: string) {
+  async deleteShop(id: string, expectedVersion: string) {
     if (SHOP_CATALOG.some((item) => item.id === id))
       throw new BadRequestException('内置商品请改为下架，保留已兑换的物品。');
-    const deleted = await this.prisma.shopItem.deleteMany({ where: { id, inventory: { none: {} } } });
+    const deleted = await this.prisma.$transaction(async (db) => {
+      const current = await db.shopItem.findUnique({ where: { id } });
+      if (!current) throw new BadRequestException('商品已移除，请重新读取列表。');
+      checkVersion(current, expectedVersion);
+      return db.shopItem.deleteMany({ where: { id, inventory: { none: {} } } });
+    });
     if (!deleted.count) throw new BadRequestException('商品已被兑换或已移除。已兑换的商品请改为下架。');
     return { ok: true };
   }
@@ -989,10 +1060,15 @@ export class AdminService {
     }
   }
 
-  async deleteTask(id: string) {
+  async deleteTask(id: string, expectedVersion: string) {
     if (DAILY_TASKS.some((item) => item.id === id))
       throw new BadRequestException('内置任务请改为停用，保留领奖历史。');
-    const deleted = await this.prisma.dailyTaskDef.deleteMany({ where: { id, claims: { none: {} } } });
+    const deleted = await this.prisma.$transaction(async (db) => {
+      const current = await db.dailyTaskDef.findUnique({ where: { id } });
+      if (!current) throw new BadRequestException('任务已移除，请重新读取列表。');
+      checkVersion(current, expectedVersion);
+      return db.dailyTaskDef.deleteMany({ where: { id, claims: { none: {} } } });
+    });
     if (!deleted.count) throw new BadRequestException('任务已有领奖记录或已移除。已领奖的任务请改为停用。');
     return { ok: true };
   }
@@ -1002,7 +1078,10 @@ export class AdminService {
     const rows = await this.prisma.adminUser.findMany({
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((row) => this.adminAuth.toPublic(row));
+    return rows.map((row) => ({
+      ...this.adminAuth.toPublic(row),
+      expectedVersion: staffVersion(row),
+    }));
   }
 
   async createAdmin(dto: CreateAdminDto) {
@@ -1038,6 +1117,8 @@ export class AdminService {
         throw new ForbiddenException('管理员权限已变化');
       const row = await db.adminUser.findUnique({ where: { id } });
       if (!row) throw new NotFoundException('管理员不存在');
+      if (dto.expectedVersion !== staffVersion(row))
+        throw new ConflictException('这个管理账号已经变更。请重新核对岗位和状态，再决定是否操作。');
 
       if (id === actor.id) {
         if (dto.enabled === false) {
@@ -1088,7 +1169,7 @@ export class AdminService {
   async manualCredits(childId: string, eventId?: string, before?: string, amount?: number, day?: string) {
     if (eventId !== undefined && (typeof eventId !== 'string' || eventId.length > 200))
       throw new BadRequestException('操作编号过长');
-    if (amount !== undefined && (!Number.isSafeInteger(amount) || amount < 1))
+    if (amount !== undefined && (!Number.isSafeInteger(amount) || amount < 1 || amount > 2147483647))
       throw new BadRequestException('请填写正确金额');
     const from = day ? new Date(day + 'T00:00:00+08:00') : null;
     if (from && (!Number.isFinite(+from) || shanghaiDate(from) !== day))

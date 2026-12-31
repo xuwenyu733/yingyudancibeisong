@@ -23,7 +23,7 @@ import { makeContextPrompt } from '../src/study/learning-evidence';
 import { toPublicWord } from '../src/common/word';
 import * as calendar from '../src/common/day';
 import { transferPrompt } from '../src/study/transfer-prompt';
-import { type SkillFocus } from '../src/study/skill-training';
+import { type SkillFocus, editorialPrompt } from '../src/study/skill-training';
 
 describe('child learning evidence across an isolated SQLite store', () => {
   const base = join(__dirname,'..');
@@ -154,6 +154,13 @@ describe('child learning evidence across an isolated SQLite store', () => {
     await db.shopItem.createMany({data:['outfit-default','outfit-mint'].map((id,i)=>({id,name:id,category:'outfit',price:i*5,desc:'',roomAction:'{}'}))});
     await shop.buy(p.id,'outfit-default',0);await shop.buy(p.id,'outfit-mint',5);await shop.buy(p.id,'outfit-default',0);
     expect((await shop.listInventory(p.id)).items.filter(r=>r.equipped).map(r=>r.id)).toEqual(['outfit-mint']);
+    const oldOutfit='legacy-'+randomUUID();
+    await db.shopItem.create({data:{id:oldOutfit,name:'历史样式',category:'outfit',price:0,desc:'',roomAction:'{}'}});
+    await db.inventoryItem.create({data:{childId:p.id,itemId:oldOutfit}});
+    const initial=await shop.roomStyle(p.id);
+    await expect(shop.equip(p.id,oldOutfit)).rejects.toThrow('暂不能使用');
+    expect(await shop.roomStyle(p.id)).toEqual(initial);
+    expect((await shop.listInventory(p.id)).items.find(i=>i.id===oldOutfit)?.usable).toBe(false);
     await db.shopItem.update({where:{id:'outfit-mint'},data:{active:false}});
     expect(await shop.buy(p.id,'outfit-mint',5)).toMatchObject({alreadyOwned:true});
     const changes=await wallet.listLedger(p.id,2);
@@ -173,7 +180,8 @@ describe('child learning evidence across an isolated SQLite store', () => {
     await insert(p.id,'a',30);
     const first=await wallet.listLedger(p.id,2);
     expect(first.map(row=>row.balanceAfter)).toEqual([30,20]);
-    await insert(p.id,'c',40);
+    const newest=await insert(p.id,'c',40);
+    expect((await wallet.balanceAndLedger(p.id,first[1].id)).latestLedgerId).toBe(newest.id);
     const older=await wallet.listLedger(p.id,2,first[1].id);
     expect(older.map(row=>row.balanceAfter)).toEqual([10]);
     expect((await wallet.listLedger(p.id)).map(row=>row.balanceAfter)).toEqual([40,30,20,10]);
@@ -182,6 +190,18 @@ describe('child learning evidence across an isolated SQLite store', () => {
     expect(await wallet.balanceAndLedger(fresh.id)).toEqual({balance:0,rows:[]});
     await wallet.credit({childId:fresh.id,eventId:randomUUID(),amount:12,reason:'首次入账'});
     expect(await wallet.balanceAndLedger(fresh.id)).toMatchObject({balance:12,rows:[{balanceAfter:12,delta:12}]});
+  });
+
+  it('never carries completed reviews into tomorrow when a guardian lowers the daily limit',async()=>{
+    const p=await learner(4,3),day=calendar.shanghaiDate();
+    await db.studyAttempt.createMany({data:words.slice(0,3).map(word=>({
+      id:randomUUID(),wordId:word.id,childId:p.id,day,review:true,correct:true,
+    }))});
+    await db.child.update({where:{id:p.id},data:{reviewLimitPerDay:1}});
+    expect(await reports.weekly(p)).toMatchObject({upcoming:{carry:0,dailyLimit:1},reviewLoad:{reviewed:3,due:0}});
+    await db.reviewState.update({where:{childId_wordId:{childId:p.id,wordId:words[0].id}},data:{nextReviewAt:new Date(0)}});
+    expect(await reports.weekly(p)).toMatchObject({upcoming:{carry:1}});
+    expect(await study.home(p)).toMatchObject({reviewedToday:3,reviewRemaining:0,reviewBacklog:1});
   });
 
   it('picks creditable review words and shows the actual remaining allowance for this child',async()=>{
@@ -459,6 +479,33 @@ describe('child learning evidence across an isolated SQLite store', () => {
       expect(await db.studyAttempt.count({where:{childId:p.id,wordId:first.id}})).toBe(0);
     } finally {await change(first.spelling,first.meaning)}
   });
+  it('respects authored classroom sentences instead of adding an unrelated stock exercise',()=>{
+    const source=pepWords.find(w=>w.spelling==='book'&&w.meaning==='书')!;
+    expect(editorialPrompt(toPublicWord(source))).toContain('_____');
+    expect(editorialPrompt(toPublicWord({...source,example:'I put the book near the lamp.'}))).toBeUndefined();
+    expect(editorialPrompt(toPublicWord({...source,id:'custom-book'}))).toBeUndefined();
+  });
+  it('grades the requested fixed word in a phrase without penalizing sentence-initial casing',async()=>{
+    const p=await learner(1,0);
+    const source=pepWords.find(w=>w.spelling==='fill … with …')!;
+    const w={...source,id:'pep-g7-fill-'+randomUUID(),unitId:unit.id};
+    await db.word.create({data:w});
+    try {
+      await db.reviewState.create({data:{childId:p.id,wordId:w.id,nextReviewAt:new Date()}});
+      const pack=await study.start(p,{mode:'review',focus:'useSkill'});
+      expect(pack.words).toHaveLength(1);
+      expect(pack.words[0]).toMatchObject({exercise:'context',contextAnswer:'Fill',contextPrompt:'_____ the basket with apples.'});
+      const payload={sessionId:pack.sessionId,answers:[{wordId:w.id,answer:'fill'}]};
+      expect(await study.submit(p,payload)).toMatchObject({correct:1,independentCorrect:1});
+      expect(await study.submit(p,payload)).toMatchObject({correct:1,independentCorrect:1});
+      expect(await db.studyAttempt.count({where:{childId:p.id,wordId:w.id,correct:true}})).toBe(1);
+      const stats=await reports.weekly(p);
+      expect(stats.training?.find(t=>t.focus==='useSkill')).toMatchObject({correct:1,attempted:1});
+    }finally{
+      await db.parent.delete({where:{id:p.id}});
+      await db.word.delete({where:{id:w.id}});
+    }
+  });
   it('uses the case required by the sentence and distinguishes explicitly named variants',()=>{
     for (const key of ['who','it','may']) {
       const w=toPublicWord(pepWords.find(row=>row.spelling===key)!);
@@ -562,6 +609,27 @@ describe('child learning evidence across an isolated SQLite store', () => {
     const eligible=await study.start(p,{mode:'review',focus:'useSkill'});
     expect(eligible.words.map(x=>x.id)).toContain(wordId);
   });
+  it('keeps distinct words, practice attempts and later independent corrections separate',async()=>{
+    const p=await learner(4);
+    const [a,b,c,d]=await db.word.findMany({where:{retired:false},take:4});
+    const day=calendar.shanghaiDate();
+    const start=new Date(day+'T00:00:00+08:00').getTime();
+    const attempt=(word:typeof a,n:number,correct=false)=>({
+      id:randomUUID(),childId:p.id,wordId:word.id,day,correct,createdAt:new Date(start+n),
+      spellingSnapshot:word.spelling,meaningSnapshot:word.meaning,answerSupport:'independent',review:n>4,
+    });
+    await db.studyAttempt.createMany({data:[
+      attempt(a,1),attempt(b,2),attempt(c,3),attempt(d,4),
+      attempt(a,5,true),{...attempt(b,6,true),answerSupport:'choice'},
+      {...attempt(c,7,true),meaningSnapshot:c.meaning+'修订'},attempt(d,8,true),attempt(d,9),
+      {...attempt(a,10),recallAssessment:true},{...attempt(b,11,true),diagnosticOnly:true},
+    ]});
+    expect(await reports.weekly(p)).toMatchObject({
+      studiedCount:9,wrongWordCount:4,activeDays:1,
+      practiceStats:{distinctWords:4,reviewAttempts:5,recoveredWords:1},
+    });
+  });
+
   it('reports distinct weekly wrong entries before ranking, without enlarging the five-card list',async()=>{
     const p=await learner(4),unitId='rank-'+randomUUID();
     await db.unit.create({data:{id:unitId,title:'Ranking',order:10,textbookId:book.id,free:true}});

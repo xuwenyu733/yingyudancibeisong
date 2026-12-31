@@ -3,6 +3,7 @@ import { onLaunch } from "@dcloudio/uni-app";
 import { useSessionStore } from "./stores/session";
 import { usePlayerStore } from "./stores/player";
 import { hydrateSafeArea } from "./utils/safe-area";
+import { discardLegacyIdentity } from "./utils/child-privacy";
 
 // #ifdef H5
 import { installDragScroll } from "../../pet-house/source-connected/drag-scroll.mjs";
@@ -11,6 +12,7 @@ import { installLearningControls } from "./utils/learning-controls";
 // #endif
 
 onLaunch(() => {
+  discardLegacyIdentity();
   const top = hydrateSafeArea();
   // H5 / App WebView 页都写入变量，避免刘海/挖孔挡住内容
   // #ifdef H5

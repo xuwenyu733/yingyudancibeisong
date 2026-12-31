@@ -4,7 +4,7 @@ import {drawLifePhoto,photoJpeg,exportLifePhoto} from './life-photo.mjs';
 
 /** One home for useful activities, backed by the same life service as gardening and cooking. */
 export function createAdventureView({container,mode,data,getApi,perform,navigate,close,say}){
- const doc=container.ownerDocument,win=doc.defaultView,abort=new win.AbortController(),listen={signal:abort.signal};let disposed=false,cardBusy=false;
+ const doc=container.ownerDocument,win=doc.defaultView,abort=new win.AbortController(),listen={signal:abort.signal};let disposed=false,cardBusy=false,tick=null;
  const state=data.state,a=state.adventures||defaultAdventures(),challenges=data.challenges||[],chosen=challenges.find(x=>x.id===a.focus)||challenges[0];
  const el=(tag,text,parent,cls)=>{const n=doc.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;if(tag==='button')n.type='button';parent?.append(n);return n;};
  const shell=el('section',null,container,'adventure-view adventure-'+mode);
@@ -39,26 +39,58 @@ export function createAdventureView({container,mode,data,getApi,perform,navigate
   const quick=el('div',null,shell,'adventure-quick');tile('⌂','布置我的家','主题、试摆、自由创作',()=>navigate('quests'),quick);tile('♧','照顾小花园','播种、浇水、等候收获',()=>navigate('garden'),quick);tile('♨','做一份点心','做料理，和伙伴分享',()=>navigate('kitchen'),quick);tile('♡','陪陪小伙伴','摸摸头、踢球、分享食物',()=>navigate('pet'),quick);
   const trail=el('div',null,shell,'adventure-next');
   el('h4','小小花园英语任务',trail);
-  const strawberries=state.plots.filter(plot=>plot?.crop==='berry');
-  if(a.pet.recipes.includes('juice')){
-   el('p','你已经从种子一路做到草莓果汁，还和伙伴分享过。',trail);
-  }else if(state.inventory.juice>0){
-   tile('♡','Share · 和伙伴分享','把做好的草莓果汁端给自己的伙伴。',()=>navigate('pet'),trail);
-  }else if(state.inventory.berry>=2){
-   tile('♨','Make · 做草莓果汁','厨房需要两颗草莓和一份清水。',()=>navigate('kitchen',{recipe:'juice'}),trail);
-  }else if(strawberries.some(plot=>plot.readyAt<=data.serverNow)){
-   tile('♧','Pick · 收获草莓','点成熟的花坛，把草莓带去厨房。',()=>navigate('garden'),trail);
-  }else if(strawberries.length){
-   tile('♧','Water · 给草莓浇水','回花园照顾小苗。成熟后可以随时收摘。',()=>navigate('garden'),trail);
-  }else{
-   tile('♧','Plant · 种下草莓','先到小花园找一处空花坛，再选草莓种子。',()=>navigate('garden'),trail);
+  const shared=a.pet.recipes.includes('juice');
+  if(shared)el('p','你和伙伴已经分享过草莓果汁了。',trail);
+  const decide=now=>{
+    if(state.inventory.juice>0)return ['♡','Share · 和伙伴分享','和伙伴分享一份做好的草莓果汁。','pet',{}];
+    if(state.inventory.berry>=2){
+      if(state.inventory.water<1)return ['♨','Water · 准备清水','草莓够了，还需要一份清水。去材料铺看一看。','garden',{sub:'market',product:'water',recipe:'juice'}];
+      return ['♨','Make · 做草莓果汁','厨房需要两颗草莓和一份清水。','kitchen',{recipe:'juice'}];
+    }
+    const ids=state.plots.map((_,i)=>i).filter(i=>state.plots[i]?.crop==='berry');
+    const ready=ids.find(i=>state.plots[i].readyAt<=now);
+    if(ready!=null)return ['♧','Pick · 收获草莓','第 '+(ready+1)+' 格的草莓成熟了，带去厨房吧。','garden',{slot:ready}];
+    const thirsty=ids.find(i=>!state.plots[i].watered);
+    if(thirsty!=null)return ['♧','Water · 给草莓浇水','第 '+(thirsty+1)+' 格的小苗浇水后能多收一份。','garden',{slot:thirsty}];
+    if(ids.length)return ['♧','Grow · 看草莓长大','已浇过水。成熟后不会枯萎，随时回来收获。','garden',{slot:ids[0]}];
+    const empty=state.plots.findIndex(plot=>!plot);
+    if(empty<0){
+      const ripe=state.plots.findIndex(plot=>plot.readyAt<=now);
+      return ripe<0?['♧','Garden · 看看花坛','三格都有小苗，收获后就能种草莓。','garden',{}]:
+        ['♧','Pick · 先腾一格','第 '+(ripe+1)+' 格的作物可以收获了。','garden',{slot:ripe}];
+    }
+    if(!state.seeds.berry)return ['♧','Seed · 找草莓种子','去材料铺补充草莓种子。','garden',{sub:'market',product:'seed-berry',slot:empty}];
+    return ['♧','Plant · 种下草莓','第 '+(empty+1)+' 格空着，在这里种下一颗草莓种子。','garden',{slot:empty,crop:'berry'}];
+  };
+  function paintTile(target,[icon,label,detail]){
+    for(const [selector,value] of [['.adventure-icon',icon],['strong',label],['small',detail]]){
+      const part=target.querySelector(selector);
+      if(part.textContent!==value)part.textContent=value;
+    }
   }
+  // A background refresh never moves the focus or spends seeds. Only the
+  // button's next destination changes as a plot reaches its harvest time.
+  let nextStep;
+  const step=shared?null:tile('♧','','',()=>navigate(nextStep[3],nextStep[4]),trail);
   const prompt=el('div',null,shell,'adventure-next');el('h4','你可以接着做',prompt);
-  const matured=state.plots.map((p,slot)=>({p,slot})).filter(x=>x.p&&x.p.readyAt<=data.serverNow);
-  if(matured.length)tile('♧',`${matured.length} 块花坛已经成熟`,'成熟后不会枯萎，想收获时再来',()=>navigate('garden'),prompt);
-  const available=HOME_STAMPS.map(x=>stampProgress(x.id,state)).filter(x=>x.ready&&!x.collected);if(available.length)tile('✦',`${available.length} 枚新印章可以收藏`,'把真正完成的小事记下来',()=>navigate('memories'),prompt);
-  const dish=C.recipes.find(r=>state.inventory[r.id]>0&&!a.pet.recipes.includes(r.id));if(dish)tile('♡',`和伙伴分享${dish.name}`,'消耗1份已经做好的料理',()=>navigate('pet'),prompt);
-  if(!matured.length&&!available.length&&!dish)tile('▧','拍下今天的小屋','留一张自己的创作作品',()=>navigate('photo'),prompt);
+  let ripeSlots=[];
+  const ripeCard=tile('♧','','',()=>navigate('garden',{slot:ripeSlots[0]}),prompt);
+  const available=HOME_STAMPS.map(x=>stampProgress(x.id,state)).filter(x=>x.ready&&!x.collected);
+  if(available.length)tile('✦',available.length+' 枚新印章可以收藏','把真正完成的小事记下来',()=>navigate('memories'),prompt);
+  const dish=C.recipes.find(r=>state.inventory[r.id]>0&&!a.pet.recipes.includes(r.id)&&r.id!=='juice');
+  if(dish)tile('♡','和伙伴分享'+dish.name,'消耗1份已经做好的料理',()=>navigate('pet'),prompt);
+  const photo=tile('▧','拍下今天的小屋','留一张自己的创作作品',()=>navigate('photo'),prompt);
+  tick=now=>{
+    if(disposed)return;
+    nextStep=step&&decide(now);
+    if(step)paintTile(step,nextStep);
+    const guided=nextStep?.[3]==='garden'?nextStep[4].slot:-1;
+    ripeSlots=state.plots.map((p,i)=>p&&p.readyAt<=now&&i!==guided?i:-1).filter(i=>i>=0);
+    ripeCard.hidden=ripeSlots.length===0;
+    if(ripeSlots.length)paintTile(ripeCard,['♧',ripeSlots.length+' 块花坛可以收获','成熟后不会枯萎，想收获时再来。']);
+    photo.hidden=Boolean(ripeSlots.length||available.length||dish);
+  };
+  tick(data.serverNow+Math.max(0,win.performance.now()-(data._receivedAt??win.performance.now())));
   if(chosen)goalCard(chosen,shell,{compact:true});
  }else if(mode==='quests'){
   hero('MY CREATIVE JOURNEY','小屋创作挑战','评价来自具体目标，每个人都可以做出不同的家。完成后收藏纪念摆件和作品卡。');const grid=el('div',null,shell,'adventure-challenges');for(const c of challenges)goalCard(c,grid);
@@ -70,5 +102,5 @@ export function createAdventureView({container,mode,data,getApi,perform,navigate
   hero('OUR LITTLE MILESTONES','我的成长纪念册','把第一次做成的小事收进这里。没有过期时间，可以慢慢点亮。');const grid=el('div',null,shell,'adventure-stamps');for(const stamp of HOME_STAMPS){const p=stampProgress(stamp.id,state),n=el('article',null,grid,'adventure-stamp');n.dataset.collected=String(p.collected);el('span',p.icon,n,'adventure-stamp-art');el('h4',p.name,n);el('p',p.text,n);el('small',`${p.current} / ${p.need}`,n);const b=button(p.collected?'已经收藏':p.ready?'收藏印章':'还在探索',()=>perform({type:'collect-stamp',id:p.id}),n);b.dataset.unavailable=String(p.collected||!p.ready);b.disabled=p.collected||!p.ready;}
   const finished=HOME_CHALLENGES.filter(c=>a.completed[c.id]);if(finished.length){el('h4','完成过的创作',shell);const list=el('div',null,shell,'adventure-completed');for(const c of finished){const record=a.completed[c.id];tile(c.icon,c.name,record.roomName+' · '+new Date(record.at).toLocaleDateString('zh-CN'),()=>makeCard(c),list);}}
  }
- return {dispose(){disposed=true;abort.abort();shell.remove();}};
+ return {tick,dispose(){disposed=true;abort.abort();shell.remove();}};
 }

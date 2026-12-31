@@ -9,6 +9,8 @@ export function createVisitorPanel({client,getApi,doc=document}){
  let disposed=false,away=false,guests=[],lastGood=0,lastView='',latestPoll=-Infinity,pending=null,acting=null,epoch=0,sequence=0,requestSequence=0,snapshot=null,joined=false;
  const sessionId=createRequestId(win.crypto).replaceAll('-',''),gate=createVisitSnapshotGate(),known=new Set(),ending=new Set(),ended=new Set();
  let surface=null,lastFloor='',lastScene='',lastSnapshot=null;
+ const roster=new Map();
+ let changingFloor=null;
  const floorId=(api=getApi(),view=api?.getVisitSurface?.())=>view?.roomId||api?.getEstate?.()?.estate?.activeRoomId||'room-1';
  const hasPresence=()=>typeof getApi()?.getVisitActorState==='function';
  const current=serial=>!disposed&&!away&&!doc.hidden&&epoch===serial;
@@ -26,7 +28,7 @@ export function createVisitorPanel({client,getApi,doc=document}){
   // A friend may leave or lose access while this tab is hidden. Never replay
   // the previous roster while waiting for the first foreground confirmation.
   guests=[];snapshot=lastSnapshot=surface=null;lastView=lastFloor=lastScene='';
-  box.hidden=true;list.replaceChildren();notice.textContent='';
+  box.hidden=true;roster.clear();changingFloor=null;list.replaceChildren();notice.textContent='';
   getApi()?.setVisitInteractionTransport?.(null);getApi()?.setRoomVisitors?.([]);
   if(hasPresence())void hostPresence(false,undefined,{keepalive:true}).catch(()=>{});
  }
@@ -61,15 +63,69 @@ export function createVisitorPanel({client,getApi,doc=document}){
    }
   }else surface=null;
   // Position and action heartbeats must not replace focused roster controls.
-  const view=JSON.stringify([guests.map(g=>[g.id,g.publicId,g.name,g.roomId,g.floor]),floor,away,[...ending]]);if(view===lastView)return;lastView=view;list.replaceChildren();title.textContent='朋友来访 · '+guests.length+' 人';
-  for(const guest of guests){
-   const row=doc.createElement('div'),name=doc.createElement('span'),go=doc.createElement('button'),end=doc.createElement('button');go.type=end.type='button';name.textContent=guest.name;name.title=guest.publicId;
-   go.textContent=(guest.floor+1)+' 楼'+(guest.roomId===floor?' · 在这里':' · 去看看');go.disabled=guest.roomId===floor;
-   go.onclick=async()=>{go.disabled=true;try{const result=await getApi()?.selectEstateRoom?.(guest.roomId);if(!disposed&&result?.ok===false)notice.textContent=result.message||'请先完成当前装修，再去这一层';latestPoll=-Infinity;}catch(error){if(!disposed)notice.textContent=error.message||'这层房间暂时无法打开，请重试';}finally{lastView='';paint();}};
-   end.textContent=ending.has(guest.id)?'结束中…':'结束';end.disabled=ending.has(guest.id);end.setAttribute('aria-label','结束'+guest.name+'的参观');
-   end.onclick=async()=>{if(ending.has(guest.id)||disposed)return;ending.add(guest.id);paint();try{await client.post('invitation',{id:guest.id,action:'revoke'});if(disposed)return;ended.add(guest.id);lastScene='';guests=guests.filter(g=>g.id!==guest.id);notice.textContent='这次参观已结束';latestPoll=-Infinity;}catch(error){if(!disposed)notice.textContent=error.message;}finally{ending.delete(guest.id);paint();}};
-   row.append(name,go,end);list.append(row);
+  const view=JSON.stringify([guests.map(g=>[g.id,g.publicId,g.name,g.roomId,g.floor]),floor,away,[...ending],changingFloor?.id]);
+  if(view===lastView)return;
+  lastView=view;
+  const focused=list.contains(doc.activeElement)?doc.activeElement:null;
+  const focusedRow=focused?.closest('[data-guest-row]');
+  const present=new Set(guests.map(g=>g.id));
+  for(const [id,record] of roster)if(!present.has(id)){record.row.remove();roster.delete(id);}
+  title.textContent='朋友来访 · '+guests.length+' 人';
+  for(const [index,guest] of guests.entries()){
+   let record=roster.get(guest.id);
+   if(!record){
+    const row=doc.createElement('div'),name=doc.createElement('span'),go=doc.createElement('button'),end=doc.createElement('button');
+    row.dataset.guestRow='true';row.tabIndex=-1;row.setAttribute('role','group');
+    go.type=end.type='button';row.append(name,go,end);
+    record={row,name,go,end};roster.set(guest.id,record);
+   }
+   const {row,name,go,end}=record;
+   if(list.children[index]!==row)list.insertBefore(row,list.children[index]||null);
+   row.setAttribute('aria-label',guest.name+' · 来访操作');
+   name.textContent=guest.name;name.title=guest.publicId;
+   go.textContent=(guest.floor+1)+' 楼'+(guest.roomId===floor?' · 在这里':' · 去看看');
+   go.disabled=!!changingFloor||guest.roomId===floor||ending.has(guest.id);
+   go.onclick=async()=>{
+    if(changingFloor || !current(epoch) || !row.isConnected)return;
+    const operation={id:guest.id,epoch},keyboard=go.matches(':focus-visible');
+    changingFloor=operation;paint();
+    try{
+     const result=await getApi()?.selectEstateRoom?.(guest.roomId);
+     if(!current(operation.epoch))return;
+     if(!result || result.ok===false)notice.textContent=result?.message||'请先完成当前装修，再去这一层';
+     latestPoll=-Infinity;
+    }catch(error){
+     if(current(operation.epoch))notice.textContent=error.message||'这层房间暂时无法打开，请重试';
+    }finally{
+     if(changingFloor===operation){
+      changingFloor=null;paint();
+      if(keyboard&&row.isConnected&&current(operation.epoch)&&
+        (doc.activeElement===row||doc.activeElement===doc.body))(go.disabled?row:go).focus({preventScroll:true});
+     }
+    }
+   };
+   end.textContent=ending.has(guest.id)?'结束中…':'结束';
+   end.disabled=ending.has(guest.id);end.setAttribute('aria-label','结束'+guest.name+'的参观');
+   end.onclick=async()=>{
+    if(ending.has(guest.id)||!current(epoch)||!row.isConnected)return;
+    const prior=epoch;
+    ending.add(guest.id);paint();
+    try{
+     await client.post('invitation',{id:guest.id,action:'revoke'});
+     if(disposed)return;
+     ended.add(guest.id);lastScene='';guests=guests.filter(g=>g.id!==guest.id);
+     if(current(prior))notice.textContent='这次参观已结束';
+     latestPoll=-Infinity;
+    }catch(error){if(current(prior))notice.textContent=error.message;}
+    finally{ending.delete(guest.id);paint();}
+   };
   }
+  if(focused && !focused.isConnected){
+   (list.firstElementChild||doc.querySelector('[data-room-action="friends"]'))?.focus({preventScroll:true});
+  }else if(focused?.disabled && focusedRow?.isConnected){
+   // Do not redirect Enter to the destructive End control.
+   focusedRow.focus({preventScroll:true});
+  }else if(focused && doc.activeElement===doc.body)focused.focus({preventScroll:true});
  }
  async function interact(intent){
   if(!current(epoch)||!hasPresence())throw new Error('请回到自己的小屋后再互动');

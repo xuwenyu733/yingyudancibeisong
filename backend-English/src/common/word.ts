@@ -45,6 +45,40 @@ for (const [spelling, meaning, cue] of cues) {
   contrasts.set(meaning, items);
 }
 
+// Overlapping textbook meanings can be phrased differently across units.
+// A comparison only explains the response; it never changes grading.
+// Keep these explicit pairs narrow to avoid merging unrelated translations.
+for (const [first, second] of [
+  ['照看', '照顾'],
+  ['使……失望（动词）', '使失望'],
+  ['注意力', '注意'],
+  ['属于；适合', '属于……'],
+  ['依靠；取决于', '依靠……'],
+  ['坚持；棍棒', '坚持……'],
+  ['处理', '处理；应对'],
+  ['加热', '加热；热身'],
+  ['测量', '测量；尺寸'],
+  ['发明', '发明（动词）'],
+  ['毕业', '毕业（动词）'],
+  ['推荐', '推荐；建议'],
+  ['女士', '夫人；女士'],
+  ['性格', '角色；性格'],
+  ['孩子', '孩子（单数）'],
+  ['工作', '工作；做功课'],
+  ['说', '说（某种语言）'],
+  ['听', '听……'],
+  ['打开', '打开（设备）'],
+  ['关掉', '关掉（设备）'],
+  ['旅行', '旅行；游历'],
+  ['许多', '许多；大量'],
+  ['山', '山（用于山名前）'],
+  ['工厂', '工厂；植物'],
+]) {
+  const linked = [...(contrasts.get(first) ?? []), ...(contrasts.get(second) ?? [])];
+  contrasts.set(first, linked);
+  contrasts.set(second, linked);
+}
+
 // Disambiguate a Chinese prompt in Chinese. The unit/retention tests store
 // the cue with the reserved paper, never deriving it from a later edit.
 export function schoolUsage(word: Pick<Word, 'id' | 'spelling' | 'meaning' | 'example'>) {

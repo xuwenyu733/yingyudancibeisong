@@ -20,13 +20,17 @@ export function skillFor(exercise: Exercise, readingFallback = false): LearningS
 }
 
 export function makeContextPrompt(spelling: string, example?: string | null) {
-  if (!example) return undefined;
+  if (!example || example.includes('_____')) return undefined;
   const target = wordHead(spelling);
   if (!/^[a-z]+(?:[-' ][a-z]+)*$/i.test(target)) return undefined;
   // A simple exact-form cloze is safe for existing books. Inflection is only
   // assessed when an editor supplies a sentence requiring that form.
   const escaped = target.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
-  const exact = new RegExp('\\b' + escaped + '\\b', 'gi');
+  // Don't turn "can" into a blank inside "can't" or a compound.
+  const edge = String.raw`[\p{L}\p{M}\p{N}_]`;
+  const join = "['’‐‑-]";
+  const exact = new RegExp('(?<!' + edge + ')(?<!' + edge + join + ')' +
+    escaped + '(?!' + edge + ')(?!' + join + edge + ')', 'giu');
   const prompt = example.replace(exact, '_____');
   return prompt === example || prompt.replace(/_____/g, '').trim().length < 6 ? undefined : prompt;
 }

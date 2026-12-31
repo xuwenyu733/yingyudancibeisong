@@ -25,11 +25,12 @@ try{
  assert.equal((await social(c,'respond',{peerId:aid,accept:true})).status,409);
  assert.equal((await social(a,'messages',{peerId:bid,text:'尚未成为好友',clientId:'before-friends'})).status,403);
  good(await social(b,'respond',{peerId:aid,accept:true}));assert.equal(good(await social(a,'overview')).friends[0].publicId,bid);assert.equal(good(await social(a,'search?id='+bid)).user.accountKey,undefined);
+ for(const text of ['\u200b','\u2800','\u200c\ufe0f','abc\u202E'])assert.equal((await social(a,'messages',{peerId:bid,text,clientId:'validation-only'})).status,400);
  let first;
  for(let i=0;i<12;i++){const sent=good(await social(a,'messages',{peerId:bid,text:i===0?'<img src=x onerror="window.attack=true">':'测试消息 '+i,clientId:'api-test-'+i}));first||=sent.message.id;}
  assert.equal(good(await social(a,'messages',{peerId:bid,text:'<img src=x onerror="window.attack=true">',clientId:'api-test-0'})).message.id,first);
  assert.equal((await social(a,'messages',{peerId:bid,text:'不同内容',clientId:'api-test-0'})).status,409);
- const history=good(await social(b,'messages?peerId='+aid)).messages;assert.equal(history.length,12);for(let i=1;i<history.length;i++)assert(BigInt(history[i].id)>BigInt(history[i-1].id));
+ const history=good(await social(b,'messages?peerId='+aid)).messages;assert.equal(history.length,12);assert(history.every(row=>row.remainingMs>0&&row.remainingMs<=30*86400000));for(let i=1;i<history.length;i++)assert(BigInt(history[i].id)>BigInt(history[i-1].id));
  assert.equal((await social(c,'messages?peerId='+aid)).status,403);
  const map=new Map(),adapter={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)},key=a.identity.accountKey;
  const estate=createEstateStore({storageAdapter:adapter,storageKey:key,initialPoints:7777});assert.equal(estate.createRoom({name:'主人二楼'}).ok,true);

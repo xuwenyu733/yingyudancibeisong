@@ -1,3 +1,4 @@
+import {validRoomLabel} from './companion-extra.mjs';
 export const GROUPS_SUFFIX='-furniture-groups-v1';
 const clone=value=>JSON.parse(JSON.stringify(value));
 export function validateGroups(raw){
@@ -10,5 +11,22 @@ export function validateGroups(raw){
 export function createFurnitureGroups({storage,key}){
  const read=()=>{const raw=storage?.getItem(key);return raw?validateGroups(raw):{version:1,groups:[]};};
  function write(data){const raw=JSON.stringify(validateGroups(data));if(!storage)throw new Error('当前环境无法保存组合');storage.setItem(key,raw);if(storage.getItem(key)!==raw)throw new Error('组合保存失败，请重试');}
- return {list:()=>read().groups,save(name,snapshot,ids){const data=read();if(data.groups.length>=12)throw new Error('最多收藏12个组合，请先删除不用的组合');const items=[...new Set(ids)].map(id=>{if(!snapshot.furniture[id])throw new Error('请先选择房间里的家具');return {id,...clone(snapshot.furniture[id])};});const group={id:'group-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),name:name.trim(),items};data.groups.push(group);write(data);return group;},remove(id){const data=read();data.groups=data.groups.filter(group=>group.id!==id);write(data);}};
+ function save(name,snapshot,ids){
+   const data=read(),label=name.trim();
+   if(!validRoomLabel(label,18))throw new Error('请给组合起个名字，用 1–18 个字或表情。');
+   if(data.groups.some(item=>item.name.trim()===label))throw new Error('这个名字已经收藏过了。要保留另一套摆法，请换个名字。');
+   if(data.groups.length>=12)throw new Error('最多收藏12个组合，请先删除不用的组合');
+   const items=[...new Set(ids)].map(id=>{
+     if(!Object.hasOwn(snapshot.furniture,id))throw new Error('请先选择房间里的家具');
+     return {...clone(snapshot.furniture[id]),id};
+   });
+   const group={id:'group-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),name:label,items};
+   data.groups.push(group);write(data);return group;
+ }
+ function remove(id){
+   const data=read();
+   if(!data.groups.some(group=>group.id===id))throw new Error('这个组合已经被移除，请重新打开列表。');
+   data.groups=data.groups.filter(group=>group.id!==id);write(data);
+ }
+ return {list:()=>read().groups,save,remove};
 }

@@ -9,6 +9,7 @@ export interface PageResult<T> {
 }
 
 export interface AdminUser {
+  expectedVersion?: string
   id: string
   username: string
   role: AdminRole
@@ -102,7 +103,6 @@ export interface ParentRow {
   openid: string
   childrenCount: number
   ordersCount: number
-  memberUntil: string | null
   createdAt: string
 }
 
@@ -131,6 +131,8 @@ export interface OrderRow {
 }
 
 export interface ShopItem {
+  boundCategory?: string
+  _count?: { inventory: number }
   supported?: boolean
   expectedVersion?: string
   locked?: boolean
@@ -144,6 +146,7 @@ export interface ShopItem {
 }
 
 export interface TaskDef {
+  _count?: { claims: number }
   expectedVersion?: string
   locked?: boolean
   id: string

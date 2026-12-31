@@ -162,7 +162,7 @@ function fixture(platform = 'APP-PLUS', connect) {
       '@client/utils/reactivity': {}, '@client/utils/course-packs': {},
       './course-samples':courses, './room-lesson':lessons, './course-preparation':{}, './practice-storage':practice,
     });
-    return { lessons, shelf, courses, recap };
+    return { lessons, shelf, courses, recap, storage };
   }
   return { bridge, page, document, requests, credits, evidence, exits, callbacks, choose, signIn, reply, show, send, courseFixture };
 }
@@ -590,6 +590,33 @@ test('a reconnect does not leak to the next POST, a new login or a refused reque
     assert.deepEqual(posts,expected,mode);
     assert.equal(messages.includes('已同步到周报'),mode === 'success' || mode === 'next-record',mode);
   }
+});
+
+test('unreadable local task queues cannot be overwritten by a new room receipt',async()=>{
+  const {lessons,storage}=fixture().courseFixture(async()=>{throw Error('no connection')});
+  const key='wq-context-outbox-v1:family-a';
+  for(const unreadable of ['not-json',JSON.stringify({events:[]})]){
+    storage.set(key,unreadable);
+    const states=[];
+    lessons.recordRoomReport(roomReportPayload(),'child-a',state=>states.push(state));
+    await afterQueue();
+    assert.equal(storage.get(key),unreadable);
+    assert.deepEqual(states,['本机已存，待同步']);
+    const held=JSON.parse(storage.get('wq-context-retry-v1:family-a'));
+    assert.equal(held.length,1);
+    assert.equal(held[0].attemptId,roomReportPayload().attemptId);
+  }
+});
+
+test('rejected task diagnostics keep only status and reason, not identifiers or answers',async()=>{
+  const {lessons,storage}=fixture().courseFixture(async()=>{throw Object.assign(new Error('rejected'),{
+    status:409,serverMessage:'此小屋任务已经保存了另一份记录',
+  })});
+  const key='wq-context-rejections-v1:family-a';
+  storage.set(key,JSON.stringify([{attemptId:'old',status:400,reason:'invalid-evidence'}]));
+  lessons.recordRoomReport(roomReportPayload(),'child-a',()=>{});
+  await afterQueue();
+  assert.deepEqual(JSON.parse(storage.get(key)),[{status:400,reason:'invalid-evidence'},{status:409,reason:'superseded'}]);
 });
 
 test('room report waits for a real receipt and recovers in place without changing the attempt', async () => {

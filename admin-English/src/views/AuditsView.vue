@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { beijingTime as shortTime } from '../beijing-time'
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchAudits, retention } from '../api'
 import type { AuditRow } from '../types'
 
@@ -43,12 +43,32 @@ function details(text: string) {
     return '旧版记录，详情不完整'
   }
 }
+const retentionError = ref(false)
+const readingSettings = ref(false)
+const visibleIp = ref('')
+function concealAddress() { visibleIp.value = '' }
+async function readSettings() {
+  if (readingSettings.value) return
+  readingSettings.value = true
+  retentionError.value = false
+  try {
+    const data = await retention()
+    if (!Number.isInteger(data?.pending)) throw new Error()
+    settings.value = data
+  } catch {
+    retentionError.value = true
+  } finally {
+    readingSettings.value = false
+  }
+}
 onMounted(() => {
-  void retention()
-    .then((data) => {
-      if (typeof data.pending === 'number') settings.value = data
-    })
-    .catch(() => {})
+  void readSettings()
+  window.addEventListener('pagehide', concealAddress)
+  document.addEventListener('visibilitychange', concealAddress)
+})
+onUnmounted(() => {
+  window.removeEventListener('pagehide', concealAddress)
+  document.removeEventListener('visibilitychange', concealAddress)
 })
 const loading = ref(false)
 const error = ref('')
@@ -58,6 +78,7 @@ let requestId = 0
 const needsSearch = ref(false)
 watch([q, start, end, method, outcome, action], () => {
   requestId++
+  concealAddress()
   rows.value = []
   total.value = 0
   page.value = 1
@@ -72,6 +93,7 @@ async function load(target = page.value) {
     return
   }
   const id = ++requestId
+  concealAddress()
   loading.value = true
   error.value = ''
   try {
@@ -106,7 +128,7 @@ function search() {
 }
 
 function changePage(delta: number) {
-  if (!loading.value) void load(Math.max(1, page.value + delta))
+  if (!loading.value && !needsSearch.value) void load(Math.max(1, page.value + delta))
 }
 
 onMounted(() => load())
@@ -121,7 +143,12 @@ onMounted(() => load())
       </div>
     </div>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
-    <p class="hint" v-if="settings">
+    <p v-if="retentionError" class="err" role="alert">
+      暂时无法确认审计保留设置。
+      <button class="btn line" type="button" @click="readSettings">重新读取保留设置</button>
+    </p>
+    <p v-else-if="readingSettings" role="status">正在核对保留设置…</p>
+    <p class="hint" v-else-if="settings">
       待补记 {{ settings.pending }} 条 · 审计保留 {{ settings.days ? settings.days + ' 天' : '待配置' }}（待处理
       {{ settings.expired }}） · 地址保留 {{ settings.ipDays ? settings.ipDays + ' 天' : '待配置' }}（待处理
       {{ settings.addresses }}）
@@ -173,7 +200,18 @@ onMounted(() => load())
               <td>{{ row.action }}</td>
               <td>{{ row.method }}</td>
               <td>{{ row.path }}</td>
-              <td>{{ row.ip || '—' }}</td>
+              <td>
+                <template v-if="row.ip">
+                  <span v-if="visibleIp===row.id">{{ row.ip }}</span>
+                  <button type="button" class="btn ghost sm"
+                    :aria-expanded="visibleIp===row.id"
+                    :aria-label="(visibleIp===row.id ? '收起来源地址' : '查看来源地址')+' · '+shortTime(row.createdAt)"
+                    @click="visibleIp=visibleIp===row.id?'':row.id">
+                    {{ visibleIp===row.id ? '收起' : '查看地址' }}
+                  </button>
+                </template>
+                <span v-else>—</span>
+              </td>
               <td style="white-space: normal; min-width: 180px">{{ details(row.detail) }}</td>
             </tr>
             <tr v-if="!rows.length && !loading && !error">
@@ -183,9 +221,9 @@ onMounted(() => load())
         </table>
       </div>
       <div class="pager">
-        <button class="btn ghost sm" type="button" :disabled="page <= 1" @click="changePage(-1)">上一页</button>
+        <button class="btn ghost sm" type="button" :disabled="loading || needsSearch || page <= 1" @click="changePage(-1)">上一页</button>
         <span>第 {{ page }} 页</span>
-        <button class="btn ghost sm" type="button" :disabled="page * pageSize >= total" @click="changePage(1)">
+        <button class="btn ghost sm" type="button" :disabled="loading || needsSearch || page * pageSize >= total" @click="changePage(1)">
           下一页
         </button>
       </div>

@@ -8,7 +8,7 @@ import {newLifeState,validateLifeState,applyLifeAction} from './life-engine.mjs'
 import {HOME_CHALLENGES,evaluateHomeChallenge} from './room-adventures.mjs';
 import {LIFE_CATALOG} from './life-catalog.mjs';
 import {createLifePanel} from './life-ui.js';
-import {BUILTIN_STORAGE,SHOP_CATALOG} from './economy.mjs';
+import {placedFurnitureKinds} from './economy.mjs';
 
 const params=new URLSearchParams(location.search);
 const localProfile=new URLSearchParams(location.hash.slice(1));
@@ -158,7 +158,7 @@ function contextFor(item){
  const api=room.api, estate=api.getEstate().estate, shop=api.getShop(), companion=api.getCompanion()?.companion;
  const active=estate.rooms.find(r=>r.id===estate.activeRoomId);
  const owned=shop.owned,stored=new Set(shop.stored||[]);
- const placed=[...new Set([...BUILTIN_STORAGE.map(f=>f.id),...owned.filter(s=>SHOP_CATALOG.some(v=>v.sku===s))])].filter(id=>!stored.has(id));
+ const placed=placedFurnitureKinds(owned,stored);
  const roomId=estate.activeRoomId, roomName=active?.name||shop.roomName;
  return {now:Date.now(),placed,owned,roomId,roomName,roomArt:companion?.roomArt||'original',hasDrawing:!!companion?.wallDrawing?.strokes?.length,photoCount:item.photos.length,roomPhotoCount:item.photos.filter(p=>p.roomId===roomId).length};
 }

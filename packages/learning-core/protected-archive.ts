@@ -23,7 +23,7 @@ async function archiveKey(password:string,salt:Uint8Array<ArrayBuffer>,purpose:'
     { name:'AES-GCM',length:256 },false,[purpose]);
 }
 export async function sealArchive(record:{format:string},password:string) {
-  if(record.format!=='wordquest.review.v1') throw Error('不支持的学习文件。');
+  if(record.format!=='wordquest.review.v1' && record.format!=='wordquest.review.v2') throw Error('不支持的学习文件。');
   const random=engine(),salt=random.getRandomValues(new Uint8Array(16)),iv=random.getRandomValues(new Uint8Array(12));
   const payload=new TextEncoder().encode(JSON.stringify(record));
   if(payload.length>100000) throw Error('学习文件太大。');

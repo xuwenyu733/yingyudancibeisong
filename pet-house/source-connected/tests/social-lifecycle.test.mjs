@@ -19,6 +19,82 @@ test('friend chat drafts and asynchronous view lifecycle',{skip:!playwright&&'Re
   await page.waitForFunction(()=>!document.querySelector('.social-panel textarea').disabled);
   await page.evaluate(()=>{panel.open('chat');});
  }
+ await t.test('a child can mask contact details locally and cannot send an invisible draft',()=>pageFor(async page=>{
+  await chat(page);
+  const field=page.getByLabel('聊天消息');
+  const send=page.getByRole('button',{name:'发送',exact:true});
+  const hide=page.getByRole('button',{name:'隐去联系方式'});
+  await field.fill('和我玩，邮箱 friend@example.invalid，电话 138 0000 0000');
+  await hide.click();
+  assert.equal(await field.inputValue(),'和我玩，邮箱 （已隐去邮箱），电话 （已隐去电话）');
+  assert.equal(await page.evaluate(()=>sent.length),0);
+  await field.fill('\u200B\u2800');
+  await send.click();
+  await page.getByText(/请输入看得见的内容/).waitFor();
+  assert.equal(await page.evaluate(()=>sent.length),0);
+  await field.fill('⭐'.repeat(1001));
+  await page.getByText('还有 1 个字符需要删减。',{exact:true}).waitFor();
+  await send.click();
+  assert.equal(await page.evaluate(()=>sent.length),0);
+  await field.fill('我学会了一个词');
+  assert(await hide.isHidden());
+  await send.click();
+  await page.getByRole('log').getByText('我学会了一个词',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>sent.length),1);
+ }));
+
+ await t.test('a retained chat expires individual rows even without a new message from the server',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+    client.messages=async(_peer,after)=>({messages:after?[]:[
+      {id:'1',text:'短时样例',mine:false,remainingMs:1000,sentAt:new Date().toISOString()},
+      {id:'2',text:'保留样例',mine:false,remainingMs:60000,sentAt:new Date().toISOString()},
+    ]});
+  });
+  await chat(page);
+  const log=page.getByRole('log');
+  await log.getByText('短时样例').waitFor({timeout:950});
+  await log.getByText('短时样例').waitFor({state:'detached',timeout:5600});
+  assert.equal(await log.getByText('保留样例').count(),1);
+ }));
+ await t.test('one report at a time, without disclosing a late response in another chat',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+   window.posts=[];
+   client.messages=async id=>({messages:[{id:id.endsWith('A')?'1':'2',text:'练习消息',mine:false,sentAt:new Date().toISOString()}]});
+   client.post=(name,data)=>{posts.push([name,data]);return new Promise(resolve=>window.confirmedReport=resolve)};
+  });
+  await chat(page);
+  await page.getByText('举报消息',{exact:true}).first().click();
+  await page.getByText('索要个人信息',{exact:true}).first().click();
+  const pending=await page.getByText('不友善内容',{exact:true}).first().isDisabled();
+  await chat(page,1);
+  await page.evaluate(()=>window.confirmedReport({ok:true}));
+  await page.waitForTimeout(30);
+  assert.equal(await page.getByText(/举报已提交/).count(),0);
+  assert.equal(pending,true);
+  assert.deepEqual(await page.evaluate(()=>posts),[['report',{messageId:'1',reason:'privacy'}]]);
+ }));
+ await t.test('incoming messages keep the focused report option and a failed report can be retried',()=>pageFor(async page=>{
+  await page.evaluate(()=>{
+   window.reportCount=0;
+   const rows=[{id:'1',text:'原内容',mine:false,sentAt:new Date().toISOString()}];
+   client.messages=async(_id,after)=>({messages:after?[]:rows});
+   client.post=async()=>{if(++reportCount===1)throw Error('等一下再试');return {ok:true}};
+  });
+  await chat(page);
+  await page.getByText('举报消息',{exact:true}).first().click();
+  const reason=page.getByText('不友善内容',{exact:true}).first();
+  await reason.focus();
+  await page.evaluate(()=>{client.messages=async()=>({messages:[{id:'2',text:'新内容',mine:false,sentAt:new Date().toISOString()}]});});
+  await page.getByText('新内容',{exact:true}).waitFor({timeout:6500});
+  assert(await reason.evaluate(n=>document.activeElement===n));
+  await reason.press('Enter');
+  await page.getByText('等一下再试',{exact:true}).waitFor();
+  assert(await reason.isEnabled());
+  await reason.press('Enter');
+  await page.getByText(/举报已提交/).waitFor();
+  assert.equal(await page.evaluate(()=>reportCount),2);
+ }));
+
  await t.test('opening 105 unread messages acknowledges only rendered batches, including older pages',()=>pageFor(async page=>{
   await page.evaluate(()=>{
    window.seenIds=[];

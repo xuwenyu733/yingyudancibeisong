@@ -13,10 +13,15 @@
       <view class="card top">
         <image class="bag-art" src="/static/illustrations/cabin.svg" aria-hidden="true" mode="aspectFit" />
         <text class="muted">商城积分</text>
-        <view class="points">{{ player.points }}</view>
+        <view v-if="loading || errorText" class="muted">{{ loading ? '正在核对…' : '余额待核对' }}</view>
+        <view v-else class="points">{{ player.points }}</view>
       </view>
 
       <text class="muted wallet-note">在这里兑换摆放方案和外观。家具方案需要在背包里应用，不会增加一件新家具。小屋商店另用小屋积分。</text>
+      <view class="card" v-if="reconciled" role="status">
+        <text>{{reconciled}}</text>
+        <button class="btn btn-line" @click="inspectBag">查看背包</button>
+      </view>
       <view class="card" v-if="buying" role="status">正在兑换「{{buyName}}」，请勿重复操作。</view>
     <view class="tabs">
         <button
@@ -52,7 +57,8 @@
         <view v-if="offer && offer.id === item.id" id="shop-offer" class="offer"
           aria-live="polite" @keydown.esc="restoreButton">
           <text class="name">兑换「{{ item.name }}」？</text>
-          <text>花 {{ item.price }} 商城积分，兑换后还剩 {{ player.points - item.price }} 分。</text>
+          <text v-if="item.price>player.points">积分已更新，还差 {{item.price-player.points}} 分。</text>
+          <text v-else>花 {{ item.price }} 商城积分，兑换后还剩 {{ player.points - item.price }} 分。</text>
           <text class="muted">{{ offerDetail(item) }}</text>
           <view class="offer-actions">
             <button class="btn btn-line" @click="restoreButton">再想想</button>
@@ -66,7 +72,7 @@
         >
           {{ buttonText(item) }}
         </button>
-      <button v-if="!item.owned && item.price>player.points" class="btn btn-line" @click="earn">去做任务赚积分</button>
+      <button v-if="!item.owned && item.price>player.points" class="btn btn-line" :disabled="buying" @click="earn">去做任务赚积分</button>
       </view>
     </template>
   </view>
@@ -90,7 +96,9 @@ const loading = ref(false);
 const errorText = ref("");
 const buying = ref(false);
 const buyName=ref('')
-function earn(){if(action())uni.navigateTo({url:'/pages/pet/tasks'})}
+const reconciled=ref('')
+function inspectBag(){if(!buying.value && action())uni.navigateTo({url:'/pages/bag/index'})}
+function earn(){if(!buying.value && action())uni.navigateTo({url:'/pages/pet/tasks'})}
 async function restoreButton(){
   const id=offer.value?.id
   cancelOffer()
@@ -174,6 +182,7 @@ function confirmOffer(item: ShopGoods) {
 
 async function redeem(item: ShopGoods, profile: ShopProfile) {
   if (buying.value || loading.value || !current(profile)) return;
+  reconciled.value='';
   buyName.value=item.name;
   buying.value = true;
   try {
@@ -181,7 +190,10 @@ async function redeem(item: ShopGoods, profile: ShopProfile) {
     // an owned coat is an explicit equip action and never another debit.
     const result = item.owned && item.id==="outfit-default"
       ? await player.equipOutfit(item.id) : await player.redeem(item);
-    if (current(profile)) uni.showToast({ title: result.message, icon: "none" });
+    if(current(profile)){
+      if('rechecked' in result && result.rechecked)reconciled.value=result.message;
+      else uni.showToast({ title: result.message, icon: "none" });
+    }
   } finally {
     if (current(profile)) buying.value = false;
   }
@@ -191,6 +203,7 @@ function load() {
   if (!ensureLogin()) return;
   cancelOffer();
   const profile = bind();
+  reconciled.value='';
   buying.value = false;
   errorText.value = "";
   player.hydrate();

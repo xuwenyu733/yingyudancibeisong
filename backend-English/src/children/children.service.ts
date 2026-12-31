@@ -8,10 +8,23 @@ import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import { toPublicChild, ParentUser } from '../domain/types';
 import { currentCatalogId } from '../data/pep-catalog';
+import { LIMITS } from '../data/seed';
 import { DataStore } from '../store/data.store';
 import { CreateChildDto } from './dto/create-child.dto';
+import { nicknameIssue } from './nickname';
 import type { UpdateDailyGoalDto } from './dto/update-daily-goal.dto';
 import type { UpdateChildTextbookDto } from './dto/update-child-textbook.dto';
+
+// The installed trial sends edits directly to this service, without Nest's
+// validation pipe. Never write an unreadable plan to an offline archive.
+function validNewGoal(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= LIMITS.maxDaily;
+}
+function checkGoal(newWords: number, pacing?: boolean) {
+  if (!validNewGoal(newWords) || (pacing !== undefined && typeof pacing !== 'boolean')) {
+    throw new BadRequestException('请重新选择每天 1 至 30 个新词，并核对复习预留设置。');
+  }
+}
 
 function childIdForRequest(parentId: string, requestId: string) {
   const bytes = createHash('sha256')
@@ -36,8 +49,11 @@ export class ChildrenService {
   }
 
   async create(parent: ParentUser, dto: CreateChildDto) {
+    const issue=nicknameIssue(dto.nickname);
+    if(issue)throw new BadRequestException(issue);
     const nickname = dto.nickname.trim();
-    const newWordsPerDay = dto.newWordsPerDay ?? 10;
+    const newWordsPerDay = dto.newWordsPerDay ?? LIMITS.defaultDaily;
+    checkGoal(newWordsPerDay, dto.paceWithReviews);
     const requestId = dto.requestId?.toLowerCase();
     const id = requestId ? childIdForRequest(parent.id, requestId) : randomUUID();
     // Match legacy retries byte for byte when no pacing preference was sent.
@@ -138,16 +154,30 @@ export class ChildrenService {
   }
 
   async updateGoal(parent: ParentUser, childId: string, dto: UpdateDailyGoalDto) {
-    const { newWordsPerDay, paceWithReviews } = dto;
+    const { newWordsPerDay, paceWithReviews, reviewLimitPerDay } = dto;
+    checkGoal(newWordsPerDay, paceWithReviews);
+    const comparePlan = dto.expectedNewWordsPerDay !== undefined || dto.expectedPaceWithReviews !== undefined;
+    if (comparePlan && (!validNewGoal(dto.expectedNewWordsPerDay) || typeof dto.expectedPaceWithReviews !== 'boolean')) {
+      throw new BadRequestException('请重新读取原计划后再调整。');
+    }
+    if(reviewLimitPerDay!==undefined || dto.expectedReviewLimitPerDay!==undefined){
+      const valid=(n:unknown)=>typeof n==='number' && Number.isInteger(n) && n>=0 && n<=40;
+      if(!valid(reviewLimitPerDay) || !valid(dto.expectedReviewLimitPerDay) || !comparePlan){
+        throw new BadRequestException('请重新读取计划，选择每天 0 至 40 道复习题。');
+      }
+    }
     const expected = dto.expectedNewWordsPerDay === undefined ? undefined : {
       newWordsPerDay: dto.expectedNewWordsPerDay, paceWithReviews: dto.expectedPaceWithReviews,
+      reviewLimitPerDay:dto.expectedReviewLimitPerDay,
     };
-    const saved = await this.store.updateLearningPlan(parent.id, childId, { newWordsPerDay, paceWithReviews }, expected);
+    const saved = await this.store.updateLearningPlan(parent.id, childId, { newWordsPerDay, paceWithReviews, reviewLimitPerDay }, expected);
     if (saved) return toPublicChild(saved);
     const current = await this.store.findChild(childId);
     if (!current || current.parentId !== parent.id) throw new NotFoundException('找不到这个孩子档案');
     // A retry after a lost success reply should not look like a stale edit.
-    if (current.newWordsPerDay === newWordsPerDay && (paceWithReviews === undefined || current.paceWithReviews === paceWithReviews)) {
+    if (current.newWordsPerDay === newWordsPerDay &&
+      (reviewLimitPerDay === undefined || current.reviewLimitPerDay === reviewLimitPerDay) &&
+      (paceWithReviews === undefined || current.paceWithReviews === paceWithReviews)) {
       return toPublicChild(current);
     }
     throw new ConflictException('目标已在别处更新，请重新读取后再调整。');

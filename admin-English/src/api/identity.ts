@@ -34,7 +34,7 @@ export function watchAdminPage() {
   }
   let last = Date.now()
   function idle() {
-    if (current && Date.now() - last > 15 * 60_000) {
+    if(!redirecting && current && Date.now() - last >= 15 * 60_000) {
       document.documentElement.style.visibility = 'hidden'
       try {
         endLogin(current)
@@ -49,26 +49,44 @@ export function watchAdminPage() {
   }
   window.addEventListener('pointerdown', active, true)
   window.addEventListener('keydown', active, true)
-  window.addEventListener('focus', idle)
+  // A frozen page may not have received any timer callbacks. Check ownership
+  // and idle time before a restored tab can continue work.
+  const resume = () => {
+    check()
+    if (!document.hidden) idle()
+  }
+  window.addEventListener('wheel', active, { capture: true, passive: true })
   setInterval(idle, 30000)
   window.addEventListener('storage', check)
-  window.addEventListener('pageshow', check)
-  window.addEventListener('focus', check)
-  document.addEventListener('visibilitychange', check)
+  window.addEventListener('pageshow', resume)
+  window.addEventListener('focus', resume)
+  document.addEventListener('visibilitychange', resume)
+}
+
+// On shared machines a storage operation can return without taking effect.
+// Verify the result and limit cleanup to the operator who initiated it.
+function removeValue(storage: Storage, name: string, expected?: string) {
+  const value = storage.getItem(name)
+  if (!value || (expected !== undefined && value !== expected)) return true
+  try { storage.removeItem(name) } catch { /* A blank value may still work. */ }
+  if (storage.getItem(name) === value) storage.setItem(name, '')
+  return !storage.getItem(name)
 }
 
 export function saveLogin(token: string, temporary: boolean) {
   assertAdminPage()
+  if (!token?.trim()) throw new Error('未能确认登录，请重新登录。')
+  let target: Storage | undefined
   try {
-    sessionStorage.removeItem(key)
-    localStorage.removeItem(key)
-    sessionStorage.removeItem(ended)
-    if (temporary) sessionStorage.setItem(key, token)
-    else localStorage.setItem(key, token)
+    target = temporary ? sessionStorage : localStorage
+    if (!removeValue(sessionStorage, key) || !removeValue(sessionStorage, ended)) throw new Error()
+    if (!temporary && !removeValue(localStorage, details)) throw new Error()
+    target.setItem(key, token)
+    if (target.getItem(key) !== token || storedToken() !== token) throw new Error()
     current = token
-    // Roles and display names must come from the signed-in session.
-    localStorage.removeItem(details)
   } catch {
+    try { if (target) removeValue(target, key, token) } catch { /* Remain signed out. */ }
+    try { sessionStorage.setItem(ended, '1') } catch { /* No usable session. */ }
     throw new Error('浏览器无法保存登录信息，请检查存储空间或隐私设置。')
   }
 }
@@ -76,23 +94,19 @@ export function saveLogin(token: string, temporary: boolean) {
 export function endLogin(expected: string) {
   assertAdminPage(expected)
   current = ''
-  let failed = false
+  let cleared = true
   try {
-    // A quota error while writing the marker must never skip token removal.
-    sessionStorage.removeItem(key)
-  } catch {
-    failed = true
-  }
+    if (!removeValue(sessionStorage, key, expected)) cleared = false
+  } catch { cleared = false }
   try {
     sessionStorage.setItem(ended, '1')
-  } catch {
-    failed = true
-  }
+    if (sessionStorage.getItem(ended) !== '1') cleared = false
+  } catch { cleared = false }
   try {
-    if (localStorage.getItem(key) === expected) localStorage.removeItem(key)
-    localStorage.removeItem(details)
-  } catch {
-    failed = true
-  }
-  return !failed
+    if (!removeValue(localStorage, key, expected)) cleared = false
+  } catch { cleared = false }
+  try {
+    if (!removeValue(localStorage, details)) cleared = false
+  } catch { cleared = false }
+  return cleared
 }

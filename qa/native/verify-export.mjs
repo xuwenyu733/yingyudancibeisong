@@ -1,6 +1,7 @@
 // Exercise a built offline edition. WebKit and Chromium use disposable profiles.
 // Only the native share reply and page visibility transitions are simulated.
 import { chromium, webkit } from 'playwright';
+import { unsealArchive } from '../../packages/learning-core/protected-archive.ts';
 import assert from 'node:assert/strict';
 import { realpathSync, existsSync, createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -38,7 +39,9 @@ async function check(engine) {
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
       window.copies = [];
-      window.DevicePhotos = {saveStudy:sealed=>{
+      window.copyNames = [];
+      window.DevicePhotos = {saveStudy:(sealed,name)=>{
+        window.copyNames.push(name);
         window.copies.push(sealed);
         return new Promise(resolve=>{window.ack = resolve});
       }};
@@ -65,9 +68,13 @@ async function check(engine) {
     await page.locator('.ledger-content').filter({hasText:/余额\s*10\s*分/}).waitFor();
     console.log(engine.name(),'PASS empty and credited wallets using the installed worker');
     await page.locator('uni-tabbar').getByText('家长中心').click();
+    await page.locator('.review-count select:visible').selectOption({index:9});
+    await page.locator('.goal-save:visible').click();
+    await page.getByText(/已保存 9 题/).first().waitFor();
     const fields = page.locator('.family-practice:visible input[type=password]');
     for (const i of [0,1]) await fields.nth(i).fill('sample-only-12345');
     await action('导出学习记录').click();
+    await page.getByText(/复习上限 9 题/).first().waitFor();
     await action('确认导出').click();
     await page.waitForFunction(()=>window.copies.length===1);
     const retry = action('重新保存刚才的加密文件');
@@ -91,7 +98,15 @@ async function check(engine) {
     assert.equal(await retry.count(),0);
     assert.ok(await page.evaluate(()=>window.copies.length===2 &&
       JSON.parse(window.copies[0]).format==='wordquest.secure.v2' && window.copies[0]===window.copies[1]));
+    const exported=await page.evaluate(()=>({name:window.copyNames[0],repeat:window.copyNames[1],first:window.copies[0]}));
+    assert.match(exported.name,/^WordQuest-study-\d{14}\.json$/);
+    assert.equal(exported.repeat,exported.name);
+    const plain=JSON.parse(await unsealArchive(exported.first,'sample-only-12345'));
+    assert.equal(plain.format,'wordquest.review.v2');
+    assert.equal(plain.reviewLimitPerDay,9);
+    assert.equal(plain.nickname,'导出练习');
     assert.deepEqual(errors,[]);
+    console.log(engine.name(),'PASS offline study plan, private filename and matching exported review settings');
     console.log(engine.name(),'PASS cancel in background, retry same sealed bytes, success in foreground');
   } finally {
     await browser.close();

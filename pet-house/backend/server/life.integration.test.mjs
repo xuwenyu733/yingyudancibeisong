@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createRoomLifeService} from './room-life-service.mjs';
+import {createSessionMaintenance} from './session-maintenance.mjs';
 import {loadConfig} from './config.mjs';
 import {createAppServer} from './server.mjs';
 import {createEstateStore} from '../../source-connected/estate-state.mjs';
+import {createEconomy} from '../../source-connected/economy.mjs';
 
 test('real MySQL life: atomic rewards, all nine activities, privacy, restart and recovery', {skip:process.env.PET_ROOM_SOCIAL_INTEGRATION!=='1'},async()=>{
  const suffix=randomBytes(8).toString('hex'),ids=['a','b','c'].map(x=>'life-qa-'+x+'-'+suffix),actors=[];
@@ -54,17 +58,89 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
   assert.equal(ordinary.albumLoaded,false);assert.equal(ordinary.photos.length,1);assert(!JSON.stringify(ordinary).includes(jpeg));
   const album=good(await call(a,'/api/v1/life/state?album=1'));
   assert.equal(album.photos[0].image,jpeg);
+  assert.equal(album.sharingAllowed,false);
   const authorize=sharingEnabled=>call({accessToken:'a'.repeat(40)},'/api/v1/room-access/guardian',{username:'family-test',password:'fixture-only-password',childId:ids[0],sharingEnabled}).then(good);
   assert.equal((await call(a,'/api/v1/designs/publish',{roomId:s.activeRoomId})).status,403);
   assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'}))).status,403);
   assert.equal((await authorize(true)).sharingEnabled,true);
   const code=good(await call(a,'/api/v1/designs/publish',{roomId:s.activeRoomId})).code;
-  s=await act(a,{type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'});let g=good(await call(a,'/api/v1/life/gallery'));assert.equal(g.posts[0].designCode,code);assert.equal(g.total,1);assert.equal(good(await call(b,'/api/v1/life/gallery')).total,0);
+  const afterGrant=good(await call(a,'/api/v1/life/state?album=1'));
+  assert.equal(afterGrant.sharingAllowed,true);
+  assert.equal(afterGrant.photos[0].availableDesignCode,code);
+  const publish={type:'publish',photoId:photo.id,title:'森林小屋',theme:'forest'};
+  await act(a,publish);
+  const noCode=good(await call(a,'/api/v1/life/gallery')).posts[0];
+  assert.equal(noCode.designCode,null);
+  await act(a,{type:'post-delete',id:noCode.id});
+  const staleCode=code==='0001'?'0002':'0001';
+  assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{...publish,designCode:staleCode}))).status,409);
+  assert.equal(good(await call(a,'/api/v1/life/gallery')).total,0);
+  s=await act(a,{...publish,designCode:code});let g=good(await call(a,'/api/v1/life/gallery'));assert.equal(g.posts[0].designCode,code);assert.equal(g.total,1);assert.equal(good(await call(b,'/api/v1/life/gallery')).total,0);
   const [left,right]=[key,b.identity.accountKey].sort();await app.pool.execute("INSERT INTO social_friendships(user_a,user_b,requester,state) VALUES(?,?,?,'accepted')",[left,right,key]);
   g=good(await call(b,'/api/v1/life/gallery'));assert.equal(g.total,1);const post=g.posts[0].id;
+  const [[clock]]=await app.pool.query('SELECT TIMESTAMPDIFF(MINUTE,UTC_TIMESTAMP(),CURRENT_TIMESTAMP()) AS zoneMinutes');
+  assert(g.posts[0].remainingMs>0 && g.posts[0].remainingMs<=7*86400000,
+    'initial visibility duration ms='+g.posts[0].remainingMs+', database UTC offset minutes='+clock.zoneMinutes);
+  for(const field of ['authorKey','authorId','roomId','marker'])assert.equal(field in g.posts[0],false);
+  assert(g.posts[0].authorName);
+  const publishedAt=Date.parse(g.posts[0].createdAt);
+  const publishedAlbum=good(await call(a,'/api/v1/life/state?album=1'));
+  assert.equal(Date.parse(publishedAlbum.photos[0].expiresAt)-publishedAt,7*86400000);
+  const [[clockCheck]]=await app.pool.execute('SELECT UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS clockMs');
+  assert(Math.abs(Number(clockCheck.clockMs)-publishedAt)<60000);
+  console.log(JSON.stringify({zoneMinutes:clock.zoneMinutes,visibilityMs:g.posts[0].remainingMs,sevenDayAlbum:true}));
   await act(b,{type:'reaction',id:post,reaction:'like'});await act(b,{type:'reaction',id:post,reaction:'cozy'});await act(b,{type:'favorite',id:post,enabled:true});g=good(await call(b,'/api/v1/life/gallery?favorites=1'));assert.equal(g.total,1);assert.equal(Number(g.posts[0].reactions),1);
   assert.equal((await call(c,'/api/v1/life/action',await envelope(c,{type:'reaction',id:post,reaction:'like'}))).status,404);
   await app.pool.execute('INSERT INTO social_blocks(owner_key,peer_key) VALUES(?,?)',[key,b.identity.accountKey]);assert.equal(good(await call(b,'/api/v1/life/gallery')).total,0);await app.pool.execute('DELETE FROM social_blocks WHERE owner_key=? AND peer_key=?',[key,b.identity.accountKey]);
+  // Exercise the exact existing production boundary in this disposable
+  // fixture, without changing the server clock or any global time zone setting.
+  const agePost=seconds=>app.pool.execute('UPDATE room_life_posts SET created_at=FROM_UNIXTIME(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))-?) WHERE owner_key=? AND post_id=?',[seconds,key,post]);
+  await agePost(7*86400-60);
+  const lastMinute=good(await call(b,'/api/v1/life/gallery'));
+  assert(lastMinute.posts[0].remainingMs>0 && lastMinute.posts[0].remainingMs<=60000);
+  await agePost(7*86400);
+  assert.equal(good(await call(b,'/api/v1/life/gallery')).total,0);
+  assert.equal(good(await call(b,'/api/v1/life/gallery?favorites=1')).posts.length,0);
+  assert.equal((await call(b,'/api/v1/life/action',await envelope(b,{type:'favorite',id:post,enabled:true}))).status,404);
+  const privateOnly=good(await call(a,'/api/v1/life/state?album=1'));
+  assert(privateOnly.photos.some(item=>item.id===photo.id && !item.postId && item.image===jpeg));
+  await agePost(0);
+  const local=await app.pool.getConnection();
+  try{
+   const [[saved]]=await local.query('SELECT @@session.time_zone AS tz');
+   const zones=['+00:00','-05:00','+05:30','+08:00'];
+   const service=await createRoomLifeService(local,{
+    sourceRoot:fileURLToPath(new URL('../../source-connected/',import.meta.url)),managedSharing:true,
+   });
+   const timed=()=>service.gallery(b.identity.accountKey,{favorites:true});
+   const cleaner=createSessionMaintenance({execute:(sql)=>sql.startsWith('DELETE FROM room_life_posts WHERE ')
+    ?local.execute(sql.replace(' LIMIT 200',' AND post_id=? AND owner_key=? LIMIT 1'),[post,key]):Promise.resolve([])},
+    {life:true,intervalMs:3600000});
+   try{
+    for(const zone of zones){
+     // A private uncommitted fixture only. No global clock or schema changes.
+     await local.query('SET SESSION time_zone=?',[zone]);
+     await local.beginTransaction();
+     const advance=seconds=>local.execute('UPDATE room_life_posts SET created_at=FROM_UNIXTIME(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))-?) WHERE post_id=? AND owner_key=?',[seconds,post,key]);
+     await advance(7*86400-60);
+     await cleaner.run();
+     const live=await timed();
+     assert.equal(live.total,1,zone);
+     assert(live.posts[0].remainingMs>0 && live.posts[0].remainingMs<=60000,zone);
+     await advance(7*86400);
+     assert.equal((await timed()).total,0,zone);
+     await cleaner.run();
+     const [[physical]]=await local.execute('SELECT COUNT(*) AS n FROM room_life_posts WHERE post_id=? AND owner_key=?',[post,key]);
+     assert.equal(Number(physical.n),0,zone);
+     await local.rollback();
+    }
+    console.log(JSON.stringify({expiredVisibilityAndCleanup:zones,originalPhotoRetained:true}));
+   }finally{
+    await cleaner.close();
+    await local.rollback();
+    await local.query('SET SESSION time_zone=?',[saved.tz]);
+   }
+  }finally{local.release();}
   await act(a,{type:'choose-job',id:'gardener'});for(const [slot,crop]of ['carrot','berry','mint'].entries()){await act(a,{type:'plant',slot,crop});await act(a,{type:'water',slot});}
   const planted=(await state(a)).state;assert.equal((await call(a,'/api/v1/life/action',await envelope(a,{type:'harvest',slot:0}))).status,400);assert.deepEqual((await state(a)).state,planted);
   now+=120001;for(let slot=0;slot<3;slot++)await act(a,{type:'harvest',slot});await act(a,{type:'claim-career',id:'gardener-water'});await act(a,{type:'choose-job',id:'chef'});
@@ -90,6 +166,19 @@ test('real MySQL life: atomic rewards, all nine activities, privacy, restart and
   assert.equal((await call(b,'/api/v1/designs/'+code)).status,404);
   assert.equal((await authorize(true)).sharingEnabled,true);
   assert.equal((await call(b,'/api/v1/designs/'+code)).status,404);
-  console.log(JSON.stringify({creativeRewardsAndStamps:true,realMealInventory:true,concurrentMealSafe:true,perFloorPhotoEvidence:true,readableAdventureView:true,lifeNineActivities:true,atomicRollback:true,exactlyOnce:true,twoFloorInventory:true,learningPointsUnchanged:true,friendsOnlyGallery:true,realDesignCode:true,restartPersistence:true,recoverWithoutDuplicateRewards:true}));
+  const copyUser=c.identity.accountKey,copyHome=await app.repository.load(copyUser);
+  const copyData=new Map(Object.entries(copyHome.entries));
+  const copyStore=createEstateStore({storageKey:copyUser,storageAdapter:{getItem:k=>copyData.get(k)??null,setItem:(k,v)=>copyData.set(k,v),removeItem:k=>copyData.delete(k)}});
+  const wallet=createEconomy({storageKey:copyUser+'-account-v1',storageAdapter:copyStore.storageForRoom('room-1')});
+  assert(wallet.purchase('clover-planter').ok);
+  assert(wallet.purchase('clover-planter--copy-2').ok);
+  assert(wallet.storeFurniture('clover-planter').ok);
+  assert(wallet.purchase('reading-shelf').ok);
+  assert((await app.repository.save(copyUser,copyHome.revision,Object.fromEntries(copyData),{trustedAuthority:true})).ok);
+  const appearance=await state(c);
+  assert.equal(appearance.placedFurniture.filter(s=>s==='clover-planter').length,1);
+  await act(c,{type:'accept-quest',id:'forest'});
+  assert.equal((await act(c,{type:'claim-quest',id:'forest'})).state.quests.forest.completed,true);
+  console.log(JSON.stringify({secondPlanter:true,creativeRewardsAndStamps:true,realMealInventory:true,concurrentMealSafe:true,perFloorPhotoEvidence:true,readableAdventureView:true,lifeNineActivities:true,atomicRollback:true,exactlyOnce:true,twoFloorInventory:true,learningPointsUnchanged:true,friendsOnlyGallery:true,realDesignCode:true,restartPersistence:true,recoverWithoutDuplicateRewards:true}));
  }finally{if(app){for(const a of actors){const key=a.identity.accountKey;await app.pool.execute('DELETE FROM room_share_policy WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM usr_accounts WHERE account_key=?',[key]);await app.pool.execute('DELETE FROM sys_save_slots WHERE namespace=?',[key]);await app.pool.execute('DELETE FROM social_accounts WHERE account_key=?',[key]);}await app.close();}}
 });

@@ -29,6 +29,35 @@ test('mobile friend scrolling, invitation haptics and unobtrusive visiting contr
   const area=await page.locator('.social-scroll:visible').boundingBox(),cdp=await page.context().newCDPSession(page),x=area.x+area.width*.6,start=area.y+area.height-15;
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:start}]});for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:start-i*(area.height-40)/8}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForFunction(()=>document.querySelector('.social-scroll:not([hidden])').scrollTop>20);
  }));
+ await t.test('invitations from an earlier visibility cycle cannot vibrate or reappear after a withdrawal',()=>fixture(async page=>{
+  const answer=await page.evaluate(async()=>{
+   const sample=(id,name)=>({id,name,state:'pending',direction:'received',expiresAt:new Date(Date.now()+60000).toISOString()});
+   const list=invitations=>({friends,incoming:[],outgoing:[],invitations,blocks:[]});
+   const spin=()=>new Promise(resolve=>setTimeout(resolve,5));
+   const visibility=hidden=>{
+    Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+   };
+   let release;
+   client.overview=()=>new Promise(resolve=>{release=resolve;});
+   tick();visibility(true);
+   release(list([sample('old','已取消')]));await spin();
+   const hiddenHaptics=haptics.length;
+   client.overview=async()=>list([]);visibility(false);await spin();
+   client.overview=()=>new Promise(resolve=>{release=resolve;});
+   tick();visibility(true);
+   client.overview=async()=>list([sample('latest','现在')]);visibility(false);
+   release(list([sample('obsolete','过时')]));await spin();
+   const status=document.querySelector('.social-status').textContent;
+   tick();await spin();
+   return {hiddenHaptics,status,count:haptics.length,stale:document.body.innerText.includes('过时')};
+  });
+  assert.equal(answer.hiddenHaptics,0);
+  assert.match(answer.status,/现在邀请你/);
+  assert.equal(answer.count,1);
+  assert(!answer.stale);
+ }));
+
  await t.test('new received invitations vibrate once and still show text if vibration is blocked',()=>fixture(async page=>{
   await page.evaluate(()=>{invitations=[{id:'first',name:'小米',direction:'received',state:'pending',expiresAt:new Date(Date.now()+60000).toISOString()}];tick();});await page.locator('.social-status').filter({hasText:'小米邀请你'}).waitFor();assert.deepEqual(await page.evaluate(()=>haptics),[[60,40,60]]);
   await page.evaluate(()=>tick());await page.waitForFunction(()=>polls>=3);assert.equal(await page.evaluate(()=>haptics.length),1);

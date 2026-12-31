@@ -8,7 +8,7 @@ const fail=(message,code='ECONOMY_REJECTED',status=409)=>Object.assign(new Error
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const parse=x=>typeof x==='string'?JSON.parse(x):x;
 class BeijingDate extends Date {getFullYear(){return new Date(this.getTime()+8*3600000).getUTCFullYear();}getMonth(){return new Date(this.getTime()+8*3600000).getUTCMonth();}getDate(){return new Date(this.getTime()+8*3600000).getUTCDate();}}
-const schemas={visit:[],purchase:['sku'],'purchase-pet':['sku'],'select-pet':['sku'],expand:[],'set-room-level':['level'],'create-room':['name','template'],'apply-design':['code','buyMissing','expectedFingerprint'],'check-in':[],'makeup-check-in':[],'redeem-secret':['code'],'claim-learning':['eventId'],'restore-decoration':['archive']};
+const schemas={visit:[],purchase:['sku'],'purchase-pet':['sku'],'select-pet':['sku'],expand:[],'set-room-level':['level'],'create-room':['name','template'],'apply-design':['code','buyMissing','expectedFingerprint'],'check-in':[],'makeup-check-in':['target'],'redeem-secret':['code'],'claim-learning':['eventId'],'restore-decoration':['archive']};
 // Only this server-side learning response can introduce a preset into the bank.
 // Positions, scales, model URLs and arbitrary client input never cross the bridge.
 export function reconcileRoomStyle(previous,value,roomId){
@@ -50,7 +50,18 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
     case 'create-room':result=success(estate.createRoom({...(a.name===undefined?{}:{name:a.name}),...(a.template===undefined?{}:{template:a.template}),requestId:input.requestId}));if(result.roomId)success(estate.selectRoom(result.roomId));break;
     case 'apply-design':{if(!/^(?:\d{4}|s[0-9a-f]{24})$/.test(a.code||'')||typeof a.buyMissing!=='boolean')throw fail('请重新查询装修码并确认购买');const design=await readSharedDesign(c,account,a.code,managedSharing,{lock:true});result=success(estate.applyRoomDesign(room,{snapshot:parse(design.snapshot_json),buyMissing:a.buyMissing,requestId:input.requestId,...a.expectedFingerprint===undefined?{}:{expectedFingerprint:a.expectedFingerprint}}));break;}
     case 'check-in':result=success(profile.checkIn(today(now)));success(companion.checkin(profile.getState().streakDays));break;
-    case 'makeup-check-in':{const date=today(now),target=previousDay(date);result=success(profile.makeUp(target,date));if(!result.unchanged)success(economy.spend({eventId:'makeup:'+target,points:100,reason:'profile'}));success(companion.checkin(profile.getState().streakDays));break;}
+    case 'makeup-check-in':{
+      const date=today(now),target=previousDay(date);
+      // A retry with a committed request ID was already resolved above. For
+      // an old app, use the date of the tap before charging for a new stamp.
+      const expected=a.target===undefined?previousDay(today(input.issuedAt)):a.target;
+      if(expected!==target)throw fail('已经跨天了，请重新查看要补签的日期。','MAKEUP_DAY_CHANGED');
+      result=success(profile.makeUp(target,date));
+      if(!result.unchanged)success(economy.spend({eventId:'makeup:'+target,points:100,reason:'profile'}));
+      success(companion.checkin(profile.getState().streakDays));
+      result={...result,makeup:target,cost:result.unchanged?0:100};
+      break;
+    }
     case 'redeem-secret':if(typeof a.code!=='string'||a.code.length>40)throw fail('口令格式无效');result=success(companion.redeem(a.code));break;
     case 'claim-learning':{if(typeof a.eventId!=='string'||!(economy.getState().claims.learning.includes(a.eventId)||economy.getState().claims.learningArchive?.includes(a.eventId)))throw fail('学习积分需由学习服务器核验，请从学习页面重新进入小屋','LEARNING_UNVERIFIED');result={ok:true,unchanged:true,code:'ALREADY_CLAIMED',message:'这笔学习奖励已由服务器核验入账'};break;}
     case 'restore-decoration':{
@@ -63,6 +74,12 @@ export async function createEconomicAuthority(pool,{repository,validate,sourceRo
    // Do not persist full snapshots in the receipt: reload current server state
    // on retry, so an old successful response cannot roll back later purchases.
    const compact={ok:true,message:result.message||'已经保存',code:result.code,unchanged:!!result.unchanged,stored:!!result.stored,roomId:result.roomId,relaunchRequired:true};
+   if(a.type==='check-in'&&!result.unchanged){
+     Object.assign(compact,{exp:result.exp,points:result.points,capped:result.capped,levelUps:result.levelUps,pointsSettled:true});
+   }
+   if(a.type==='makeup-check-in'){
+     Object.assign(compact,{makeup:result.makeup,cost:result.cost,pointsApplied:true,stretched:!!result.stretched});
+   }
    await c.execute('INSERT INTO room_life_requests(account_key,request_id,body_hash,response) VALUES(?,?,?,?)',[account,id,digest,JSON.stringify({result:compact,requestWindowUntil:input.issuedAt+5*60000})]);const updated=await repository.load(account,{connection:c});await c.commit();return {...compact,home:updated};
   }catch(error){await c.rollback();throw error;}finally{c.release();}
  }

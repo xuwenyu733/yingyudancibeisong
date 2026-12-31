@@ -11,7 +11,7 @@ import { syncPendingPractice } from './practice-submission';
 import { practiceRecap, validPracticeReceipt } from './practice-recap';
 
 type Stamp = { sessionId: string; version: number; updatedAt: string; finishedAt: string | null; route: string; editId: string };
-type Plan = { textbookId:string|null; newWordsPerDay:number; paceWithReviews:boolean };
+type Plan = { textbookId:string|null; newWordsPerDay:number; paceWithReviews:boolean; reviewLimitPerDay?:number };
 type Index = { childId: string; open: Stamp[]; recent: Stamp[]; plan?: Plan };
 type Detail = Stamp & { childId: string; state: PracticeDraft; packet: PracticePacket; result?: SessionResult };
 type Ack = Pick<Stamp, 'sessionId' | 'version' | 'updatedAt'>;
@@ -192,7 +192,8 @@ export async function beforeSubmit(profile: PracticeProfile, route: string, draf
 export type ContinuityResult = { status:SyncStatus; settled:boolean; plan?:Plan };
 export function changedPlan(plan?: Plan, displayed?: Partial<Plan> | null) {
   return !!plan && !!displayed && (plan.textbookId !== displayed.textbookId ||
-    plan.newWordsPerDay !== displayed.newWordsPerDay || plan.paceWithReviews !== displayed.paceWithReviews);
+    plan.newWordsPerDay !== displayed.newWordsPerDay || plan.paceWithReviews !== displayed.paceWithReviews ||
+    (plan.reviewLimitPerDay!==undefined && plan.reviewLimitPerDay!==displayed.reviewLimitPerDay));
 }
 export async function refreshContinuity(profile: PracticeProfile, track?: string): Promise<ContinuityResult> {
   const result: ContinuityResult = {status:'skipped',settled:false};

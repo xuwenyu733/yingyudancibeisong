@@ -9,7 +9,7 @@ const AREAS = { garden: '示范花园', kitchen: '小屋厨房', lab: '科学观
 
 export function createRoomLanguageView({
   container, activity, accountKey, childId, onEvidence, onClose, household, onPostcard,
-  lightOnly = false, closeLabel = '回到小屋', onProgress,
+  lightOnly = false, closeLabel = '回到小屋', onProgress, onSaveState,
 }) {
   if (!isRoomLesson(activity)) throw new TypeError('Unknown room language task');
   const doc = container.ownerDocument;
@@ -42,7 +42,9 @@ export function createRoomLanguageView({
   function newState() {
     return createRoomLessonState(activity, createRequestId(win.crypto), Date.now());
   }
-  let state = loadState() || newState();
+  let lastSaved=null,divergent=false;
+  try{if(storageKey)lastSaved=win.localStorage.getItem(storageKey);}catch{}
+  let state=parseRoomLessonState(lastSaved,activity)||newState();
   let old = roomLessonExpired(state),storyControl=null;
   let audio = null, utterance = null, audioTimer = 0, audioSerial = 0, playingReview = null;
   let ready = false, disposed = false, showTranscript = false, showCue = false, flash = null;
@@ -89,15 +91,14 @@ export function createRoomLanguageView({
   const next = button('下一步', () => nextStep(), tasks, 'room-language-next');
   const footer = node('footer', null, shell, 'room-language-footer');
   const saveNote = node('p', '', footer);
-  const saveAgain = button('再次保存进度',()=>{
-    const other=loadState();
-    if(other && JSON.stringify(other)!==lastSaved && JSON.stringify(other)!==JSON.stringify(state)){
-      saveNote.textContent='另一页已有新进度，请先在那一页核对。当前答案仍在本页。';
-      return;
-    }
+  saveNote.setAttribute('role','status');
+  const saveAgain=button('再次保存进度',()=>{
     persist();updateSaveNote();
+    if(!saveFailed){
+      saveNote.textContent='练习进度已保存在这台设备。';
+      if(ended())revealControl(resultTitle);else if(answered())revealControl(next);else revealControl(speak);
+    }
   },footer);
-  let lastSaved=JSON.stringify(loadState());
   const lastReview=node('details',null,footer);
   let repeated=0;
   const done = node('div', null, shell, 'room-language-done');
@@ -126,7 +127,7 @@ export function createRoomLanguageView({
       }
       if(!same)return;
       status.textContent=recall.done?(recall.first?'第一遍就认出了 ':'改对了，读一遍 ')+task.spelling+'。':'再想想“'+task.meaning+'”怎么说。';
-      if(saveFailed)status.textContent+=' 设备空间不足，这次只在当前页面保留。';
+      if(saveFailed)status.textContent+=' 这次进度只保留在本页。';
     };
     for(const option of task.choices){
       const choice=button(option,()=>{
@@ -164,6 +165,7 @@ export function createRoomLanguageView({
   if (household) button(household.label, household.run, finishActions);
   if (onPostcard) button('做一张双语明信片', onPostcard, finishActions);
   const restart = button('再练一次', () => {
+    if(syncFromOtherTab()||!canLeave())return;
     old=false;
     const previous=state.steps.map(item=>item.stepId);
     state = newState();
@@ -222,19 +224,39 @@ export function createRoomLanguageView({
     reading.append(status);
   }
   function persist() {
-    if (!storageKey) { saveFailed = true; return; }
-    try { const raw=JSON.stringify(state);win.localStorage.setItem(storageKey, raw);lastSaved=raw;saveFailed = false; }
-    catch { saveFailed = true; }
+    if(!storageKey){saveFailed=true;return;}
+    try{
+      const storage=win.localStorage,raw=JSON.stringify(state),before=storage.getItem(storageKey);
+      if(before!==lastSaved&&before!==raw){
+        // This check also covers automatic progress writes after a failed save.
+        // Never recreate an erased lesson or overwrite a different tab's work.
+        divergent=true;saveFailed=true;return;
+      }
+      if(before!==raw)storage.setItem(storageKey,raw);
+      if(storage.getItem(storageKey)!==raw)throw new Error();
+      lastSaved=raw;divergent=false;saveFailed=false;
+    }catch{saveFailed=true;}
+  }
+  function hasUnsentProgress(){
+    return saveFailed&&Boolean(state.actionIndex||state.steps.length||state.firstMiss||state.assisted||state.previous?.length);
+  }
+  function canLeave(){
+    if(!hasUnsentProgress())return true;
+    const leave=win.confirm?.('这次练习的进度还没有保存在设备上。选择取消可以留下来再存一次。确定离开吗？');
+    if(!leave){updateSaveNote();revealControl(saveAgain);}
+    return Boolean(leave);
   }
   function updateSaveNote() {
-    saveAgain.hidden=!saveFailed;
-    saveNote.textContent = saveFailed
-      ? '当前设备无法保存进度，关闭前请先完成。'
-      : '练习进度保存在这台设备。示范道具不消耗材料。';
+    saveAgain.hidden=!saveFailed||!storageKey;
+    saveNote.textContent = !saveFailed?'练习进度保存在这台设备。示范道具不消耗材料。':
+      divergent?'另一页的进度已变化，本页不会覆盖它。请先核对。':
+      storageKey?'进度只在本页，离开可能丢失。可腾出空间再保存。':'这是临时练习，离开后不会保留进度。';
+    footer.dataset.unsaved=String(saveFailed);
+    onSaveState?.(saveFailed?saveNote.textContent:'');
   }
   function emitEvidence() {
     const evidence = roomLessonEvidence(state, childId);
-    if (!evidence||old||roomLessonExpired(state)) return;
+    if (!evidence||old||divergent||roomLessonExpired(state)) return;
     try { onEvidence?.(evidence); } catch { /* Reopening the completed attempt can send the same receipt again. */ }
   }
   function setView(nextView) {
@@ -524,7 +546,7 @@ export function createRoomLanguageView({
       });
       if(old){
         resultIntro.textContent='这组练习开始已超过 90 天，仅供回顾，不会重复记入周报。请开始新练习。';
-        saveNote.textContent='已做过的句子可以继续听读。';
+        if(!saveFailed)saveNote.textContent='已做过的句子可以继续听读。';
       }
       showFocus();
       showReading();
@@ -569,7 +591,8 @@ export function createRoomLanguageView({
     if (saveFailed) return false;
     const latest = loadState();
     if (!latest || JSON.stringify(latest) === JSON.stringify(state)) return false;
-    state = latest;lastSaved=JSON.stringify(state);
+    state=latest;
+    try{lastSaved=win.localStorage.getItem(storageKey);}catch{saveFailed=true;}
     old=roomLessonExpired(state);
     resetStep();
     render();
@@ -614,12 +637,22 @@ export function createRoomLanguageView({
   }
 
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) stopAudio(); }, listen);
-  win.addEventListener('storage', (event) => { if (event.key === storageKey) syncFromOtherTab(); }, listen);
+  win.addEventListener('beforeunload',event=>{
+    if(hasUnsentProgress()){event.preventDefault();event.returnValue='';}
+  },listen);
+  win.addEventListener('storage',event=>{
+    if(event.key!==storageKey&&event.key!==null)return;
+    if(event.newValue===null&&lastSaved!==null){
+      divergent=true;saveFailed=true;updateSaveNote();return;
+    }
+    syncFromOtherTab();
+  },listen);
   persist();
   restoreControls();
   render();
   if (ended()) emitEvidence();
   return {
+    canLeave,
     dispose() {
       if (disposed) return;
       disposed = true;

@@ -49,6 +49,8 @@ export function useDailyGoal(
     }
   }
   const goal = ref(10);
+  const reviewLimit = ref(40);
+  const reviewLabels = Array.from({length:41},(_,i)=>i?i+' 题':'0 题 · 只巩固');
   const pacing = ref(false);
   const goalSaving = ref(false);
   const goalMessage = ref('');
@@ -61,18 +63,24 @@ export function useDailyGoal(
   const reviewSummary = computed(() => {
     const stats = load.value;
     if (!stats) return '';
-    const available = Math.max(0, stats.reviewLimit - stats.reviewed);
+    const proposed=current()?.reviewLimitPerDay===undefined?stats.reviewLimit:reviewLimit.value;
+    const available = Math.max(0, proposed - stats.reviewed);
+    if(!proposed)return '暂停安排计分复习。已完成的 '+stats.reviewed+' 题会保留，还能自主巩固。';
     const pending = stats.due > available
       ? (available ? '今天还能复习 ' + available + ' 个，另有 ' : '今天复习已完成，还有 ') + (stats.due - available) + ' 个顺延。'
       : stats.due ? '今天还有 ' + stats.due + ' 个词待复习。' : '今天没有待复习的词。';
-    return pending + (stats.scheduledTomorrow ? '明天已排 ' + stats.scheduledTomorrow + ' 个。' : '明天暂未安排复习。');
+    return '今天已计入 '+stats.reviewed+' 题。'+pending + (stats.scheduledTomorrow ? '明天另有 ' + stats.scheduledTomorrow + ' 个词到期。' : stats.due>available?'':'明天暂时没有新到期的词。');
   });
   const goalChanged = computed(() => goal.value !== (current()?.newWordsPerDay ?? 10) ||
+    reviewLimit.value !== (current()?.reviewLimitPerDay ?? 40) ||
     pacing.value !== !!current()?.paceWithReviews);
   const goalPreview = computed(() => {
     const stats = load.value;
     if (!stats) return '';
+    if(current()?.reviewLimitPerDay!==undefined && stats.reviewLimit!==reviewLimit.value)
+      return reviewLimit.value===current()?.reviewLimitPerDay?'正在核对新建议。':'保存后按新的复习上限计算建议。';
     const proposed = Math.min(goal.value, Math.max(stats.capacity, stats.introduced));
+    if (!proposed && stats.due) return '今天的建议是先复习，不主动安排新词。';
     if (stats.introduced >= proposed) return '今天已学 ' + stats.introduced + ' 个新词，不再自动加量。';
     return '今天建议学 ' + proposed + ' 个新词' + (stats.introduced ? '，已学 ' + stats.introduced + ' 个。' : '。');
   });
@@ -84,26 +92,30 @@ export function useDailyGoal(
     goalSaving.value = false;
     goalMessage.value = '';
     goal.value = child?.newWordsPerDay ?? 10;
+    reviewLimit.value = child?.reviewLimitPerDay ?? 40;
     pacing.value = !!child?.paceWithReviews;
   }
   function applyRemoteGoal(source:Child,discard=false) {
     const child=current();
     if(!child || child.id!==source.id || goalSaving.value) return;
-    const changed = source.newWordsPerDay !== child.newWordsPerDay || source.paceWithReviews !== child.paceWithReviews;
+    const changed = source.newWordsPerDay !== child.newWordsPerDay || source.paceWithReviews !== child.paceWithReviews ||
+      (source.reviewLimitPerDay!==undefined && source.reviewLimitPerDay!==child.reviewLimitPerDay);
     if (!discard && !changed) return;
     if (!discard && goalChanged.value) {
       goalConflict.value = true;
       changedElsewhere.value = '另一台设备已设为每天 ' + (source.newWordsPerDay ?? 10) + ' 词，' +
-        (source.paceWithReviews ? '已开启' : '未开启') + '复习预留。你当前选择的是 ' + goal.value + ' 词。';
+        (source.paceWithReviews ? '已开启' : '未开启') + '复习预留。你当前选择的是 ' + goal.value + ' 词。'+
+        (source.reviewLimitPerDay===undefined?'':'另一台设备的复习上限为 '+source.reviewLimitPerDay+' 题，当前选择为 '+reviewLimit.value+' 题。');
       return;
     }
     child.newWordsPerDay=source.newWordsPerDay;
+    if(source.reviewLimitPerDay!==undefined)child.reviewLimitPerDay=source.reviewLimitPerDay;
     child.paceWithReviews=source.paceWithReviews;
     resetGoal(child);
   }
   // Only refresh this child's goal and report. Another tab must not erase a
   // parent's unsaved change, family credentials or reminder preferences.
-  async function refreshGoal(discard = false) {
+  async function refreshGoal(discard = false, afterSave = false) {
     const owner = scope.start(), child = current();
     if (!owner || !child || child.id !== owner.childId || goalSaving.value) return;
     const request = ++revision;
@@ -114,7 +126,8 @@ export function useDailyGoal(
       weekly.value = fresh;
       applyRemoteGoal(fresh.child, discard);
     } catch (error) {
-      if (request === revision && scope.current(owner)) goalMessage.value = '未能读取最新目标。' + errorMessage(error);
+      if (request === revision && scope.current(owner)) goalMessage.value =
+        (afterSave?'目标已保存，复习统计暂未刷新。':'未能读取最新目标。') + errorMessage(error);
     }
   }
   function checkDay() {
@@ -156,6 +169,12 @@ export function useDailyGoal(
       goalMessage.value = '';
     }
   }
+  function pickReviewLimit(value:number){
+    if(!goalSaving.value && current()?.reviewLimitPerDay!=null && Number.isInteger(value) && value>=0 && value<=40){
+      reviewLimit.value=value;
+      goalMessage.value='';
+    }
+  }
   function togglePacing() {
     if (!goalSaving.value && scope.start()) {
       pacing.value = !pacing.value;
@@ -168,21 +187,26 @@ export function useDailyGoal(
     if (!owner || !child || child.id !== owner.childId || goalSaving.value || goalConflict.value || !goalChanged.value) return;
     revision++;
     const enabled = pacing.value !== !!child.paceWithReviews ? pacing.value : undefined;
+    const withReview=child.reviewLimitPerDay!==undefined && child.paceWithReviews!==undefined;
+    const changedLimit=withReview && child.reviewLimitPerDay!==reviewLimit.value;
     goalSaving.value = true;
     goalMessage.value = '';
     try {
       const previous = child.paceWithReviews === undefined ? undefined : {
         newWordsPerDay: child.newWordsPerDay ?? 10, paceWithReviews: child.paceWithReviews,
       };
-      const saved = await updateDailyGoal(child.id, goal.value, enabled, previous);
+      const saved = await updateDailyGoal(child.id, goal.value, enabled, previous,
+        withReview ? {reviewLimitPerDay:reviewLimit.value,expectedReviewLimitPerDay:child.reviewLimitPerDay!} : undefined);
       if (!scope.current(owner) || current()?.id !== child.id) return;
       if (saved.id !== child.id || saved.newWordsPerDay !== goal.value ||
+          (withReview && saved.reviewLimitPerDay!==reviewLimit.value) ||
           (enabled !== undefined && saved.paceWithReviews !== enabled)) throw new Error('目标没有保存，请重新加载。');
       child.newWordsPerDay = saved.newWordsPerDay;
+      if(saved.reviewLimitPerDay!==undefined)child.reviewLimitPerDay=saved.reviewLimitPerDay;
       child.paceWithReviews = saved.paceWithReviews;
       pacing.value = !!saved.paceWithReviews;
-      goalMessage.value = child.nickname + '的每日目标已更新' +
-        (pacing.value ? '，首页会为复习留时间。' : '为 ' + goal.value + ' 个新词。');
+      goalMessage.value = child.nickname + '的每日目标已更新，' + goal.value + ' 个新词'+
+        (withReview?'，复习最多计入 '+reviewLimit.value+' 题':'')+'。'+(pacing.value?'首页会为复习留时间。':'');
       notifyPlanChange();
     } catch (error) {
       if (!scope.current(owner)) return;
@@ -191,8 +215,9 @@ export function useDailyGoal(
     } finally {
       if (scope.current(owner)) goalSaving.value = false;
     }
+    if(changedLimit && scope.current(owner) && !goalChanged.value && !goalConflict.value)void refreshGoal(false,true);
   }
-  return { goal, goalLabels, pacing, goalSaving, goalMessage, goalChanged, reviewSummary, goalPreview,
+  return { goal, goalLabels, reviewLimit,reviewLabels,pickReviewLimit,pacing, goalSaving, goalMessage, goalChanged, reviewSummary, goalPreview,
     confirmLeave, askingLeave, decideLeave, applyRemoteGoal, changedElsewhere,
     goalConflict, refreshGoal, resetGoal, watchGoal, unwatchGoal, pickGoal, togglePacing, saveGoal };
 }

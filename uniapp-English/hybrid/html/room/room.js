@@ -68,6 +68,7 @@ export function mountRoom(options={}) {
   if(options.initialPoints!==undefined&&(!Number.isSafeInteger(options.initialPoints)||options.initialPoints<0))throw roomError('INVALID_POINTS','初始积分必须为非负整数');
   if(options.loadTimeoutMs!==undefined&&(!Number.isFinite(options.loadTimeoutMs)||options.loadTimeoutMs<=0))throw roomError('INVALID_TIMEOUT','加载超时必须为正的有限毫秒数');
   const doc=canvas.ownerDocument,win=doc.defaultView;
+  const nameHost=uiRoot||(options.visitMode?.role==='guest'?canvas.closest?.('.pet-room-view'):null);
   const quality={...resolveQuality(options.quality||'auto',{coarsePointer:win.matchMedia?.('(pointer: coarse)')?.matches,deviceMemory:win.navigator.deviceMemory,devicePixelRatio:win.devicePixelRatio})};
   // 空闲省电（清单106）：静止无操作时自动降到低帧率，任意手指/键盘交互立刻恢复流畅。动态生效、可回退。
   let idleSince=win.performance.now(),idleFps=false;
@@ -94,7 +95,7 @@ export function mountRoom(options={}) {
   const companionStore=createCompanionStore({adapter:roomStorage,key:storageKey+COMPANION_SUFFIX});
   const motionQuery=win.matchMedia?.('(prefers-reduced-motion: reduce)');
   let reducedMotion=!!motionQuery?.matches;
-  let activities=null,feel=null,fx=null,ceremony=null,lastTouched=0,lastIdleCheck=0,returnVisit=null,nightActive=false,nightChecked=0,ritualPoints=[],lastHiddenAt=0,giftTimer=0,lastSnore=0,pendingVoiceGreeting=true;
+  let activities=null,feel=null,fx=null,ceremony=null,lastTouched=0,lastIdleCheck=0,returnVisit=null,nightActive=false,nightChecked=0,ritualPoints=[],lastHiddenAt=0,storyTimer=0,giftTimer=0,lastSnore=0,pendingVoiceGreeting=true;
   const voice=createPetVoice({win,eventTarget:doc});
   let play=null,creative=null;
   const lastLandTimes=new Map();
@@ -130,7 +131,7 @@ export function mountRoom(options={}) {
   function pulseLamp(){if(!reducedMotion){glowPulseUntil=Date.now()+1200;glowPulsePeak=.9;}}
   // 间歇强化（清单45）：不定时轻轻鼓励一句，保持陪伴感（概率低、间隔长，不打扰）。
   let lastCheer=0;
-  feel=createCompanionScene({THREE,scene,doc,screenName:!!uiRoot,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
+  feel=createCompanionScene({THREE,scene,doc,screenName:!!nameHost,allowPublicGrowth:options.visitMode?.role==='guest',getActor:()=>actor,getFurniture:()=>furniture,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion});
   creative=createCreativeScene({THREE,scene,doc,getSize:()=>({width:roomTier.width,depth:roomTier.depth})});
   play=createPlayScene({THREE,scene,doc,getActor:()=>actor,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),getFurniture:()=>furniture,canVisit:point=>insidePetBounds(point,bounds)&&!insideObstacle(point.x,point.z),reducedMotion,onEvent:(type,detail)=>notify(type,detail)});
   ceremony=createMovingCeremony({scene,camera,root:uiRoot,getFurniture:()=>furniture,reducedMotion,onFinish:()=>{if(!disposed)resize({preserveFocus:true});}});
@@ -162,7 +163,7 @@ export function mountRoom(options={}) {
   for(const id of Object.keys(WATER_TARGETS)){const root=furniture.get(id);if(!root)continue;root.userData.interaction='water';root.userData.waterTargetId=id;interactive.push(root);}
   const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),-.09),pointerTarget=new THREE.Vector3();
   let liveVisitors=[],visitInteractions=null,remoteOwnerPet=null,greetingYaw=null;
-  const visitorActors=createVisitorScene({scene,doc,reducedMotion,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canStand:(x,z)=>insidePetBounds({x,z},bounds)&&!insideObstacle(x,z),getOwner:()=>visitInteractions?.ownerState(),planPath:(from,to,action)=>visitInteractions?.path(from,to,action),resolveAction:(action,from,guest)=>visitInteractions?.resolveAction(action,from,guest),onAction:visitorAction});
+  const visitorActors=createVisitorScene({scene,doc,labelHost:nameHost,selfId:options.visitMode?.selfPublicId,ownerPosition:()=>actor?.root.visible?actor.root.position:null,reducedMotion,getSize:()=>({width:roomTier.width,depth:roomTier.depth}),canStand:(x,z)=>insidePetBounds({x,z},bounds)&&!insideObstacle(x,z),getOwner:()=>visitInteractions?.ownerState(),planPath:(from,to,action)=>visitInteractions?.path(from,to,action),resolveAction:(action,from,guest)=>visitInteractions?.resolveAction(action,from,guest),onAction:visitorAction});
   function visitorAction(phase,action,guest){
     visitInteractions?.actionEvent(phase,action,guest);
     if(!reducedMotion||phase!=='playing'||action?.kind!=='greet')return;
@@ -204,9 +205,9 @@ export function mountRoom(options={}) {
       metrics:{fps:Math.round(fps),triangles:renderer?.info.render.triangles||0,drawCalls:renderer?.info.render.calls||0,quality:quality.profile,maxPixelRatio:quality.maxPixelRatio,autoDowngraded:quality.autoDowngraded||false,presentationPaused,renderCount}};
   }
   function getShop(){
-    const account=economy.getState();
+    const account=economy.getShopState();
     return {balance:account.balance,studyStyle:account.studyStyle,presetNotices:[...presetNotices],owned:account.owned,stored:account.stored||[],roomLevel:account.roomLevel,maxRoomLevel:account.maxRoomLevel,roomName:roomTier.name,width:roomTier.width,depth:roomTier.depth,
-      catalog:SHOP_CATALOG,storageCatalog:[...inventoryCatalog(account.owned),...giftCatalog(companionStore.getState().rewards).filter(item=>account.owned.includes(item.sku))],pets:account.pets,appearance:account.appearance,wallPaints:WALL_PAINTS,totalSpent:account.totalSpent,tiers:ROOM_TIERS,nextTier:account.nextTier,busy:commerceBusy||!!options.economyService?.busy,valid:account.valid,error:account.error,
+      catalog:SHOP_CATALOG,storageCatalog:[...inventoryCatalog(account.owned),...giftCatalog(companionStore.getRewards()).filter(item=>account.owned.includes(item.sku))],pets:account.pets,appearance:account.appearance,wallPaints:WALL_PAINTS,totalSpent:account.totalSpent,tiers:ROOM_TIERS,nextTier:account.nextTier,busy:commerceBusy||!!options.economyService?.busy,valid:account.valid,error:account.error,
       // v2.17/F4：心愿目标等商店个性化设置按 storageKey 独立存取。
       storageKey};
   }
@@ -404,7 +405,9 @@ function resize({preserveFocus=false}={}) {
     // Fit the camera to the actual gap between furniture and tools. Both
     // picking and rendering keep using the same unscaled canvas coordinates.
     const editor=controlRect('[data-room-control="decoration-panel"]');
-    if(editor && editor.right<=storage.left+1){
+    // A wide tray also spans beneath the inspector on desktop. Reserve the
+    // left column there too, instead of fitting the left wall behind it.
+    if(editor && (editor.right<=storage.left+1||editor.right+padding<w*.53)){
       left=Math.max(left,editor.right+padding);
     }else if(editor && editor.bottom+padding+48<bottom && editor.right>w*.5){
       top=Math.max(top,editor.bottom+padding);
@@ -494,6 +497,8 @@ function renderScene(){
     &&lifecycle==='ready'&&!decoration?.active&&!decoration?.pending&&!studio.getTrial()&&!ceremony?.active;
   drawScene(renderer,camera,cache);
   updatePetLabel();
+  if(visitorActors.count)visitorActors.projectLabels(camera,preTrialView||decoration?.active?null:fittedView,
+    petLabel&&!petLabel.hidden?{x:labelX,y:labelY,half:labelHalfWidth}:null);
   renderCount++;
   return true;
 }
@@ -501,6 +506,7 @@ function capturePoster(){
   return renderSurface?.capture()||false;
 }
 function captureRoomPhoto({pose='front'}={}){
+  if(options.visitMode?.role==='guest')return {ok:false,message:'回到自己的小屋后再拍明信片吧。'};
   if(disposed||lifecycle!=='ready'||!['front','tilt','hop'].includes(pose))return {ok:false,message:'房间准备好后再拍照吧'};
   const face=actor?.facing,rotation=face?.rotation.clone(),position=face?.position.clone();
   if(!renderer||renderer.getContext().isContextLost())return {ok:false,message:'画面正在恢复，等一下再拍吧。'};
@@ -521,7 +527,9 @@ function captureRoomPhoto({pose='front'}={}){
     lens.top=center.y+scale*270;lens.bottom=center.y-scale*270;
     lens.updateProjectionMatrix();
     renderer.setDrawingBufferSize(960,540,1);
-    drawScene(renderer,lens,false);
+    // Postcards and published images only include the owner's room.
+    // Never bake a visiting child's public name or pet into a saved copy.
+    visitorActors.withoutVisitors(()=>drawScene(renderer,lens,false));
     if(renderer.getContext().isContextLost())return {ok:false,message:'画面正在恢复，等一下再拍吧。'};
     const context=photo.getContext('2d');context.fillStyle='#f5efdf';context.fillRect(0,0,960,540);context.drawImage(canvas,0,0);
     paintPhotoName(context,lens);
@@ -590,31 +598,41 @@ function applyLightingLerp(){
   }catch{/* 光照过渡失败不影响主流程 */}
 }
 function capturePosterIfPaused(){if(presentationPaused)capturePoster();}
+let petPats=0;
 function getCompanion(){
   const saved=companionStore.getState(),p=profile.getState(),account=economy.getState();
-  const nightVisit=(saved.visitDates||[]).some(date=>{const h=date?new Date(date+'T00:00:00'):null;return h&&!Number.isNaN(h.getTime())&&(h.getHours()>=22||h.getHours()<6);});
-  const statsForHiddenAchievements=()=>({streakDays:p.streakDays||0,nightVisit,nightSight:nightVisit,pets:account.pets.owned.length+new Set(account.owned).size});
+  const nightVisit=[saved.firstVisit,saved.lastVisit].some(stamp=>{
+    if(!stamp||!stamp.includes('T'))return false;
+    const when=new Date(stamp),hour=options.economyService?new Date(+when+28800000).getUTCHours():when.getHours();
+    return hour>=22||hour<6;
+  });
+  const visits=growthFor(saved);
+  const statsForHiddenAchievements={streakDays:p.streakDays||0,nightVisit,pets:petPats};
   const preview=key=>new URL(`./assets/products/previews/${key}.png`,import.meta.url).href;
-  const owned=new Set([...BUILTIN_STORAGE.map(item=>item.id),...account.owned]);
+  const owned=new Set([...BUILTIN_STORAGE.map(item=>item.id),...account.owned.map(itemBaseSku)]);
   const catalogue=[...new Map([...STORAGE_CATALOG,...SHOP_CATALOG].map(item=>[item.sku||item.id,item])).values()];
   const year=new Date().getFullYear(),giftEntries=[...new Map([{id:'secret-star',name:'星光口令摆件',kind:'star'},{id:`pumpkin-${year}`,name:'节日南瓜灯',kind:'pumpkin'},{id:`lantern-${year}`,name:'新年心愿灯笼',kind:'lantern'},...saved.rewards].map(item=>[item.id,item])).values()];
   const memories={...saved.memories},gifts=giftEntries.map(item=>{const sku=giftSku(item),reward=saved.rewards.find(reward=>reward.id===item.id);if(reward)memories[sku]=saved.memories[item.id]||{at:reward.at||null,by:'小主人',source:'gift'};return {sku,name:item.name,owned:!!reward,image:giftPreview(item.kind),expired:!!reward?.expiresAt&&Date.parse(reward.expiresAt)<=Date.now()};});
   const furnitureCatalog=[...STORAGE_CATALOG,...giftCatalog(saved.rewards)];
-  const companionShape={...saved,rewards:saved.rewards.map(item=>({...item,sku:giftSku(item)})),memories,ownerName:p.name||'',garden:{flowers:Math.floor(saved.learningSeconds/600),stage:saved.learningSeconds>=7200?'开花啦':saved.learningSeconds>=1200?'长高啦':'小芽芽'},growth:growthFor(saved),skins:ACHIEVEMENT_SKINS.map(skin=>({...skin,unlocked:p.badges.includes(skin.id)})),collection:{pets:account.pets.catalog.filter(item=>item.sku===account.pets.active).map(item=>({...item,owned:account.pets.owned.includes(item.sku),image:new URL(`./assets/pets/previews/${item.sku}.png`,import.meta.url).href})),furniture:[...catalogue.map(item=>{const sku=item.sku||item.id;return {...item,sku,owned:owned.has(sku),image:preview(sku)};}),...gifts]},furniture:furnitureCatalog.filter(item=>owned.has(item.sku||item.id)&&!item.expired).map(item=>({id:item.sku?`shop-${item.sku}`:item.id,name:item.name}))};
-  const collection=collectionProgress(account.pets.owned.length+owned.size,1+catalogue.length);
+  const companionShape={...saved,rewards:saved.rewards.map(item=>({...item,sku:giftSku(item)})),memories,ownerName:p.name||'',garden:{flowers:Math.floor(saved.learningSeconds/600),stage:saved.learningSeconds>=7200?'开花啦':saved.learningSeconds>=1200?'长高啦':'小芽芽'},growth:visits,skins:ACHIEVEMENT_SKINS.map(skin=>({...skin,unlocked:p.badges.includes(skin.id)})),collection:{pets:account.pets.catalog.filter(item=>item.sku===account.pets.active).map(item=>({...item,owned:account.pets.owned.includes(item.sku),image:new URL(`./assets/pets/previews/${item.sku}.png`,import.meta.url).href})),furniture:[...catalogue.map(item=>{const sku=item.sku||item.id;return {...item,sku,owned:owned.has(sku),image:preview(sku)};}),...gifts]},furniture:furnitureCatalog.filter(item=>owned.has(item.sku||item.id)&&!item.expired).map(item=>({id:item.sku?`shop-${item.sku}`:item.id,name:item.name}))};
+  // Count only the tiles a child can actually see. Gifts are not sold in
+  // the store and multiple copies of a piece light up a single catalog tile.
+  const progress=items=>collectionProgress(items.filter(item=>item.owned).length,items.length);
+  const pets=progress(companionShape.collection.pets),pieces=progress(companionShape.collection.furniture);
+  const collection=collectionProgress(pets.owned+pieces.owned,pets.total+pieces.total);
   const holiday=nextHoliday();
   const feature=dailyFeature([...STORAGE_CATALOG,...SHOP_CATALOG].map(item=>({sku:item.sku||item.id,name:item.name,description:item.description})),localDate());
   const placedCount=[...furniture.values()].filter(root=>!root.userData.wallHanging).length;
   const mood=roomMood(placedCount,owned.size+account.pets.owned.length);
-  companionShape.daily={holiday,feature,mood,collection:Object.assign(collection,{pets:collectionProgress(account.pets.owned.length,1),furniture:collectionProgress(owned.size,catalogue.length)}),
+  companionShape.daily={holiday,feature,mood,collection:Object.assign(collection,{pets,furniture:pieces}),
     seasonal:seasonalWish(),weekly:weeklyChallenge(),
-    hidden:hiddenAchievements(statsForHiddenAchievements()),
+    hidden:hiddenAchievements(statsForHiddenAchievements),
     preview:previewCalendar(7),fable:monthlyFable(),
-    attachment:attachmentLevel(profile.getState().streakDays||0),
+    attachment:attachmentLevel(visits.days),
     seasonWindow:seasonWindow(),
-    achievementStory:achievementStory((profile.getState().badges||[]).slice()),
+    achievementStory:achievementStory((p.badges||[]).slice()),
     milestones:milestoneMoments(),
-    growthPage:growthPage(new Set(profile.getState().visitDates||[]).size, saved.petName||'伙伴'),
+    growthPage:growthPage(Math.max(0,visits.days-1),saved.petName||'伙伴'),
     fadeOut:fadeOutNotes()};
   return {ok:saved.valid,companion:companionShape,message:saved.error||undefined};
 }
@@ -785,6 +803,7 @@ function triggerInteraction(picked){
   else if(picked?.userData.interaction==='seat')actor.toggleSeat(picked.userData.seatId||'sofa');
   else if(picked?.userData.interaction==='water')actor.requestWater(picked.userData.waterTargetId||'floor-pot');
   else if(actor.root&&raycaster.intersectObject(actor.root,true)[0]){
+    petPats=Math.min(10,petPats+1);
     // 点中宠物：白天哼一小段歌 + 轻轻蹭一下（清单46）；夜里则讲晚安小故事（清单89）。
     if(nightActive){
       const lines=bedtimeStory((Date.now()&0xffff)>>>0);fx?.say(lines.join(' '),6400);vibrate(14);feel?.setNight?.(true);
@@ -851,12 +870,12 @@ const namePlate=doc.createElement('div');namePlate.className='pet-room-nameplate
 namePlate.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:998;pointer-events:none;padding:6px 16px;border-radius:14px;background:rgba(255,250,240,.9);color:#5b4636;font:700 15px/1.1 system-ui,sans-serif;box-shadow:0 3px 14px rgba(0,0,0,.16);white-space:nowrap;';
 (doc.body||doc.documentElement).appendChild(namePlate);
 // Only the 3D anchor moves. Draw the name at native text resolution in the viewport.
-const petLabel=uiRoot?doc.createElement('span'):null;
+const petLabel=nameHost?doc.createElement('span'):null;
 const namePoint=new THREE.Vector3();
 let labelHalfWidth=0,labelX=null,labelY=null;
 if(petLabel){
   petLabel.className='pet-screen-label';petLabel.hidden=true;
-  uiRoot.appendChild(petLabel);
+  nameHost.appendChild(petLabel);
 }
 function projectPetName(lens){
   const anchor=feel?.nameAnchor;
@@ -925,13 +944,19 @@ win.addEventListener('keydown',e=>{
   if(controlKeys.includes(e.code)){
     e.preventDefault();keys.add(e.code);
     if(e.code==='Enter'||e.code==='NumpadEnter'){
-      if(presentationPaused||studio.getTrial())return;
+      if(e.repeat||presentationPaused||studio.getTrial())return;
       if(hintTarget&&furniture.get(hintTarget.name)===hintTarget)void interactFurniture(hintTarget.name);
       else triggerInteraction(null);
       return;
     }
+    if(!e.repeat&&!commerceBusy&&!studio.getTrial()){
+      visitInteractions?.cancel();
+      activities?.cancel('keyboard');
+    }
     if(e.code==='Space'&&actor&&['walking','approaching','watering'].includes(actor.state)){
-      actor.desiredSeated=false;actor.ctrl.stop();actor.path=[];
+      actor.desiredSeated=false;actor.pendingPoint=null;actor.guideSeat=null;
+      actor.seatId=null;actor.pendingSeatId=null;actor.pendingWater=false;actor.waterTarget=null;
+      actor.ctrl.stop();actor.path=[];
       if(actor.state==='watering'){actor.pendingWater=false;actor.facing.rotation.x=0;actor.root.position.y=.09;actor.pose?.setWatering?.(0);}
       actor.setState('idle');
     }
@@ -1006,7 +1031,7 @@ function prepareDecoration() {
   if(presentationPaused)setPresentationPaused(false);schedule();
   resetSway();
   keys.clear();down=null;if(decorationReady){decorationReady(false);decorationReady=null;}if(!actor)return false;
-  actor.desiredSeated=false;actor.pendingPoint=null;actor.pendingSeatId=null;actor.pendingWater=false;
+  actor.desiredSeated=false;actor.pendingPoint=null;actor.pendingSeatId=null;actor.pendingWater=false;actor.waterTarget=null;actor.guideSeat=null;
   if(['walking','approaching','watering'].includes(actor.state)){actor.ctrl.stop();actor.path=[];actor.seatId=null;actor.facing.rotation.x=0;actor.pose?.setWatering?.(0);actor.setState('idle');}
   const pet=actor;
   function standClear(){
@@ -1468,6 +1493,9 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   const LEVEL_NAMES=['小小学员','勤奋学员','小小学者','进阶学员','进阶学者','优秀学员','优秀学者','资深学员','资深学者','卓越学员','卓越学者','学者新星','学者之星','学院之星','小小讲师','青年讲师','资深讲师','学者导师','学院导师','荣誉导师'];
   // 本地“今天”可以指定 IANA 时区（如 'Asia/Shanghai' 或 'UTC'），缺省用设备本地时区。
   const localDate=()=>{
+    // Online stamps, makeup quotas and rewards are settled by the server on
+    // the Beijing calendar. An offline host can still select its own zone.
+    if(options.economyService)return new Date(Date.now()+8*3600000).toISOString().slice(0,10);
     const tz=options?.timeZone;
     if(typeof tz==='string'&&tz.trim()){
       try{
@@ -1539,6 +1567,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       levelBadges:BADGE_TIERS.map(item=>({...item,unlocked:p.level>=item.minLevel,acquiredAt:p.levelBadgeAcquiredAt?.[item.id]||null})),
       balance:economy.getState().balance,valid:p.valid,error:p.error,unlocked:awarded.unlocked||[],
       makeups:monthKey(p.makeups,today),makeupCost:MAKEUP_COST,
+      calendarZone:options.economyService?'Asia/Shanghai':options.timeZone||'local',
     }};
   }
   function checkIn(){if(options.economyService)return options.economyService.execute({type:'check-in'});
@@ -1560,10 +1589,12 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   }
   // 补签卡（v2.7/batch1）：花 100 积分补上“昨天”的签到缺口（不发经验/积分，每月限 3 次）。
   const MAKEUP_COST=100;
-  function makeUpCheckIn(){if(options.economyService)return options.economyService.execute({type:'makeup-check-in'});
+  function makeUpCheckIn(expectedDate){
+    if(options.economyService)return options.economyService.execute({type:'makeup-check-in',target:expectedDate??previousDay(localDate())});
     if(disposed||lifecycle!=='ready')return tradeFailure('NOT_READY','房间尚未就绪');
     const today=localDate(),target=previousDay(today);
     if(!target)return {ok:false,code:'INVALID_DATE',message:'无法计算补签日期'};
+    if(expectedDate!==undefined&&expectedDate!==target)return tradeFailure('MAKEUP_DAY_CHANGED','已经跨天了，请重新查看要补签的日期。');
     const before={profile:profile.getState(),economy:economy.getState()};
     const invalid=[before.profile,before.economy].find(state=>state.valid===false);
     if(invalid)return tradeFailure(invalid.error?.code||'INVALID_STATE',invalid.error?.message||'存档暂时无法读取，请先恢复存档');
@@ -1704,7 +1735,7 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
     if(actor)disposeCharacter(actor.character);
   }
   function dispose(preserveError=false){
-    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearInterval(giftTimer);voice.dispose();cancelFrame();
+    if(disposed)return;disposed=true;events.abort();loadAbort.abort();win.clearTimeout(initTimer);cancelBackup();win.clearTimeout(storyTimer);win.clearInterval(giftTimer);voice.dispose();cancelFrame();
     resumeInitialization=null;
     uiRoot?.removeAttribute('data-pet-focus');
     resizeObserver?.disconnect();trialObserver?.disconnect();petLabel?.remove();intersectionObserver?.disconnect();keys.clear();down=null;hint.remove();namePlate.remove();
@@ -1793,20 +1824,23 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
   function visibility(){
     releaseKeys();
     if(doc.hidden||!canvasVisible||lifecycle!=='ready')viewPinch.cancel();
-    if(doc.hidden)lastHiddenAt=Date.now();
+    if(doc.hidden){lastHiddenAt=Date.now();win.clearTimeout(storyTimer);}
     else if(options.visitMode?.role!=='guest'&&lastHiddenAt&&Date.now()-lastHiddenAt>30*60000&&lifecycle==='ready'){lastHiddenAt=0;pendingVoiceGreeting=true;returnVisit=options.economyService||options.visitMode?.role==='guest'?{returning:false,gift:null}:companionStore.visit();if(returnVisit.gift)companionStore.remember(returnVisit.gift.id,profile.getState().name||'小主人','gift');syncCompanion();if(!nightActive&&options.visitMode?.role!=='guest'){fx?.say(returnVisit.gift?'{owner}，回来啦！我找到一颗星星，送你的～':'{owner}，你回来啦！刚刚想起你呢～');if(returnVisit.gift)feel?.fetchGift(returnVisit.gift);else feel?.react('nuzzle');
-        // 小客人留言（清单69）：非礼物归来时，约三分之一概率留一张温柔纸条，用于编故事。
-        // 这项设置只限制每日收到的好友留言。
-        if(!returnVisit.gift){
-          const state=companionStore.getState(),friendLimit=state.homeFriendLimit||2;
-          const friendNames=Array.isArray(state.friendNames)?state.friendNames:[];
-          // v2.24 · 好友白名单：来访者从名单里挑登记的好朋友；偶尔来位没登记的小朋友，证明"陌生人进不来"。
-          const strangerPool=['阿乐','小满','琪琪','糖糖'];
-          const stranger=friendNames.length&&((Date.now()>>>2)%5===0);
-          const visitor=stranger?strangerPool[(Date.now()>>>3)%strangerPool.length]:friendNames[(Date.now()>>>5)%Math.max(1,friendNames.length)];
-          const entrance=friendEntrance(friendLimit,{notesToday:readFriendsNotesToday(win.localStorage),buddyInside:false,visitor:visitor||'',friendNames});
-          if(entrance.allowed&&!entrance.stranger&&(Date.now()>>>4)%3===0){markFriendNote(win.localStorage);setTimeout(()=>{if(!disposed)fx?.say(guestNote((Date.now()>>>3)%977,visitor),4200);},2600);}
-          else if(!entrance.allowed)setTimeout(()=>{if(!disposed)fx?.say(entrance.message,3800);},2600);
+        // Stories never simulate an actual contact attempt or change
+        // live visiting permissions. Count only a story that can be shown.
+        if(!returnVisit.gift&&(Date.now()>>>4)%3===0){
+          win.clearTimeout(storyTimer);
+          storyTimer=win.setTimeout(()=>{
+            if(disposed||doc.hidden||presentationPaused||nightActive)return;
+            const state=companionStore.getState();
+            const roles=Array.isArray(state.friendNames)?state.friendNames:[];
+            if(!roles.length)return;
+            const visitor=roles[(Date.now()>>>5)%roles.length];
+            let storage;
+            try{storage=win.localStorage;}catch{return;}
+            const entry=friendEntrance(state.homeFriendLimit||2,{notesToday:readFriendsNotesToday(storage,storageKey),buddyInside:false,visitor,friendNames:roles});
+            if(entry.allowed&&markFriendNote(storage,storageKey))fx?.say(guestNote((Date.now()>>>3)%977,visitor),6000);
+          },2600);
         }
       }}
     if(!shouldRender())cancelFrame();
@@ -1902,10 +1936,17 @@ function unstoreFurniture(sku,requestId,placement=null){return trade(async()=>{
       if(win.IntersectionObserver){intersectionObserver=new win.IntersectionObserver(entries=>{canvasVisible=entries[0]?.isIntersecting!==false;visibility();});intersectionObserver.observe(canvas);}
       lifecycle='ready';lastMetrics=win.performance.now();if(!options.economyService)profile.ensureAcquisitionBaseline();returnVisit=options.economyService||options.visitMode?.role==='guest'?{returning:false,gift:null}:companionStore.visit();if(returnVisit.gift)companionStore.remember(returnVisit.gift.id,profile.getState().name||'小主人','gift');companionStore.seedMemories([...BUILTIN_STORAGE.map(item=>({id:item.id,builtin:true})),...initialAccount.owned.filter(id=>!giftProduct(id)).map(id=>({id,builtin:false})),...initialAccount.pets.owned.map(id=>({id,builtin:false}))]);syncCompanion();sfx.configure?.(companionStore.getState().sound);setTheme(companionStore.getState().theme);updateNight(true);notify('ready',{character:character.metadata});syncAchievementDisplays();
       if(!nightActive&&options.visitMode?.role!=='guest'){fx?.say(returnVisit.gift?'{owner}，你回来啦！这颗星星送给你～':'{owner}，你回来啦！今天也一起装满小小喜欢～',5000);if(returnVisit.gift)feel?.fetchGift(returnVisit.gift);else feel?.react('nuzzle');
-        // 追加谢谢式小惊喜：生日纪念（清单63，按首次到来月日当天说生日快乐）、昨日缺勤温柔提醒（清单53）。
-        try{const prefs=companionStore.getState(),now=new Date(),first=prefs.firstVisit?new Date(prefs.firstVisit):null;
-          if(first&&first.getMonth()===now.getMonth()&&first.getDate()===now.getDate()){fx?.say('今天是咱们相遇的纪念日！生日快乐，小屋永远欢迎你～',5200);vibrate([40,60,40]);}
-          else if(!returnVisit.gift&&prefs.visitDates&&!prefs.visitDates.includes(localDate())&&!prefs.visitDates.includes(previousDay(localDate()))){fx?.say(gentleMissedMessage().text,4200);}
+        // First visit is not an anniversary. Visits are days, not birthdays.
+        try{
+          const prefs=companionStore.getState(),today=localDate();
+          const first=prefs.firstVisit?new Date(prefs.firstVisit):null;
+          const firstDay=first?(options.economyService?new Date(+first+8*3600000).toISOString().slice(0,10)
+            :[first.getFullYear(),String(first.getMonth()+1).padStart(2,'0'),String(first.getDate()).padStart(2,'0')].join('-')):'';
+          if(firstDay&&firstDay.slice(0,4)<today.slice(0,4)&&firstDay.slice(5)===today.slice(5)){
+            fx?.say('今天是我们认识的纪念日，一起去看看小屋里的回忆吧！',5200);
+          }else if(!returnVisit.gift&&prefs.visitDates?.some(d=>d<previousDay(today))&&!prefs.visitDates.includes(previousDay(today))){
+            fx?.say(gentleMissedMessage().text,4200);
+          }
         }catch{/* 增强提示失败不影响欢迎 */}
       }
       if(presetNotices.length){

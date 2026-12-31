@@ -82,7 +82,7 @@ export function petApology(reason = 'cancel') {
 }
 
 /** 53 · 损失规避温柔提醒：昨天没来时的文案。 */
-export function gentleMissedMessage(streak = 0, vacation = '昨天没来小屋，小花少开了一朵。今天回来，它可高兴了！') {
+export function gentleMissedMessage(streak = 0, vacation = '欢迎回来！小花和伙伴都在，今天想先做什么？') {
   return { text: vacation, missedDays: Math.max(0, 1 - streak) };
 }
 
@@ -133,30 +133,41 @@ export function bedtimeStory(seed = 1) {
     BEDTIME_LINES[(index & 4) ? 5 : 2]];
 }
 
-/** 69 · 小客人留言：偶发虚拟小朋友来访，留下一张温柔纸条（纯文本，社交想象）。
- * v2.24 · 留言按来访好友名字生成（%s 占位），中性表述不预设性别。 */
+/** Story characters are fictional. A story must never imply a real
+ * invitation, an unexpected visitor or an actual message from a child. */
 const GUEST_NOTES = [
-  '%s来过啦！说你的小屋好暖，下次要一起来喝茶～',
-  '%s来敲过门，偷偷在你桌上放了颗糖。',
-  '%s来串门，想和你一起看晚上的星星。',
-  '%s来过，说你的伙伴最会讲故事啦。',
+  ['Time for tea!', '一起喝茶吧！'],
+  ['Look at the stars!', '看天上的星星！'],
+  ['Let’s read a book.', '一起读本书吧。'],
+  ['The seed needs water.', '种子需要水。'],
+  ['I like your garden.', '我喜欢你的花园。'],
+  ['What a sunny day!', '今天阳光真好！'],
+  ['Let’s share the strawberries.', '一起分享草莓吧。'],
+  ['Good night, little friend.', '晚安，小伙伴。'],
 ];
-export function guestNote(seed = 1, name = '小桃子') {
-  const i = Math.floor(Math.abs(seed)) % GUEST_NOTES.length;
-  return GUEST_NOTES[i].replace('%s', String(name || '小桃子').trim());
+export function guestNote(seed=1,name='小桃子') {
+  const [english,chinese]=GUEST_NOTES[Math.floor(Math.abs(Number(seed)||0))%GUEST_NOTES.length] || GUEST_NOTES[0];
+  const role=normalizeFriendNames([name])[0]||'故事伙伴';
+  return '小屋故事 · '+role+'说 “'+english+'” '+chinese;
 }
 
-/** v2.24 · 好友名单（白名单）：只有登记的好朋友能进小屋玩，陌生人会被拦在门口。
- * 名单为空表示"暂不接待客人"——之后不会再有小客人来串门。 */
+/** The historical friendNames field contains only local story roles. */
 export const FRIEND_LIST_MAX = 8;
 export const DEFAULT_FRIEND_NAMES = Object.freeze(['小桃子', '小石头', '小月亮', '豆豆']);
+// 存档按 Unicode 码点计数。只在新编辑时提示，历史昵称仍能加载。
+export function validRoomLabel(value, limit) {
+  if (typeof value !== 'string') return false;
+  const name = value.trim();
+  return [...name].length <= limit && /[^\s\p{Cf}\p{M}\u2800\u3164\uffa0]/u.test(name) &&
+    !/[<>\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(name);
+}
 export function normalizeFriendNames(value = []) {
   if (!Array.isArray(value)) return [];
   const seen = new Set(), out = [];
   for (const raw of value) {
     if (typeof raw !== 'string') continue;
     const name = raw.trim().replace(/[\u0000-\u001f<>]/g, '');
-    if (!name || [...name].length > 8 || seen.has(name)) continue;
+    if (seen.has(name) || !validRoomLabel(name,8)) continue;
     seen.add(name); out.push(name);
     if (out.length >= FRIEND_LIST_MAX) break;
   }
@@ -168,50 +179,49 @@ export function isKnownFriend(name = '', friendNames = []) {
 }
 export function addFriend(friendNames = [], name = '') {
   const next = normalizeFriendNames(friendNames), candidate = String(name || '').trim().replace(/[\u0000-\u001f<>]/g, '');
-  if (!candidate || [...candidate].length > 8) return { ok: false, message: '朋友名字要用 1–8 个字的文字填写哦', friendNames: next };
-  if (isKnownFriend(candidate, next)) return { ok: false, unchanged: true, message: '这位好朋友已经在名单里啦', friendNames: next };
-  if (next.length >= FRIEND_LIST_MAX) return { ok: false, message: '好朋友名单满啦（最多 8 位），先移除一位再添加吧', friendNames: next };
-  next.push(candidate); return { ok: true, friendNames: next, message: `好呀，${candidate} 成为小屋的常客啦～` };
+  if (!normalizeFriendNames([candidate]).length) return { ok: false, message: '故事角色请用 1–8 个看得见的字或表情', friendNames: next };
+  if (isKnownFriend(candidate, next)) return { ok: false, unchanged: true, message: '这个角色已经在故事里啦', friendNames: next };
+  if (next.length >= FRIEND_LIST_MAX) return { ok: false, message: '故事角色满啦（最多 8 位），先移除一位再添加吧', friendNames: next };
+  next.push(candidate); return { ok: true, friendNames: next, message: `${candidate} 加入小屋故事啦` };
 }
 export function removeFriend(friendNames = [], name = '') {
   const next = normalizeFriendNames(friendNames).filter(friend => friend.toLowerCase() !== String(name || '').trim().toLowerCase());
-  return { ok: true, friendNames: next, message: next.length ? '朋友名单更新好啦～' : '名单空啦，之后不会再有客人来串门哦' };
+  return { ok: true, friendNames: next, message: next.length ? '故事角色已更新。' : '暂时没有角色，已暂停自动故事。' };
 }
 
-/** v2.23 · 好友进入家上限：家里最多同时进来几位好朋友（绒绒伙伴占 1 位，小客人留言占 1 位）。
- * v2.24 · 升级为白名单门禁：传入 visitor + friendNames 时，未登记的人一律拦在门口。 */
+/** Per-device limit for fictional bilingual notes. Real visits always
+ * require a separate friend relationship, permission and invitation. */
 export const FRIEND_LIMIT_OPTIONS = [1, 2, 3];
-const FRIEND_NOTES_KEY = 'pet-room-friends-notes-today';
-export function readFriendsNotesToday(storage = globalThis.localStorage) {
-  try {
-    const raw = storage?.getItem?.(FRIEND_NOTES_KEY);
-    const value = raw ? JSON.parse(raw) : {};
-    const now = new Date();
-    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return value && value.date === day ? (Number(value.count) || 0) : 0;
-  } catch { return 0; }
+const noteKey=scope=>'pet-room-friends-notes-today'+(scope?':'+scope:'');
+const storyDay=now=>new Date(now+8*3600000).toISOString().slice(0,10);
+export function readFriendsNotesToday(storage,scope='',now=Date.now()){
+  try{
+    const value=JSON.parse((storage??globalThis.localStorage)?.getItem(noteKey(scope))||'null');
+    return value?.date===storyDay(now)&&Number.isSafeInteger(value.count)&&value.count>=0 ? value.count : 0;
+  }catch{return 0;}
 }
-export function markFriendNote(storage = globalThis.localStorage) {
-  try {
-    const now = new Date();
-    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    storage?.setItem?.(FRIEND_NOTES_KEY, JSON.stringify({ date: day, count: readFriendsNotesToday(storage) + 1 }));
-  } catch { /* 访客计数是社交点缀，失败不影响进屋 */ }
+export function markFriendNote(storage,scope='',now=Date.now()){
+  try{
+    const target=storage??globalThis.localStorage;
+    const value=JSON.stringify({date:storyDay(now),count:readFriendsNotesToday(target,scope,now)+1});
+    target.setItem(noteKey(scope),value);
+    return target.getItem(noteKey(scope))===value;
+  }catch{return false;}
 }
 export function friendEntrance(limit, { notesToday = 0, buddyInside = true, visitor = '', friendNames = null } = {}) {
   const cap = Number.isInteger(limit) && FRIEND_LIMIT_OPTIONS.includes(limit) ? limit : 2;
   const inside = (buddyInside ? 1 : 0) + Math.max(0, Number(notesToday) || 0);
-  const whitelist = Array.isArray(friendNames); // 显式传名单 = 启用白名单门禁
+  const whitelist = Array.isArray(friendNames);
   const friends = normalizeFriendNames(friendNames || []);
-  // 白名单：未登记的人一律拦在门口；名单为空 = 暂不接待客人（谁也不放进来）。
+  // 仅决定本机故事的出场角色，与真实访客、邀请和好友权限无关。
   if (whitelist && friends.length === 0) {
-    return { allowed: false, noFriends: true, inside, cap, message: '还没有登记好朋友，先请家长在设置里把想邀请的小朋友加进名单吧～' };
+    return { allowed: false, noFriends: true, inside, cap, message: '故事里还没有角色，可以先给角色起个名字。' };
   }
   if (whitelist && visitor && !isKnownFriend(visitor, friends)) {
-    return { allowed: false, stranger: true, inside, cap, message: '门口来了位不认识的小朋友，只有登记的好朋友才能进小屋玩哦～' };
+    return { allowed: false, stranger: true, inside, cap, message: '这位角色还没有加入故事。' };
   }
   return inside >= cap
-    ? { allowed: false, inside, cap, message: `家里已经有 ${inside} 位好朋友啦，新的小伙伴先在门口等一等，明天再来玩吧～` }
+    ? { allowed: false, inside, cap, message: `今天的自动故事讲完啦，还可以自己选一张读。` }
     : { allowed: true, inside, cap };
 }
 
@@ -256,9 +266,9 @@ export function weeklyChallenge(now = new Date()) {
 /** 104 · 隐藏行为成就：依据行为计数判定是否解锁隐藏徽章（不靠口令，靠坚持）。 */
 export function hiddenAchievements(stats = {}) {
   const checks = [
-    { id: 'steady-7', name: '小小的坚持', condition: (stats.streakDays || 0) >= 7, hint: '连续 7 天来小屋看看' },
+    { id: 'steady-7', name: '小小的坚持', condition: (stats.streakDays || 0) >= 7, hint: '连续 7 天签到' },
     { id: 'night-owl', name: '夜里的回访', condition: !!stats.nightVisit, hint: '在星星亮起时回过小屋' },
-    { id: 'kind-10', name: '温柔的小伙伴', condition: (stats.pets||0) >= 10, hint: '轻轻拍拍伙伴 10 次' },
+    { id: 'kind-10', name: '温柔的小伙伴', condition: (stats.pets||0) >= 10, hint: '这次进屋和伙伴互动了 10 次' },
   ];
   return checks.map(c => ({ ...c, unlocked: !!c.condition }));
 }
@@ -337,13 +347,13 @@ export function fadeOutNotes(base = 440, tails = 3, gap = 0.16) {
 export function attachmentLevel(activeDays = 0) {
   const days = Math.max(0, Math.floor(activeDays));
   const level = days >= 30 ? 4 : days >= 14 ? 3 : days >= 7 ? 2 : days >= 3 ? 1 : 0;
-  const names = ['新朋友', '熟悉的好朋友', '形影不离的伙伴', '最信赖的搭档', '家人一样的存在'];
+  const names = ['新朋友', '熟悉的好朋友', '默契的伙伴', '可靠的搭档', '一起成长的朋友'];
   const welcomes = [
     '你来了！我们慢慢认识吧～',
     '今天也来啦，越来越喜欢你！',
     '看到你就想蹭蹭，你是我最好的朋友！',
     '你一进门我就知道，今天也要一起玩！',
-    '我们会一直一直在一起，对不对？',
+    '欢迎回来，一起看看今天的新发现吧！',
   ];
   return { days, level, name: names[level], welcome: welcomes[level] };
 }

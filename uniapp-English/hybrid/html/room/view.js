@@ -21,7 +21,7 @@ const TEMPLATE = `
       <button data-room-control="store-furniture" class="edit-button" disabled title="将选中的家具收回仓库">收回仓库</button>
     </div>
     <div data-room-control="decoration-panel-body" class="decoration-panel__body">
-      <p>双指缩放房间视野。单指拖动家具调整位置，或从下方家具栏拖进房间。</p>
+      <p>拖动家具调整位置，或从下方家具栏拖进房间。触屏可以双指缩放视野。</p>
       <label><input data-room-control="snap-grid" type="checkbox" checked> 摆放吸附（0.1米）</label>
       <fieldset class="room-finishes"><legend>墙面颜色 · 免费切换</legend><div data-room-control="wall-colors" class="wall-colors"></div><label>自选墙色<input data-room-control="custom-wall-color" type="color" value="#ffedc2" aria-label="自选墙面颜色"></label><button data-room-control="reset-flooring" class="edit-button">恢复原木地面</button><p class="edit-small">配色与地砖切换即时保存。挂件可拖到左墙、后墙，旋转按钮可换墙。</p></fieldset>
       <details data-room-control="decoration-organizer" class="decoration-organizer">

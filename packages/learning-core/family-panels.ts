@@ -1,5 +1,5 @@
 import { computed, ref } from '@client/utils/reactivity';
-import { fetchChildren, fetchReminder, fetchTextbooks, fetchWeekly, updateChildTextbook } from '@client/api';
+import { fetchChildren, fetchReminder, fetchTextbooks, fetchWeekly, setReminderEnabled, setReminderTime, updateChildTextbook } from '@client/api';
 import type { Child, ReminderStatus, Textbook, WeeklyReport } from '../contracts/api';
 import type { PracticeProfile } from './practice-storage';
 import type { useGuardianPage } from './use-guardian-page';
@@ -23,6 +23,7 @@ export function useFamilyPanels(
   applyGoal:(next:Child, discard?:boolean)=>void, editing:()=>boolean, onGrade?:(child:Child)=>void,
 ) {
   const bookError=ref(''), reminderError=ref(''), weeklyError=ref(''), planError=ref('');
+  const reminderNotice=ref('');
   const promotion=ref(''), promoting=ref(false), promotionNotice=ref('');
   const nextBooks=computed(()=>{
     const grade=current()?.grade;
@@ -41,6 +42,7 @@ export function useFamilyPanels(
     promotion.value = promotionNotice.value = '';
     promoting.value=false;
     bookError.value=reminderError.value=weeklyError.value=planError.value='';
+    reminderNotice.value='';
   }
   async function reloadBooks(profile=scope.start()) {
     if(!profile)return;
@@ -50,8 +52,12 @@ export function useFamilyPanels(
       const list=await fetchTextbooks();
       if(!scope.current(profile)||serial!==readBooks)return;
       books.value=list.items;
-    if(promotion.value && promotion.value!=='select:' && !nextBooks.value.some(book=>book.id===promotion.value)){promotion.value='';promotionNotice.value='待升教材已更新，请重新选择。'}
-      if(!nextBooks.value.some(b=>b.id===promotion.value))promotion.value='';
+      // An unselected picker stays open while valid options are available.
+      if (promotion.value && (!nextBooks.value.length ||
+          (promotion.value!=='select:' && !nextBooks.value.some(b=>b.id===promotion.value)))) {
+        promotion.value='';
+        promotionNotice.value=nextBooks.value.length?'待升教材已更新，请重新选择。':'下一年级暂时没有可用教材，当前档案已保留。';
+      }
     }catch(e) {
       if(scope.current(profile)&&serial===readBooks)bookError.value=errorMessage(e);
     }
@@ -59,7 +65,7 @@ export function useFamilyPanels(
   async function reloadReminder(profile=scope.start()) {
     if(!profile)return;
     const serial=++readReminder;
-    reminderError.value='';
+    reminderError.value=reminderNotice.value='';
     try {
       const latest=await fetchReminder();
       if(!scope.current(profile)||serial!==readReminder)return;
@@ -67,6 +73,54 @@ export function useFamilyPanels(
     }catch(e){
       if(scope.current(profile)&&serial===readReminder)reminderError.value=errorMessage(e);
     }
+  }
+  // A 409, timeout or dropped acknowledgment is not an invitation to replay
+  // a sensitive setting. Re-read just this family's reminder, never its draft plan.
+  async function saveReminder(choice:boolean|string) {
+    const owner=scope.start(), before=reminder.value;
+    if (!owner || !before) return false;
+    invalidate(true);
+    const currentTurn=readReminder;
+    const active=()=>scope.current(owner) && readReminder===currentTurn;
+    reminderError.value=reminderNotice.value='';
+    const timeEdit=typeof choice==='string';
+    const matches=(state:ReminderStatus)=>timeEdit ? (state.reminderTime??'')===choice : state.enabled===choice;
+    let result:ReminderStatus;
+    let verified=false;
+    try {
+      result=timeEdit ? await setReminderTime(choice,before.version) : await setReminderEnabled(choice,before.version);
+      if (!active()) return false;
+    } catch (error) {
+      if (!active()) return false;
+      const status=(error as {status?:number})?.status;
+      if (status && status>=400 && status<500 && status!==409 && status!==408) {
+        reminderNotice.value=errorMessage(error);
+        return false;
+      }
+      try {
+        result=await fetchReminder();
+        if (!active()) return false;
+        verified=true;
+      } catch {
+        if(active())reminderError.value='保存结果还未确认，恢复连接后请重新读取。';
+        return false;
+      }
+    }
+    reminder.value=result;
+    // #ifdef H5
+    if (result.version!==before.version || result.enabled!==before.enabled || result.reminderTime!==before.reminderTime) {
+      // Notify other tabs using an opaque tick only. Never put the family's setting in web storage.
+      try { window.localStorage.setItem('wq-reminder-change',String(Date.now())); } catch { /* Re-check on focus. */ }
+    }
+    // #endif
+    if (!matches(result)) {
+      reminderNotice.value='设置与本次选择不同，已重新读取全家当前设置，请核对后再调整。';
+      return false;
+    }
+    const summary=timeEdit ? (verified?'已核对':'已保存')+'全家提醒时间。'+(result.enabled?'':'每日提醒仍处于关闭状态。') :
+      result.enabled ? '每日提醒已开启。' : '每日提醒已关闭。';
+    reminderNotice.value=summary;
+    return true;
   }
   async function reloadWeekly(profile=scope.start()) {
     if(!profile)return;
@@ -165,6 +219,6 @@ export function useFamilyPanels(
   function hasDuplicate(child:Child) {
     return children.value.some(c=>c.id!==child.id && c.grade===child.grade && c.nickname===child.nickname);
   }
-  return { bookError, reminderError, weeklyError, planError, reloadBooks, reloadReminder, reloadWeekly, hasDuplicate,
+  return { bookError, reminderError, reminderNotice, saveReminder, weeklyError, planError, reloadBooks, reloadReminder, reloadWeekly, hasDuplicate,
     revisit, start, invalidate, reset, promotion, promoting, promotionNotice, nextBooks, subtitle, togglePromotion, promote, undoPromotion };
 }

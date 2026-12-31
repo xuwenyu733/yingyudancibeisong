@@ -96,14 +96,14 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
   return {ok:true};
  }
  async function reports(me){
-  if(!managedChat)return {ok:true,items:[]};
-  const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) id,state,created_at createdAt FROM room_chat_reports WHERE reporter_key=? ORDER BY created_at DESC LIMIT 50',[me.accountKey]);
-  return {ok:true,items:rows};
+  if(!managedChat)throw fail(503,'REPORT_UNAVAILABLE','暂时无法核对举报进度，请稍后再试。');
+  const [rows]=await pool.execute('SELECT CAST(message_id AS CHAR) id,state,UNIX_TIMESTAMP(created_at)*1000 createdAt FROM room_chat_reports WHERE reporter_key=? ORDER BY created_at DESC LIMIT 50',[me.accountKey]);
+  return {ok:true,items:rows.map(row=>({...row,createdAt:new Date(Number(row.createdAt)).toISOString()}))};
  }
- async function send(me,input){limit('message:'+me.accountKey,60);const target=await account(input.peerId);const text=typeof input.text==='string'?input.text.trim():'';if(!text||[...text].length>1000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))throw fail(400,'INVALID_MESSAGE','消息需要1至1000个字符');if(typeof input.clientId!=='string'||!/^[a-zA-Z0-9:_-]{1,64}$/.test(input.clientId))throw fail(400,'INVALID_MESSAGE_ID','消息编号无效');
+ async function send(me,input){limit('message:'+me.accountKey,60);const target=await account(input.peerId);const text=typeof input.text==='string'?input.text.trim():'';if(!/[^\s\p{Cf}\p{M}\u2800\u3164\uffa0]/u.test(text)||[...text].length>1000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(text))throw fail(400,'INVALID_MESSAGE','消息需要1至1000个字符');if(typeof input.clientId!=='string'||!/^[a-zA-Z0-9:_-]{1,64}$/.test(input.clientId))throw fail(400,'INVALID_MESSAGE_ID','消息编号无效');
   return pairTransaction(me.accountKey,target.account_key,async(connection,link)=>{await friends(me.accountKey,target.account_key,connection,link);await checkChat(me.accountKey,target.account_key,connection);
    try{await connection.execute('INSERT INTO social_messages(sender_key,recipient_key,client_id,body,created_at) VALUES(?,?,?,?,UTC_TIMESTAMP(3))',[me.accountKey,target.account_key,input.clientId,text]);}catch(error){if(error.code!=='ER_DUP_ENTRY')throw error;}
-   const [rows]=await connection.execute('SELECT CAST(message_id AS CHAR) message_id,recipient_key,body,created_at FROM social_messages WHERE sender_key=? AND client_id=?',[me.accountKey,input.clientId]);const row=rows[0];if(row.recipient_key!==target.account_key||row.body!==text)throw fail(409,'MESSAGE_ID_REUSED','消息编号已用于其他内容');return {ok:true,message:{id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:true}};
+   const [rows]=await connection.execute('SELECT CAST(message_id AS CHAR) message_id,recipient_key,body,created_at,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),DATE_ADD(created_at,INTERVAL 30 DAY)) DIV 1000 remainingMs FROM social_messages WHERE sender_key=? AND client_id=?',[me.accountKey,input.clientId]);const row=rows[0];if(!row||Number(row.remainingMs)<=0)throw fail(404,'MESSAGE_EXPIRED','这条消息已过期。');if(row.recipient_key!==target.account_key||row.body!==text)throw fail(409,'MESSAGE_ID_REUSED','消息编号已用于其他内容');return {ok:true,message:{id:String(row.message_id),text:row.body,sentAt:row.created_at,remainingMs:Number(row.remainingMs),mine:true}};
   });
  }
  async function clearChat(me,id){
@@ -123,7 +123,7 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
   const link=await friends(me.accountKey,peer);
   await checkChat(me.accountKey,peer);
   const args=[me.accountKey,peer,peer,me.accountKey,link.updated_at];
-  const query='SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at,read_at FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?)) AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)';
+  const query='SELECT CAST(message_id AS CHAR) message_id,sender_key,body,created_at,read_at,TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(3),DATE_ADD(created_at,INTERVAL 30 DAY)) DIV 1000 remainingMs FROM social_messages WHERE ((sender_key=? AND recipient_key=?) OR (sender_key=? AND recipient_key=?)) AND created_at>=? AND created_at>DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)';
   let rows,reset=false,hasOlder;
   if(after&&after!=='0'){
     [rows]=await pool.execute(query+' AND message_id>=? ORDER BY social_messages.message_id ASC LIMIT 101',[...args,after]);
@@ -137,7 +137,7 @@ export function createSocialService(pool,{onVisitChange,repository,validate,sour
     rows.reverse();
   }
   return {ok:true,hasOlder,...(reset?{reset:true}:{}),messages:rows.map(row=>({
-    id:String(row.message_id),text:row.body,sentAt:row.created_at,mine:row.sender_key===me.accountKey,
+    id:String(row.message_id),text:row.body,sentAt:row.created_at,remainingMs:Number(row.remainingMs),mine:row.sender_key===me.accountKey,
     unread:row.sender_key===peer&&row.read_at==null,
   }))};
  }

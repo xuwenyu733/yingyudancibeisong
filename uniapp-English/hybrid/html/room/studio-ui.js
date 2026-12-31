@@ -1,4 +1,5 @@
 import {createFurniturePlayPanel} from './furniture-play-ui.js';
+import {matchesLifeSuccess} from './room-interactivity.mjs';
 import {ROOM_ART,STUDIO_STEPS} from './studio-art.mjs';
 
 export function createStudioPanel({root,api}){
@@ -80,17 +81,55 @@ export function createStudioPanel({root,api}){
  const guide=el('section',null,root,'studio-guide');guide.hidden=true;guide.setAttribute('aria-label','我的布置指南');
  const gh=el('header',null,guide);el('strong','一步一步，布置自己的家',gh);const hideGuide=el('button','先自己玩',gh);
  const progress=el('small','',guide),steps=el('div',null,guide,'studio-guide-steps');
- const tasks=[['theme','挑一个喜欢的主题','从原木、森林、星空和海洋中，选一种小屋的心情。',()=>{guide.hidden=true;showGuide=false;panel.hidden=false;refreshThemes();}],['trial','先试试，再决定','去商店点“放进家里试试”，预览不会扣除积分。',()=>root.querySelector('.room-shop__trigger:not(.room-shop__storage-trigger)')?.click()],['arrange','亲手摆好一件家具','进入装修，拖动家具或使用组合工具，然后完成装修。',()=>api.setDecorationMode(true)],['interact','发现家具的小秘密','选择已摆放的家具，让伙伴走过去阅读、喝茶或照顾盆栽。',()=>{guide.hidden=true;showGuide=false;root.querySelector('.studio-play-launch')?.click();}],['plant','种下第一颗种子','到种植园选择空地与种子，等它慢慢长大。',()=>api.openLife?.('garden')],['cook','做一份小点心','准备食材、放入碗中、搅拌，再确认制作。',()=>api.openLife?.('kitchen')]];
- function renderGuide(){if(disposed)return;guideEvents?.abort();guideEvents=new win.AbortController();const done=state().studioSteps||[];progress.textContent=`已学会 ${done.length} / ${tasks.length} 件小事 · 可以按自己的节奏来`;steps.replaceChildren();const next=tasks.find(([id])=>!done.includes(id))?.[0];for(const [id,title,description,run]of tasks){const row=el('div',null,steps,'studio-guide-step');row.dataset.complete=String(done.includes(id));row.dataset.current=String(id===next);el('span',done.includes(id)?'✓':String(tasks.findIndex(x=>x[0]===id)+1),row);const text=el('div',null,row);el('strong',title,text);if(id===next||showGuide)el('p',description,text);if(!done.includes(id)){const go=el('button','去试试',row);go.addEventListener('click',()=>{guide.hidden=true;showGuide=false;run();},{signal:guideEvents.signal});}}}
- launch.addEventListener('click',()=>{if(api.getFurnitureTrial())return;for(const n of root.querySelectorAll('.studio-play-panel'))n.hidden=true;panel.hidden=!panel.hidden;more.hidden=true;root.querySelector('[data-room-action="more"]')?.setAttribute('aria-expanded','false');guide.hidden=true;refreshThemes();},listen);
+ const tasks=[['theme','挑一个喜欢的主题','从原木、森林、星空和海洋中，选一种小屋的心情。',()=>{guide.hidden=true;showGuide=false;panel.hidden=false;refreshThemes();close.focus();}],['trial','先试试，再决定','去商店点“放进家里试试”，预览不会扣除积分。',()=>root.querySelector('.room-shop__trigger:not(.room-shop__storage-trigger)')?.click()],['arrange','亲手摆好一件家具','进入装修，拖动家具或使用组合工具，然后完成装修。',()=>api.setDecorationMode(true)],['interact','发现家具的小秘密','选择已摆放的家具，让伙伴走过去阅读、喝茶或照顾盆栽。',()=>{guide.hidden=true;showGuide=false;root.querySelector('.studio-play-launch')?.click();}],['plant','种下第一颗种子','到种植园选择空地与种子，等它慢慢长大。',()=>api.openLife?.('garden')],['cook','做一份小点心','准备食材、放入碗中、搅拌，再确认制作。',()=>api.openLife?.('kitchen')]];
+ function renderGuide(){
+   if(disposed)return;
+   guideEvents?.abort();guideEvents=new win.AbortController();
+   const connected=tasks.filter(([id])=>!['plant','cook'].includes(id)||typeof api.openLife==='function');
+   const done=state().studioSteps||[],learned=connected.filter(([id])=>done.includes(id)).length;
+   progress.textContent='已学会 '+learned+' / '+connected.length+' 件小事 · 可以按自己的节奏来';
+   steps.replaceChildren();
+   const next=connected.find(([id])=>!done.includes(id))?.[0];
+   for(const [index,[id,title,description,run]] of connected.entries()){
+     const row=el('div',null,steps,'studio-guide-step');
+     row.dataset.complete=String(done.includes(id));row.dataset.current=String(id===next);
+     el('span',done.includes(id)?'✓':String(index+1),row);
+     const text=el('div',null,row);el('strong',title,text);if(id===next||showGuide)el('p',description,text);
+     if(!done.includes(id)){
+       const go=el('button','去试试',row);go.setAttribute('aria-label','去试试 · '+title);
+       go.addEventListener('click',async()=>{
+         guide.hidden=true;showGuide=false;
+         try{
+           const opened=await run();
+           if(opened!==false||disposed)return;
+         }catch{if(disposed)return;}
+         showGuide=true;guide.hidden=false;progress.textContent='请先完成手里的操作，再试一次。';hideGuide.focus();
+       },{signal:guideEvents.signal});
+     }
+   }
+ }
+ function closeStudio(){
+   panel.hidden=guide.hidden=true;showGuide=false;
+   const target=root.querySelector('[data-room-action="more"]:not(:disabled)')||launch;
+   target.focus({preventScroll:true});
+ }
+ launch.addEventListener('click',()=>{if(api.getFurnitureTrial())return;for(const n of root.querySelectorAll('.studio-play-panel'))n.hidden=true;panel.hidden=!panel.hidden;more.hidden=true;root.querySelector('[data-room-action="more"]')?.setAttribute('aria-expanded','false');guide.hidden=true;showGuide=false;refreshThemes();if(!panel.hidden)close.focus();},listen);
  const guideKey=()=>{const key=api.getShop?.()?.storageKey;return key&&'wq-room-guide:'+key;};
  function hideNudge(){nudge.hidden=true;try{const key=guideKey();if(key)win.localStorage.setItem(key,'1');}catch{}}
  function readyNudge(){const key=guideKey();let seen=false;try{seen=!!key&&win.localStorage.getItem(key)==='1';}catch{}nudge.hidden=seen||(state().studioSteps||[]).length>0;}
  nudge.addEventListener('click',()=>{hideNudge();help.click();},listen);
- help.addEventListener('click',()=>{hideNudge();for(const n of root.querySelectorAll('.studio-play-panel'))n.hidden=true;showGuide=true;guide.hidden=false;panel.hidden=true;more.hidden=true;root.querySelector('[data-room-action="more"]')?.setAttribute('aria-expanded','false');renderGuide();},listen);
- close.addEventListener('click',()=>{panel.hidden=true;launch.focus();},listen);hideGuide.addEventListener('click',()=>{guide.hidden=true;showGuide=false;},listen);
+ help.addEventListener('click',()=>{hideNudge();for(const n of root.querySelectorAll('.studio-play-panel'))n.hidden=true;showGuide=true;guide.hidden=false;panel.hidden=true;more.hidden=true;root.querySelector('[data-room-action="more"]')?.setAttribute('aria-expanded','false');renderGuide();hideGuide.focus();},listen);
+ close.addEventListener('click',closeStudio,listen);hideGuide.addEventListener('click',closeStudio,listen);
  root.addEventListener('pet-room-interaction',e=>{const {type,detail}=e.detail||{};if(type==='furniture-trial')renderTrial();if(type==='studio-step')complete(detail.step);if(type==='decoration-mode'&&detail.active)layoutAtStart=JSON.stringify(api.getLayout?.());if(type==='decoration-mode'&&!detail.active){if(detail.saved&&layoutAtStart!==null&&layoutAtStart!==JSON.stringify(api.getLayout?.()))complete('arrange');layoutAtStart=null;}if(type==='water-done'&&api.getState().ready)complete('interact');if(type==='ready'){refreshThemes();renderGuide();readyNudge();}},listen);
- win.addEventListener('room-life-success',e=>{if(['plant','cook'].includes(e.detail?.type))complete(e.detail.type);},listen);
- root.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!trial.hidden)api.cancelFurnitureTrial();panel.hidden=true;guide.hidden=true;}},listen);
+ win.addEventListener('room-life-success',e=>{
+   if(!['plant','cook'].includes(e.detail?.type))return;
+   const owner=api.getShop?.()?.storageKey;
+   if(matchesLifeSuccess(e,owner))complete(e.detail.type);
+ },listen);
+ root.addEventListener('keydown',e=>{
+   if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+   if(!trial.hidden){e.preventDefault();api.cancelFurnitureTrial();}
+   else if(!panel.hidden||!guide.hidden){e.preventDefault();closeStudio();}
+ },listen);
  return {dispose(){disposed=true;guideEvents?.abort();furniturePlay.dispose();abort.abort();launch.remove();help.remove();nudge.remove();panel.remove();trial.remove();guide.remove();root.removeAttribute('data-studio-trial-open');}};
 }

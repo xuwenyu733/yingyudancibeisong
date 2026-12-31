@@ -33,6 +33,9 @@ test('moderation queue prioritizes privacy, requires an operator and records a s
    const queue = await run(['pending']);
    const pending=queue.find(row=>row.id===id);
    assert(pending);
+   const [[{epochMs}]]=await connection.execute("SELECT UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS epochMs");
+   assert(Math.abs(Date.parse(pending.created_at)-Number(epochMs))<60000,
+     'reported time offset (minutes): '+Math.round((Date.parse(pending.created_at)-Number(epochMs))/60000));
    assert.equal(Date.parse(pending.due_at)-Date.parse(pending.created_at),4*3600_000);
    await assert.rejects(run(['resolve',id,'reviewed']), /PET_ROOM_MODERATOR_ID/);
    const concurrent=await Promise.all([run(['resolve',id,'reviewed'],'qa-a'),run(['resolve',id,'reviewed'],'qa-b')]);
@@ -41,6 +44,8 @@ test('moderation queue prioritizes privacy, requires an operator and records a s
    assert.equal(receipt.state,'reviewed');
    assert.match(receipt.reviewer,/^qa-[ab]$/);
    assert(receipt.reviewed_at);
+   assert.equal(receipt.created_at,pending.created_at);
+   assert(Math.abs(Date.parse(receipt.reviewed_at)-Number(epochMs))<60000);
   }finally{
    if(id){
     await connection.execute('DELETE FROM room_chat_review_receipts WHERE message_id=?',[id]);

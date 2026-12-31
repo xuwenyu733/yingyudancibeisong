@@ -1,5 +1,5 @@
 import {createPath} from './navigation.mjs';
-import {SEATS,WATER_TARGETS,fitSeat,fitWater,resolveSeatApproach,resolveWaterApproach} from './seats.mjs';
+import {SEATS,WATER_TARGETS,fitSeat,fitWater,resolveSeatApproach,resolveWaterApproach,waterFacing} from './seats.mjs';
 import {planFurnitureActivity,furnitureActivityKind} from './furniture-activity.mjs';
 
 /** Connect server-approved visitor intentions to the room's transient actors. */
@@ -27,7 +27,7 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
   }
   const target=furniture.get(action.targetId);if(!target?.parent)return null;
   if(['seat','sit'].includes(action.kind)&&SEATS[action.targetId]){const fit=fitSeat(target,action.targetId),approach=resolveSeatApproach(target,action.targetId,{...navigation,from});if(!fit||!approach)return null;const point=fit.seatWorld||getSeatWorld(action.targetId);return point?{kind:action.kind,approach,point:{x:point.x,y:point.y,z:point.z},yaw:fit.seatYaw,targetId:action.targetId}:null;}
-  if(action.kind==='water'&&WATER_TARGETS[action.targetId]){const fit=fitWater(target,action.targetId),approach=resolveWaterApproach(target,action.targetId,{...navigation,from});return fit&&approach?{kind:'water',approach,point:{...approach,y:.09},yaw:fit.facingYaw,targetId:action.targetId}:null;}
+  if(action.kind==='water'&&WATER_TARGETS[action.targetId]){const fit=fitWater(target,action.targetId),approach=resolveWaterApproach(target,action.targetId,{...navigation,from});return fit&&approach?{kind:'water',approach,point:{...approach,y:.09},yaw:waterFacing(target,approach),targetId:action.targetId}:null;}
   // Guest tea is a standing activity. It does not borrow an unreserved seat.
   const plan=planFurnitureActivity({target,from,...navigation,furniture,kind:'read'});if(!plan)return null;
   return {kind:action.kind,approach:plan.point,point:{...plan.point,y:.09},yaw:Math.atan2(plan.center.x-plan.point.x,plan.center.z-plan.point.z),targetId:action.targetId};
@@ -56,7 +56,7 @@ export function createVisitInteractions({mode,getActor,getFurniture,getNavigatio
     const action=owner.action;if(action?.id!==ownerAction){const alreadySeated=['seat','sit'].includes(action?.kind)&&a.desiredSeated&&a.seatId===action.targetId;if(ownerAction&&!alreadySeated)stopLocal();ownerAction=action?.id||null;if(action&&action.kind!=='greet'&&!alreadySeated)runLocal(action.targetId,{variant:action.variant,seatId:action.seatId});}
     if(!owner.seatId&&!action&&a.desiredSeated){a.desiredSeated=false;a.pendingSeatId=null;a.standUp();}
     if(!owner.seatId&&!action&&finite(owner.position)&&Math.hypot(a.ctrl.x-owner.position.x,a.ctrl.z-owner.position.z)>.2)a.walkTo(owner.position);
-    if(owner.seatId&&SEATS[owner.seatId]&&a.seatId!==owner.seatId)a.toggleSeat(owner.seatId,{guided:false});
+    if(owner.seatId&&SEATS[owner.seatId]&&a.seatId!==owner.seatId&&a.pendingSeatId!==owner.seatId)a.toggleSeat(owner.seatId,{guided:false});
    }
   }
   schedule();return true;

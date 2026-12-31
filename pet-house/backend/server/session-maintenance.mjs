@@ -1,3 +1,4 @@
+import {postCutoff} from './database-clock.mjs';
 export const MAX_ACCOUNT_SESSIONS=8;
 export async function limitAccountSessions(connection,accountKey,currentHash){
  // The caller holds the account row lock; keep the newly issued token even if
@@ -27,7 +28,7 @@ export function createSessionMaintenance(pool,{intervalMs=60000,tickets=true,lif
      await c.commit();
     }catch(e){await c.rollback();throw e;}finally{c.release();}
    }
-   if(life)await pool.execute('DELETE FROM room_life_posts WHERE created_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 7 DAY) LIMIT 200');
+   if(life)await pool.execute('DELETE FROM room_life_posts WHERE created_at<='+postCutoff+' LIMIT 200');
    if(life)await pool.execute("DELETE FROM room_life_requests WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(response,'$.requestWindowUntil')) AS UNSIGNED)<? LIMIT 200",[Number(clock())]);
   })();
   try{await pending;}finally{pending=null;}
